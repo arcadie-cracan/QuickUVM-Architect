@@ -5,7 +5,7 @@
 // quick_uvm/models.py, probed on quick-uvm 1.3.0 (the messages are quoted in
 // docs/quickuvm-schema-reference.md, the sequence-library section).
 
-import type { QuvmAgent, QuvmPort } from "./quickuvm";
+import type { QuvmAgent, QuvmConfig, QuvmPort } from "./quickuvm";
 
 /** the kinds of a library sequence: `random` and `incrementing` generate a working
  *  body, `directed` / `reset` / `error` a skeleton with a pragma body, `nested`
@@ -118,6 +118,70 @@ export function testSequenceBlocker(agent: QuvmAgent | undefined): string | null
     return "a replicated or multi-instance agent runs its default sequence on every instance";
   }
   return null;
+}
+
+/** what a test's `num_items` does on this bench */
+export interface TestItemsNote {
+  /** `shared`: the first test's count, which every other test's default
+   *  sequences repeat too; `unused`: a later test's count, read nowhere;
+   *  `clocks`: a responder-only bench, where it is that test's own length */
+  kind: "shared" | "unused" | "clocks";
+  text: string;
+}
+
+/**
+ * What the Items row of test `index` should say, or null when there is nothing
+ * to add (or nothing certain). `tests[].num_items` reads as "how many items
+ * this test sends"; QuickUVM renders an agent's default sequence `<agent>_seq`
+ * ONCE, with the FIRST test's count, and every test and virtual sequence that
+ * starts it repeats that — a later test's `num_items` appears nowhere in the
+ * generated code (QuickUVM#132). Probed on quick-uvm 1.3.0 with 777 on the first
+ * test and 333 on the second, on each shape: one agent, two agents (the auto
+ * virtual sequence), a library sequence or a virtual sequence on either test,
+ * replicas, `layout: packaged`, a passive agent, a responder next to a stimulus
+ * agent, a proactive responder. The one exception is a RESPONDER-ONLY bench
+ * (active agents, none a test may start a sequence on): there each test waits
+ * its own `num_items` clock edges of the primary agent before it ends.
+ * Not judged — null: a bench with a `from_vip` agent (its mode is in the VIP's
+ * manifest), a composition (`subenvs`), a bench with no agents.
+ */
+export function testItemsNote(config: QuvmConfig, index: number): TestItemsNote | null {
+  const tests = Array.isArray(config?.tests) ? config.tests : [];
+  const test = tests[index];
+  if (!test || typeof test !== "object") {
+    return null;
+  }
+  const agents = (Array.isArray(config?.agents) ? config.agents : []).filter(
+    (a): a is QuvmAgent => Boolean(a) && typeof a === "object"
+  );
+  const subenvs = Array.isArray(config?.subenvs) ? config.subenvs : [];
+  if (!agents.length || subenvs.length || agents.some((a) => a.from_vip !== undefined)) {
+    return null;
+  }
+  const active = agents.filter((a) => !no(a.active));
+  const stimulus = active.filter((a) => a.mode !== "responder" || yes(a.proactive));
+  if (active.length && !stimulus.length) {
+    return {
+      kind: "clocks",
+      text: "a responder-only bench sends nothing of its own: this is how many clock edges the test waits before it ends",
+    };
+  }
+  const first = tests[0];
+  const count = typeof first?.num_items === "number" ? first.num_items : SEQUENCE_DEFAULT_COUNT;
+  const firstName = typeof first?.name === "string" ? first.name : "";
+  if (index === 0) {
+    return tests.length > 1
+      ? { kind: "shared", text: "also the length of every default sequence in the other tests" }
+      : null;
+  }
+  const where = `the default sequences repeat the first test's count (${firstName}: ${count})`;
+  return {
+    kind: "unused",
+    text:
+      test.num_items != null
+        ? `no effect — ${where}. Clear it, or give this test a library sequence with its own count (the Sequence row)`
+        : `${where} — a value here would have no effect`,
+  };
 }
 
 /** the classes QuickUVM generates for an agent, by name: `<agent>_seq` (the

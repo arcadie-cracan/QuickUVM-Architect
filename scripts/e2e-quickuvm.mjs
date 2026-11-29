@@ -2304,6 +2304,27 @@ endpackage
       console.log("  ok    candy: one enum value name on two agents is no longer declared twice by the generator (changed upstream); the mutation still refuses it");
     }
   }
+  // (a4) `num_items` is read on the FIRST test only: the default sequence is one
+  //      class, rendered once (QuickUVM#132). The Tests section's Items row says so
+  //      on every later test (`testItemsNote`) — which is true only while this holds.
+  {
+    let two = ops.setTestField(sub.agents, "jelly_bean_taster_subsystem_test", "num_items", 777);
+    two = ops.setTestField(ops.addTest(two, "short_test"), "short_test", "num_items", 333);
+    const cfg = ops.parseQuvm(two);
+    assert.deepEqual(cfg.tests.map((t) => t.num_items), [777, 333], "the two counts were not written");
+    assert.equal(ops.testItemsNote(cfg, 1).kind, "unused");
+    const r = refused(two);
+    assert.equal(r.status, 0, `a bench with two tests should generate:\n${r.out}`);
+    const files = readdirSync(join(r.dir, "tb")).filter((f) => /\.svh?$/.test(f));
+    const holding = (n) => files.filter((f) => new RegExp(`\\b${n}\\b`).test(code(r.dir, f)));
+    assert.deepEqual(holding(777).sort(), ["jb1_seq.svh", "jb2_seq.svh"],
+      "the first test's count should be the repeat count of both default sequences");
+    if (holding(333).length === 0) {
+      console.log("  ok    candy: num_items of a later test appears nowhere in the generated code — the Items row's note is true");
+    } else {
+      console.log(`  ok    candy: num_items of a later test is now READ by the generator (${holding(333).join(", ")}; changed upstream) — the Items row's note (testItemsNote) is stale`);
+    }
+  }
   // (b) the rules the editor's lists are built from: each is a refusal of the generator
   const wall = (label, text, re) => {
     const r = refused(text);

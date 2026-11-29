@@ -386,6 +386,11 @@ The bench now has two tests: `jelly_bean_taster_test` runs the default sequence
 class in a file of its name; both raise and drop the objection around their
 sequence, which is all the original's test does in its run phase.
 
+Each **Items** row carries a note. The count is read on the first test only:
+it is the length of `jb_seq`, whichever test starts it. So the row of
+`gift_box_test` says that a value there would have no effect — the gift box's
+length is its own sequences' counts, set in step 4.
+
 What the original's test does besides — replacing the transaction with a
 sugar-free variant through a factory override — has no key in the configuration.
 The generated code creates its items and components through the factory

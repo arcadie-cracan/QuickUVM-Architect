@@ -1623,8 +1623,13 @@ designs — do not reintroduce the name collision.
   agents with no input box, so a host-only check would not have covered it);
   `addTest` / `addVirtualSequence` refuse a library sequence's name too. (2)
   `<agent>_seq` repeats **the FIRST test's `num_items`**, whichever test
-  starts it: a later test's Items row does not shorten the default sequence
-  (a generator fact the Tests section does not say yet). (3) `sequence` and
+  starts it: a later test's Items row does not shorten the default sequence.
+  The Tests section says so under each Items row (`testItemsNote` in
+  `src/sequences.ts`, probed with 777 / 333 on twelve shapes; the exception
+  is a responder-only bench, where each test waits its own count of clock
+  edges; nothing is said where the file cannot tell — a `from_vip` agent, a
+  composition). The two tutorial figures of that section show the notes: a
+  change of their text needs `npm run shots`. (3) `sequence` and
   `vseq` are exclusive on a test: `setTestSequence` drops `vseq`,
   `setTestField("vseq")` drops `sequence`. (4) Removing a sequence cascades
   (`removeAgentSequence`: nested steps, a nested sequence left empty,

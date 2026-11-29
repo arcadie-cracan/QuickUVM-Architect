@@ -19,7 +19,7 @@ None is fixed in a released quick-uvm at the time of writing.*
 | [#129](https://github.com/arcadie-cracan/QuickUVM/issues/129) | a library sequence named like another generated class (a sequence of another agent, a test, another agent's `<agent>_seq`, a virtual sequence; an agent whose classes take a sequence's name; a test `reg_test` next to a register model) — one file written for two classes | 0 | compiled: a bench with the first three clashes at once fails (`*E,SVNOTY` on the test's file, included among the sequences); the others generated only | the gestures refuse these names (`sequenceNameBlocker`, `agentNameVsSequences`, `addTest`, `addVirtualSequence`); a hand-written clash is NOT reported |
 | [#130](https://github.com/arcadie-cracan/QuickUVM/issues/130) | two agents whose `enum` ports share a value name — both `typedef enum` land in one package | 0 | compiled, each shape: two agents of a flat bench, an input against an output, one agent with two such ports (in either layout) — `*E,DUPIDN` on each shared name. Two agents of a `layout: packaged` bench elaborate clean | the port editor refuses an enum that would share a name inside one package (`setAgentPortField`), and one written by hand is the `enum-clash` error (`enumClashes` in `src/quickuvm.ts`; `test:configcheck`, `test:yamlops`, a leg of scenario 18). Part 2 of the series still uses plain numbers and says why |
 | [#131](https://github.com/arcadie-cracan/QuickUVM/issues/131) | a constraint that ends with `;` is rendered as `;;` — the agent's `constraints:` list and the per-port `constraint:` alike | 0 | compiled for the list (`*E,ILLPRI`); generated only for the per-port key | the port editor's Constraint field writes the rule WITHOUT its closing `;` (`constraintBody`, in the mutation `setAgentPortField`; `test:yamlops`, and a leg of `test:e2e` scenario 18 that asks the generator). A semicolon written by hand — on a port or in the agent-level `constraints:` list, which has no editor — is the `constraint-semicolon` error (`test:configcheck`), with a one-edit repair for the whole file (`fixConstraints`) |
-| [#132](https://github.com/arcadie-cracan/QuickUVM/issues/132) | `tests[].num_items` has an effect on the FIRST test only — `<agent>_seq` is rendered once, with the first test's count | 0 | generated (the count read in `<agent>_seq.svh`, with the two tests in both orders) | the Tests section's Items row does not say it (noted in `CLAUDE.md`, not yet in the panel) |
+| [#132](https://github.com/arcadie-cracan/QuickUVM/issues/132) | `tests[].num_items` has an effect on the FIRST test only — `<agent>_seq` is rendered once, with the first test's count | 0 | generated (the count read in `<agent>_seq.svh`, with the two tests in both orders) | the Tests section says it on the row: a later test's **Items** carries "no effect — the default sequences repeat the first test's count (…)", the first test's "also the length of every default sequence in the other tests" (`testItemsNote` in `src/sequences.ts`; `test:yamlops`, a leg of scenario 18). No finding in Problems: the key is legal and harmless |
 | [#133](https://github.com/arcadie-cracan/QuickUVM/issues/133) | the refusal of a virtual-sequence step names the agent's default sequence `<agent>_sequence`; it is `<agent>_seq` | 1 | generated (the message, and the same file accepted with `<agent>_seq`) | "Add virtual sequence" offers the default by its real name; `renameAgent` carries it |
 | [#134](https://github.com/arcadie-cracan/QuickUVM/issues/134) | with `register_model:`, the generated driver never copies the DUT's outputs into the item, so a front-door `read` returns the request's own value (0) | 0 | simulated: three reads return 0 and the data-path scoreboard passes; with the driver's section filled in they return 2, 1, 1 | part 3 gives the driver's `drive_item_additional` section, locked as a seam by `test:e2e` scenario 18 |
 | [#135](https://github.com/arcadie-cracan/QuickUVM/issues/135) | `reference_model.language` switched to `c` over a generated bench is refused by the pragma guard even when the stub was never edited | 1 | generated (the refusal; then the file deleted and the same config accepted) | part 1 says to delete `<dut>_reference_model.svh` first; scenario 18 holds the refusal; the extension passes no `--allow-drop` |
@@ -56,7 +56,11 @@ Each issue carries its own. They are all cuts of one bench — a clocked DUT
   num_items: 3}]`: `a_seq.svh` has `repeat(500)` and `short_test.svh`
   mentions no count. Swapped, `repeat(3)`. The template is rendered with the
   first test in its context (`generator.py`); a test's own `num_items` is read
-  only on a responder-only bench, as a time bound.
+  only on a responder-only bench, as a time bound. Probed afterwards with 777
+  and 333 on twelve shapes (one or two agents, a library or a virtual
+  sequence on either test, replicas, packaged, a passive agent, responders):
+  the second number appears only in the responder-only bench, as `repeat
+  (333) @(posedge …vif.clk)` in that test's file.
 - **#133** — `virtual_sequences: [{name: v, body: [{agent: a, sequence:
   a_sequence}]}]`. The valid set is built from `default_seq_name`
   (`<agent>_seq`), the message from `<agent>_sequence`.
@@ -95,8 +99,10 @@ Each issue carries its own. They are all cuts of one bench — a clocked DUT
   ONE semicolon" or "REFUSED"). If the generator starts to strip the
   semicolon itself, the `constraint-semicolon` finding reports a file that
   compiles: lower it to a warning or drop it for that version on.
-- **#132** — the Tests section's Items row could then be trusted for every
-  test; until then it wants a note on every test but the first.
+- **#132** — the notes of the Items rows (`testItemsNote`) go for that
+  version on: scenario 18's line changes from "appears nowhere in the
+  generated code" to "is now READ by the generator … the note is stale".
+  The responder-only note stays (each test's own length, in clock edges).
 - **#134** — if the generator starts to write the read path, part 3's seam
   for `bus_driver.svh:drive_item_additional` will stop fitting and scenario 18
   will say so.

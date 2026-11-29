@@ -32,7 +32,7 @@ import {
   type FieldInfo,
   type OtherField,
 } from "../inspector";
-import { incrementableFields, nestableSteps, testSequenceBlocker } from "../sequences";
+import { incrementableFields, nestableSteps, testItemsNote, testSequenceBlocker } from "../sequences";
 import { statusIdsTb } from "../status";
 import type { ActionKind, WebviewMessage } from "../protocol";
 import type {
@@ -846,22 +846,29 @@ function tbTestsEditor(cfg: QuvmConfig): void {
       }
     }
   }
-  for (const t of tests) {
+  tests.forEach((t, index) => {
     const name = t.name;
     if (!name) {
-      continue;
+      return;
     }
     const send = (field: string, value: string): void =>
       ctx.postAction("editTest", { name, field, value });
     ctx.root.append(h("div", "prop-group", name));
 
+    // what the count does HERE: only the first test's reaches the generated
+    // default sequences, and every test repeats it (`testItemsNote`, QuickUVM#132)
+    const items = testItemsNote(cfg, index);
     const itemsIn = h("input", "prop");
     itemsIn.type = "number";
     itemsIn.min = "0";
     itemsIn.value = t.num_items != null ? String(t.num_items) : "";
-    itemsIn.placeholder = "100";
+    // the schema's default is the count that applies only where the key is read
+    itemsIn.placeholder = items?.kind === "unused" ? "" : "100";
     itemsIn.addEventListener("change", () => send("num_items", itemsIn.value));
     ctx.root.append(tbPropRow("Items", itemsIn));
+    if (items) {
+      ctx.root.append(h("div", "note", items.text));
+    }
 
     if (vseqs.length) {
       ctx.root.append(
@@ -930,7 +937,7 @@ function tbTestsEditor(cfg: QuvmConfig): void {
     ctx.root.append(
       button(`Delete ${name}`, true, () => ctx.postAction("removeTest", { name }), true)
     );
-  }
+  });
   ctx.root.append(button("Add test…", true, () => ctx.postAction("addTest", {}), true));
 }
 

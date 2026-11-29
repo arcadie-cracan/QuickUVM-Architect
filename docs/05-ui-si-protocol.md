@@ -137,6 +137,19 @@ confirmation) adds its messages here as well, at implementation time.
   (`sequenceIssues` in `src/sequences.ts`): an error in Problems and on the
   agent's box, with "Run the default sequence" as a test's repair. It is
   reported, never cascaded.
+- **A test's Items row says what the count does** (Nov 2026; QuickUVM#132):
+  quick-uvm renders an agent's default sequence once, with the FIRST test's
+  `num_items`, and every test and virtual sequence that starts it repeats
+  that — a later test's count is read nowhere. The Tests section therefore
+  puts a note under the row (`testItemsNote` in `src/sequences.ts`, pure):
+  on the first test of several, "also the length of every default sequence
+  in the other tests"; on a later test, that the default sequences repeat
+  the first test's count (named, with its value) and that a value here has
+  no effect — and the row's placeholder is empty there, not `100`. On a
+  responder-only bench every row says the count is how many clock edges
+  that test waits. No note where it cannot be known from the file: a
+  `from_vip` agent, a composition, no agents. A note, not a finding: the
+  key is legal and does no harm.
 - **Enumerations that share a value name** (Nov 2026; QuickUVM#130): a port's
   `enum:` becomes a `typedef enum` in its agent's item file, and an
   enumeration's names belong to the package — two of them cannot declare

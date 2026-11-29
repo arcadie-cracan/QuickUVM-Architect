@@ -30,6 +30,7 @@ export {
   SEQUENCE_KINDS,
   incrementableFields,
   nestableSteps,
+  testItemsNote,
   testSequenceBlocker,
   type SequenceKind,
 } from "./sequences";

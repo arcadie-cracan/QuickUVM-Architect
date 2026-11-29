@@ -287,7 +287,9 @@ The three **exit 0** rows are why Architect checks the names itself
 (`sequenceNameBlocker` and `agentNameVsSequences`, `src/yamlops.ts` /
 `src/sequences.ts`). Also measured: `<agent>_seq` repeats
 `tests[0].num_items` times — the FIRST test's — whichever test starts it, so a
-later test's `num_items` does not shorten the default sequence it runs.
+later test's `num_items` does not shorten the default sequence it runs
+(QuickUVM#132; Architect says so on the test's Items row). The exception is a
+responder-only bench, where each test waits its own `num_items` clock edges.
 
 ### 1.6 `analysis:` {#analysis}
 

@@ -743,6 +743,54 @@ test("setAgentPortField: a constraint is written without its closing semicolon",
   assert.equal(constraintOf(ops.setAgentPortField(old, "cmd", "op", "constraint", "op != 0;")), "op != 0");
 });
 
+test("testItemsNote: only the first test's count is read — what each Items row says", () => {
+  // quick-uvm renders `<agent>_seq` once, with the FIRST test's num_items; a later
+  // test's appears nowhere (QuickUVM#132; test:e2e asks the generator)
+  const agent = (extra = {}) => ({ name: "a", interface: "a_if", ports: { inputs: [{ name: "x" }], outputs: [] }, ...extra });
+  const note = (cfg, i) => ops.testItemsNote(cfg, i);
+  const two = { agents: [agent()], tests: [{ name: "t1", num_items: 500 }, { name: "t2", num_items: 3 }] };
+  assert.equal(note(two, 0).kind, "shared");
+  assert.match(note(two, 0).text, /every default sequence in the other tests/);
+  assert.equal(note(two, 1).kind, "unused");
+  assert.match(note(two, 1).text, /^no effect — the default sequences repeat the first test's count \(t1: 500\)/);
+  // a later test without the key: the same fact, as a warning before it is typed
+  const bare = { agents: [agent()], tests: [{ name: "t1" }, { name: "t2" }] };
+  assert.match(note(bare, 1).text, /first test's count \(t1: 100\) — a value here would have no effect/);
+  // one test: nothing to add
+  assert.equal(note({ agents: [agent()], tests: [{ name: "t1", num_items: 5 }] }, 0), null);
+  // a library sequence or a virtual sequence on either test changes nothing
+  const lib = { agents: [agent({ sequences: [{ name: "burst", count: 5 }] })],
+    tests: [{ name: "t1", sequence: { agent: "a", name: "burst" } }, { name: "t2", num_items: 9, vseq: "v" }] };
+  assert.equal(note(lib, 1).kind, "unused");
+  assert.match(note(lib, 1).text, /\(t1: 100\)/);
+  // a responder-only bench: each test's own length, in clock edges — on every test
+  const resp = { agents: [agent({ mode: "responder" })], tests: [{ name: "t1" }, { name: "t2", num_items: 3 }] };
+  assert.deepEqual([note(resp, 0).kind, note(resp, 1).kind], ["clocks", "clocks"]);
+  // … but not a proactive responder, a responder next to a stimulus agent, or passive agents only
+  for (const agents of [
+    [agent({ mode: "responder", proactive: true })],
+    [agent({ mode: "responder", proactive: "yes" })],
+    [agent({ mode: "responder" }), agent({ name: "b" })],
+    [agent({ active: false })],
+    [agent({ replicas: 2 })],
+  ]) {
+    assert.equal(note({ agents, tests: two.tests }, 1).kind, "unused", JSON.stringify(agents));
+  }
+  // not judged: a VIP agent (its mode is in the manifest), a composition, no agents; junk
+  for (const cfg of [
+    { agents: [{ name: "v", from_vip: "x.yaml" }], tests: two.tests },
+    { agents: [agent()], subenvs: [{ name: "s" }], tests: two.tests },
+    { tests: two.tests },
+    { agents: 5, tests: two.tests },
+    { agents: [null], tests: two.tests },
+    { agents: [agent()], tests: 5 },
+    { agents: [agent()], tests: [null, null] },
+    {},
+  ]) {
+    assert.equal(note(cfg, 1), null, JSON.stringify(cfg));
+  }
+});
+
 test("setAgentPortField: an enum that would share a value name inside one package is refused", () => {
   // quick-uvm writes both typedefs into one package, exits 0, and the package does
   // not compile (QuickUVM#130); flat = the whole bench, packaged = each agent
