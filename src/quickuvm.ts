@@ -626,6 +626,44 @@ export function compositionViolations(config: QuvmConfig): CompositionViolation[
   return out;
 }
 
+/** why each kind of thing has no place on a composition's top — one text for
+ *  the mutations' refusal and for the panel's disabled choices */
+const COMPOSITION_WHY: Record<CompositionViolation["kind"], string> = {
+  vip: "a VIP is agent packages only: it has no blocks to compose",
+  "clock-list": "each composed block carries its own clock",
+  "reset-list": "each composed block carries its own reset",
+  responder: "a responder belongs to a block's configuration",
+  replicated: "no replicas on a composition's top",
+  parameterized: "no parameters on a composition's top",
+  coverage: "a composition's top wires no collector: coverage belongs to the blocks",
+  "single-stream": "a composition's scoreboard compares two streams: give it a monitor",
+  option: "a composition's scoreboard is in-order and predicts in SystemVerilog",
+  probe:
+    "a probe's path is relative to one DUT, and a composition has one per block: probe the block's own configuration",
+  regress: "QuickUVM generates no regression for a composition",
+  "register-model": "it belongs to a block's configuration",
+};
+
+/**
+ * Why the panel does not OFFER a gesture that would put a thing of this kind
+ * on the bench's top — the bench is a composition, and the mutation behind the
+ * gesture would refuse it (`compGuarded` in `src/yamlops.ts`) — or null on a
+ * bench without blocks. The panel asks per CHOICE, and never for the value a
+ * control already shows: a hand-written composition that has such a thing must
+ * keep the way back (the mutations judge an edit by what it introduces; the
+ * panel by what the choice would add).
+ */
+export function compositionForbids(
+  config: QuvmConfig | null | undefined,
+  kind: CompositionViolation["kind"]
+): string | null {
+  const subenvs: unknown = config?.subenvs;
+  if (!Array.isArray(subenvs) || subenvs.length === 0) {
+    return null;
+  }
+  return `not on a composition (a bench with subenvs) — ${COMPOSITION_WHY[kind]}`;
+}
+
 /** the violations as phrases, each naming its element and saying why — what
  *  belongs together is said together (the covered agents, a scoreboard's
  *  options, the probes) */
@@ -636,22 +674,22 @@ export function describeComposition(violations: CompositionViolation[]): string[
   for (const v of violations) {
     switch (v.kind) {
       case "vip":
-        out.push("`kind: vip` (a VIP is agent packages only: it has no blocks to compose)");
+        out.push(`\`kind: vip\` (${COMPOSITION_WHY[v.kind]})`);
         break;
       case "clock-list":
-        out.push("a `clock:` list (each composed block carries its own clock)");
+        out.push(`a \`clock:\` list (${COMPOSITION_WHY[v.kind]})`);
         break;
       case "reset-list":
-        out.push("a `reset:` list (each composed block carries its own reset)");
+        out.push(`a \`reset:\` list (${COMPOSITION_WHY[v.kind]})`);
         break;
       case "responder":
-        out.push(`the responder agent "${v.name}" (a responder belongs to a block's configuration)`);
+        out.push(`the responder agent "${v.name}" (${COMPOSITION_WHY[v.kind]})`);
         break;
       case "replicated":
-        out.push(`the replicated agent "${v.name}" (no replicas on a composition's top)`);
+        out.push(`the replicated agent "${v.name}" (${COMPOSITION_WHY[v.kind]})`);
         break;
       case "parameterized":
-        out.push(`the parameterized agent "${v.name}" (no parameters on a composition's top)`);
+        out.push(`the parameterized agent "${v.name}" (${COMPOSITION_WHY[v.kind]})`);
         break;
       case "coverage": {
         if (done.has("coverage")) {
@@ -659,15 +697,11 @@ export function describeComposition(violations: CompositionViolation[]): string[
         }
         done.add("coverage");
         const agents = violations.filter((x) => x.kind === "coverage").map((x) => x.name);
-        out.push(
-          `coverage on ${agents.join(", ")} (a composition's top wires no collector: coverage belongs to the blocks)`
-        );
+        out.push(`coverage on ${agents.join(", ")} (${COMPOSITION_WHY[v.kind]})`);
         break;
       }
       case "single-stream":
-        out.push(
-          `the single-stream scoreboard "${v.name}" (a composition's scoreboard compares two streams: give it a monitor)`
-        );
+        out.push(`the single-stream scoreboard "${v.name}" (${COMPOSITION_WHY[v.kind]})`);
         break;
       case "option": {
         const group = `option\0${v.name}`;
@@ -678,9 +712,7 @@ export function describeComposition(violations: CompositionViolation[]): string[
         const options = violations
           .filter((x) => x.kind === "option" && x.name === v.name)
           .map((x) => x.option ?? "");
-        out.push(
-          `scoreboard "${v.name}" with ${options.join(", ")} (a composition's scoreboard is in-order and predicts in SystemVerilog)`
-        );
+        out.push(`scoreboard "${v.name}" with ${options.join(", ")} (${COMPOSITION_WHY[v.kind]})`);
         break;
       }
       case "probe": {
@@ -690,15 +722,15 @@ export function describeComposition(violations: CompositionViolation[]): string[
         done.add("probe");
         const probes = violations.filter((x) => x.kind === "probe").map((x) => x.name);
         out.push(
-          `the probe${probes.length > 1 ? "s" : ""} ${quoted(probes)} (a probe's path is relative to one DUT, and a composition has one per block: probe the block's own configuration)`
+          `the probe${probes.length > 1 ? "s" : ""} ${quoted(probes)} (${COMPOSITION_WHY[v.kind]})`
         );
         break;
       }
       case "regress":
-        out.push("a `regress:` block (QuickUVM generates no regression for a composition)");
+        out.push(`a \`regress:\` block (${COMPOSITION_WHY[v.kind]})`);
         break;
       case "register-model":
-        out.push("a register model (it belongs to a block's configuration)");
+        out.push(`a register model (${COMPOSITION_WHY[v.kind]})`);
         break;
     }
   }

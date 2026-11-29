@@ -1062,9 +1062,23 @@ confirmation) adds its messages here as well, at implementation time.
    `max_latency`, a window, a C predictor), `addProbe`, `addRegress`,
    `addRegisterModel`, `addClockDomain`, `addResetDomain` / `resetAsList`,
    `setAgentField` (`mode: responder`, `replicas`), `setBenchField`
-   (`kind: vip`). The panel still OFFERS these on a composition (the buttons
-   and rows are not disabled with the reason); the matrix editor's cells and
-   the palette rows end in the same refusal.
+   (`kind: vip`). **The panel does not offer them** (`compositionForbids` in
+   `src/quickuvm.ts`, the same reasons as the refusal): on a composition the
+   Properties panel disables "Coverage collector", "Add register model…",
+   "Add regression", "Add clock domain…" / "Add reset domain…", the agent's
+   **Responder** mode and **Replicas** field, the scoreboard's "None
+   (single-stream)", "Out of order", **Max latency** and window rows, and
+   "Create probe" — each with the reason in a note under the row (a tooltip is
+   not shown on every disabled control). A choice is disabled, never the
+   value a control already shows: a hand-written composition that has an
+   out-of-order scoreboard or a responder keeps the way back. Elsewhere: the
+   "+ coverage" node tool and the wire's "Coverage on X" choice are not drawn,
+   a scoreboard's `match` / `latency` pills are drawn only where they show
+   such a value, the matrix editor's cells for a new collector and for
+   clearing a monitor are disabled with the reason, the palette lists what
+   the panel enables, and "Scoreboard" asks for the monitor without "None" and
+   without the comparison strategy. `kind: vip` was already disabled by the
+   Identity section's own rule (`kindBlockers`).
 5. **The coverage indicator** (permanent in the inspector): "N/M ports mapped",
    with the list of the unmapped ports as a checklist; the states per port:
    agent X / clock-reset / explicitly ignored / unmapped.

@@ -14,6 +14,7 @@ import type {
   WebviewMessage,
 } from "../protocol";
 import type { ElementCard, GenerateStatus, Proposal, ProposalApply, ProposalSet, SidecarData, SidecarNode, StatusDeco, UiConfig, XprobeTarget } from "../protocol";
+import { compositionForbids } from "../quickuvm";
 import { probeIds, ProbeViewCtx, remapSelection } from "../locmap";
 import { ElementStatus, statusIdsRtl, statusIdsTb } from "../status";
 import { alignSnap, AlignPt, AlignSnap, centerChipSigns, drawSchematic, Flip, layoutSchematic, pinTipOffsets, portLabelText, routeEdges } from "./schematic";
@@ -4937,6 +4938,9 @@ function nodeToolsFor(id: string): NodeTool[] {
   if (!n || n.inferred) {
     return [];
   }
+  // a composition's top wires no collector (the host would refuse it): the
+  // tool is not drawn there — the Properties panel says why
+  const coverage = compositionForbids(state.config, "coverage") === null;
   if (n.kind === "tbagent") {
     const agent = n.label;
     return [
@@ -4945,11 +4949,15 @@ function nodeToolsFor(id: string): NodeTool[] {
         title: `Add a scoreboard fed by ${agent}`,
         run: () => postAction("addScoreboard", { source: agent }),
       },
-      {
-        label: "+ coverage",
-        title: `Add a coverage collector on ${agent}`,
-        run: () => postAction("addCoverage", { agent }),
-      },
+      ...(coverage
+        ? [
+            {
+              label: "+ coverage",
+              title: `Add a coverage collector on ${agent}`,
+              run: () => postAction("addCoverage", { agent }),
+            },
+          ]
+        : []),
     ];
   }
   if (n.id === "env") {
@@ -4959,11 +4967,15 @@ function nodeToolsFor(id: string): NodeTool[] {
         title: "Add a scoreboard",
         run: () => postAction("addScoreboard", {}),
       },
-      {
-        label: "+ coverage",
-        title: "Add a coverage collector",
-        run: () => postAction("addCoverage", {}),
-      },
+      ...(coverage
+        ? [
+            {
+              label: "+ coverage",
+              title: "Add a coverage collector",
+              run: () => postAction("addCoverage", {}),
+            },
+          ]
+        : []),
       {
         label: "+ sequence",
         title: "Add a virtual sequence",

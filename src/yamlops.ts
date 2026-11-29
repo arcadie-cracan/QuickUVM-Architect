@@ -35,6 +35,7 @@ import {
 export {
   agentFirstEffects,
   compositionBlockers,
+  compositionForbids,
   compositionViolations,
   cPredictorBlocker,
   describeComposition,

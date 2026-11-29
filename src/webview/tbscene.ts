@@ -17,7 +17,7 @@
 // drawn as much as possible; the authoritative validation stays in ConfigService.
 
 import { coveredAgent } from "../coverage";
-import { isCrossBlockSb, scoreboardNodeIds } from "../quickuvm";
+import { compositionForbids, isCrossBlockSb, scoreboardNodeIds } from "../quickuvm";
 import type { QuvmAgent, QuvmConfig, QuvmScoreboard } from "../quickuvm";
 import { inferredComponents } from "../resolved";
 import type { ResolvedConfig } from "../resolved";
@@ -256,13 +256,17 @@ const subId = (name: string): string => `sub:${name}`;
 /** docs/08 R13 — the widgets of a NAMED local scoreboard: match and latency
  *  are two-stream facts (a monitor), so a single-stream entry gets none; an
  *  unnamed entry cannot be edited by name (`setScoreboardField`) — none either */
-function sbWidgets(sb: QuvmScoreboard, id: string): TbWidget[] {
+function sbWidgets(sb: QuvmScoreboard, id: string, composed: boolean): TbWidget[] {
   // a duplicate name (`sb:x#2`) would edit the FIRST entry of that name: none
   if (!sb.name || !sb.monitor || id.includes("#")) {
     return [];
   }
   const match = sb.match ?? "in_order";
-  return [
+  // On a composition a scoreboard is in-order and has no latency bound
+  // (`compositionForbids`): a pill whose click the host would refuse is not
+  // drawn. One that shows such a value (hand-written) stays — its click is the
+  // way back.
+  const pills: TbWidget[] = [
     {
       field: "match",
       kind: "cycle",
@@ -287,6 +291,9 @@ function sbWidgets(sb: QuvmScoreboard, id: string): TbWidget[] {
       name: sb.name,
     },
   ];
+  return composed
+    ? pills.filter((w) => (w.field === "match" ? match !== "in_order" : sb.max_latency != null))
+    : pills;
 }
 
 /** the names of the agents coordinated by virtual sequences (or auto at >=2 active) */
@@ -635,7 +642,7 @@ function levelEnv(
       ports,
       drill: null,
       tooltip: `scoreboard ${sb.name ?? "sbd"}`,
-      widgets: sbWidgets(sb, id),
+      widgets: sbWidgets(sb, id, compositionForbids(config, "option") !== null),
     });
     const connect = (agent: string | undefined, p: string): void => {
       if (agent && agentNames.has(agent)) {

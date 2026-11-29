@@ -313,4 +313,20 @@ test("review: a duplicate-named subenv is never a target (its pins are the origi
   assert.deepEqual(rows, ["u_add.a"]);
 });
 
+test("composition: a wire from a boundary agent's analysis port offers the scoreboard, not a collector", () => {
+  // the top wires no collector (the host would refuse `addCoverage`); the
+  // scoreboard stays — the host asks for its monitor
+  const top = { ...COMPOSED, agents: [{ name: "cmd", interface: "cmd_if" }] };
+  const s = buildTbScene(top, "env", null, null, CHILDREN);
+  const o = wireOriginOf(s, top, "agent:cmd.ap");
+  assert.deepEqual(wireChoicesOnCanvas(s, top, o, CHILDREN).map((c) => c.label), ["Scoreboard fed by cmd"]);
+  // the same agent on a bench without blocks gets both
+  const flat = { ...top, subenvs: [], connections: [] };
+  const sf = buildTbScene(flat, "env", null);
+  assert.deepEqual(
+    wireChoicesOnCanvas(sf, flat, wireOriginOf(sf, flat, "agent:cmd.ap")).map((c) => c.label),
+    ["Scoreboard fed by cmd", "Coverage on cmd"]
+  );
+});
+
 console.log(`\ntest-wiring: ${passed} tests passed.`);

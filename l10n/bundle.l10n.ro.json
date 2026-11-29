@@ -119,6 +119,8 @@
   "agent \"{0}\"": "agentul „{0}”",
   "agents set passive: {0}": "agenți puși pasivi: {0}",
   "already subenvs: {0}": "deja subenv-uri: {0}",
+  "QuickUVM Architect: a composition's scoreboard compares two streams, and this bench has no second agent to compare against.": "QuickUVM Architect: scoreboard-ul unei compoziții compară două fluxuri, iar acest bench nu are un al doilea agent cu care să compare.",
+  "the agent whose observed stream is compared (a composition's scoreboard has two streams)": "agentul al cărui flux observat este comparat (scoreboard-ul unei compoziții are două fluxuri)",
   "the top is now a combinational shell — a composition instantiates the blocks' DUTs, not its own": "topul este acum o carcasă combinațională — o compoziție instanțiază DUT-urile blocurilor, nu pe al său",
   "an agent with this name already exists": "există deja un agent cu acest nume",
   "configure and passivate the agent for: {0}": "configurează și pasivează agentul pentru: {0}",

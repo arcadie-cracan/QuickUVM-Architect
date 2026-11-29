@@ -28,7 +28,12 @@ import { confirmGesture, PreviewProvider } from "./previewdiff";
 import { probeCoverageAllowed, proposeProbe } from "./probe";
 import { connectedIface } from "./proposals";
 import type { ProposalApply } from "./protocol";
-import { scoreboardNodeIds, type QuvmAgent, type QuvmConfig } from "./quickuvm";
+import {
+  compositionForbids,
+  scoreboardNodeIds,
+  type QuvmAgent,
+  type QuvmConfig,
+} from "./quickuvm";
 import type { SignalField } from "./signals";
 import {
   configFileOf,
@@ -1493,24 +1498,41 @@ export class Actions {
     const src = source;
     const others = agents.filter((a) => a !== src);
     const NONE = vscode.l10n.t("None — single-stream");
+    // On a composition a scoreboard compares two streams, in order (docs/03):
+    // what the mutation would refuse is not asked — no "None", no strategy.
+    const twoStreamOnly = compositionForbids(cfg.current, "single-stream");
+    if (twoStreamOnly && others.length === 0) {
+      void vscode.window.showErrorMessage(
+        vscode.l10n.t(
+          "QuickUVM Architect: a composition's scoreboard compares two streams, and this bench has no second agent to compare against."
+        )
+      );
+      return;
+    }
     let monitor: string | undefined;
     if (others.length) {
       const monPick = await vscode.window.showQuickPick(
         [
-          {
-            label: NONE,
-            description: vscode.l10n.t(
-              "check {0}'s own outputs against the prediction",
-              src
-            ),
-          },
+          ...(twoStreamOnly
+            ? []
+            : [
+                {
+                  label: NONE,
+                  description: vscode.l10n.t(
+                    "check {0}'s own outputs against the prediction",
+                    src
+                  ),
+                },
+              ]),
           ...others.map(item),
         ],
         {
           title: vscode.l10n.t("Scoreboard — compare the prediction from “{0}” AGAINST?", src),
-          placeHolder: vscode.l10n.t(
-            "a second agent whose observed stream is compared, or None"
-          ),
+          placeHolder: twoStreamOnly
+            ? vscode.l10n.t(
+                "the agent whose observed stream is compared (a composition's scoreboard has two streams)"
+              )
+            : vscode.l10n.t("a second agent whose observed stream is compared, or None"),
         }
       );
       if (monPick === undefined) {
@@ -1524,7 +1546,7 @@ export class Actions {
 
     let match: "in_order" | "out_of_order" = "in_order";
     let matchKey: string | undefined;
-    if (monitor) {
+    if (monitor && !twoStreamOnly) {
       const IN = vscode.l10n.t("In order (FIFO pair)");
       const OOO = vscode.l10n.t("Out of order (keyed pool — a reordering DUT)");
       const mPick = await vscode.window.showQuickPick([IN, OOO], {

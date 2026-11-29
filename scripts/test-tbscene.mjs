@@ -565,4 +565,26 @@ test("D28: an agent's sequence library is listed on its box and on its sequencer
   ]);
 });
 
+test("composition: a scoreboard's pills are drawn only where their click is the way back", () => {
+  // on a composition a scoreboard is in order and has no latency bound: a pill
+  // that would SET one is not drawn (the host refuses it); one that shows such
+  // a value — written by hand — stays, to take it away
+  const top = (sb) => ({
+    project: { name: "sys" },
+    dut: { name: "sys", combinational: true, reset: "" },
+    agents: [{ name: "cmd" }, { name: "rsp" }],
+    subenvs: [{ name: "p1", config: "p.quickuvm.yaml" }, { name: "c1", config: "c.quickuvm.yaml" }],
+    analysis: { scoreboards: [{ name: "sb1", source: "cmd", monitor: "rsp", ...sb }] },
+  });
+  const pills = (cfg) => nodeById(buildTbScene(cfg, "env", "sys.quickuvm.yaml"), "sb:sb1").widgets.map((w) => w.field);
+  assert.deepEqual(pills(top({})), []);
+  assert.deepEqual(pills(top({ match: "out_of_order", match_key: "id" })), ["match"]);
+  assert.deepEqual(pills(top({ max_latency: 4 })), ["max_latency"]);
+  assert.deepEqual(pills(top({ match: "out_of_order", match_key: "id", max_latency: 4 })), ["match", "max_latency"]);
+  // without blocks the same scoreboard has both, as before
+  assert.deepEqual(pills({ ...top({}), subenvs: [] }), ["match", "max_latency"]);
+  // an agent's `active` toggle is not a composition matter: it stays
+  assert.equal(nodeById(buildTbScene(top({}), "env", "sys.quickuvm.yaml"), "agent:cmd").widgets.length, 1);
+});
+
 console.log(`\ntest-tbscene: ${passed} tests passed.`);

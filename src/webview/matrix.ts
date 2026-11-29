@@ -13,6 +13,7 @@
 
 import { coveredAgent, scoreboardEndpoints } from "../coverage";
 import type { ActionKind } from "../protocol";
+import { compositionForbids } from "../quickuvm";
 import type { QuvmConfig, QuvmScoreboard } from "../quickuvm";
 import { subPortWidth } from "./wiring";
 
@@ -116,6 +117,11 @@ export function analysisMatrix(
       .filter((n): n is string => Boolean(n))
   );
 
+  // a composition's top: no collector, and a scoreboard keeps its monitor —
+  // the cells the host would refuse are disabled with its reason
+  const noCoverage = compositionForbids(cfg, "coverage");
+  const noSingle = compositionForbids(cfg, "single-stream");
+
   const cells: MatrixCell[][] = rows.map((row) => {
     const out: MatrixCell[] = [];
     for (const sb of sbs) {
@@ -138,6 +144,10 @@ export function analysisMatrix(
           cell.disabled = `${row.id} is already this scoreboard's ${
             field === "source" ? "monitor" : "source"
           } — the two streams are different agents`;
+        } else if (on && field === "monitor" && noSingle) {
+          // clearing it would leave a single-stream scoreboard — click another
+          // agent to MOVE the monitor instead
+          cell.disabled = `${noSingle} (click another agent to move the monitor)`;
         } else {
           cell.click = {
             action: "editScoreboard",
@@ -167,6 +177,8 @@ export function analysisMatrix(
       cov.disabled = "a composed block's coverage belongs to its own configuration";
     } else if (implicit) {
       cov.disabled = IMPLICIT;
+    } else if (!on && noCoverage) {
+      cov.disabled = noCoverage; // (a collector that is there can still be removed)
     } else {
       cov.click = on
         ? { action: "deleteComponent", args: { kind: "coverage", name: row.id } }

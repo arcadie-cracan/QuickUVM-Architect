@@ -3359,6 +3359,38 @@ test("composition: a top that already has such things is edited and repaired one
   assert.equal(ops.describeComposition(vs).length, 4);
 });
 
+test("composition: what the panel does not offer is what the mutation refuses, with the same reason", () => {
+  const bench = benchWithAgents();
+  const composed = ops.createSubenvs(bench, COMP_SUBS);
+  const forbids = (text, kind) => ops.compositionForbids(ops.parseQuvm(text), kind);
+  // a bench without blocks forbids nothing — also with `subenvs: []`, or no config yet
+  for (const kind of ["coverage", "single-stream", "option", "probe", "regress", "register-model", "clock-list", "reset-list", "responder", "replicated", "parameterized", "vip"]) {
+    assert.equal(forbids(bench, kind), null, kind);
+    assert.match(forbids(composed, kind), /^not on a composition \(a bench with subenvs\) — \S/, kind);
+  }
+  assert.equal(forbids(`${bench}subenvs: []\n`, "coverage"), null);
+  assert.equal(ops.compositionForbids(null, "coverage"), null);
+  assert.equal(ops.compositionForbids(undefined, "coverage"), null);
+  assert.equal(ops.compositionForbids({ subenvs: 5 }, "coverage"), null);
+  // the reason is the one the mutation's refusal gives for the same thing
+  const why = (kind) => forbids(composed, kind).replace(/^.* — /, "");
+  const refusal = (fn) => {
+    try {
+      fn();
+    } catch (e) {
+      return e.message;
+    }
+    return "";
+  };
+  assert.ok(refusal(() => ops.addCoverage(composed, "cmd")).includes(why("coverage")));
+  assert.ok(refusal(() => ops.addScoreboard(composed, { name: "s", source: "cmd" })).includes(why("single-stream")));
+  assert.ok(refusal(() => ops.addProbe(composed, { name: "pr", path: "u.x" })).includes(why("probe")));
+  assert.ok(refusal(() => ops.addRegress(composed)).includes(why("regress")));
+  assert.ok(refusal(() => ops.addClockDomain(composed, "clk2")).includes(why("clock-list")));
+  assert.ok(refusal(() => ops.setAgentField(composed, "rsp", "mode", "responder")).includes(why("responder")));
+  assert.ok(refusal(() => ops.setAgentField(composed, "cmd", "replicas", 2)).includes(why("replicated")));
+});
+
 if (failures) {
   console.error(`\n${failures} tests failed`);
   process.exit(1);

@@ -404,11 +404,21 @@ designs — do not reintroduce the name collision.
   (`aroundComposition` in `scripts/e2e-quickuvm.mjs` hides the `subenvs:` key
   while the mutation runs) — never by weakening the mutation. Scenario 21 of
   `test:e2e` asks the generator for each wall, from both sides, and keeps the
-  old clocked shape as a mutation proof. Still open: the panel OFFERS these
-  gestures on a composition (nothing is disabled with the reason — the
-  refusal is an error message after the click), fewer than two subenvs is
-  written, and a bench in implicit mode loses its inferred scoreboard and
-  collector when composed, unannounced. **Nesting
+  old clocked shape as a mutation proof. **The panel does not offer what the
+  mutation refuses** (`compositionForbids`, one reason text for both —
+  `COMPOSITION_WHY`): the inspector's buttons, options and fields, the
+  "+ coverage" node tool, the wire's "Coverage on X", the scoreboard pills
+  (`sbWidgets`), the matrix cells, and the host's "Scoreboard" flow, which on
+  a composition asks for the monitor without "None" and skips the strategy.
+  The panel's rule is NOT the mutation's: the mutation judges what an edit
+  introduces; the panel disables a CHOICE and never the value a control shows
+  (an out-of-order scoreboard on a hand-written composition keeps "In order"
+  selectable and its pill drawn) — disabling the row would take the repair
+  away. The reason is written in a note under the row, as the C predictor's
+  is: a tooltip is not shown on every disabled control. A new surface that
+  adds one of these things asks `compositionForbids` first. Still open: fewer
+  than two subenvs is written, and a bench in implicit mode loses its inferred
+  scoreboard and collector when composed, unannounced. **Nesting
   WORKS**: a subenv whose config is itself a subsystem is accepted
   (composition on several levels is valid, but every level requires ≥2). A
   corollary for "Compose into parent bench" (`composeIntoParent` → the pure

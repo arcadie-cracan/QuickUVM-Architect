@@ -185,7 +185,9 @@ Implementation (Jul 2026, the `createSubenv` action):
   `max_latency` / a window / a C predictor set on it, "Create probe", the
   regression and register-model sections, a second clock or reset domain, an
   agent made a responder or replicated, `kind: vip` (the mutations return
-  through `compGuarded` in `src/yamlops.ts`; the list is in docs/05). A
+  through `compGuarded` in `src/yamlops.ts`; the list is in docs/05), and
+  the panel does not offer it there: the choice is disabled, with the reason
+  under it (`compositionForbids`). A
   two-stream scoreboard — between boundary agents, to a block's agent, or
   cross-block — is what a composition has, and is written;
 - only what an edit INTRODUCES is refused, judged per violation
