@@ -2456,4 +2456,55 @@ endpackage
   }
 }
 
+// --- scenario 19 (Nov 2026): THE ONLY SCOREBOARD ON AN AGENT THAT IS NOT THE FIRST
+// (QuickUVM#137). quick-uvm 1.3.0 types a sole single-stream scoreboard with the
+// FIRST agent's item and connects the agent `source` names: exit 0, and the
+// bench does not elaborate (Xcelium: *E,TYCMPAT). No simulator runs here, so the
+// leg reads what a simulator would trip on — the item the predictor is typed
+// with against the agent the environment connects. The `sb-source-not-first`
+// finding rests on it, and its repair (`makeAgentFirst`) on the other half:
+// the reordered bench is typed with the source's item. A generator that follows
+// `source` prints another line: the finding may then go.
+{
+  const dut = { module: "cbox", clock: "clk", reset: "rst_n", resetActiveLow: true, combinational: false };
+  let two = ops.setDut(ops.newConfigText("cbox"), dut);
+  two = ops.createAgent(two, { name: "a", inputs: [{ name: "ax", width: 4 }], outputs: [{ name: "ay", width: 4 }] });
+  two = ops.createAgent(two, { name: "b", inputs: [{ name: "bx", width: 12 }], outputs: [{ name: "by", width: 12 }] });
+  /** {item the predictor is typed with, agent whose port the env connects to the scoreboard} */
+  const typing = (label, text) => {
+    const d = mkdtempSync(join(tmpdir(), "quickuvm-e2e-sbfirst-"));
+    writeFileSync(join(d, "b.quickuvm.yaml"), text);
+    const r = quickUvm(["generate", "-c", join(d, "b.quickuvm.yaml"), "-o", join(d, "tb")], d);
+    assert.equal(r.status, 0, `${label}: should generate:\n${(r.stdout ?? "") + (r.stderr ?? "")}`);
+    const files = listFiles(join(d, "tb"));
+    const read = (re) => {
+      const f = files.find((p) => re.test(basename(p)));
+      assert.ok(f, `${label}: no generated file matches ${re}`);
+      return readFileSync(f, "utf8");
+    };
+    const item = /uvm_subscriber\s*#\((\w+)\)/.exec(read(/^cbox_predictor\.svh$/))?.[1];
+    const agent = /(\w+)_agnt\.ap\.connect\(sb1\.axp\)/.exec(read(/^cbox_env\.svh$/))?.[1];
+    assert.ok(item && agent, `${label}: the predictor's type or the env's connection was not found`);
+    return { item, agent };
+  };
+  const onB = ops.addScoreboard(two, { name: "sb1", source: "b" });
+  assert.deepEqual(ops.soleScoreboardOffFirst(ops.parseQuvm(onB)), { index: 0, name: "sb1", source: "b", first: "a" });
+  // the baseline: on the first agent the two agree
+  assert.deepEqual(typing("on the first agent", ops.addScoreboard(two, { name: "sb1", source: "a" })),
+    { item: "a_seq_item", agent: "a" });
+  // the gap: typed with a's item, connected to b
+  const gap = typing("on the second agent", onB);
+  assert.equal(gap.agent, "b");
+  // the repair: b first, typed with b's item
+  const repaired = ops.makeAgentFirst(onB, "b");
+  assert.equal(ops.soleScoreboardOffFirst(ops.parseQuvm(repaired)), null);
+  assert.deepEqual(typing("the source agent moved first", repaired), { item: "b_seq_item", agent: "b" });
+  if (gap.item === "a_seq_item") {
+    console.log("  ok    the only scoreboard on the second agent is typed with the FIRST agent's item and connected to its source (QuickUVM#137: generates, does not elaborate); with the source agent moved first the two agree");
+  } else {
+    assert.equal(gap.item, "b_seq_item");
+    console.log("  ok    the only scoreboard on the second agent is now typed with its SOURCE agent's item (QuickUVM#137 fixed upstream) — the sb-source-not-first finding may go; moving the agent first still generates");
+  }
+}
+
 console.log("the end-to-end flow (yamlops -> quick-uvm generate) is green");

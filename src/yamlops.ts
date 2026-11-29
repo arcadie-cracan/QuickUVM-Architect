@@ -4,11 +4,22 @@
 // import `vscode`: the host (config.ts) applies the result as a WorkspaceEdit,
 // and the tests run it directly in Node (scripts/test-yamlops.mjs).
 
-import { Document, isAlias, isMap, isScalar, isSeq, parseDocument, Scalar, YAMLMap, YAMLSeq } from "yaml";
+import {
+  Document,
+  isAlias,
+  isMap,
+  isNode,
+  isScalar,
+  isSeq,
+  parseDocument,
+  Scalar,
+  YAMLMap,
+  YAMLSeq,
+} from "yaml";
 import { SV_IDENT_RE, SV_KEYWORDS } from "./heuristics";
 import { cPredictorBlocker, constraintBody, doubledSemicolon, enumClashes } from "./quickuvm";
 // the rule is quickuvm.ts's (the panel uses it too); re-exported for the host and the tests
-export { cPredictorBlocker } from "./quickuvm";
+export { cPredictorBlocker, soleScoreboardOffFirst } from "./quickuvm";
 import type { QuvmAgent, QuvmConfig } from "./quickuvm";
 import {
   SEQUENCE_DEFAULT_COUNT,
@@ -642,6 +653,56 @@ export function setAgentActive(
     }
   }
   throw new Error(`agent "${agentName}" does not exist in the configuration`);
+}
+
+/**
+ * Moves an agent to the FRONT of `agents`: the first agent is the bench's
+ * primary one, and QuickUVM generates a sole single-stream scoreboard for ITS
+ * transactions whatever the scoreboard's `source` says (QuickUVM#137) — the
+ * repair of the `sb-source-not-first` finding. The entry moves whole, with its
+ * comments; nothing else in the file names an agent by position. A comment
+ * between `agents:` and the first entry is read by the parser as the LIST's:
+ * it is handed to the entry it was written above before that entry stops
+ * being the first, or it would end up heading the agent that moved in.
+ *
+ * What else follows the first agent, each read in the generator: the interface
+ * a top-driven reset reaches the DUT through (an agent-driven one stays with
+ * its agent), the clock a responder-only test waits on,
+ * the fields a C predictor's bridge marshals — so the C predictor's walls are
+ * asked again (`assertCPredictors`: a wide agent moved first under one is
+ * refused). An agent already first returns the ORIGINAL text; a missing one
+ * throws.
+ */
+export function makeAgentFirst(text: string, name: string): string {
+  const doc = parse(text);
+  const agents = doc.getIn(["agents"]);
+  if (isSeq(agents)) {
+    const at = agents.items.findIndex((item) => isMap(item) && item.get("name") === name);
+    if (at === 0) {
+      return text;
+    }
+    if (at > 0) {
+      const wasFirst = agents.items[0];
+      const [entry] = agents.items.splice(at, 1);
+      if (isNode(wasFirst) && isNode(entry)) {
+        if (agents.commentBefore) {
+          wasFirst.commentBefore = wasFirst.commentBefore
+            ? `${agents.commentBefore}\n${wasFirst.commentBefore}`
+            : agents.commentBefore;
+          agents.commentBefore = undefined;
+        }
+        // the blank line that set the entry apart goes to the one that follows it now
+        const gap = entry.spaceBefore;
+        entry.spaceBefore = wasFirst.spaceBefore;
+        wasFirst.spaceBefore = gap;
+      }
+      agents.items.unshift(entry);
+      const out = doc.toString(TO_STRING);
+      assertCPredictors(parse(text), parse(out));
+      return out;
+    }
+  }
+  throw new Error(`agent "${name}" does not exist in the configuration`);
 }
 
 /** Deletes a connection (by the from/to pair) from `connections`. Idempotent. */

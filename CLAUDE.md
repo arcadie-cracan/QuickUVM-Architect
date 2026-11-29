@@ -1802,6 +1802,38 @@ designs — do not reintroduce the name collision.
   fixed; the Architect-side walls stay, as the reset's and the resolve
   fence's did.
 
+- **A bench's only single-stream scoreboard follows the FIRST agent, not its
+  `source`** (QuickUVM#137, found 29 Nov 2026 while a shape another session
+  had listed as "generates, not compiled" was compiled). quick-uvm 1.3.0
+  types the classes of a sole single-stream scoreboard with `agents[0]`'s
+  item (one line of `files_to_generate`; the two-stream and multi-scoreboard
+  paths look `source` up) and the environment connects the agent `source`
+  names: exit 0, `*E,TYCMPAT` at elaboration — on every shape tried (flat,
+  packaged, a selftest, three agents, a passive or responder first agent,
+  with coverage, unnamed, in C; `*E,NOTCLM` on a windowed one). The rule is
+  `soleScoreboardOffFirst` (`src/quickuvm.ts`, pure), the finding
+  `sb-source-not-first` (an ERROR on the scoreboard's box and on the
+  `source` value), the repair `makeAgentFirst` (`src/yamlops.ts`; action
+  and command of the same name). Decisions that are not obvious: (1) it is
+  a FINDING, not a wall — "Add scoreboard" on the second agent is also the
+  first step towards a scoreboard per agent, which is typed correctly; a
+  refusal would have forced an order on the user. (2) The repair moves the
+  agent; it does not touch the scoreboard (retargeting it would change
+  what is checked). Both moves were compiled (an agent-driven reset stays
+  with its agent, a responder moved second), and the move asks
+  `assertCPredictors` again: under a C predictor the bridge marshals the
+  FIRST agent's fields. (3) In the `yaml` library a comment between
+  `agents:` and the first entry is the LIST's `commentBefore`, not the
+  entry's: a plain splice left "# the command stream" heading the agent
+  that moved in. `makeAgentFirst` hands it to the entry it was written
+  above first — any future reorder of a sequence needs the same. (4) Silent
+  where the file cannot tell: a composition, `kind: vip`, a VIP agent on
+  either side, a merge key, a `source` that names nobody
+  (`sb-unknown-agent`'s). `test:e2e` scenario 19 holds both halves against
+  the generator by reading the generated types (no simulator there) and
+  prints another line when a generator follows `source`. Not exercised in
+  a VS Code window: the badge's fix, the Problems quick fix, the message.
+
 ## Current phase
 
 Phases 0–2 are closed: 0 (backend validation), 1 (extension skeleton + the

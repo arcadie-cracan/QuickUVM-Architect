@@ -312,7 +312,7 @@ Scoreboard entries (`ScoreboardSpec`):
 | key | type | default | rule (verbatim) |
 |-----|------|---------|------|
 | `name` | str | `sbd` | |
-| `source` | str | **required** | agent name, or on compositions `<subenv>.<agent>` / a boundary-agent name. `analysis.scoreboards 'sbd' references unknown source agent 'nope'.` |
+| `source` | str | **required** | agent name, or on compositions `<subenv>.<agent>` / a boundary-agent name. `analysis.scoreboards 'sbd' references unknown source agent 'nope'.` **A sole single-stream scoreboard is typed with `agents[0]`'s item whatever `source` says** (1.3.0, QuickUVM#137): with `source` on another agent the bench generates and does not elaborate (`*E,TYCMPAT`). Two-stream scoreboards and benches with two or more scoreboards follow `source`. Architect reports it (`sb-source-not-first`) and repairs it by moving the agent first. |
 | `monitor` | str \| null | null | absent ⇒ single-stream. `analysis.scoreboards 'sbd': monitor must differ from source (a two-stream scoreboard needs distinct in/out streams); omit monitor for a single-stream scoreboard.` |
 | `match` | `in_order` \| `out_of_order` | `in_order` | |
 | `match_key` | str \| null | null | `scoreboard 'sbd': match_key is only used with match='out_of_order'.` |

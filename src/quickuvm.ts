@@ -495,6 +495,73 @@ function agentPortList(agent: QuvmAgent | undefined): QuvmPort[] {
   return [p?.inputs, p?.outputs, p?.inouts].flatMap((l) => (Array.isArray(l) ? l : []));
 }
 
+/** what `soleScoreboardOffFirst` found: the entry, its source and the first agent */
+export interface OffFirstScoreboard {
+  /** the index of the entry in `analysis.scoreboards` (always 0: it is the only one) */
+  index: number;
+  /** the entry's `name`, or undefined for an unnamed one (generated as `sbd`) */
+  name: string | undefined;
+  /** the agent the scoreboard reads */
+  source: string;
+  /** the bench's first agent, whose transaction the scoreboard is generated for */
+  first: string;
+}
+
+/**
+ * The bench's ONLY scoreboard, single-stream, reading an agent that is not the
+ * FIRST one — or null. QuickUVM types the classes of a sole single-stream
+ * scoreboard (predictor, scoreboard, comparator, a windowed reference model,
+ * the C bridge) with `agents[0]`'s sequence item whatever `source` says, while
+ * the environment connects the agent `source` names: `generate` exits 0 and
+ * the bench does not elaborate (QuickUVM#137; probed on quick-uvm 1.3.0 and
+ * elaborated with Xcelium on eleven shapes — flat and packaged, a selftest,
+ * three agents, a passive or responder first agent, with coverage, unnamed,
+ * windowed, in C). What is NOT this shape, compiled the same way: a two-stream
+ * scoreboard in either order, two scoreboards (each is typed with its own
+ * source), and the same bench with the source agent first.
+ *
+ * Silent where the file cannot tell: a composition (its scoreboards are
+ * another path, and a single-stream one is refused there), `kind: vip` (no
+ * scoreboard is generated), a `source` that names no agent (`sb-unknown-agent`
+ * says that), a VIP agent on either side (its item is in another file), two
+ * agents that name the same `sequence_item` (the types agree; that bench has
+ * another problem).
+ */
+export function soleScoreboardOffFirst(config: QuvmConfig): OffFirstScoreboard | null {
+  const list = config.analysis?.scoreboards;
+  if (!Array.isArray(list) || list.length !== 1) {
+    return null;
+  }
+  const sb = list[0];
+  if (!sb || typeof sb !== "object" || sb.monitor || typeof sb.source !== "string" || !sb.source) {
+    return null;
+  }
+  if ((Array.isArray(config.subenvs) ? config.subenvs : []).length || config.kind === "vip") {
+    return null;
+  }
+  const agents = (Array.isArray(config.agents) ? config.agents : []).filter(
+    (a) => a && typeof a === "object"
+  );
+  const first = agents[0];
+  const source = agents.find((a) => a.name === sb.source);
+  if (!first || !source || source === first || !first.name || first.name === sb.source) {
+    return null;
+  }
+  const vip = (a: QuvmAgent): boolean => (a as { from_vip?: unknown }).from_vip !== undefined;
+  if (vip(first) || vip(source)) {
+    return null;
+  }
+  if (first.sequence_item !== undefined && first.sequence_item === source.sequence_item) {
+    return null;
+  }
+  return {
+    index: 0,
+    name: typeof sb.name === "string" && sb.name ? sb.name : undefined,
+    source: sb.source,
+    first: first.name,
+  };
+}
+
 /** A cross-block scoreboard = an `analysis.scoreboards` entry with endpoints
  *  qualified `<subenv>.<agent>` (quick-uvm >= 1.0.0 — the top-level
  *  `subenv_scoreboards` key NO longer exists; 1.0 rejects it with a teaching error). */

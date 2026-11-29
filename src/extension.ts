@@ -514,6 +514,9 @@ export function activate(context: vscode.ExtensionContext): void {
         case "fixConstraints":
           void actions.fixConstraints();
           break;
+        case "makeAgentFirst":
+          void actions.makeAgentFirst(String(args.agent ?? ""));
+          break;
         case "editSequence":
           void actions.editSequence(
             typeof args.op === "string" ? args.op : "",
@@ -1480,6 +1483,11 @@ export function activate(context: vscode.ExtensionContext): void {
     // as the diagram's badge fix. Internal, like the two above.
     vscode.commands.registerCommand("quickuvm.fixConstraintSemicolons", () => {
       void actions.fixConstraints();
+    }),
+    // the YAML quick-fix of the `sb-source-not-first` finding: the same gesture
+    // as the badge's fix on the scoreboard's box
+    vscode.commands.registerCommand("quickuvm.makeAgentFirst", (agent: string) => {
+      void actions.makeAgentFirst(agent);
     }),
 
     // docs/08 R20 — the code view follows the selection (HDL Coder's Code view):

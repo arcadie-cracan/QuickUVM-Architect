@@ -7,7 +7,14 @@
 import * as path from "path";
 import * as vscode from "vscode";
 import { parseDocument } from "yaml";
-import { checkConfig, CONSTRAINT_CODE, Finding, RESET_CODE, WIDTH_CODE } from "./configcheck";
+import {
+  checkConfig,
+  CONSTRAINT_CODE,
+  Finding,
+  RESET_CODE,
+  SB_FIRST_CODE,
+  WIDTH_CODE,
+} from "./configcheck";
 import { ProjectModel } from "./model";
 import { OverlayConfig, StatusDeco } from "./protocol";
 import { decosFromFindings, statusIdsTree, type ElementStatus } from "./status";
@@ -600,6 +607,18 @@ export class ConfigFixProvider implements vscode.CodeActionProvider {
         actions.push(fix);
         continue;
       }
+      if (code.startsWith(`${SB_FIRST_CODE}:`)) {
+        const agent = code.slice(SB_FIRST_CODE.length + 1);
+        const fix = new vscode.CodeAction(
+          vscode.l10n.t('Make "{0}" the first agent', agent),
+          vscode.CodeActionKind.QuickFix
+        );
+        fix.diagnostics = [d];
+        fix.isPreferred = true;
+        fix.command = { command: "quickuvm.makeAgentFirst", title: fix.title, arguments: [agent] };
+        actions.push(fix);
+        continue;
+      }
       if (!code.startsWith(`${WIDTH_CODE}:`)) {
         continue;
       }
@@ -748,6 +767,13 @@ function findingMessage(f: Finding): string {
         String(p.values),
         String(p.otherPort),
         String(p.otherAgent)
+      );
+    case "sb-source-not-first":
+      return vscode.l10n.t(
+        'Scoreboard "{0}" is the only scoreboard of the bench and reads agent "{1}", but quick-uvm generates a single-stream scoreboard for the transactions of the first agent ("{2}") and connects it to "{1}": the bench would generate and not elaborate. Make "{1}" the first agent (quick fix), or add a scoreboard on "{2}" as well — with two, each is generated for its own agent.',
+        String(p.sb),
+        String(p.agent),
+        String(p.first)
       );
     case "constraint-semicolon":
       return p.port !== undefined

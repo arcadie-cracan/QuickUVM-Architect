@@ -3689,6 +3689,32 @@ export class Actions {
     }
   }
 
+  /**
+   * The repair of the `sb-source-not-first` finding — the badge's fix on the
+   * scoreboard's box and the Problems quick-fix are this one gesture: the agent
+   * moves to the front of `agents`, and the message says why that is the repair.
+   */
+  async makeAgentFirst(agent: string, cfg: TbEditTarget = this.config): Promise<void> {
+    if (!agent) {
+      return;
+    }
+    try {
+      if (await cfg.apply((t) => ops.makeAgentFirst(t, agent))) {
+        this.log.appendLine(`[actions] makeAgentFirst: ${agent} is the first agent`);
+        void vscode.window.showInformationMessage(
+          vscode.l10n.t(
+            'QuickUVM Architect: "{0}" is now the first agent of the bench — the one quick-uvm generates the only scoreboard for.',
+            agent
+          )
+        );
+      }
+    } catch (e) {
+      void vscode.window.showWarningMessage(
+        vscode.l10n.t("QuickUVM Architect: {0}", (e as Error).message)
+      );
+    }
+  }
+
   // ------------------------------------------------------------ intern
 
   /** The agent actions require a DUT that is set and matches the current view. */
