@@ -619,7 +619,7 @@ function generate(name, yamlText, expectFiles, extraFiles = {}) {
 
   // H1 (the reason for proposeProbe's refusal): quick-uvm REFUSES probes+subenvs
   // (the mutations refuse it in both orders — a probed top is not composed, a
-  // composition takes no probe: scenario 20 — so the shape is written around them)
+  // composition takes no probe: scenario 21 — so the shape is written around them)
   let h1 = ops.setDut(ops.newConfigText("soc_top"), soc);
   h1 = ops.createSubenvs(h1, [
     { name: "u_add", config: "adder.quickuvm.yaml", params: {} },
@@ -2023,7 +2023,7 @@ endpackage
     "hybrid composition", hyb, blocks,
     { kind: "scoreboard", source: "p1.prod_agent" },
     (t) => ops.addScoreboard(t, xsb),
-    // (the mutation refuses to declare the pair on a composition — scenario 20;
+    // (the mutation refuses to declare the pair on a composition — scenario 21;
     // written around it, the generator is still asked)
     (t, plan) => {
       assert.throws(() => ops.addScoreboardKeeping(t, xsb, plan), /no composition \(subenvs\) on a bench with/);
@@ -2510,7 +2510,7 @@ endpackage
     const compose = (t) => ops.addConnections(ops.createSubenvs(t, subs), [{ from: "p1.dout", to: "c1.din" }]);
     cLegal("the bench before it is composed: a boundary agent, its scoreboard in C", toC(leafSb), blocks);
     // (the composition's own wall answers: a single-stream scoreboard, in C or
-    // not, is not composed — scenario 20; the shape is written around it)
+    // not, is not composed — scenario 21; the shape is written around it)
     cWall("subenvs under a C scoreboard",
       () => ops.createSubenvs(toC(leafSb), subs),
       inC(aroundComposition(compose(shell), (t) => ops.addScoreboard(t, { name: "sb1", source: "topcmd" }))),
@@ -2804,7 +2804,7 @@ endpackage
   }
 }
 
-// --- scenario 20 (Nov 2026): "CREATE SUBENV" ON A BENCH THAT IS MORE THAN A SHELL.
+// --- scenario 21 (Nov 2026): "CREATE SUBENV" ON A BENCH THAT IS MORE THAN A SHELL.
 // The composition scenarios above start from an empty top. The gesture is also
 // offered on an ordinary bench — a clocked DUT, agents, a scoreboard, coverage —
 // and there quick-uvm 1.3.0 has two kinds of answer, both probed:

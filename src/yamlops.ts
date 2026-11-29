@@ -976,7 +976,7 @@ function compositionMessage(violations: CompositionViolation[]): string {
 /**
  * The result of an edit, once it is known to put nothing on the top of a
  * composition that QuickUVM refuses there (`compositionViolations`, each
- * probed on quick-uvm 1.3.0 and held against the generator by scenario 20 of
+ * probed on quick-uvm 1.3.0 and held against the generator by scenario 21 of
  * `test:e2e`). Both ways into it pass through here: the edit that MAKES the
  * bench a composition (`createSubenvs`), and the edit that adds such a thing
  * to a bench that already is one — coverage, a single-stream scoreboard or an
