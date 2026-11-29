@@ -2099,6 +2099,127 @@ test("C predictor: legal on the bench's only single-stream scoreboard — every 
   assert.equal(ops.parseQuvm(ops.setScoreboardField(c, "sb1", "max_latency", 5)).analysis.scoreboards[0].max_latency, 5);
 });
 
+// ---- review of the sequence library (D28): each case was a reproduced defect
+
+test("review: an agent cannot be created or renamed onto a name its classes would share with a library sequence", () => {
+  // quick-uvm exits 0 and writes `front_seq.svh` once for two classes
+  const t = ops.addAgentSequence(seqBench(), "a", { name: "front_seq", kind: "random" });
+  assert.throws(() => ops.renameAgent(t, "b", "front"), /would generate a class "front_seq".*sequence of agent "a"/);
+  assert.throws(
+    () => ops.createAgent(t, { name: "front", inputs: [{ name: "q", width: 1 }], outputs: [] }),
+    /would generate a class "front_seq"/
+  );
+  const drv = ops.addAgentSequence(seqBench(), "a", { name: "front_driver", kind: "random" });
+  assert.throws(() => ops.renameAgent(drv, "b", "front"), /front_driver/);
+  // an unrelated name still works, and so does the agent's own rename
+  assert.equal(ops.parseQuvm(ops.renameAgent(t, "b", "back")).agents[1].name, "back");
+  assert.equal(ops.parseQuvm(ops.renameAgent(t, "a", "first")).agents[0].name, "first");
+  // a test / a virtual sequence named like a library sequence: refused by the mutation too
+  assert.throws(() => ops.addTest(t, "front_seq"), /is a sequence of agent "a"/);
+  assert.throws(
+    () => ops.addVirtualSequence(t, { name: "front_seq", mode: "sequential", steps: [{ agent: "a", sequence: "a_seq" }] }),
+    /is a sequence of agent "a"/
+  );
+});
+
+test("review: sequenceNameBlocker knows the per-scoreboard files and the bench-wide names; survives a half-typed file", () => {
+  let t = ops.addScoreboard(seqBench(), { name: "chk", source: "a" });
+  t = ops.addScoreboard(t, { name: "chk2", source: "b" });
+  for (const n of ["soc_top_chk_scoreboard", "soc_top_chk2_reference_model", "tb_top", "clkgen", "env_vseq_base"]) {
+    assert.notEqual(ops.sequenceNameBlocker(t, n), null, n);
+  }
+  assert.match(ops.sequenceNameBlocker(t.replace(/^project:/m, "top_name: my_top\nproject:"), "my_top"), /every bench/);
+  // shapes a file being typed can have: no throw
+  for (const junk of [
+    "analysis: { scoreboards: 5 }\n",
+    "tests: [ null, 7, { name: t } ]\nvirtual_sequences: 3\n",
+    "agents: [ null, { name: a, sequences: 5 }, { name: b, sequences: [ null, x, {} ] } ]\n",
+  ]) {
+    assert.equal(ops.sequenceNameBlocker(junk, "fresh"), null, junk);
+  }
+});
+
+test("review: a no-op is judged on effective values — a hand-written default is not a change", () => {
+  const hand = seqBench().replace(
+    "  - name: b\n",
+    "    sequences:\n      - name: one\n        kind: random\n        count: 100   # mine\n  - name: b\n"
+  );
+  assert.deepEqual(seqsOf(hand, "a"), [{ name: "one", kind: "random", count: 100 }]);
+  assert.equal(ops.setAgentSequenceField(hand, "a", "one", "count", 100), hand);
+  assert.equal(ops.setAgentSequenceField(hand, "a", "one", "kind", "random"), hand);
+  assert.equal(ops.setAgentSequenceField(hand, "a", "one", "count", ""), hand);
+  assert.equal(seqsOf(ops.setAgentSequenceField(hand, "a", "one", "count", 5), "a")[0].count, 5);
+});
+
+test("review: setTestSequence edits a hand-written selector in place (key order, comments, block style)", () => {
+  let t = ops.addAgentSequence(seqBench(), "a", { name: "one", kind: "random" });
+  t = ops.addTest(t, "t1");
+  const flow = t.replace("- { name: t1 }", "- { name: t1, sequence: { name: one, agent: a } }");
+  assert.notEqual(flow, t);
+  assert.equal(ops.setTestSequence(flow, "t1", { agent: "a", name: "one" }), flow, "key order is not a change");
+  const block = t.replace(
+    "- { name: t1 }",
+    "- name: t1\n    sequence:\n      agent: a   # which agent\n      name: one\n      count: 7"
+  );
+  const out = ops.setTestSequence(block, "t1", { agent: "a", name: "one", count: 8 });
+  assert.match(out, /agent: a +# which agent/, out);
+  assert.match(out, /count: 8/);
+  assert.match(ops.setTestSequence(block, "t1", { agent: "a", name: "one" }), /name: one\n(?! {6}count)/);
+});
+
+test("review: a virtual sequence that goes takes the tests' vseq with it (removeVirtualSequence, removeAgent)", () => {
+  let t = ops.addVirtualSequence(seqBench(), { name: "only_a", mode: "sequential", steps: [{ agent: "a", sequence: "a_seq" }] });
+  t = ops.addVirtualSequence(t, { name: "both", mode: "parallel",
+    steps: [{ agent: "a", sequence: "a_seq" }, { agent: "b", sequence: "b_seq" }] });
+  t = ops.setTestField(ops.addTest(t, "t_a"), "t_a", "vseq", "only_a");
+  t = ops.setTestField(ops.addTest(t, "t_both"), "t_both", "vseq", "both");
+  const tests = (text) => Object.fromEntries(ops.parseQuvm(text).tests.map((x) => [x.name, x.vseq]));
+  assert.deepEqual(tests(ops.removeVirtualSequence(t, "only_a")), { s_test: undefined, t_a: undefined, t_both: "both" });
+  // removing agent a: `only_a` goes whole (its test with it), `both` keeps a step
+  assert.deepEqual(tests(ops.removeAgent(t, "a")), { s_test: undefined, t_a: undefined, t_both: "both" });
+});
+
+test("review: removeAgentSequence leaves a hand-written empty virtual_sequences alone; an aliased library is not edited", () => {
+  const t = ops.addAgentSequence(seqBench(), "a", { name: "one", kind: "random" }) + "virtual_sequences: []\n";
+  assert.match(ops.removeAgentSequence(t, "a", "one"), /^virtual_sequences: \[\]$/m);
+  const aliased = [
+    "project: { name: s }",
+    "lib: &lib",
+    "  - { name: one }",
+    "agents:",
+    "  - { name: a, interface: a_if, sequence_item: a_item, ports: { inputs: [ { name: x } ] }, sequences: *lib }",
+    "",
+  ].join("\n");
+  assert.throws(() => ops.addAgentSequence(aliased, "a", { name: "fresh", kind: "random" }), /alias/);
+  assert.equal(ops.removeAgentSequence(aliased, "a", "one"), aliased);
+  assert.equal(ops.sequenceCascade(aliased, "a", "one"), null);
+});
+
+test("review: the C predictor's walls stop only the edit that breaks one — a file with two C scoreboards can be repaired", () => {
+  let t = ops.addScoreboard(seqBench(), { name: "sb1", source: "a" });
+  t = ops.addScoreboard(t, { name: "sb2", source: "b" });
+  const twoC = t
+    .replace("{ name: sb1, source: a }", "{ name: sb1, source: a, reference_model: { language: c } }")
+    .replace("{ name: sb2, source: b }", "{ name: sb2, source: b, reference_model: { language: c } }");
+  assert.equal(ops.parseQuvm(twoC).analysis.scoreboards.filter((s) => s.reference_model).length, 2);
+  // the repair, one scoreboard at a time (it used to throw about the OTHER one)
+  let fixed = ops.setScoreboardField(twoC, "sb1", "reference_model.language", "sv");
+  fixed = ops.setScoreboardField(fixed, "sb2", "reference_model.language", "sv");
+  assert.equal(ops.parseQuvm(fixed).analysis.scoreboards.some((s) => s.reference_model), false);
+  // an unrelated edit on the broken file goes through
+  assert.equal(ops.parseQuvm(ops.setScoreboardField(twoC, "sb1", "max_latency", 3)).analysis.scoreboards[0].max_latency, 3);
+  // (on the single-C bench the same edit is new, and refused — the test above)
+  // the 64-bit wall counts packed dimensions and struct members, as the generator does
+  const one = ops.addScoreboard(seqBench(), { name: "sb1", source: "a" });
+  const blocker = (text) => ops.cPredictorBlocker(ops.parseQuvm(text), "sb1");
+  assert.match(blocker(one.replace("{ name: x, width: 4 }", "{ name: x, packed_dims: [ 4, 32 ] }")), /128 bits/);
+  assert.match(
+    blocker(one.replace("{ name: x, width: 4 }", "{ name: x, struct: [ { name: p, width: 40 }, { name: q, width: 40 } ] }")),
+    /80 bits/
+  );
+  assert.equal(blocker(one.replace("{ name: x, width: 4 }", "{ name: x, packed_dims: [ 4, 8 ] }")), null);
+});
+
 if (failures) {
   console.error(`\n${failures} tests failed`);
   process.exit(1);

@@ -126,6 +126,56 @@ export function decosFromFindings(
           ],
         });
         break;
+      case "sequence-unusable": {
+        // on the agent's box when the agent exists (its Sequences section and
+        // its Role are where the repair is), else on the Env
+        const what = String(f.params.what);
+        const owner = String(f.params.owner ?? "");
+        const seq = String(f.params.sequence ?? "");
+        const why = String(f.params.why);
+        const reason =
+          why === "unknown-agent"
+            ? "the agent does not exist"
+            : why === "unknown-sequence"
+              ? "the agent has no sequence of that name"
+              : why === "passive"
+                ? "a passive agent builds no sequencer"
+                : why === "responder"
+                  ? "a responder's sequencer is owned by its responder sequence"
+                  : why === "multi-instance"
+                    ? "a replicated or multi-instance agent runs its default sequence on every instance"
+                    : why === "count-on-nested"
+                      ? "a nested sequence has no item count to override"
+                      : why === "field"
+                        ? `it steps "${String(f.params.detail ?? "")}", which cannot be stepped`
+                        : why === "step"
+                          ? `its step "${String(f.params.detail ?? "")}" is not a plain sequence of the agent`
+                          : "a nested sequence needs at least one step";
+        const msg = text(
+          what === "test"
+            ? `test "${owner}" runs sequence "${seq}" of agent "${agent}": ${reason}`
+            : what === "vseq"
+              ? `virtual sequence "${owner}" starts "${seq}" on agent "${agent}": ${reason}`
+              : `sequence "${owner}": ${reason}`
+        );
+        // a test goes back to the default sequence with the gesture of its row
+        const fixes: StatusFix[] =
+          what === "test"
+            ? [
+                {
+                  label: `Run the default sequence in "${owner}"`,
+                  action: "editTest",
+                  args: { name: owner, field: "sequence", value: "" },
+                },
+              ]
+            : [];
+        out.push(
+          why === "unknown-agent" || !agent
+            ? { scope: "env", severity: f.severity, message: msg, fixes }
+            : { scope: "agent", agent, severity: f.severity, message: msg, fixes }
+        );
+        break;
+      }
       case "reset-undriven": {
         // the DUT's reset pin (RTL) and the Env box (TB root: the bench as a whole
         // does not elaborate) — the repair is the SAME gesture as the inspector's

@@ -432,4 +432,69 @@ test("reset-undriven: silent where the YAML cannot tell, or the generator wires 
   assert.equal(undrivenReset({ dut: {} }), null);
 });
 
+// ---- decision D28: the sequences a gesture elsewhere left unusable
+test("sequence-unusable: a selector, a virtual-sequence step and a library entry QuickUVM would refuse", () => {
+  const base = (agentExtra, tail) => `dut: { name: soc_top, reset: '' }
+agents:
+  - name: a
+    interface: a_if
+    sequence_item: a_item
+${agentExtra}    ports:
+      inputs: [ { name: din, width: 8 }, { name: mode, width: 2, enum: { P: 0, Q: 1 } } ]
+      outputs: [ { name: dout, width: 16, randomize: false } ]
+    sequences:
+      - { name: one }
+      - { name: walk, kind: incrementing, field: din }
+      - { name: box, kind: nested, steps: [ one, one ] }
+${tail}`;
+  const good = base("", `tests:
+  - { name: t1, sequence: { agent: a, name: box } }
+  - { name: t2, sequence: { agent: a, name: one, count: 3 } }
+virtual_sequences:
+  - { name: v, body: [ { agent: a, sequence: walk }, { agent: a, sequence: a_seq } ] }
+`);
+  const only = (r) => r.findings.filter((f) => f.kind === "sequence-unusable").map((f) => f.params);
+  assert.deepEqual(only(check(good, MODEL)), [], "a legal library, selector and step");
+
+  // the agent made passive under a test and a virtual sequence that use it
+  const passive = only(check(good.replace("    interface: a_if\n", "    interface: a_if\n    active: false\n"), MODEL));
+  assert.deepEqual(passive.map((p) => [p.what, p.owner, p.why]), [
+    ["test", "t1", "passive"], ["test", "t2", "passive"], ["vseq", "v", "passive"], ["vseq", "v", "passive"],
+  ]);
+  // a responder (a proactive one is exempt), a replicated agent
+  const resp = base("    mode: responder\n", "tests:\n  - { name: t1, sequence: { agent: a, name: one } }\n");
+  assert.deepEqual(only(check(resp, MODEL)).map((p) => p.why), ["responder"]);
+  assert.deepEqual(only(check(resp.replace("mode: responder", "mode: responder\n    proactive: true"), MODEL)), []);
+  const repl = base("    replicas: 2\n", "tests:\n  - { name: t1, sequence: { agent: a, name: one } }\n");
+  assert.deepEqual(only(check(repl, MODEL)).map((p) => p.why), ["multi-instance"]);
+  // names that are not there; a count on a nested sequence
+  const names = base("", `tests:
+  - { name: t1, sequence: { agent: zz, name: one } }
+  - { name: t2, sequence: { agent: a, name: nope } }
+  - { name: t3, sequence: { agent: a, name: box, count: 2 } }
+virtual_sequences:
+  - { name: v, body: [ { agent: a, sequence: nope } ] }
+`);
+  assert.deepEqual(only(check(names, MODEL)).map((p) => [p.owner, p.why]), [
+    ["t1", "unknown-agent"], ["t2", "unknown-sequence"], ["t3", "count-on-nested"], ["v", "unknown-sequence"],
+  ]);
+  // the library itself: a stepped field that got an enum, a step that is nested or gone
+  const lib = base("", "").replace("field: din", "field: mode").replace("steps: [ one, one ]", "steps: [ one, gone ]");
+  const libIssues = check(lib, MODEL).findings.filter((f) => f.kind === "sequence-unusable");
+  assert.deepEqual(libIssues.map((f) => [f.params.owner, f.params.why, f.params.detail]), [
+    ["walk", "field", "mode"], ["box", "step", "gone"],
+  ]);
+  assert.ok(libIssues.every((f) => f.severity === "error" && f.span), "an error, on the entry");
+  assert.equal(lib.slice(...libIssues[0].span).includes("walk"), true, "the span is the library entry");
+  // a file being typed never throws
+  for (const junk of [
+    // (shapes the parser's own shape check lets through: `sequences` and a
+    // test's `sequence` are not among the lists it reports)
+    "dut: { name: soc_top, reset: '' }\nagents: [ { name: a, sequences: 5 } ]\ntests: [ { name: t, sequence: 5 } ]\n",
+    "dut: { name: soc_top, reset: '' }\nagents:\n  - { name: a, sequences: [ null, x, { kind: nested } ] }\nvirtual_sequences: [ { name: v, body: 7 } ]\n",
+  ]) {
+    assert.doesNotThrow(() => check(junk, undefined), junk);
+  }
+});
+
 console.log(`\ntest-configcheck: ${passed} tests passed.`);

@@ -130,7 +130,13 @@ confirmation) adds its messages here as well, at implementation time.
   is a skeleton whose body is written in the generated file, and the row says
   so. The agent's box lists its library in a "sequences" compartment, and at
   the agent's own level the sequencer lists what can run on it (only when the
-  agent declares a library: a box without one is drawn as before).
+  agent declares a library: a box without one is drawn as before). What a
+  gesture ELSEWHERE leaves unusable — a test's selector or a virtual-sequence
+  step on an agent made passive, a responder or replicated; a stepped field
+  given an enum or a constraint — is the finding `sequence-unusable`
+  (`sequenceIssues` in `src/sequences.ts`): an error in Problems and on the
+  agent's box, with "Run the default sequence" as a test's repair. It is
+  reported, never cascaded.
 - **Editing — deletion and properties** (slice 2, Jul 2026):
   `deleteComponent {kind, name}` (kind ∈ scoreboard | coverage | vseq |
   agent | probe) — three paths to the same gesture: the Delete button in the

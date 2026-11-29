@@ -276,11 +276,29 @@ export function cPredictorBlocker(config: QuvmConfig, name: string): string | nu
   if (agents.some((a) => Array.isArray((a as { parameters?: unknown }).parameters) && ((a as { parameters: unknown[] }).parameters.length > 0))) {
     return "a parameterized agent needs a SystemVerilog predictor (the C bridge needs concrete field widths)";
   }
-  const wide = agentPortList(agents[0]).find((p) => (p.width ?? 1) > 64);
+  const wide = agentPortList(agents[0]).find((p) => portBits(p) > 64);
   if (wide) {
-    return `the C bridge passes each field as a scalar of at most 64 bits — "${wide.name ?? ""}" is ${wide.width} bits`;
+    return `the C bridge passes each field as a scalar of at most 64 bits — "${wide.name ?? ""}" is ${portBits(wide)} bits`;
   }
   return null;
+}
+
+/** the number of bits of a port as QuickUVM counts them: packed dimensions
+ *  multiply, the members of an inline struct add up; a width that is not in
+ *  the YAML (a parameter, a user type) counts as its declared `width` */
+function portBits(p: QuvmPort | { width?: number; packed_dims?: unknown; struct?: unknown }): number {
+  const dims = (p as { packed_dims?: unknown }).packed_dims;
+  if (Array.isArray(dims) && dims.length) {
+    return dims.reduce<number>((n, d) => n * (typeof d === "number" && d > 0 ? d : 1), 1);
+  }
+  const members = (p as { struct?: unknown }).struct;
+  if (Array.isArray(members) && members.length) {
+    return members.reduce<number>(
+      (n, m) => n + (m !== null && typeof m === "object" ? portBits(m as { width?: number }) : 0),
+      0
+    );
+  }
+  return typeof p.width === "number" ? p.width : 1;
 }
 
 /** an agent's ports in one list (inputs, outputs, inouts) */

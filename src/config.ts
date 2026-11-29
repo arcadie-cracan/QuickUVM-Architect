@@ -631,6 +631,57 @@ function findingMessage(f: Finding): string {
         'Coverage names agent "{0}", which does not exist in this configuration',
         String(p.agent)
       );
+    case "sequence-unusable": {
+      const reason = ((): string => {
+        switch (String(p.why)) {
+          case "unknown-agent":
+            return vscode.l10n.t("the agent does not exist in this configuration");
+          case "unknown-sequence":
+            return vscode.l10n.t("the agent has no sequence of that name");
+          case "passive":
+            return vscode.l10n.t("a passive agent builds no sequencer");
+          case "responder":
+            return vscode.l10n.t("a responder's sequencer is owned by its responder sequence");
+          case "multi-instance":
+            return vscode.l10n.t(
+              "a replicated or multi-instance agent runs its default sequence on every instance"
+            );
+          case "count-on-nested":
+            return vscode.l10n.t("a nested sequence has no item count to override");
+          case "field":
+            return vscode.l10n.t(
+              'it steps "{0}", which is not a plain, randomizable input port without enum or constraint',
+              String(p.detail ?? "")
+            );
+          case "step":
+            return vscode.l10n.t('its step "{0}" is not a plain sequence of the agent', String(p.detail ?? ""));
+          default:
+            return vscode.l10n.t("a nested sequence needs at least one step");
+        }
+      })();
+      return p.what === "test"
+        ? vscode.l10n.t(
+            'Test "{0}" runs sequence "{1}" of agent "{2}": {3} — quick-uvm refuses it',
+            String(p.owner),
+            String(p.sequence),
+            String(p.agent),
+            reason
+          )
+        : p.what === "vseq"
+          ? vscode.l10n.t(
+              'Virtual sequence "{0}" starts "{1}" on agent "{2}": {3} — quick-uvm refuses it',
+              String(p.owner),
+              String(p.sequence),
+              String(p.agent),
+              reason
+            )
+          : vscode.l10n.t(
+              'Sequence "{0}" of agent "{1}": {2} — quick-uvm refuses it',
+              String(p.owner),
+              String(p.agent),
+              reason
+            );
+    }
     case "reset-undriven":
       if (p.repair === "clear") {
         return p.why === "reset-port"

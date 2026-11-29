@@ -11,6 +11,7 @@ import type { ProjectModel } from "./model";
 import { coveredAgent } from "./coverage";
 import { isCrossBlockSb, scoreboardNodeIds } from "./quickuvm";
 import type { QuvmConfig } from "./quickuvm";
+import { sequenceIssues } from "./sequences";
 
 /** the prefix of the diagnostic code that carries the width quick-fix */
 export const WIDTH_CODE = "quickuvm.width";
@@ -44,7 +45,16 @@ export type FindingKind =
    *  (`dut.reset: ''`), the latter with `why`: `no-port` (the model's DUT has no
    *  such port) or `reset-port` (an agent drives the reset through `reset_port`,
    *  and quick-uvm refuses `external: true` next to it). Carries `code`. */
-  | "reset-undriven";
+  | "reset-undriven"
+  /** a sequence QuickUVM will refuse at generate (decision D28) — {what, owner,
+   *  agent, sequence, why, detail?}, the fields of `SequenceIssue`
+   *  (src/sequences.ts): a test's `sequence:` selector or a virtual-sequence
+   *  step that cannot run on its agent (the agent is gone, passive, a
+   *  responder, replicated; the sequence is not in its library), or a library
+   *  entry whose stepped field / nested step is no longer legal. The editor's
+   *  own gestures do not write these; a gesture elsewhere can (an agent made
+   *  passive, a stepped field given an enum). A YAML-internal rule. */
+  | "sequence-unusable";
 
 export interface Finding {
   kind: FindingKind;
@@ -232,6 +242,30 @@ export function checkConfig(
   // key left to its `rst_n` default on a DUT without a reset, or a typo), the
   // generated top is just as broken — but `external: true` would not repair it
   // (the DUT has no such pin): the repair on offer is `dut.reset: ''`.
+  // decision D28 — the sequences a gesture ELSEWHERE left unusable
+  const agentIndex = (name: string): number =>
+    (Array.isArray(cfg.agents) ? cfg.agents : []).findIndex((a) => a?.name === name);
+  for (const issue of sequenceIssues(cfg)) {
+    const node =
+      issue.what === "test"
+        ? (ydoc.getIn(["tests", issue.index, "sequence"], true) ?? ydoc.getIn(["tests", issue.index], true))
+        : issue.what === "vseq"
+          ? ydoc.getIn(["virtual_sequences", issue.index], true)
+          : ydoc.getIn(["agents", agentIndex(issue.agent), "sequences", issue.index], true);
+    findings.push({
+      kind: "sequence-unusable",
+      span: spanOf(node),
+      severity: "error",
+      params: {
+        what: issue.what,
+        owner: issue.owner,
+        agent: issue.agent,
+        sequence: issue.sequence,
+        why: issue.why,
+        ...(issue.detail !== undefined ? { detail: issue.detail } : {}),
+      },
+    });
+  }
   const undriven = undrivenReset(cfg);
   if (undriven) {
     const noPort = Boolean(def) && !modelPorts.has(undriven.port);

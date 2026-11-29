@@ -14,6 +14,8 @@ import {
   SEQUENCE_DEFAULT_COUNT,
   SEQUENCE_DEFAULT_KIND,
   SEQUENCE_KINDS,
+  agentGeneratedNames,
+  agentNameVsSequences,
   incrementableFields,
   nestableSteps,
   sequencesOf,
@@ -376,6 +378,12 @@ export function setDut(text: string, spec: DutSpec): string {
 /** Adds a new agent; throws Error on a duplicate name. */
 export function createAgent(text: string, spec: AgentSpec): string {
   const doc = parse(text);
+  // a library sequence may already have a name this agent would generate
+  // (`<name>_seq`, `<name>_driver`, …): one file for two classes, exit 0
+  const clash = agentNameVsSequences(agentsOf(doc), spec.name);
+  if (clash) {
+    throw new Error(clash);
+  }
   const existing = doc.getIn(["agents"]);
   if (isSeq(existing)) {
     for (const item of existing.items) {
@@ -715,33 +723,49 @@ export function addScoreboard(text: string, spec: ScoreboardSpec): string {
   if (!isSeq(existing)) {
     doc.setIn(["analysis", "scoreboards"], seq);
   }
-  assertCPredictors(doc);
+  assertCPredictors(parse(text), doc);
   return doc.toString(TO_STRING);
 }
 
-/**
- * A scoreboard whose prediction is in C (`reference_model: {language: c}`) is
- * legal on one shape of bench only (`cPredictorBlocker`): an edit that leaves
- * such a scoreboard on another shape — a second scoreboard next to it, a
- * monitor or a window on it, the language set where it cannot be — is refused
- * here with the reason, instead of written and refused at the next generate.
- */
-function assertCPredictors(doc: Document): void {
+/** the C predictors of a document that sit where QuickUVM refuses them, as
+ *  `[scoreboard, reason]` */
+function cPredictorViolations(doc: Document): [string, string][] {
   let cfg: QuvmConfig;
   try {
     cfg = (doc.toJS() as QuvmConfig | null) ?? {};
   } catch {
-    return;
+    return [];
   }
+  const out: [string, string][] = [];
   const list = cfg.analysis?.scoreboards;
   for (const sb of Array.isArray(list) ? list : []) {
     if (sb && typeof sb === "object" && sb.reference_model?.language === "c" && sb.name) {
       const why = cPredictorBlocker(cfg, sb.name);
       if (why) {
-        throw new Error(
-          `scoreboard "${sb.name}" predicts in C: ${why} — set its predictor back to SystemVerilog first, or keep it the only scoreboard`
-        );
+        out.push([sb.name, why]);
       }
+    }
+  }
+  return out;
+}
+
+/**
+ * A scoreboard whose prediction is in C (`reference_model: {language: c}`) is
+ * legal on one shape of bench only (`cPredictorBlocker`): an edit that PUTS
+ * such a scoreboard on another shape — a second scoreboard next to it, a
+ * monitor or a window on it, the language set where it cannot be — is refused
+ * here with the reason, instead of written and refused at the next generate.
+ * Only a violation the edit introduces stops it: on a file that already has
+ * one (hand-written), every edit goes through — the repair included, which
+ * with two C scoreboards has to be made one scoreboard at a time.
+ */
+function assertCPredictors(before: Document, after: Document): void {
+  const had = new Set(cPredictorViolations(before).map(([sb, why]) => `${sb}\0${why}`));
+  for (const [sb, why] of cPredictorViolations(after)) {
+    if (!had.has(`${sb}\0${why}`)) {
+      throw new Error(
+        `scoreboard "${sb}" predicts in C: ${why} — set its predictor back to SystemVerilog first, or keep it the only scoreboard`
+      );
     }
   }
 }
@@ -916,6 +940,11 @@ export interface VseqSpec {
 /** Adds a virtual sequence to `virtual_sequences` (C2); throws on a duplicate name. */
 export function addVirtualSequence(text: string, spec: VseqSpec): string {
   const doc = parse(text);
+  if (librarySequenceOwner(doc, spec.name) !== null) {
+    throw new Error(
+      `"${spec.name}" is a sequence of agent "${librarySequenceOwner(doc, spec.name)}" — a virtual sequence and a sequence are both classes of that name`
+    );
+  }
   const existing = doc.getIn(["virtual_sequences"]);
   if (isSeq(existing)) {
     for (const item of existing.items) {
@@ -994,7 +1023,25 @@ export function removeVirtualSequence(text: string, name: string): string {
     return text;
   }
   pruneEmptySeq(doc, ["virtual_sequences"]);
+  dropTestVseqs(doc, new Set([name]));
   return doc.toString(TO_STRING);
+}
+
+/** the tests that ran one of the removed virtual sequences go back to the
+ *  default stimulus: QuickUVM refuses a `vseq:` that names no declared one.
+ *  Returns their names. */
+function dropTestVseqs(doc: Document, removed: ReadonlySet<string>): string[] {
+  const out: string[] = [];
+  const tests = doc.getIn(["tests"]);
+  if (removed.size && isSeq(tests)) {
+    for (const t of tests.items) {
+      if (isMap(t) && removed.has(String(t.get("vseq")))) {
+        t.delete("vseq");
+        out.push(String(t.get("name") ?? ""));
+      }
+    }
+  }
+  return out;
 }
 
 /** Deletes an agent (by name) and ALL its references, in cascade (C1):
@@ -1047,6 +1094,7 @@ export function removeAgent(text: string, name: string): string {
   // were removed AND the body was left empty (a pre-existing `body: []` stays)
   const vseqs = doc.getIn(["virtual_sequences"]);
   let vseqChanged = false;
+  const removedVseqs = new Set<string>();
   if (isSeq(vseqs)) {
     for (let i = vseqs.items.length - 1; i >= 0; i--) {
       const vs = vseqs.items[i];
@@ -1066,6 +1114,7 @@ export function removeAgent(text: string, name: string): string {
         if (stepsRemoved > 0) {
           vseqChanged = true;
           if (body.items.length === 0) {
+            removedVseqs.add(String(vs.get("name")));
             vseqs.delete(i);
           }
         }
@@ -1075,6 +1124,8 @@ export function removeAgent(text: string, name: string): string {
   if (vseqChanged) {
     pruneEmptySeq(doc, ["virtual_sequences"]);
   }
+  // ... and the tests that ran a virtual sequence which went with the agent
+  dropTestVseqs(doc, removedVseqs);
   // tests: a `sequence:` selector of the agent's library (it went with the agent) —
   // QuickUVM refuses a selector that "references unknown agent"; the test runs the
   // default sequence again
@@ -1137,6 +1188,10 @@ export function renameAgent(text: string, oldName: string, newName: string): str
   }
   if (!target) {
     return text;
+  }
+  const clash = agentNameVsSequences(agentsOf(doc), newName);
+  if (clash) {
+    throw new Error(clash);
   }
   if (target.get("from_vip") !== undefined) {
     // a VIP reference is resolved by its ENTRY name against the manifest's agents
@@ -1460,11 +1515,7 @@ export type SequenceField = "kind" | "count" | "field" | "steps";
  * file overwritten). So the namespace is checked here, before the edit.
  * `except` = the sequence being renamed / re-validated, as `{agent, name}`.
  */
-export function sequenceNameBlocker(
-  text: string,
-  name: string,
-  except?: { agent: string; name: string }
-): string | null {
+export function sequenceNameBlocker(text: string, name: string): string | null {
   if (!SV_IDENT_RE.test(name)) {
     return `"${name}" is not a SystemVerilog identifier`;
   }
@@ -1481,7 +1532,7 @@ export function sequenceNameBlocker(
   for (const a of agents) {
     const an = a.name ?? "";
     for (const s of sequencesOf(a)) {
-      if (s.name === name && !(except && except.agent === an && except.name === name)) {
+      if (s.name === name) {
         return `agent "${an}" already has a sequence "${name}" — every sequence is a class of its own, whatever agent runs it`;
       }
     }
@@ -1491,32 +1542,54 @@ export function sequenceNameBlocker(
     if (name === `${an}_seq`) {
       return `"${name}" is the default sequence QuickUVM generates for agent "${an}"`;
     }
-    const generated = [
-      "agent", "cfg", "cov", "driver", "monitor", "sequencer", "responder_seq", "pkg",
-    ].map((sfx) => `${an}_${sfx}`);
-    if (generated.includes(name) || name === a.sequence_item || name === a.interface) {
+    if (agentGeneratedNames(an).includes(name) || name === a.sequence_item || name === a.interface) {
       return `"${name}" is a class QuickUVM generates for agent "${an}"`;
     }
   }
-  const tests = Array.isArray(cfg.tests) ? cfg.tests : undefined;
-  const testNames = tests ? tests.map((t) => t?.name) : ["test1"]; // absent = the default test1
+  // the lists below come from a file being typed: anything may be in them
+  const named = (v: unknown): string[] =>
+    (Array.isArray(v) ? v : [])
+      .map((e) => (e !== null && typeof e === "object" ? (e as { name?: unknown }).name : undefined))
+      .filter((n): n is string => typeof n === "string");
+  const testNames = Array.isArray(cfg.tests) ? named(cfg.tests) : ["test1"]; // absent = the default test1
   if (testNames.includes(name)) {
     return `"${name}" is a test — the test and the sequence would be the same class`;
   }
-  if ((Array.isArray(cfg.virtual_sequences) ? cfg.virtual_sequences : []).some((v) => v?.name === name)) {
+  if (named(cfg.virtual_sequences).includes(name)) {
     return `"${name}" is a virtual sequence`;
   }
-  if ((cfg.analysis?.scoreboards ?? []).some((s) => s?.name === name)) {
+  const scoreboards = named(cfg.analysis?.scoreboards);
+  if (scoreboards.includes(name)) {
     return `"${name}" is a scoreboard`;
   }
   const dut = cfg.dut?.name;
+  const top = typeof (cfg as { top_name?: unknown }).top_name === "string"
+    ? ((cfg as { top_name: string }).top_name)
+    : "tb_top";
+  if (name === top || name === "clkgen" || name === "env_vseq_base") {
+    return `"${name}" is a name QuickUVM generates in every bench`;
+  }
   if (dut) {
+    const parts = ["scoreboard", "predictor", "comparator", "reference_model"];
     const generated = [
-      "", "_env", "_env_cfg", "_scoreboard", "_predictor", "_comparator", "_reference_model",
-      "_base_test", "_base_vseq", "_vseq", "_virtual_sequencer", "_tb_pkg", "_reg_test",
+      "", "_env", "_env_cfg", "_base_test", "_base_vseq", "_vseq", "_virtual_sequencer",
+      "_tb_pkg", "_env_pkg", "_test_pkg", "_reg_test", "_probe_if", "_probe_monitor",
+      ...parts.map((x) => `_${x}`),
+      // with several scoreboards each one's files carry its name
+      ...scoreboards.flatMap((sb) => parts.map((x) => `_${sb}_${x}`)),
     ].map((sfx) => `${dut}${sfx}`);
     if (generated.includes(name)) {
       return `"${name}" is generated by QuickUVM for the DUT "${dut}"`;
+    }
+  }
+  return null;
+}
+
+/** the agent whose library has a sequence `name`, or null */
+function librarySequenceOwner(doc: Document, name: string): string | null {
+  for (const a of agentsOf(doc) ?? []) {
+    if (sequencesOf(a).some((s) => s.name === name)) {
+      return a.name ?? "?";
     }
   }
   return null;
@@ -1620,6 +1693,11 @@ export function addAgentSequence(text: string, agent: string, spec: SequenceSpec
   checkSequenceShape(js, spec);
   const node = sequenceNode(doc, spec);
   const existing = map.get("sequences", true);
+  if (isAlias(existing)) {
+    throw new Error(
+      `the sequences of agent "${agent}" are an alias (a library shared in the YAML) — edit the shared list in the text`
+    );
+  }
   if (isSeq(existing)) {
     existing.add(node);
   } else {
@@ -1727,7 +1805,9 @@ function removeSequenceIn(doc: Document, agent: string, name: string): SequenceC
         cascade.vseqsEdited.unshift(vname);
       }
     }
-    pruneEmptySeq(doc, ["virtual_sequences"]);
+    if (removedVseqs.size) {
+      pruneEmptySeq(doc, ["virtual_sequences"]); // a hand-written `[]` stays
+    }
   }
   // tests: a selector of a removed sequence, a `vseq:` of a removed virtual sequence
   const tests = doc.getIn(["tests"]);
@@ -1838,9 +1918,19 @@ export function setAgentSequenceField(
   checkSequenceShape(js, next);
   const fresh = sequenceNode(doc, next);
   const authored = ["kind", "count", "field", "steps"] as const;
-  const want = fresh.toJS(doc) as Record<string, unknown>;
-  const have = node.toJS(doc) as Record<string, unknown>;
-  if (authored.every((k) => JSON.stringify(want[k]) === JSON.stringify(have[k]))) {
+  // judged on EFFECTIVE values: an entry that spells a default (`kind: random`,
+  // `count: 100`) and one that leaves it out are the same sequence
+  const effective = (m: Record<string, unknown>): string =>
+    JSON.stringify([
+      m.kind ?? SEQUENCE_DEFAULT_KIND,
+      (m.kind ?? SEQUENCE_DEFAULT_KIND) === "nested" ? null : (m.count ?? SEQUENCE_DEFAULT_COUNT),
+      m.field ?? null,
+      m.steps ?? null,
+    ]);
+  if (
+    effective(fresh.toJS(doc) as Record<string, unknown>) ===
+    effective(node.toJS(doc) as Record<string, unknown>)
+  ) {
     return text; // nothing to change: no phantom edit
   }
   // in place, key by key: a comment on the entry and the keys this editor does
@@ -1925,17 +2015,27 @@ export function setTestSequence(
   }
   const want = { agent: sel.agent, name: sel.name, ...(sel.count !== undefined ? { count: sel.count } : {}) };
   const have = node.get("sequence", true);
-  if (
-    isMap(have) &&
-    node.get("vseq", true) === undefined &&
-    JSON.stringify(have.toJS(doc)) === JSON.stringify(want)
-  ) {
-    return text;
+  if (isMap(have)) {
+    const cur = have.toJS(doc) as Record<string, unknown>;
+    const same =
+      cur.agent === want.agent && cur.name === want.name && (cur.count ?? undefined) === sel.count;
+    if (same && node.get("vseq", true) === undefined) {
+      return text; // whatever the order of its keys
+    }
+    // in place, key by key: the entry's own style and comments stay
+    have.set("agent", want.agent);
+    have.set("name", want.name);
+    if (sel.count !== undefined) {
+      have.set("count", sel.count);
+    } else {
+      have.delete("count");
+    }
+  } else {
+    const fresh = doc.createNode(want) as YAMLMap;
+    fresh.flow = true;
+    node.set("sequence", fresh);
   }
-  const fresh = doc.createNode(want) as YAMLMap;
-  fresh.flow = true;
   node.delete("vseq"); // QuickUVM: "set either 'sequence' or 'vseq', not both"
-  node.set("sequence", fresh);
   return doc.toString(TO_STRING);
 }
 
@@ -2203,6 +2303,11 @@ const TEST_DEFAULTS: Record<TestField, string | number> = {
  *  (and a declared test colliding with a generated one). */
 export function addTest(text: string, name: string): string {
   const doc = parse(text);
+  if (librarySequenceOwner(doc, name) !== null) {
+    throw new Error(
+      `"${name}" is a sequence of agent "${librarySequenceOwner(doc, name)}" — a test and a sequence are both classes of that name`
+    );
+  }
   const existing = doc.getIn(["tests"]);
   if (isSeq(existing)) {
     for (const item of existing.items) {
@@ -3252,7 +3357,7 @@ export function setScoreboardField(
 ): string {
   const out = setScoreboardFieldRaw(text, name, field, value);
   if (out !== text) {
-    assertCPredictors(parse(out)); // the C predictor's walls, on the RESULT
+    assertCPredictors(parse(text), parse(out)); // the C predictor's walls, on the RESULT
   }
   return out;
 }

@@ -900,10 +900,13 @@ function tbTestsEditor(cfg: QuvmConfig): void {
         cntIn.value = t.sequence?.count != null ? String(t.sequence.count) : "";
         cntIn.placeholder = String(known.count ?? 100);
         cntIn.title = "overrides the sequence's item count for this test only";
+        const shownCnt = cntIn.value;
         cntIn.addEventListener("change", () => {
-          if (!cntIn.validity.badInput) {
-            send("sequence.count", cntIn.value);
+          if (cntIn.validity.badInput || (cntIn.value !== "" && !/^[1-9]\d*$/.test(cntIn.value))) {
+            cntIn.value = shownCnt; // a typo or a count below 1: not sent
+            return;
           }
+          send("sequence.count", cntIn.value);
         });
         ctx.root.append(tbPropRow("Seq items", cntIn));
       }
@@ -1413,13 +1416,18 @@ function tbAgentSequences(agent: QuvmAgent): void {
           send("set", { name: seq, field, value });
         ctx.root.append(h("div", "prop-group", seq));
 
-        const kindSel = tbSelect(SEQUENCE_KIND_OPTIONS, kind, (v) => {
+        // a kind typed by hand that the generator does not know is shown as it is
+        const kindOptions: readonly (readonly [string, string])[] = SEQUENCE_KIND_OPTIONS.some(
+          ([v]) => v === kind
+        )
+          ? SEQUENCE_KIND_OPTIONS
+          : [[kind, `${kind} (not a kind)`] as const, ...SEQUENCE_KIND_OPTIONS];
+        const kindSel = tbSelect(kindOptions, kind, (v) => {
           set("kind", v);
-          if (v === "incrementing" || v === "nested") {
-            // the host asks for the field / the steps first, and the user may
-            // cancel: the control shows the YAML's value until it changes
-            kindSel.value = kind;
-          }
+          // the host may ask for a field / steps first (the user may cancel) or
+          // refuse the change: the control shows the YAML's value until the YAML
+          // changes, and the re-render that follows shows the new one
+          kindSel.value = kind;
         });
         ctx.root.append(tbPropRow("Kind", kindSel));
 
@@ -1429,6 +1437,9 @@ function tbAgentSequences(agent: QuvmAgent): void {
           const options: (readonly [string, string])[] = fields.map((f) => [f, f] as const);
           if (cur && !fields.includes(cur)) {
             options.unshift([cur, `${cur} (cannot be stepped)`] as const);
+          } else if (!cur) {
+            // no field in the YAML: say so, instead of showing the first as chosen
+            options.unshift(["", "— pick the field —"] as const);
           }
           ctx.root.append(tbPropRow("Field", tbSelect(options, cur, (v) => set("field", v))));
         }
@@ -1450,12 +1461,16 @@ function tbAgentSequences(agent: QuvmAgent): void {
           countIn.value = s.count != null ? String(s.count) : "";
           countIn.placeholder = "100";
           countIn.title = "the number of items it sends (the generator's default: 100)";
+          const shown = countIn.value;
           countIn.addEventListener("change", () => {
             // "" is also what the browser reports for text it cannot parse: that
-            // is a typo, not "back to the default"
-            if (!countIn.validity.badInput) {
-              set("count", countIn.value);
+            // is a typo, not "back to the default"; and a count below 1 is refused
+            // by QuickUVM — neither is sent, and the field shows the YAML again
+            if (countIn.validity.badInput || (countIn.value !== "" && !/^[1-9]\d*$/.test(countIn.value))) {
+              countIn.value = shown;
+              return;
             }
+            set("count", countIn.value);
           });
           ctx.root.append(tbPropRow("Items", countIn));
         }

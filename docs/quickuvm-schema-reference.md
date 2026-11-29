@@ -278,11 +278,14 @@ What `generate` does with each shape (the messages verbatim):
 | test with `sequence` and `vseq` | `set either 'sequence' (single-agent) or 'vseq' (virtual sequence), not both.` |
 | test `sequence.count` on a nested sequence | `is a nested sequence-of-sequences and has no item count to override — set count on its steps instead.` |
 | test `sequence` on a passive agent | `sequence selector targets passive agent 'b' — a passive agent builds no sequencer to run on.` |
-| test `sequence` on an agent with `replicas` > 1 / `instances` | refused — read in the validator (`a `sequence` selector is not supported on a multi-instance agent`), not reached by a probe: a replicated agent next to a second one is refused earlier (`must be the SOLE agent for now`) |
+| test `sequence` on an agent with `replicas` > 1 / `instances` | `a `sequence` selector is not supported on a multi-instance agent` (a sole replicated agent; next to a second agent the bench is refused earlier: `must be the SOLE agent for now`) |
+| an agent named `x` next to a library sequence `x_seq` (or `x_driver`, …) of another agent | **exit 0** — the agent's class and the sequence share one file |
+| `tests[].vseq` naming no declared virtual sequence | `vseq 'v' is not a declared vsequence` |
 | sequences declared on a passive agent | exit 0 (generated, nothing can run them) |
 
-The two **exit 0** rows are why Architect checks the name itself
-(`sequenceNameBlocker`, `src/yamlops.ts`). Also measured: `<agent>_seq` repeats
+The three **exit 0** rows are why Architect checks the names itself
+(`sequenceNameBlocker` and `agentNameVsSequences`, `src/yamlops.ts` /
+`src/sequences.ts`). Also measured: `<agent>_seq` repeats
 `tests[0].num_items` times — the FIRST test's — whichever test starts it, so a
 later test's `num_items` does not shorten the default sequence it runs.
 

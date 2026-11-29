@@ -267,4 +267,21 @@ test("R3 (review, D19): the message override feeds the tree with localized text"
   assert.equal(decos[0].fixes.length, 1, "the repairs are untouched by the override");
 });
 
+// --- decision D28: a sequence QuickUVM would refuse, on the agent's box
+test("sequence-unusable: on the agent's box, a test's selector with its repair; an unknown agent on the Env", () => {
+  const decos = decosFromFindings([
+    F("sequence-unusable", "error", { what: "test", owner: "t1", agent: "cmd", sequence: "one", why: "passive" }),
+    F("sequence-unusable", "error", { what: "vseq", owner: "v", agent: "ghost", sequence: "s", why: "unknown-agent" }),
+    F("sequence-unusable", "error", { what: "sequence", owner: "walk", agent: "cmd", sequence: "walk", why: "field", detail: "mode" }),
+  ]);
+  assert.deepEqual(decos.map((d) => [d.scope, d.agent]), [["agent", "cmd"], ["env", undefined], ["agent", "cmd"]]);
+  assert.match(decos[0].message, /test "t1" runs sequence "one" of agent "cmd": a passive agent builds no sequencer/);
+  assert.deepEqual(decos[0].fixes, [
+    { label: 'Run the default sequence in "t1"', action: "editTest", args: { name: "t1", field: "sequence", value: "" } },
+  ]);
+  assert.deepEqual(decos[1].fixes, [], "a step has no one-click repair");
+  assert.match(decos[2].message, /sequence "walk": it steps "mode"/);
+  assert.ok(statusIdsTb(decos, new Set(["agent:cmd", "env"])).has("agent:cmd"));
+});
+
 console.log(`\ntest-status: ${passed} tests passed.`);

@@ -279,5 +279,21 @@
   "Remove the sequence {0}": "Șterge secvența {0}",
   "a sequence has this name — a test and a sequence are both classes": "o secvență are acest nume — un test și o secvență sunt amândouă clase",
   "the agent's default sequence": "secvența implicită a agentului",
-  "Virtual sequence {0}: the sequence agent {1} runs": "Secvența virtuală {0}: secvența pe care o rulează agentul {1}"
+  "Virtual sequence {0}: the sequence agent {1} runs": "Secvența virtuală {0}: secvența pe care o rulează agentul {1}",
+  "QuickUVM Architect: the sequence {0} was not found in the sequences of agent {1} — if they are an alias of a shared list, edit that list in the text.": "QuickUVM Architect: secvența {0} nu a fost găsită printre secvențele agentului {1} — dacă ele sunt un alias al unei liste partajate, editează lista aceea în text.",
+  "a sequence has this name — a virtual sequence and a sequence are both classes": "o secvență are acest nume — o secvență virtuală și o secvență sunt amândouă clase",
+  "what the tests {0} were set to run": "ce erau setate să ruleze testele {0}",
+  "Remove": "Șterge",
+  "the agent does not exist in this configuration": "agentul nu există în această configurație",
+  "the agent has no sequence of that name": "agentul nu are nicio secvență cu acest nume",
+  "a passive agent builds no sequencer": "un agent pasiv nu construiește niciun secvențiator",
+  "a responder's sequencer is owned by its responder sequence": "secvențiatorul unui responder aparține secvenței lui de răspuns",
+  "a replicated or multi-instance agent runs its default sequence on every instance": "un agent replicat sau multi-instanță rulează secvența implicită pe fiecare instanță",
+  "a nested sequence has no item count to override": "o secvență imbricată nu are un număr de elemente de suprascris",
+  "it steps \"{0}\", which is not a plain, randomizable input port without enum or constraint": "parcurge „{0}\", care nu este un port de intrare simplu, randomizabil, fără enum și fără constrângere",
+  "its step \"{0}\" is not a plain sequence of the agent": "pasul ei „{0}\" nu este o secvență simplă a agentului",
+  "a nested sequence needs at least one step": "o secvență imbricată are nevoie de cel puțin un pas",
+  "Test \"{0}\" runs sequence \"{1}\" of agent \"{2}\": {3} — quick-uvm refuses it": "Testul „{0}\" rulează secvența „{1}\" a agentului „{2}\": {3} — quick-uvm o refuză",
+  "Virtual sequence \"{0}\" starts \"{1}\" on agent \"{2}\": {3} — quick-uvm refuses it": "Secvența virtuală „{0}\" pornește „{1}\" pe agentul „{2}\": {3} — quick-uvm o refuză",
+  "Sequence \"{0}\" of agent \"{1}\": {2} — quick-uvm refuses it": "Secvența „{0}\" a agentului „{1}\": {2} — quick-uvm o refuză"
 }

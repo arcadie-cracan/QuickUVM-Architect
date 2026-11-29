@@ -20,6 +20,7 @@ import { ConfigService, TbEditTarget } from "./config";
 import { kindBlockers, layoutBlockers } from "./benchid";
 import { coveredAgent, parseBinSpec, scoreboardEndpoints } from "./coverage";
 import { CLOCK_RE, resetIsActiveLow, SV_IDENT_RE, SV_KEYWORDS } from "./heuristics";
+import { sequencesOf } from "./sequences";
 import { MULTI_FIELDS } from "./inspector";
 import { Instance, ModuleDef, Port, ProjectModel } from "./model";
 import type { FileChange } from "./preview";
@@ -1154,11 +1155,17 @@ export class Actions {
   /** every library sequence of the configuration (D28): each is a class and a
    *  file of its own, so a test or a virtual sequence cannot take its name */
   private librarySequenceNames(cfg: TbEditTarget): Set<string> {
-    return new Set(
-      (cfg.current.agents ?? []).flatMap((a) =>
-        (a.sequences ?? []).map((s) => s.name).filter((n): n is string => Boolean(n))
-      )
-    );
+    const agents: unknown = cfg.current.agents;
+    return new Set((Array.isArray(agents) ? agents : []).flatMap((a) => Actions.libraryOf(a)));
+  }
+
+  /** the names of an agent's library sequences — defensive: `sequences:` is not
+   *  one of the shapes the parser reports, and the file may be half typed
+   *  (`sequences: 5`, a bare `-`) */
+  private static libraryOf(agent: unknown): string[] {
+    return sequencesOf(agent)
+      .map((s) => s.name)
+      .filter((n): n is string => typeof n === "string" && n !== "");
   }
 
   private agentNames(cfg: TbEditTarget, activeOnly = false): string[] {
@@ -1593,7 +1600,9 @@ export class Actions {
           : taken.has(v)
             ? vscode.l10n.t("a virtual sequence with this name already exists")
             : librarySequences.has(v)
-              ? vscode.l10n.t("a sequence has this name — a test and a sequence are both classes")
+              ? vscode.l10n.t(
+                  "a sequence has this name — a virtual sequence and a sequence are both classes"
+                )
               : undefined,
     });
     if (!name) {
@@ -1627,9 +1636,7 @@ export class Actions {
     // only for an agent that has a library
     const steps: { agent: string; sequence: string }[] = [];
     for (const a of picked) {
-      const library = ((cfg.current.agents ?? []).find((x) => x.name === a)?.sequences ?? [])
-        .map((s) => s.name)
-        .filter((n): n is string => Boolean(n));
+      const library = Actions.libraryOf((cfg.current.agents ?? []).find((x) => x?.name === a));
       let sequence = `${a}_seq`;
       if (library.length) {
         const choice = await vscode.window.showQuickPick(
@@ -1774,6 +1781,7 @@ export class Actions {
   private agentCascade(name: string, target: TbEditTarget): string[] {
     const cfg = target.current;
     const out: string[] = [];
+    const gone = new Set<string>(); // the virtual sequences that go whole
     if ((cfg.analysis?.coverage ?? []).some((c) => coveredAgent(c) === name)) {
       out.push(vscode.l10n.t("its coverage collector"));
     }
@@ -1788,11 +1796,23 @@ export class Actions {
         continue;
       }
       // the sequence disappears only if ALL steps belong to the agent
+      const whole = body.every((st) => st.agent === name);
       out.push(
-        body.every((st) => st.agent === name)
+        whole
           ? vscode.l10n.t('virtual sequence "{0}"', v.name ?? "?")
           : vscode.l10n.t('a step in "{0}"', v.name ?? "?")
       );
+      if (whole) {
+        gone.add(v.name ?? "");
+      }
+    }
+    // the tests that ran a sequence of the agent, or a virtual sequence that
+    // goes with it: they run the default stimulus again
+    const tests = (cfg.tests ?? [])
+      .filter((t) => t?.sequence?.agent === name || (t?.vseq !== undefined && gone.has(t.vseq)))
+      .map((t) => t.name ?? "?");
+    if (tests.length) {
+      out.push(vscode.l10n.t("what the tests {0} were set to run", tests.join(", ")));
     }
     return out;
   }
@@ -2456,9 +2476,7 @@ export class Actions {
         case "add": {
           // the namespace is checked against the LIVE text (unsaved edits count)
           const text = await cfg.readText();
-          const taken = new Set(
-            (cfg.current.agents ?? []).flatMap((a) => (a.sequences ?? []).map((s) => s.name ?? ""))
-          );
+          const taken = this.librarySequenceNames(cfg);
           const newName = await vscode.window.showInputBox({
             title: vscode.l10n.t("New sequence of agent {0}", agentName),
             value: Actions.uniqueName(`${agentName}_burst`, taken),
@@ -2502,6 +2520,13 @@ export class Actions {
           }
           const cascade = ops.sequenceCascade(await cfg.readText(), agentName, name);
           if (!cascade) {
+            void vscode.window.showWarningMessage(
+              vscode.l10n.t(
+                "QuickUVM Architect: the sequence {0} was not found in the sequences of agent {1} — if they are an alias of a shared list, edit that list in the text.",
+                name,
+                agentName
+              )
+            );
             return;
           }
           const lines: string[] = [];
@@ -2570,7 +2595,7 @@ export class Actions {
             // `a, b, a` — one line, order and repeats as typed
             value = raw.split(/[\s,]+/).filter(Boolean);
           } else if (f === "kind") {
-            const current = (agent.sequences ?? []).find((s) => s.name === name);
+            const current = sequencesOf(agent).find((s) => s.name === name);
             const kind = (raw || "random") as ops.SequenceKind;
             if (kind !== (current?.kind ?? "random")) {
               const asked = await this.askSequenceExtra(agent, name, kind);
