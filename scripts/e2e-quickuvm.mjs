@@ -2077,7 +2077,8 @@ endpackage
 
   /** every tagged listing of a document against the stages of its bench */
   const checkListings = (docPath, stages, mustHave) => {
-    const doc = readFileSync(docPath, "utf8");
+    // (a Windows checkout has CRLF documents: the tags are matched line by line)
+    const doc = readFileSync(docPath, "utf8").replace(/\r\n/g, "\n");
     const listings = candy.taggedListings(doc);
     for (const [stage, listing] of listings) {
       assert.ok(stage in stages, `${docPath}: listing "${stage}" names no step of the bench`);
@@ -2222,7 +2223,7 @@ endpackage
     }
     let count = 0;
     for (const [docPath, set] of taken) {
-      const doc = readFileSync(docPath, "utf8");
+      const doc = readFileSync(docPath, "utf8").replace(/\r\n/g, "\n");
       for (const s of candy.taggedSeams(doc)) {
         assert.ok(set.has(`${s.file}:${s.section}`),
           `${docPath}: the code shown for ${s.file}:${s.section} fits no section of a generated bench`);

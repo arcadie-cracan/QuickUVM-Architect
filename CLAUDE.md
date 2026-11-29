@@ -1742,7 +1742,13 @@ designs — do not reintroduce the name collision.
   <file>:<section> -->`, shows the section WHOLE (its two marker lines
   included) and must fit a section of a generated file of its bench
   (`applySeam`) — an untagged ```yaml / ```systemverilog / ```c block fails
-  the suite. `npm run sim:candy -- <dir>` builds each bench ready to simulate
+  the suite. Scenario 18 reads the parts with CRLF normalised: the listing
+  tags are matched across a line end, a fresh Windows checkout has the
+  documents CRLF (`core.autocrlf`), and read raw `taggedListings` found NO
+  listing there ("no listing tagged final") — green only in the
+  copy the documents were written in, where they were LF. A gate that reads
+  a text file of the repository is tried on a fresh checkout before it is
+  called green. `npm run sim:candy -- <dir>` builds each bench ready to simulate
   from those fragments (real RTL over the stub, `tb/simulate.sh`); the
   simulation is done by hand and RECORDED in `docs/tutorial-candy-lovers.md`
   ("What was simulated": Xcelium 25.09, 29 Nov 2026, nine runs, all passing) —
