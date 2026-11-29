@@ -1599,6 +1599,52 @@ designs — do not reintroduce the name collision.
   throw in the add mutations; the host glue (`resolveText`, the modal, the
   message) runs only in VS Code and has no test.
 
+- **The sequence library and the "Candy Lovers" series** (decision D28, Nov
+  2026). An agent's `sequences:` and a test's `sequence:` have an editor (the
+  agent's **Sequences** section, the test's **Sequence** row; action
+  `editSequence`, `editTest` fields `sequence` / `sequence.count`). The rules
+  are the generator's, probed on quick-uvm 1.3.0 and locked in both directions
+  by `test:e2e` scenario 18 — in the pure `src/sequences.ts`, because the
+  webview needs them and must not bundle `yaml` (yamlops re-exports them).
+  What is edited is the library ENTRY, never a body (docs/07 anti-scope, as
+  amended): a directed / reset / error sequence is a skeleton, its body lives
+  in the generated file's pragma. Facts that cost a probe each: (1) quick-uvm
+  refuses a duplicate sequence name only INSIDE an agent and against that
+  agent's `<agent>_seq`; the same name on two agents, or a name that is a
+  test / a virtual sequence / another agent's default sequence, **exits 0 and
+  writes one file twice** — `sequenceNameBlocker` (yamlops) is the only wall,
+  and "Add test…" / "Virtual sequence" check the library's names too. (2)
+  `<agent>_seq` repeats **the FIRST test's `num_items`**, whichever test
+  starts it: a later test's Items row does not shorten the default sequence
+  (a generator fact the Tests section does not say yet). (3) `sequence` and
+  `vseq` are exclusive on a test: `setTestSequence` drops `vseq`,
+  `setTestField("vseq")` drops `sequence`. (4) Removing a sequence cascades
+  (`removeAgentSequence`: nested steps, a nested sequence left empty,
+  virtual-sequence steps, a virtual sequence left empty, the tests that named
+  any of them) and `removeAgent` now drops the test selectors of that agent;
+  making an agent passive does NOT cascade (as for virtual-sequence steps) —
+  the generator refuses at generate. (5) A kind change to incrementing /
+  nested needs a field / steps: the host asks, the user may cancel, so the
+  panel's Kind select is reset to the YAML's value until `config/full` says
+  otherwise. (6) Two agents with `enum` ports cannot share value names: both
+  `typedef enum` land in one package (exit 0; a redefinition to slang) —
+  neither quick-uvm nor Architect checks it; part 2 of the series avoids
+  enums for that reason. (7) **A C predictor is legal on one shape only** —
+  the bench's sole, single-stream, unwindowed scoreboard, no replicas /
+  instances / parameters, fields ≤ 64 bits: the Predictor row offered C
+  everywhere and the generator refused (`needs the SOLE scoreboard`).
+  `cPredictorBlocker` (`src/quickuvm.ts`) holds the walls; `addScoreboard`
+  and `setScoreboardField` check the RESULT (`assertCPredictors`), the row is
+  disabled with the reason. (8) The proposal strip groups pins by the name up
+  to the LAST underscore, so a pin named `<prefix>_sugar_free` is not in the
+  `<prefix>` group ("from 4 pins" on a five-pin stream) — part 2 says so and
+  selects by hand. The series' benches are folded ONCE, in
+  `scripts/candy-benches.mjs`, for both the e2e and the figures; a listing in
+  a part is tagged `<!-- listing: <stage> -->` and must be that stage's text
+  or a run of its whole lines (`listingMismatch`) — an untagged ```yaml block
+  fails the suite. A scene file may carry `openSections` (the harness returns
+  it from `getState`), which is how a figure shows a section the user opened.
+
 ## Current phase
 
 Phases 0–2 are closed: 0 (backend validation), 1 (extension skeleton + the
@@ -1994,4 +2040,14 @@ user in the Extension Development Host** (21 Nov 2026): the gestures and the
 cursor shapes in both view families, the sidebar's "Reset route" (the relay
 through the host), ⟲ with its undo, and the refresh of a second surface (the
 panel and a per-file editor on the same level).
+**The sequence-library editor (D28) and the "Candy Lovers" tutorial series are
+implemented** (Nov 2026): parts 1 (the jelly-bean taster: one agent, enums and
+constraints, the sequence library, a single-stream scoreboard, a coverage model
+with a cross, a test that runs a nested sequence, the C predictor) and 2 (two
+tasters: two agents, a virtual sequence, a scoreboard and a collector per
+stream) — `docs/tutorial-candy-lovers*.md`, fixtures under `examples-candy/`,
+`test:e2e` scenario 18, the figures under `docs/tutorial-shots/candy/`,
+`backend/tests/test_candy_fixtures.py`. The benches GENERATE; nothing in the
+series was simulated, and the walk through the steps in the Extension
+Development Host is the user's to do.
 The complete plan: `docs/06-plan-mvp.md`.

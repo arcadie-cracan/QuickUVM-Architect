@@ -91,7 +91,9 @@
   // send, as JSON (written by scripts/capture-shots.mjs from a real svmodel run
   // and from the YAML the real mutations write). Keys, all optional:
   //   model, configPath, config, resolved, children, overlay, sidecar,
-  //   viewId, mode, focus, select[], proposals[], status, results
+  //   viewId, mode, focus, select[], proposals[], status, results,
+  //   openSections[] (the Properties sections the user has opened: the webview
+  //   state a real panel keeps — `bench.tests`, `agent.sequences`, …)
   const SCENE_URL = params.get("scene");
   // verification config for mode=tb: DUT + 2 agents (active/passive) +
   // scoreboard/coverage/vseq/probe, so that all levels (top/env/agent) are
@@ -318,6 +320,11 @@
             // benches share view ids), and where an arrangement is saved to
             window.__sidecar = sc.sidecar ?? { schema_version: 1, views: {}, orphans: [] };
             window.__saveUrl = sc.saveUrl;
+            // the panel's persisted state: read once, at the first render of the
+            // Properties panel — which the messages below cause
+            if (sc.openSections) {
+              window.__state = { openSections: sc.openSections };
+            }
             // the host's order (panel.ts): layout, model, overlay, config, view
             send({ type: "layout/full", sidecar: window.__sidecar });
             if (sc.model) {
@@ -423,7 +430,7 @@
         }
       },
       getState() {
-        return undefined;
+        return window.__state; // undefined unless a scene set it (openSections)
       },
       setState(s) {
         console.log("[setState]", JSON.stringify(s));

@@ -32,6 +32,30 @@
       "outFiles": ["${workspaceFolder}/dist/**/*.js"],
       "preLaunchTask": "npm: build"
     },
+    // The "Candy Lovers" series (docs/tutorial-candy-lovers.md): one folder per part,
+    // each with its own design and its own configuration.
+    {
+      "name": "Run the extension (candy 1: jelly_bean_taster) -> docs/tutorial-candy-lovers-1-taster.md",
+      "type": "extensionHost",
+      "request": "launch",
+      "args": [
+        "--extensionDevelopmentPath=${workspaceFolder}",
+        "${workspaceFolder}/examples-candy/taster"
+      ],
+      "outFiles": ["${workspaceFolder}/dist/**/*.js"],
+      "preLaunchTask": "npm: build"
+    },
+    {
+      "name": "Run the extension (candy 2: jelly_bean_taster_subsystem) -> docs/tutorial-candy-lovers-2-subsystem.md",
+      "type": "extensionHost",
+      "request": "launch",
+      "args": [
+        "--extensionDevelopmentPath=${workspaceFolder}",
+        "${workspaceFolder}/examples-candy/subsystem"
+      ],
+      "outFiles": ["${workspaceFolder}/dist/**/*.js"],
+      "preLaunchTask": "npm: build"
+    },
     {
       "name": "Run the extension (examples/: demo_top regression design)",
       "type": "extensionHost",

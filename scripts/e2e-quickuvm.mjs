@@ -2029,4 +2029,194 @@ endpackage
   );
 }
 
+// --- scenario 18 (Nov 2026): THE "CANDY LOVERS" SERIES (docs/tutorial-candy-lovers*.md).
+// Three things are held here: (1) every YAML listing of the documents is what the
+// gestures write — the benches are folded once, in scripts/candy-benches.mjs, the
+// way the steps apply them, and each tagged listing is that text or a run of its
+// lines; (2) every bench generates and its top passes the elaboration lint;
+// (3) the walls the steps talk about are the generator's, checked in both
+// directions — the sequence library (decision D28) and the C predictor.
+{
+  const candy = await import(pathToFileURL(join(process.cwd(), "scripts/candy-benches.mjs")));
+  await esbuild.build({
+    entryPoints: ["src/resolved.ts"],
+    outfile: join(outDir, "resolved-candy.mjs"),
+    bundle: true,
+    format: "esm",
+    platform: "node",
+    logLevel: "silent",
+  });
+  const R = await import(pathToFileURL(join(outDir, "resolved-candy.mjs")));
+  // what the host asks before the first `analysis:` entry: a real `resolve` of the
+  // text as it stands, then the plan (docs/07 "Interim")
+  const keepOf = (text, gesture) => {
+    const d = mkdtempSync(join(tmpdir(), "quickuvm-e2e-candy-resolve-"));
+    writeFileSync(join(d, "b.quickuvm.yaml"), text);
+    const r = quickUvm(["resolve", "-c", join(d, "b.quickuvm.yaml")], d);
+    assert.equal(r.status, 0, `quick-uvm resolve failed:\n${r.stdout}${r.stderr}`);
+    const plan = R.keepOnFirstAnalysis(
+      R.parseResolved(r.stdout),
+      ops.parseQuvm(text).agents.map((a) => a.name),
+      gesture
+    );
+    assert.equal(plan.known, true, "the inferred set of a tutorial bench could not be read");
+    return plan;
+  };
+  const refused = (text) => {
+    const d = mkdtempSync(join(tmpdir(), "quickuvm-e2e-candy-wall-"));
+    writeFileSync(join(d, "b.quickuvm.yaml"), text);
+    const r = quickUvm(["generate", "-c", join(d, "b.quickuvm.yaml"), "-o", join(d, "tb")], d);
+    return { status: r.status, out: (r.stdout ?? "") + (r.stderr ?? ""), dir: d };
+  };
+  const read = (dir, f) => readFileSync(join(dir, "tb", f), "utf8");
+  // the generated CODE of a file: the templates comment between statements
+  const code = (dir, f) => stripComments(read(dir, f));
+
+  /** every tagged listing of a document against the stages of its bench */
+  const checkListings = (docPath, stages, mustHave) => {
+    const doc = readFileSync(docPath, "utf8");
+    const listings = candy.taggedListings(doc);
+    for (const [stage, listing] of listings) {
+      assert.ok(stage in stages, `${docPath}: listing "${stage}" names no step of the bench`);
+      const why = candy.listingMismatch(listing, stages[stage]);
+      assert.equal(why, null, `${docPath}: the listing "${stage}" is not what the gestures write — ${why}`);
+    }
+    for (const stage of mustHave) {
+      assert.ok(listings.some(([s]) => s === stage), `${docPath}: no listing tagged "${stage}"`);
+    }
+    // a ```yaml block without a tag would be a listing nothing holds
+    const all = (doc.match(/```yaml\n/g) ?? []).length;
+    assert.equal(all, listings.length, `${docPath}: ${all - listings.length} YAML listing(s) carry no "listing:" tag`);
+    console.log(`  ok    ${docPath}: ${listings.length} listing(s) are what the gestures write`);
+  };
+  // the lock's own proof: a paraphrased excerpt and a non-contiguous one are caught
+  assert.equal(candy.listingMismatch("b: 2\nc: 3\n", "a: 1\nb: 2\nc: 3\n"), null);
+  assert.match(candy.listingMismatch("b: 2\nc: 4\n", "a: 1\nb: 2\nc: 3\n"), /not in the configuration/);
+  assert.match(candy.listingMismatch("a: 1\nc: 3\n", "a: 1\nb: 2\nc: 3\n"), /contiguous/);
+
+  // ---------------------------------------------------------- part 1: the taster
+  const taster = candy.tasterStages(ops, keepOf);
+  checkListings("docs/tutorial-candy-lovers-1-taster.md", taster, ["final", "cmodel"]);
+  const td = generate("candy_taster", taster.final, [
+    "jb_if.sv", "jb_seq_item.svh", "jb_driver.svh", "jb_monitor.svh", "jb_agent.svh", "jb_seq.svh",
+    "one_bean.svh", "same_flavor_run.svh", "gift_box.svh", "gift_box_test.svh",
+    "jelly_bean_taster_test.svh", "jb_cov.svh", "jelly_bean_taster_scoreboard.svh",
+    "jelly_bean_taster_reference_model.svh", "jelly_bean_taster_env.svh", "tb_top.sv",
+  ]);
+  // what the steps say the generated text holds
+  const item = read(td, "jb_seq_item.svh");
+  for (const lit of ["NO_FLAVOR = 3'd0", "CHOCOLATE = 3'd4", "BLUE = 2'd2", "YUCKY = 2'd2"]) {
+    assert.ok(item.includes(lit), `jb_seq_item.svh: no enum literal ${lit}`);
+  }
+  assert.match(item, /rand flavor_e flavor;/);
+  assert.match(item, /^\s+taste_e taste;/m, "taste must not be rand: it is the DUT's answer");
+  assert.ok(item.includes(`${candy.FLAVOR_RULE};`) && item.includes(`${candy.COLOR_RULE};`),
+    "the port constraints did not reach the sequence item");
+  assert.match(code(td, "gift_box.svh"),
+    /same_flavor_run step_0;\s*same_flavor_run step_1;\s*same_flavor_run step_2;/,
+    "the gift box does not start three runs");
+  assert.match(read(td, "same_flavor_run.svh"), /int unsigned count = 4;[\s\S]*pragma quickuvm custom body begin/);
+  assert.match(code(td, "gift_box_test.svh"), /gift_box seq;[\s\S]*seq\.start\(e\.jb_agnt\.sqr\)/);
+  assert.match(code(td, "jelly_bean_taster_test.svh"), /jb_seq seq;/, "the first test runs the default sequence");
+  assert.match(read(td, "jb_cov.svh"),
+    /flavor_x_color_x_sugar_free_x_sour : cross flavor_cp, color_cp, sugar_free_cp, sour_cp;/);
+  assert.match(read(td, "jelly_bean_taster_reference_model.svh"), /UNFILLED_PREDICTOR/,
+    "the prediction seam is expected to be the generator's failing stub");
+  // the monitor pairs the recipe with the verdict of the NEXT clock (step 2 says so)
+  assert.match(code(td, "jb_monitor.svh"),
+    /t\.sour = vif\.sour;\s*@vif\.cb1;\s*void'\(\$cast\(t\.taste, vif\.cb1\.taste\)\);/,
+    "the generated monitor no longer samples the verdict one clock after the recipe");
+  console.log("  ok    candy 1: enums, constraints, the three sequences, the test's selector and the cross are in the generated text");
+
+  // the variation: the prediction in C — one more file, the DPI bridge
+  const cd = generate("candy_taster_c", taster.cmodel, ["jelly_bean_taster_reference_model.c"]);
+  assert.match(read(cd, "run.f"), /jelly_bean_taster_reference_model\.c/);
+  console.log("  ok    candy 1: the C predictor generates its .c file and lists it in run.f");
+
+  // ------------------------------------------------------- part 2: the subsystem
+  const sub = candy.subsystemStages(ops, keepOf);
+  checkListings("docs/tutorial-candy-lovers-2-subsystem.md", sub, ["final"]);
+  const sd = generate("candy_subsystem", sub.final, [
+    "jb1_if.sv", "jb2_if.sv", "two_beans.svh", "three_beans.svh", "recipe_vseq.svh", "recipe_test.svh",
+    "jelly_bean_taster_subsystem_virtual_sequencer.svh", "jb1_cov.svh", "jb2_cov.svh",
+    "jelly_bean_taster_subsystem_taste1_sb_reference_model.svh",
+    "jelly_bean_taster_subsystem_taste2_sb_reference_model.svh", "tb_top.sv",
+  ]);
+  assert.match(code(sd, "recipe_vseq.svh"),
+    /fork\s*jb1_seq1\.start\(p_sequencer\.jb1_sqr\);\s*jb2_seq2\.start\(p_sequencer\.jb2_sqr\);\s*join/);
+  assert.match(code(sd, "recipe_vseq.svh"), /two_beans jb1_seq1;\s*three_beans jb2_seq2;/);
+  assert.match(code(sd, "recipe_test.svh"), /recipe_vseq seq;[\s\S]*seq\.start\(e\.vsqr\)/);
+  console.log("  ok    candy 2: the virtual sequence forks each stream's library sequence, the test starts it");
+
+  // the two copies of the taster are one design
+  assert.equal(
+    readFileSync("examples-candy/subsystem/jelly_bean_taster.sv", "utf8").replace(/\r\n/g, "\n"),
+    readFileSync("examples-candy/taster/jelly_bean_taster.sv", "utf8").replace(/\r\n/g, "\n"),
+    "examples-candy/subsystem/jelly_bean_taster.sv is no longer a copy of the taster's"
+  );
+
+  // ------------------------------------------ the walls, in both directions
+  // (a) the sequence library's namespace: quick-uvm 1.3.0 exits 0 and writes ONE
+  //     file for two sequences of the same name — the mutation refuses first
+  const dupWall = sub.sequences.replace("- { name: three_beans, count: 3 }", "- { name: two_beans, count: 3 }");
+  assert.notEqual(dupWall, sub.sequences);
+  assert.throws(() => ops.addAgentSequence(sub.sequences, "jb2", { name: "two_beans", kind: "random" }),
+    /already has a sequence/);
+  const dup = refused(dupWall);
+  if (dup.status === 0) {
+    const pkg = read(dup.dir, "jelly_bean_taster_subsystem_tb_pkg.sv");
+    assert.equal((pkg.match(/`include "two_beans\.svh"/g) ?? []).length, 2,
+      "expected the one file to be included twice (the gap the mutation guards)");
+    console.log("  ok    candy: one sequence name on two agents — the generator exits 0 and includes one file twice; the mutation refuses it");
+  } else {
+    console.log("  ok    candy: one sequence name on two agents is REFUSED by the generator (fixed upstream); the mutation refuses it too");
+  }
+  // (b) the rules the editor's lists are built from: each is a refusal of the generator
+  const wall = (label, text, re) => {
+    const r = refused(text);
+    assert.notEqual(r.status, 0, `${label}: expected the generator to refuse it`);
+    assert.match(r.out, re, `${label}: refused for another reason:\n${r.out}`);
+  };
+  const lib = taster.sequences;
+  wall("incrementing over an enum field",
+    lib.replace("- { name: one_bean, count: 1 }", "- { name: one_bean, kind: incrementing, field: flavor }"),
+    /enum\/typed\/composite/);
+  assert.throws(() => ops.setAgentSequenceField(lib, "jb", "one_bean", "kind", "incrementing", { field: "flavor" }),
+    /cannot be stepped/);
+  assert.deepEqual(ops.incrementableFields(ops.parseQuvm(lib).agents[0]), ["sugar_free", "sour"]);
+  wall("a nested sequence as a step",
+    lib.replace("- { name: one_bean, count: 1 }", "- { name: one_bean, kind: nested, steps: [ gift_box ] }"),
+    /itself nested/);
+  assert.throws(() => ops.setAgentSequenceField(lib, "jb", "one_bean", "kind", "nested", { steps: ["gift_box"] }),
+    /not a plain sequence/);
+  wall("a test with a sequence AND a vseq",
+    sub.final.replace("- { name: recipe_test, vseq: recipe_vseq }",
+      "- { name: recipe_test, vseq: recipe_vseq, sequence: { agent: jb1, name: two_beans } }"),
+    /not both/);
+  assert.equal(
+    ops.parseQuvm(ops.setTestSequence(sub.final, "recipe_test", { agent: "jb1", name: "two_beans" }))
+      .tests.find((x) => x.name === "recipe_test").vseq,
+    undefined, "selecting a sequence must drop the test's vseq");
+  wall("a count override on a nested sequence",
+    taster.final.replace("sequence: { agent: jb, name: gift_box }", "sequence: { agent: jb, name: gift_box, count: 2 }"),
+    /no item count to override/);
+  assert.throws(() => ops.setTestSequence(taster.final, "gift_box_test", { agent: "jb", name: "gift_box", count: 2 }),
+    /no item count/);
+  wall("a selector on a passive agent", ops.setAgentActive(taster.final, "jb", false), /passive agent/);
+  // removing a sequence leaves a bench that still generates (the cascade is complete)
+  generate("candy_taster_seq_removed", ops.removeAgentSequence(taster.final, "jb", "same_flavor_run"), ["one_bean.svh"]);
+  generate("candy_subsystem_seq_removed", ops.removeAgentSequence(sub.final, "jb1", "two_beans"), ["three_beans.svh"]);
+  console.log("  ok    candy: the sequence editor's rules are the generator's (5 refusals); a removed sequence leaves a bench that generates");
+
+  // (c) the C predictor: the bench's only scoreboard, or refused — by both
+  assert.throws(() => ops.setScoreboardField(sub.final, "taste2_sb", "reference_model.language", "c"),
+    /only scoreboard/);
+  wall("a C predictor on a bench with two scoreboards",
+    sub.final.replace("- { name: taste2_sb, source: jb2 }",
+      "- { name: taste2_sb, source: jb2, reference_model: { language: c } }"),
+    /SOLE scoreboard/);
+  assert.equal(ops.cPredictorBlocker(ops.parseQuvm(taster.final), "taste_sb"), null);
+  console.log("  ok    candy: a C predictor on a two-scoreboard bench is refused by the mutation and by the generator");
+}
+
 console.log("the end-to-end flow (yamlops -> quick-uvm generate) is green");

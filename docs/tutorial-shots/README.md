@@ -1,11 +1,15 @@
 # Tutorial captures
 
-Captures of the QuickUVM Architect webview for the two tutorials:
+Captures of the QuickUVM Architect webview for the tutorials:
 
 - the **YAPP router** walkthrough, [`../yapp-router-walkthrough.html`](../yapp-router-walkthrough.html)
   — the eight files of this folder;
 - the **`yapp_buffer`** closure tutorial, [`../tutorial-yapp-buffer.md`](../tutorial-yapp-buffer.md)
-  — the files under [`yapp-buffer/`](yapp-buffer/).
+  — the files under [`yapp-buffer/`](yapp-buffer/);
+- the **"Candy Lovers"** series, [`../tutorial-candy-lovers.md`](../tutorial-candy-lovers.md)
+  — the files under [`candy/`](candy/), `1-…` for part 1 and `2-…` for part 2. Their
+  configurations are the ones `npm run test:e2e` holds the documents' listings to
+  (`scripts/candy-benches.mjs`).
 
 They are **real renders of the shipped webview bundle** (`dist/webview.js`, through
 `scripts/harness.html`), photographed by a headless Chrome / Edge at 2x — header,
