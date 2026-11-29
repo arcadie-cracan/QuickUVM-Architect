@@ -776,9 +776,39 @@ ${sbs.map((s) => `    - ${s}`).join("\n")}
   for (const junk of [
     bench(["5"]), bench([""]), bench(["{ source: }"]), bench(["{ name: sb1, source: b"]),
     "agents: 5\nanalysis:\n  scoreboards:\n    - { source: b }\n",
+    // a `source` that is not a string (it threw in the cross-block test, and
+    // took every finding of the file with it)
+    bench(["{ source: 7 }"]), bench(["{ source: [ b ] }"]), bench(["{ source: { b: 1 } }"]),
+    bench(["{ name: sb1, source: a, monitor: 7 }"]),
   ]) {
     assert.doesNotThrow(() => check(junk, MODEL), junk);
   }
+  // the first agent is the first ENTRY: with a null in front the generator
+  // refuses the file, and the finding does not read around it
+  const nullFirst = bench(["{ name: sb1, source: b }"]).replace("agents:\n", "agents:\n  -\n");
+  assert.deepEqual(only(check(nullFirst, MODEL)), []);
+  // where quick-uvm would refuse the MOVED bench (a parameterized first agent)
+  // the repair is not offered: no code for the quick fix, `blocked` for the texts
+  const params = bench(["{ name: sb1, source: b }"]).replace(
+    "  - name: a\n", "  - name: a\n    parameters: [ { name: W, default: 8 } ]\n");
+  const [blocked] = only(check(params, MODEL));
+  assert.equal(blocked.params.blocked, 1);
+  assert.equal(blocked.code, undefined);
+  assert.equal(blocked.severity, "error");
+  // a VIP agent as the first one: reported (its item is another package's)
+  const vipFirst = `dut: { name: soc_top, clock: clk, reset: '' }
+layout: packaged
+agents:
+  - { name: io, from_vip: vip/io.qvip }
+  - name: b
+    interface: b_if
+    sequence_item: b_item
+    ports: { outputs: [ { name: dout, width: 16 } ] }
+analysis:
+  scoreboards:
+    - { name: sb1, source: b }
+`;
+  assert.deepEqual(only(check(vipFirst, MODEL)).map((x) => [x.params.agent, x.params.first]), [["b", "io"]]);
 });
 
 console.log(`\ntest-configcheck: ${passed} tests passed.`);

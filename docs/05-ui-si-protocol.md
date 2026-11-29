@@ -180,23 +180,49 @@ confirmation) adds its messages here as well, at implementation time.
   QuickUVM#137): quick-uvm types a bench's sole single-stream scoreboard
   with the FIRST agent's sequence item whatever its `source` says, and the
   environment connects the agent `source` names — exit 0, a bench that does
-  not elaborate (`*E,TYCMPAT`; eleven shapes elaborated with Xcelium, the
+  not elaborate (`*E,TYCMPAT`; thirteen shapes elaborated with Xcelium, the
   list is in `soleScoreboardOffFirst`, `src/quickuvm.ts`). "Add scoreboard"
   and the scoreboard's Source field write it all the same: it is also the
   state a bench passes through on its way to a scoreboard per agent, where
   each is typed with its own source. It is REPORTED — the finding
   `sb-source-not-first`: an error in Problems on the `source` value and on
-  the scoreboard's box (on Env at the testbench level). Its repair is the
-  action `makeAgentFirst {agent}` (`makeAgentFirst` in `src/yamlops.ts`):
-  the source agent's entry moves to the front of `agents`, whole, each
-  agent's leading comment staying with its agent. The badge's fix and the
-  Problems quick-fix (command `quickuvm.makeAgentFirst`) are that one
-  gesture; the message of the finding names the other way out, a second
-  scoreboard on the first agent. The move asks the C predictor's walls
-  again (the bridge marshals the first agent's fields) and is refused where
-  it would break one. Not reported: a two-stream scoreboard, a bench with
-  two scoreboards, a composition, `kind: vip`, a VIP agent on either side
-  (its item is in another file), a file with a merge key.
+  the scoreboard's box (on Env at the testbench level), whose text names
+  both ways out: the source agent moved first, or a second scoreboard on
+  the first agent. Not reported: a two-stream scoreboard; two or more
+  scoreboards; what the generator REFUSES for another reason, so that
+  "generates and does not elaborate" is never said of a bench that does not
+  generate (a `monitor` that is there at all, even empty; a replicated or
+  multi-instance agent beside a second agent; a parameterized agent that
+  is not the first; a composition; `kind: vip`; a `source` that names
+  nobody — `sb-unknown-agent`'s); two agents that name one
+  `sequence_item`; and, in `checkConfig`, a file with a merge key. A VIP
+  agent on either side IS reported: its item is another package's.
+- **The repair, `makeAgentFirst {agent}`** (`makeAgentFirst` in
+  `src/yamlops.ts`; the badge's fix and the Problems quick-fix, command
+  `quickuvm.makeAgentFirst`, are this one gesture): the source agent's
+  entry moves to the front of `agents`, whole. The first agent is
+  quick-uvm's PRIMARY one, and more than the scoreboard follows it
+  (`agentFirstEffects` in `src/quickuvm.ts`, each read in the generator and
+  held by `test:e2e` scenario 19):
+  - *refused by the mutation* — a parameterized first agent (quick-uvm
+    allows parameters on the first agent only: the finding then carries
+    `blocked`, offers no fix and names the second scoreboard alone), a C
+    predictor whose bridge would marshal a field over 64 bits (an unnamed
+    scoreboard included), and a move that YAML anchors make unsafe (an
+    alias in front of its anchor, a re-used anchor name: the data of the
+    result must be the data of the input, the order apart);
+  - *asked by the host first*, in the confirmation of R19 with the tests
+    named — a test with neither `vseq:` nor `sequence:` runs the default
+    sequence of the first agent that sends stimulus whenever there is no
+    auto virtual sequence (a declared virtual sequence turns it off), so
+    it would change agent; a responder-only bench would wait on another
+    clock; a sequential auto virtual sequence would run in another order;
+    with a VIP agent the host says it cannot tell. Where none applies the
+    move is one click;
+  - *said afterwards* — code already written in the predictor's marked
+    sections is kept by the next generation as it was written.
+  Each agent's leading comment stays with its agent, and a comment on the
+  `agents:` line stays with the list.
 - **A constraint that ends with `;`** (Nov 2026; QuickUVM#131): quick-uvm
   appends the semicolon when it renders the item's constraint block, so the
   file's own gives `;;` — exit 0, a class that does not compile. The port

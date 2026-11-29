@@ -342,6 +342,15 @@ test("sb-source-not-first: on the scoreboard's box, with the move as its repair"
   assert.deepEqual(decos.map((d) => [d.scope, d.name, d.key]), [["scoreboard", "sb1", "sb1"]]);
   assert.match(decos[0].message, /first agent \("a"\)/);
   assert.match(decos[0].message, /generate and not elaborate/);
+  // the text beside the fix names BOTH ways out, as the Problems message does
+  assert.match(decos[0].message, /make "b" the first agent, or add a scoreboard on "a" as well/);
+  // where the move would be refused there is no fix, and the text says why
+  const blocked = decosFromFindings([
+    F("sb-source-not-first", "error", { sb: "sb1", named: 1, agent: "b", first: "a", node: "sb1", blocked: 1 }),
+  ]);
+  assert.deepEqual(blocked[0].fixes, []);
+  assert.match(blocked[0].message, /add a scoreboard on "a" as well \("b" cannot be moved first: "a" is parameterized\)/);
+  assert.doesNotMatch(blocked[0].message, /make "b" the first agent/);
   assert.deepEqual(decos[0].fixes, [
     { label: 'Make "b" the first agent', action: "makeAgentFirst", args: { agent: "b" } },
   ]);

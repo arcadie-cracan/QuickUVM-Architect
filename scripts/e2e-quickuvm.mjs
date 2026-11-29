@@ -2503,7 +2503,137 @@ endpackage
     console.log("  ok    the only scoreboard on the second agent is typed with the FIRST agent's item and connected to its source (QuickUVM#137: generates, does not elaborate); with the source agent moved first the two agree");
   } else {
     assert.equal(gap.item, "b_seq_item");
-    console.log("  ok    the only scoreboard on the second agent is now typed with its SOURCE agent's item (QuickUVM#137 fixed upstream) — the sb-source-not-first finding may go; moving the agent first still generates");
+    console.log("  ok    the only scoreboard on the second agent is now typed with its SOURCE agent's item (QuickUVM#137 fixed upstream) — the sb-source-not-first finding is a FALSE error on this generator: limit it to the versions before the fix (1.3.0 stays supported), do not just drop it");
+  }
+
+  const gen = (text, files = {}) => {
+    const d = mkdtempSync(join(tmpdir(), "quickuvm-e2e-sbfirst-"));
+    writeFileSync(join(d, "b.quickuvm.yaml"), text);
+    for (const [f, body] of Object.entries(files)) {
+      writeFileSync(join(d, f), body);
+    }
+    const r = quickUvm(["generate", "-c", join(d, "b.quickuvm.yaml"), "-o", join(d, "tb")], d);
+    return { status: r.status, out: (r.stdout ?? "") + (r.stderr ?? ""), dir: d };
+  };
+  const withParams = (text, agent) => {
+    const out = text.replace(`  - name: ${agent}\n`, `  - name: ${agent}\n    parameters: [ { name: W, default: 8 } ]\n`);
+    assert.notEqual(out, text, `the parameters of ${agent} were not written`);
+    return out;
+  };
+  const noAutoVseq = (text) => text.replace("project:", "auto_virtual_sequences: false\nproject:");
+  const offFirst = (text) => ops.soleScoreboardOffFirst(ops.parseQuvm(text));
+
+  // (b) the rule is SILENT where the generator refuses the file — "generates and
+  //     does not elaborate" is never said about a bench that does not generate.
+  //     Each must still be refused, or the silence hides the gap again.
+  const accepted = [];
+  for (const [label, text, why] of [
+    ["an empty monitor", onB.replace("source: b }", 'source: b, monitor: "" }'), /unknown monitor agent/],
+    ["a replicated agent next to a second one", ops.setAgentField(onB, "a", "replicas", 2), /SOLE agent/],
+    ["a parameterized agent that is not the first", noAutoVseq(withParams(onB, "b")), /only the FIRST agent/],
+  ]) {
+    assert.equal(offFirst(text), null, `${label}: the rule should be silent`);
+    const r = gen(text);
+    if (r.status !== 0) {
+      assert.match(r.out, why, `${label}: refused for another reason:\n${r.out.slice(-500)}`);
+    } else {
+      accepted.push(label);
+    }
+  }
+
+  // (c) the WALL of the repair: only the first agent may be parameterized. The
+  //     bench with a parameterized first agent generates (and has the gap); with
+  //     the source agent in front of it the generator refuses it — so the
+  //     mutation refuses the move and the finding offers no repair.
+  const paramFirst = noAutoVseq(withParams(onB, "a"));
+  assert.ok(offFirst(paramFirst), "the gap is reported on a parameterized first agent too");
+  const pf = gen(paramFirst);
+  assert.equal(pf.status, 0, `a parameterized first agent should generate:\n${pf.out.slice(-500)}`);
+  assert.match(ops.agentFirstEffects(ops.parseQuvm(paramFirst), "b").blocker, /parameterized/);
+  assert.throws(() => ops.makeAgentFirst(paramFirst, "b"), /parameterized/);
+  // (the text the move would have written: the same bench, the agents created the other way round)
+  let swapped = ops.setDut(ops.newConfigText("cbox"), dut);
+  swapped = ops.createAgent(swapped, { name: "b", inputs: [{ name: "bx", width: 12 }], outputs: [{ name: "by", width: 12 }] });
+  swapped = ops.createAgent(swapped, { name: "a", inputs: [{ name: "ax", width: 4 }], outputs: [{ name: "ay", width: 4 }] });
+  swapped = noAutoVseq(withParams(ops.addScoreboard(swapped, { name: "sb1", source: "b" }), "a"));
+  const sw = gen(swapped);
+  if (sw.status !== 0) {
+    assert.match(sw.out, /only the FIRST agent/, `refused for another reason:\n${sw.out.slice(-500)}`);
+  } else {
+    accepted.push("a parameterized agent behind the source agent (the wall of makeAgentFirst may go)");
+  }
+  console.log(
+    accepted.length === 0
+      ? "  ok    sb-source-not-first is silent on what the generator refuses (an empty monitor, replicas beside a second agent, a parameterized agent that is not the first), and the move is refused in front of a parameterized agent, as the generator refuses that bench"
+      : `  ok    quick-uvm now GENERATES: ${accepted.join("; ")} (changed upstream) — soleScoreboardOffFirst / agentFirstEffects are silent or refuse there for nothing`
+  );
+
+  // (d) what a PLAIN test runs follows the first agent that sends stimulus once
+  //     there is no auto virtual sequence — which a declared one turns off. The
+  //     move changes it with nothing in the YAML diff to say so: the host asks
+  //     first, on what `agentFirstEffects` predicts. Held here against the
+  //     generator, both ways.
+  const declared = ops.addVirtualSequence(onB, {
+    name: "both", mode: "parallel",
+    steps: [{ agent: "a", sequence: "a_seq" }, { agent: "b", sequence: "b_seq" }],
+  });
+  const plain = ops.parseQuvm(declared).tests[0].name;
+  const startsOn = (label, text) => {
+    const r = gen(text);
+    assert.equal(r.status, 0, `${label}: should generate:\n${r.out.slice(-500)}`);
+    const f = listFiles(join(r.dir, "tb")).find((p) => basename(p) === `${plain}.svh`);
+    assert.ok(f, `${label}: no generated ${plain}.svh`);
+    const at = /seq\.start\(e\.(\w+?)(?:_agnt\.sqr)?\)/.exec(readFileSync(f, "utf8"))?.[1];
+    assert.ok(at, `${label}: the test's seq.start was not found`);
+    return at;
+  };
+  assert.deepEqual(ops.agentFirstEffects(ops.parseQuvm(declared), "b").retargeted, { tests: [plain], from: "a", to: "b" });
+  const was = startsOn("a declared virtual sequence", declared);
+  const is = startsOn("a declared virtual sequence, moved", ops.makeAgentFirst(declared, "b"));
+  // with the auto virtual sequence nothing is predicted, and nothing changes
+  assert.equal(ops.agentFirstEffects(ops.parseQuvm(onB), "b").retargeted, null);
+  assert.equal(startsOn("the auto virtual sequence", onB), "vsqr");
+  assert.equal(startsOn("the auto virtual sequence, moved", repaired), "vsqr");
+  if (was === "a" && is === "b") {
+    console.log(`  ok    a test with no sequence of its own (${plain}) starts on the first agent that sends once a virtual sequence is declared: on a, and on b after the move — agentFirstEffects predicts it; with the auto virtual sequence it starts on the virtual sequencer in both orders`);
+  } else {
+    assert.equal(was, is, `the test moved from ${was} to ${is}, which agentFirstEffects did not predict`);
+    console.log(`  ok    a plain test no longer follows the order of the agents (it starts on ${was} in both orders: changed upstream) — agentFirstEffects' retargeted tests, and the host's question, may go`);
+  }
+
+  // (e) a VIP agent is no reason for silence: its item comes from the VIP's
+  //     package, the local agent's from its own — never one type (compiled
+  //     once by hand, both ways round; here the generated types are read)
+  {
+    let vip = ops.setDut(ops.newConfigText("iovip"), { ...dut, module: "iovip" });
+    vip = ops.createAgent(vip, { name: "io", inputs: [{ name: "din", width: 8 }], outputs: [{ name: "dout", width: 8 }] });
+    vip = ops.setBenchField(ops.setBenchField(vip, "layout", "packaged"), "kind", "vip");
+    for (const tname of ops.parseQuvm(vip).tests.map((x) => x.name)) {
+      vip = ops.removeTest(vip, tname);
+    }
+    const v = gen(vip);
+    assert.equal(v.status, 0, `the VIP should generate:\n${v.out.slice(-500)}`);
+    const manifest = listFiles(join(v.dir, "tb")).find((f) => f.endsWith(".qvip"));
+    assert.ok(manifest, "the VIP emitted no manifest");
+    let bench = ops.addVipAgent(ops.setDut(ops.newConfigText("cbox"), dut), "io", "vip/" + basename(manifest));
+    bench = ops.createAgent(bench, { name: "b", inputs: [{ name: "bx", width: 12 }], outputs: [{ name: "by", width: 12 }] });
+    bench = ops.addScoreboard(bench, { name: "sb1", source: "b" });
+    assert.deepEqual(offFirst(bench), { index: 0, name: "sb1", source: "b", first: "io" });
+    const d = mkdtempSync(join(tmpdir(), "quickuvm-e2e-sbfirst-vip-"));
+    cpSync(join(v.dir, "tb"), join(d, "vip"), { recursive: true });
+    writeFileSync(join(d, "b.quickuvm.yaml"), bench);
+    const r = quickUvm(["generate", "-c", join(d, "b.quickuvm.yaml"), "-o", join(d, "tb")], d);
+    assert.equal(r.status, 0, `the bench that consumes the VIP should generate:\n${(r.stdout ?? "") + (r.stderr ?? "")}`);
+    const read = (re) => readFileSync(listFiles(join(d, "tb")).find((p) => re.test(basename(p))), "utf8");
+    const item = /uvm_subscriber\s*#\((\w+)\)/.exec(read(/^cbox_predictor\.svh$/))?.[1];
+    const agent = /(\w+)_agnt\.ap\.connect\(sb1\.axp\)/.exec(read(/^cbox_env\.svh$/))?.[1];
+    assert.equal(agent, "b");
+    assert.ok(item, "the predictor's type was not found");
+    console.log(
+      item === "b_seq_item"
+        ? "  ok    with a VIP agent first, the only scoreboard is now typed with its source agent's item (QuickUVM#137 fixed upstream)"
+        : `  ok    with a VIP agent first, the only scoreboard is typed with the VIP's item (${item}) and connected to the local agent b: the same gap, and sb-source-not-first reports it`
+    );
   }
 }
 

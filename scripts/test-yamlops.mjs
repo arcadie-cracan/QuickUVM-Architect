@@ -914,9 +914,23 @@ test("soleScoreboardOffFirst: silent where the file cannot tell", () => {
   // a composition, a VIP: other generator paths
   assert.equal(offFirst(`${onB}subenvs:\n  - { name: u1, config: c1.yaml }\n`), null);
   assert.equal(offFirst(onB.replace("project:", "kind: vip\nproject:")), null);
-  // a VIP agent on either side: its item is in another file
-  assert.equal(offFirst(onB.replace("  - name: a\n", "  - name: a\n    from_vip: some_vip\n")), null);
-  assert.equal(offFirst(onB.replace("  - name: b\n", "  - name: b\n    from_vip: some_vip\n")), null);
+  // what the generator REFUSES is not "generates and does not elaborate":
+  // a monitor that is there at all (it tests `is not None`), even an empty one
+  for (const monitor of ['""', "''", "0", "false"]) {
+    assert.equal(offFirst(onB.replace("source: b }", `source: b, monitor: ${monitor} }`)), null, monitor);
+  }
+  // ... while a null monitor is single-stream to it, and the mismatch is generated
+  for (const monitor of ["~", "null", ""]) {
+    assert.ok(offFirst(onB.replace("source: b }", `source: b, monitor: ${monitor} }`)), `monitor: ${monitor}`);
+  }
+  // a replicated or multi-instance agent next to a second agent
+  assert.equal(offFirst(ops.setAgentField(onB, "a", "replicas", 2)), null);
+  assert.equal(offFirst(ops.setAgentField(onB, "b", "replicas", 2)), null);
+  assert.equal(offFirst(onB.replace("  - name: a\n", "  - name: a\n    instances: [ { name: a0 } ]\n")), null);
+  // a parameterized agent that is not the first (the generator says to reorder)
+  assert.equal(offFirst(onB.replace("  - name: b\n", "  - name: b\n    parameters: [ { name: W, default: 8 } ]\n")), null);
+  // ... on the FIRST agent the bench generates, and the mismatch with it
+  assert.ok(offFirst(onB.replace("  - name: a\n", "  - name: a\n    parameters: [ { name: W, default: 8 } ]\n")));
   // two agents that name one item: the types agree
   assert.equal(offFirst(onB.replace("sequence_item: b_seq_item", "sequence_item: a_seq_item")), null);
   // junk never throws
@@ -926,9 +940,155 @@ test("soleScoreboardOffFirst: silent where the file cannot tell", () => {
   ]) {
     assert.doesNotThrow(() => offFirst(junk), junk);
   }
-  // a null first entry is skipped, as the generator's list would not have it
-  assert.equal(offFirst("agents:\n  - { name: a }\n  - { name: b }\nanalysis:\n  scoreboards:\n    - { source: a }\n"), null);
+  // the first agent is the first ENTRY: a null or nameless one is a file the
+  // generator refuses, never a list to read around
+  const tail = "  - { name: a, sequence_item: a_item }\n  - { name: b, sequence_item: b_item }\nanalysis:\n  scoreboards:\n    - { source: b }\n";
+  assert.ok(offFirst(`agents:\n${tail}`), "the control: the shape, with nothing in front");
+  assert.equal(offFirst(`agents:\n  -\n${tail}`), null, "a null first entry");
+  assert.equal(offFirst(`agents:\n  - { interface: x_if }\n${tail}`), null, "a nameless first entry");
+  assert.equal(offFirst(`agents:\n  - { name: 7 }\n${tail}`), null, "a first entry with a numeric name");
 });
+
+test("soleScoreboardOffFirst: a VIP agent is no reason for silence (its item is another package's)", () => {
+  const onB = ops.addScoreboard(TWO_AGENTS, { name: "sb1", source: "b" });
+  const vip = (name) => onB.replace(
+    new RegExp(`  - name: ${name}\\n    interface: ${name}_if\\n    sequence_item: ${name}_seq_item\\n(?:    .*\\n|      .*\\n)*?(?=  - name|analysis:)`),
+    `  - { name: ${name}, from_vip: vip/${name}.qvip }\n`
+  );
+  // a VIP agent first, the scoreboard on the local one — and the other way round
+  for (const name of ["a", "b"]) {
+    const text = vip(name);
+    assert.notEqual(text, onB, `the VIP reference for ${name} was not written`);
+    assert.equal(ops.parseQuvm(text).agents.find((a) => a.name === name).from_vip, `vip/${name}.qvip`);
+    assert.deepEqual(offFirst(text), { index: 0, name: "sb1", source: "b", first: "a" }, name);
+  }
+  // two VIP agents: no `sequence_item` on either side, and still two types
+  const both = vip("a").replace(
+    /  - name: b\n(?:    .*\n|      .*\n)*?(?=analysis:)/, "  - { name: b, from_vip: vip/b.qvip }\n");
+  assert.equal(ops.parseQuvm(both).agents.filter((a) => a.from_vip).length, 2);
+  assert.ok(offFirst(both));
+});
+
+test("agentFirstEffects: what follows the first agent besides the scoreboard", () => {
+  const fx = (text, name = "b") => ops.agentFirstEffects(ops.parseQuvm(text), name);
+  const none = { blocker: null, retargeted: null, waitClock: null, vseqOrder: false, unsure: false };
+  const onB = ops.addScoreboard(TWO_AGENTS, { name: "sb1", source: "b" });
+  // two agents that send stimulus, the auto virtual sequence: every test starts both
+  assert.deepEqual(fx(onB), none);
+  assert.deepEqual(fx(onB, "a"), none, "already first");
+  assert.deepEqual(fx(onB, "nobody"), none);
+  // a declared virtual sequence turns the auto one off: a plain test runs the
+  // default sequence of the first agent that sends stimulus
+  const declared = ops.addVirtualSequence(onB, {
+    name: "both", mode: "parallel",
+    steps: [{ agent: "a", sequence: "a_seq" }, { agent: "b", sequence: "b_seq" }],
+  });
+  const dflt = ops.parseQuvm(declared).tests[0].name;
+  assert.deepEqual(fx(declared), { ...none, retargeted: { tests: [dflt], from: "a", to: "b" } });
+  // ... a test with a virtual sequence or a sequence of its own keeps its agent
+  const pinned = ops.setTestField(declared, dflt, "vseq", "both");
+  assert.deepEqual(fx(pinned), none);
+  // ... and `auto_virtual_sequences: false` does the same
+  const off = onB.replace("project:", "auto_virtual_sequences: false\nproject:");
+  assert.deepEqual(fx(off).retargeted, { tests: [dflt], from: "a", to: "b" });
+  // no test declared: the generator's own default test
+  assert.deepEqual(fx(off.replace(/tests:\n  - \{ name: \w+ \}\n/, "")).retargeted, { tests: [], from: "a", to: "b" });
+  // the first agent that SENDS is not the first entry: a passive or responder
+  // first agent leaves `b` the primary already, so nothing changes
+  assert.deepEqual(fx(ops.setAgentActive(off, "a", false)), none);
+  assert.deepEqual(fx(off.replace("  - name: a\n", "  - name: a\n    mode: responder\n")), none);
+  // ... a passive agent moved first does not take the tests either
+  assert.deepEqual(fx(ops.setAgentActive(off, "b", false)), none);
+  // the generator's booleans: `active: 0`, `auto_virtual_sequences: no`
+  assert.deepEqual(fx(off.replace("  - name: a\n", "  - name: a\n    active: 0\n")), none);
+  assert.ok(fx(onB.replace("project:", "auto_virtual_sequences: no\nproject:")).retargeted);
+  // a sequential auto virtual sequence follows the order
+  assert.deepEqual(fx(onB.replace("project:", "auto_vseq_mode: sequential\nproject:")), { ...none, vseqOrder: true });
+  // a responder-only bench waits on the first agent's clock: said when they differ
+  const responders = onB
+    .replace("  - name: a\n", "  - name: a\n    mode: responder\n    clock: clk_a\n")
+    .replace("  - name: b\n", "  - name: b\n    mode: responder\n    clock: clk_b\n")
+    .replace(/clock:\n  period: 10\n  unit: ns\n/, "clock:\n  - { name: clk_a, period: 10 }\n  - { name: clk_b, period: 37 }\n");
+  assert.ok(Array.isArray(ops.parseQuvm(responders).clock), "the clock list was not written");
+  assert.deepEqual(fx(responders), { ...none, waitClock: { from: "a", to: "b" } });
+  assert.deepEqual(fx(responders.replace("clock: clk_b", "clock: clk_a")), none, "one clock for both");
+  // a WALL: a parameterized agent may only be the first
+  const params = onB.replace("  - name: a\n", "  - name: a\n    parameters: [ { name: W, default: 8 } ]\n");
+  assert.match(fx(params).blocker, /"a" is parameterized/);
+  assert.equal(fx(params.replace("- name: a\n    parameters", "- name: a\n    x_parameters")).blocker, null);
+  // a VIP agent: its mode is in another file
+  assert.equal(fx(onB.replace("  - name: a\n", "  - name: a\n    from_vip: v.qvip\n")).unsure, true);
+  // junk never throws
+  for (const junk of ["agents: 5\n", "agents:\n  -\n  - { name: b }\n", "tests: 5\nagents:\n  - { name: a }\n  - { name: b }\n", ""]) {
+    assert.doesNotThrow(() => fx(junk), junk);
+  }
+});
+
+test("makeAgentFirst: refused in front of a parameterized agent (quick-uvm allows parameters on the first only)", () => {
+  const onB = ops.addScoreboard(TWO_AGENTS, { name: "sb1", source: "b" });
+  const params = onB.replace("  - name: a\n", "  - name: a\n    parameters: [ { name: W, default: 8 } ]\n");
+  assert.throws(() => ops.makeAgentFirst(params, "b"), /cannot be made the first agent: agent "a" is parameterized/);
+  // the parameterized agent itself moves first freely (what the generator asks for)
+  const second = onB.replace("  - name: b\n", "  - name: b\n    parameters: [ { name: W, default: 8 } ]\n");
+  assert.deepEqual(ops.parseQuvm(ops.makeAgentFirst(second, "b")).agents.map((a) => a.name), ["b", "a"]);
+});
+
+test("makeAgentFirst: an UNNAMED scoreboard in C has the same walls (it is generated as sbd)", () => {
+  const wide = ops.setAgentPortWidth(TWO_AGENTS, "b", "bx", 65);
+  const named = ops.addScoreboard(wide, { name: "sb1", source: "b" }).replace(
+    "source: b }", "source: b, reference_model: { language: c } }");
+  const unnamed = named.replace("name: sb1, ", "");
+  assert.equal(ops.parseQuvm(unnamed).analysis.scoreboards[0].name, undefined);
+  assert.throws(() => ops.makeAgentFirst(named, "b"), /"sb1" predicts in C/);
+  assert.throws(() => ops.makeAgentFirst(unnamed, "b"), /"sbd" predicts in C.*65 bits/);
+});
+
+test("makeAgentFirst: anchors — never an alias before its anchor, never an alias pointed elsewhere", () => {
+  const shared = /share values through YAML anchors/;
+  // the moved agent takes its ports from an EARLIER agent
+  const later = "agents:\n  - name: a\n    ports: &p { inputs: [ { name: x } ] }\n  - name: b\n    ports: *p\n";
+  assert.throws(() => ops.makeAgentFirst(later, "b"), shared);
+  // an entry that is itself an alias is that agent to every reader
+  const entry = "defs:\n  b: &b { name: b, interface: b_if }\nagents:\n  - { name: a }\n  - *b\n";
+  assert.equal(ops.parseQuvm(entry).agents[1].name, "b");
+  assert.equal(ops.makeAgentFirst("defs:\n  b: &b { name: b }\nagents:\n  - *b\n  - { name: a }\n", "b"),
+    "defs:\n  b: &b { name: b }\nagents:\n  - *b\n  - { name: a }\n", "already first: the original text");
+  // (anchored OUTSIDE the list: the alias may move, nothing is before its anchor)
+  assert.deepEqual(ops.parseQuvm(ops.makeAgentFirst(entry, "b")).agents.map((a) => a.name), ["b", "a"]);
+  // a re-used anchor name: after the move `*k` would be a's list, not b's
+  const reused = [
+    "agents:",
+    "  - name: a",
+    "    constraints: &k [ 'ax != 0' ]",
+    "  - name: b",
+    "    constraints: &k [ 'ax != 1' ]",
+    "  - name: c",
+    "    constraints: *k",
+    "",
+  ].join("\n");
+  assert.deepEqual(ops.parseQuvm(reused).agents[2].constraints, ["ax != 1"]);
+  assert.throws(() => ops.makeAgentFirst(reused, "b"), shared);
+  // ... and the same for an alias OUTSIDE the list (the rest of the file is data too)
+  const outside = reused.replace("  - name: c\n    constraints: *k\n", "") + "notes: *k\n";
+  assert.deepEqual(ops.parseQuvm(outside).notes, ["ax != 1"]);
+  assert.throws(() => ops.makeAgentFirst(outside, "b"), shared);
+  // an anchor that only LATER entries use moves with its entry, harmlessly
+  const fine = "agents:\n  - name: a\n  - name: b\n    ports: &p { inputs: [ { name: x } ] }\n  - name: c\n    ports: *p\n";
+  const moved = ops.makeAgentFirst(fine, "b");
+  assert.deepEqual(ops.parseQuvm(moved).agents.map((a) => a.name), ["b", "a", "c"]);
+  assert.deepEqual(ops.parseQuvm(moved).agents[2].ports, { inputs: [{ name: "x" }] });
+});
+
+test("makeAgentFirst: a comment on the `agents:` line stays with the list", () => {
+  const keyLine = "agents:   # every agent of the bench\n  - name: a\n  - name: b\n";
+  const out = ops.makeAgentFirst(keyLine, "b");
+  assert.match(out, /# every agent of the bench\n  - name: b\n  - name: a\n/);
+  // with a comment line above the first entry too: each goes where it was written
+  const both = "agents:   # every agent of the bench\n  # the command stream\n  - name: a\n  - name: b\n";
+  const out2 = ops.makeAgentFirst(both, "b");
+  assert.match(out2, /# every agent of the bench\n  - name: b\n  # the command stream\n  - name: a\n/);
+});
+
 
 test("makeAgentFirst: the entry moves whole, each comment stays with its agent", () => {
   const hand = [
@@ -957,6 +1117,9 @@ test("makeAgentFirst: the entry moves whole, each comment stays with its agent",
   // the comment written above `a` was the LIST's to the parser: it must not head `b`
   assert.match(out, /agents:\n  # the response stream\n  - name: b # checked\n/);
   assert.match(out, /\n  # the command stream\n  - name: a\n/);
+  // the blank line that set `b` apart now sets `a` apart from it
+  assert.match(out, /sequences: .*\n\n  # the command stream\n/);
+  assert.doesNotMatch(out, /agents:\n\n/);
   assert.match(out, /sequences: \[ \{ name: burst, kind: directed \} \]/);
   assert.match(out, /- \{ name: sb1, source: b \} +# the only one/);
   // the rest of the file is what it was

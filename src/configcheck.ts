@@ -10,6 +10,7 @@ import { Document, isMap, isScalar, isSeq, visit } from "yaml";
 import type { ProjectModel } from "./model";
 import { coveredAgent } from "./coverage";
 import {
+  agentFirstEffects,
   doubledSemicolon,
   enumClashes,
   isCrossBlockSb,
@@ -68,11 +69,13 @@ export type FindingKind =
    *  passive, a stepped field given an enum). A YAML-internal rule. */
   | "sequence-unusable"
   /** the bench's only scoreboard, single-stream, reads an agent that is not the
-   *  first — {sb, node?, named, agent, first}. quick-uvm generates that
+   *  first — {sb, node?, named, agent, first, blocked?}. quick-uvm generates that
    *  scoreboard for the FIRST agent's transactions and connects the agent
    *  `source` names: exit 0, does not elaborate (QuickUVM#137). The repair moves
-   *  the source agent first (`makeAgentFirst`). A YAML-internal rule. Carries
-   *  `code`. */
+   *  the source agent first (`makeAgentFirst`) and travels in `code`; where the
+   *  move itself would be refused (`blocked: 1` — a parameterized first agent)
+   *  there is no `code` and the message names the other way out. A
+   *  YAML-internal rule. */
   | "sb-source-not-first"
   /** a constraint that ends with `;` — {agent, port} for a port's `constraint:`,
    *  {agent, index} for an entry of the agent's `constraints:` list. quick-uvm
@@ -445,6 +448,8 @@ export function checkConfig(
   if (offFirst) {
     const entry = ydoc.getIn(["analysis", "scoreboards", offFirst.index], true);
     const drawn = scoreboardNodeIds(cfg)[offFirst.index];
+    // the repair is offered only where the move is one quick-uvm accepts
+    const blocked = agentFirstEffects(cfg, offFirst.source).blocker !== null;
     findings.push({
       kind: "sb-source-not-first",
       span: spanOf(isMap(entry) ? entry.get("source", true) : undefined) ?? spanOf(entry),
@@ -455,8 +460,9 @@ export function checkConfig(
         agent: offFirst.source,
         first: offFirst.first,
         ...(drawn ? { node: drawn.id.slice("sb:".length) } : {}),
+        ...(blocked ? { blocked: 1 } : {}),
       },
-      code: `${SB_FIRST_CODE}:${offFirst.source}`,
+      ...(blocked ? {} : { code: `${SB_FIRST_CODE}:${offFirst.source}` }),
     });
   }
   // a constraint with its own closing `;` — rendered `;;` (QuickUVM#131). Not

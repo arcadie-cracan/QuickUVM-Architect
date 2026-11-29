@@ -87,7 +87,7 @@ predictor's guard, and filed as
 
 | # | finding | exit code | taken as far as | what Architect does meanwhile |
 |---|---|---|---|---|
-| [#137](https://github.com/arcadie-cracan/QuickUVM/issues/137) | a bench's ONLY scoreboard, single-stream, with `source` on an agent that is not the first: its classes are typed with the first agent's item, the environment connects the source agent | 0 | compiled: `*E,TYCMPAT` at elaboration on ten shapes (flat, packaged, a selftest, three agents, a passive or responder first agent, with coverage, unnamed, an agent-driven reset, in C) and `*E,NOTCLM` on a windowed one; a two-stream scoreboard in either order, two scoreboards, and the same bench with the source agent first all elaborate | the `sb-source-not-first` error on the scoreboard, with the repair `makeAgentFirst` (the source agent moves to the front of `agents`); the gestures still write the shape, since it is a step on the way to a scoreboard per agent |
+| [#137](https://github.com/arcadie-cracan/QuickUVM/issues/137) | a bench's ONLY scoreboard, single-stream, with `source` on an agent that is not the first: its classes are typed with the first agent's item, the environment connects the source agent | 0 | compiled: `*E,TYCMPAT` at elaboration on twelve shapes (flat, packaged, a selftest, three agents, a passive or responder first agent, with coverage, unnamed, an agent-driven reset, in C, a VIP agent as the first one or as the source) and `*E,NOTCLM` on a windowed one; a two-stream scoreboard in either order, two scoreboards, and the same bench with the source agent first all elaborate | the `sb-source-not-first` error on the scoreboard, with the repair `makeAgentFirst` (the source agent moves to the front of `agents`, after a question where a test would change agent with it); the gestures still write the shape, since it is a step on the way to a scoreboard per agent |
 
 The cause is one line of `files_to_generate`: the single-stream branch takes
 `cfg.agents[0]` where the two-stream branch looks `source` up by name. The
@@ -96,7 +96,11 @@ reason, which is why `cPredictorBlocker` looks at `agents[0]`.
 
 Seen in passing and not filed: two agents that name the same
 `sequence_item` are accepted, and the item's file is included twice
-(`*E,DUPIDN`) — the family of #129.
+(`*E,DUPIDN`) — the family of #129. And a generator fact the repair had to
+learn (not a gap, but nowhere in the YAML): once a virtual sequence is
+declared there is no auto virtual sequence, and every test with neither
+`vseq:` nor `sequence:` runs the default sequence of the FIRST agent that
+sends stimulus only — the other agents are not driven by that test.
 
 ## What to do on this side when one is fixed
 
@@ -139,10 +143,16 @@ Seen in passing and not filed: two agents that name the same
 - **#137** — `test:e2e` scenario 19 reads the item the predictor is typed
   with against the agent the environment connects, and its line changes to
   "typed with its SOURCE agent's item (fixed upstream)". From that version
-  on the `sb-source-not-first` finding reports a bench that elaborates and
-  goes; `makeAgentFirst` is harmless and may stay as a gesture. If the fix
-  also moves the C bridge's 64-bit check to the source agent,
-  `cPredictorBlocker`'s `agents[0]` follows it.
+  on the `sb-source-not-first` finding is a FALSE error, with a repair that
+  reorders agents for nothing — unlike the reset's and the resolve fence's
+  walls it is not harmless afterwards. It must then be limited to the
+  generators before the fix (the host knows `quick-uvm --version`), not
+  dropped: 1.3.0 stays supported. Nothing fails by itself that day — the
+  scenario's line is the only signal. If the fix also moves the C bridge's
+  64-bit check to the source agent, `cPredictorBlocker`'s `agents[0]`
+  follows it, version for version. The scenario's other lines hold the
+  facts the repair rests on (the parameter wall, what a plain test runs)
+  and say so when one changes.
 
 ## Looked at and not filed
 

@@ -3692,18 +3692,79 @@ export class Actions {
   /**
    * The repair of the `sb-source-not-first` finding — the badge's fix on the
    * scoreboard's box and the Problems quick-fix are this one gesture: the agent
-   * moves to the front of `agents`, and the message says why that is the repair.
+   * moves to the front of `agents`.
+   *
+   * The first agent is quick-uvm's primary one, and a move can change what a
+   * TEST does with nothing in the YAML diff to say so (`agentFirstEffects`: a
+   * test that runs a default sequence starts it on another agent, a
+   * responder-only bench waits on another clock, a sequential auto virtual
+   * sequence runs in another order). Where it would, the gesture ASKS first,
+   * naming the tests; where it would not, it is one click.
    */
   async makeAgentFirst(agent: string, cfg: TbEditTarget = this.config): Promise<void> {
     if (!agent) {
       return;
     }
+    const mutate = (t: string): string => ops.makeAgentFirst(t, agent);
     try {
-      if (await cfg.apply((t) => ops.makeAgentFirst(t, agent))) {
+      const fx = ops.agentFirstEffects(ops.parseQuvm(await cfg.readText()), agent);
+      const detail: string[] = [];
+      if (fx.retargeted) {
+        detail.push(
+          fx.retargeted.tests.length
+            ? vscode.l10n.t(
+                'A test with no sequence of its own runs the default sequence of the first agent that sends stimulus: {0} would run it on "{1}" instead of "{2}".',
+                fx.retargeted.tests.join(", "),
+                fx.retargeted.to,
+                fx.retargeted.from
+              )
+            : vscode.l10n.t(
+                'The default test runs the default sequence of the first agent that sends stimulus: it would run it on "{0}" instead of "{1}".',
+                fx.retargeted.to,
+                fx.retargeted.from
+              )
+        );
+      }
+      if (fx.waitClock) {
+        detail.push(
+          vscode.l10n.t(
+            'The bench sends no stimulus of its own, and its tests wait on the clock of the first agent: they would count the periods of the clock of "{0}" instead of "{1}".',
+            fx.waitClock.to,
+            fx.waitClock.from
+          )
+        );
+      }
+      if (fx.vseqOrder) {
+        detail.push(
+          vscode.l10n.t(
+            'The default virtual sequence is sequential and follows the order of the agents: "{0}" would run first.',
+            agent
+          )
+        );
+      }
+      if (fx.unsure && !fx.blocker) {
+        detail.push(
+          vscode.l10n.t(
+            "The mode of a VIP agent is in its own file: a test that runs a default sequence may start on another agent after the move."
+          )
+        );
+      }
+      if (detail.length && !fx.blocker) {
+        const go = await this.confirmMutation(cfg, mutate, {
+          message: vscode.l10n.t('Make "{0}" the first agent of the bench?', agent),
+          detail: detail.join("\n\n"),
+          verb: vscode.l10n.t("Move"),
+          title: vscode.l10n.t('Make "{0}" the first agent', agent),
+        });
+        if (!go) {
+          return;
+        }
+      }
+      if (await cfg.apply(mutate)) {
         this.log.appendLine(`[actions] makeAgentFirst: ${agent} is the first agent`);
         void vscode.window.showInformationMessage(
           vscode.l10n.t(
-            'QuickUVM Architect: "{0}" is now the first agent of the bench — the one quick-uvm generates the only scoreboard for.',
+            'QuickUVM Architect: "{0}" is now the first agent of the bench — the one quick-uvm generates the only scoreboard for. If the bench was already generated, review the code in the marked sections of its predictor: the next generation keeps it as it was written.',
             agent
           )
         );
