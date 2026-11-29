@@ -377,6 +377,30 @@ const add = (name, built, shot) => {
       about: "part 2, step 4 — the Tests section: the recipe test runs the virtual sequence",
     });
   }
+
+  // part 3 — the registers
+  {
+    const model = svmodel(
+      join(ROOT, "examples-candy", "registers"),
+      "jelly_bean_reg_taster.sv",
+      "jelly_bean_reg_taster"
+    );
+    const st = candy.registersStages(ops, keepOf);
+    const G = (view, text) =>
+      scene("candy_registers", model, "jelly_bean_reg_taster.quickuvm.yaml", text, view);
+    add("candy3-agent", G({ name: "agent", mode: "symbol" }, st.agent), {
+      file: `${dir}3-01-bus-agent.png`, w: 1180, h: 560, query: "side=left",
+      about: "part 3, step 1 — the register taster's symbol with the bus agent on its seven data pins",
+    });
+    add("candy3-ral", G({ name: "ral", mode: "tb", focus: "" }, st.ral), {
+      file: `${dir}3-03-register-model.png`, w: PANEL_W, h: 2400, query: "only=inspector", trim: true,
+      about: "part 3, step 3 — the Register model section after \"Add register model…\"",
+    });
+    add("candy3-env", G({ name: "env", mode: "tb", focus: "env" }, st.final), {
+      file: `${dir}3-02-env.png`, w: 1180, h: 600, query: "only=canvas", arrange: true,
+      about: "part 3, steps 4–5 — inside the Env: the bus agent, the scoreboard, the collector",
+    });
+  }
 }
 
 // ------------------------------------------------------------------ the server

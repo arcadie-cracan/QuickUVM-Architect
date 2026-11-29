@@ -4,7 +4,7 @@
 // Requires quick-uvm installed (or importable via python): npm run test:e2e
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -2035,7 +2035,10 @@ endpackage
 // way the steps apply them, and each tagged listing is that text or a run of its
 // lines; (2) every bench generates and its top passes the elaboration lint;
 // (3) the walls the steps talk about are the generator's, checked in both
-// directions — the sequence library (decision D28) and the C predictor.
+// directions — the sequence library (decision D28) and the C predictor;
+// (4) the code the parts show for the marked sections fits the sections it
+// names (the benches are made ready to simulate; the simulation itself was
+// done by hand and is recorded in docs/tutorial-candy-lovers.md).
 {
   const candy = await import(pathToFileURL(join(process.cwd(), "scripts/candy-benches.mjs")));
   await esbuild.build({
@@ -2155,6 +2158,85 @@ endpackage
     "examples-candy/subsystem/jelly_bean_taster.sv is no longer a copy of the taster's"
   );
 
+  // ------------------------------------------------------- part 3: the registers
+  const reg = candy.registersStages(ops, keepOf);
+  checkListings("docs/tutorial-candy-lovers-3-registers.md", reg, ["agent", "ral", "final"]);
+  const rd = generate("candy_registers", reg.final, [
+    "bus_if.sv", "bus_driver.svh", "bus_monitor.svh", "reg_adapter.svh",
+    "jelly_bean_reg_taster_reg_test.svh", "recipe_reg_test.svh",
+    "jelly_bean_reg_taster_reference_model.svh", "jelly_bean_reg_taster_env.svh", "tb_top.sv",
+  ]);
+  // what step 3 says the three lines of `register_model:` generate
+  const renv = code(rd, "jelly_bean_reg_taster_env.svh");
+  for (const line of [
+    /env_cfg\.reg_model\.default_map\.set_sequencer\(bus_agnt\.sqr, bus_adapter\);/,
+    /env_cfg\.reg_model\.default_map\.set_auto_predict\(0\);/,
+    /reg_predictor\.map\s*=\s*env_cfg\.reg_model\.default_map;/,
+    /reg_predictor\.adapter\s*=\s*bus_adapter;/,
+    /bus_agnt\.ap\.connect\(reg_predictor\.bus_in\);/,
+  ]) {
+    assert.match(renv, line, "the environment's register wiring changed");
+  }
+  assert.match(code(rd, "jelly_bean_reg_taster_base_test.svh"),
+    /env_cfg\.reg_model = taster_reg_block::type_id::create\("reg_model"\);\s*env_cfg\.reg_model\.build\(\);\s*env_cfg\.reg_model\.lock_model\(\);/);
+  assert.match(code(rd, "jelly_bean_reg_taster_reg_test.svh"), /class reg_test extends[\s\S]*uvm_reg_hw_reset_seq[\s\S]*uvm_reg_bit_bash_seq/);
+  assert.match(read(rd, "jelly_bean_reg_taster_tb_pkg.sv"), /import taster_reg_pkg::\*;/);
+  assert.match(code(rd, "bus_monitor.svh"), /if \(tr\.req\) ap\.write\(tr\);/, "emit_when does not gate the monitor");
+  // the generated driver completes an item without reading the DUT's outputs —
+  // why the read data is a section of the reader's (step 6)
+  assert.doesNotMatch(code(rd, "bus_driver.svh"), /tr\.taste\s*=/);
+  // the register model the block names exists, with the two names of step 3
+  const ral = readFileSync("examples-candy/registers/ral/taster_reg_pkg.sv", "utf8");
+  assert.match(ral, /^package taster_reg_pkg;/m);
+  assert.match(ral, /class taster_reg_block extends uvm_reg_block;/);
+  assert.match(ral, /class recipe_reg_seq extends uvm_reg_sequence/);
+  console.log("  ok    candy 3: the register model's wiring, the generated register test and the monitor's gate are in the generated text");
+
+  // ------------------------- the code the parts show for the marked sections
+  // Each tagged fragment must fit a section of a generated file of its bench:
+  // the benches are made ready to simulate here exactly as `npm run sim:candy`
+  // makes them (no simulator in this test — docs/tutorial-candy-lovers.md
+  // records the run that was done by hand).
+  {
+    const dirs = { taster: td, taster_c: cd, subsystem: sd, registers: rd };
+    const taken = new Map();
+    for (const bench of candy.SIM_BENCHES) {
+      const tb = join(dirs[bench.name], "tb");
+      const generated = Object.fromEntries(
+        readdirSync(tb, { withFileTypes: true })
+          .filter((e) => e.isFile())
+          .map((e) => [e.name, readFileSync(join(tb, e.name), "utf8")])
+      );
+      const seams = candy.taggedSeams(readFileSync(bench.doc, "utf8"));
+      const { files, applied } = candy.readyToSimulate(bench, generated, seams, (p) => readFileSync(p, "utf8"));
+      // the real RTL replaced the stub: the generated one has no logic of its own
+      assert.equal(files[`tb/${basename(bench.rtl[0])}`], readFileSync(bench.rtl[0], "utf8").replace(/\r\n/g, "\n"));
+      assert.ok(generated[basename(bench.rtl[0])], `${bench.name}: no generated stub named ${basename(bench.rtl[0])}`);
+      for (const t of bench.tests) {
+        assert.ok(Object.values(files).some((f) => new RegExp(`class ${t} extends`).test(f)),
+          `${bench.name}: no generated test class ${t}`);
+      }
+      const set = taken.get(bench.doc) ?? new Set();
+      applied.forEach((a) => set.add(a));
+      taken.set(bench.doc, set);
+    }
+    let count = 0;
+    for (const [docPath, set] of taken) {
+      const doc = readFileSync(docPath, "utf8");
+      for (const s of candy.taggedSeams(doc)) {
+        assert.ok(set.has(`${s.file}:${s.section}`),
+          `${docPath}: the code shown for ${s.file}:${s.section} fits no section of a generated bench`);
+        count++;
+      }
+      // a fenced block of code without a tag would be code nothing ties to a section
+      const fenced = (doc.replace(/\r\n/g, "\n").match(/```(systemverilog|c)\n/g) ?? []).length;
+      assert.equal(fenced, candy.taggedSeams(doc).length, `${docPath}: a code block carries no "seam:" tag`);
+    }
+    // the applier's own proof: a fragment for a section that does not exist is refused
+    assert.throws(() => candy.applySeam("task t;\nendtask\n", { file: "x.svh", section: "body", code: "x" }), /no section/);
+    console.log(`  ok    candy: ${count} code fragment(s) of the parts fit the marked sections they name (ready to simulate; not simulated here)`);
+  }
+
   // ------------------------------------------ the walls, in both directions
   // (a) the sequence library's namespace: quick-uvm 1.3.0 exits 0 and writes ONE
   //     file for two sequences of the same name — the mutation refuses first
@@ -2217,6 +2299,65 @@ endpackage
     /SOLE scoreboard/);
   assert.equal(ops.cPredictorBlocker(ops.parseQuvm(taster.final), "taste_sb"), null);
   console.log("  ok    candy: a C predictor on a two-scoreboard bench is refused by the mutation and by the generator");
+
+  // (d) review: what a gesture ELSEWHERE can break is the generator's refusal too
+  //     (the `sequence-unusable` finding reports each before a generate)
+  // (on the bench before its `analysis:` block: a replicated agent with declared
+  // coverage is refused for that first)
+  wall("a selector on a replicated agent",
+    ops.setAgentField(
+      ops.setTestSequence(ops.addTest(taster.sequences, "run_one"), "run_one", { agent: "jb", name: "one_bean" }),
+      "jb", "replicas", 2),
+    /multi-instance agent/);
+  wall("an incrementing sequence whose field got a constraint",
+    ops.setAgentPortField(
+      ops.addAgentSequence(taster.final, "jb", { name: "walk", kind: "incrementing", field: "sour" }),
+      "jb", "sour", "constraint", "sour == 1"),
+    /per-field constraint/);
+  wall("a virtual-sequence step on an agent made passive", ops.setAgentActive(sub.final, "jb2", false), /passive agent/);
+  // an agent named so that one of its classes is a library sequence's: exit 0, one file
+  assert.throws(() => ops.renameAgent(sub.sequences.replace("name: two_beans", "name: front_seq"), "jb2", "front"),
+    /would generate a class "front_seq"/);
+  const clash = refused(
+    sub.sequences
+      .replace("name: two_beans", "name: front_seq")
+      .replace(/\bjb2\b/g, "front")
+      .replace(/\bjb2_/g, "front_")
+  );
+  if (clash.status === 0) {
+    const pkg = read(clash.dir, "jelly_bean_taster_subsystem_tb_pkg.sv");
+    assert.equal((pkg.match(/`include "front_seq\.svh"/g) ?? []).length, 2,
+      "expected the library sequence and the agent's default sequence to share one file");
+    console.log("  ok    candy: an agent whose default sequence is a library sequence's name — the generator exits 0 with one file for both; the mutations refuse it");
+  } else {
+    console.log("  ok    candy: an agent whose default sequence is a library sequence's name is REFUSED by the generator (fixed upstream); the mutations refuse it too");
+  }
+
+  // (e) the C predictor over a bench that is ALREADY generated (part 1, step 10):
+  //     quick-uvm will not drop the `prediction_logic` section of the existing
+  //     file — the extension passes no --allow-drop, so "Generate testbench" fails
+  //     until that file is removed, which is what the step says
+  {
+    const d = mkdtempSync(join(tmpdir(), "quickuvm-e2e-candy-regen-"));
+    const cfgFile = join(d, "b.quickuvm.yaml");
+    const gen = () => quickUvm(["generate", "-c", cfgFile, "-o", join(d, "tb")], d);
+    writeFileSync(cfgFile, taster.final);
+    assert.equal(gen().status, 0);
+    writeFileSync(cfgFile, taster.cmodel);
+    const over = gen();
+    const svh = join(d, "tb", "jelly_bean_taster_reference_model.svh");
+    if (over.status !== 0 || !existsSync(join(d, "tb", "jelly_bean_taster_reference_model.c"))) {
+      assert.match((over.stdout ?? "") + (over.stderr ?? ""), /prediction_logic[\s\S]*no home|allow-drop/,
+        "the regeneration failed for another reason");
+      rmSync(svh);
+      const again = gen();
+      assert.equal(again.status, 0, `after removing the file the bench should generate:\n${again.stdout}${again.stderr}`);
+      assert.ok(existsSync(join(d, "tb", "jelly_bean_taster_reference_model.c")));
+      console.log("  ok    candy 1: switching the predictor to C over a generated bench is refused (a marked section would be lost); without the old file it generates");
+    } else {
+      console.log("  ok    candy 1: switching the predictor to C over a generated bench now regenerates as it is (the step's warning may go)");
+    }
+  }
 }
 
 console.log("the end-to-end flow (yamlops -> quick-uvm generate) is green");

@@ -57,6 +57,20 @@
       "preLaunchTask": "npm: build"
     },
     {
+      // its .vscode/settings.json narrows quickuvm.sourceGlob to the top-level
+      // *.sv: ral/taster_reg_pkg.sv is testbench code (it imports uvm_pkg) and
+      // must not be parsed as part of the design
+      "name": "Run the extension (candy 3: jelly_bean_reg_taster) -> docs/tutorial-candy-lovers-3-registers.md",
+      "type": "extensionHost",
+      "request": "launch",
+      "args": [
+        "--extensionDevelopmentPath=${workspaceFolder}",
+        "${workspaceFolder}/examples-candy/registers"
+      ],
+      "outFiles": ["${workspaceFolder}/dist/**/*.js"],
+      "preLaunchTask": "npm: build"
+    },
+    {
       "name": "Run the extension (examples/: demo_top regression design)",
       "type": "extensionHost",
       "request": "launch",

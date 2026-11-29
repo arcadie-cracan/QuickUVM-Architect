@@ -155,6 +155,7 @@ npm run test:preview     # the diff preview (docs/08 R19): the +/- line summary 
 npm run test:trace       # diagram <-> generated code (docs/08 R20): file owner, identifier pattern, lit lines, lenses, report
 npm run test:e2e         # yamlops -> real quick-uvm generate + the elaboration lint of every generated top (needs quick-uvm)
 npm run shots            # the tutorials' figures: the real webview, captured (docs/tutorial-shots/); `-- --arrange` to place the blocks by hand first
+npm run sim:candy -- <dir>  # the "Candy Lovers" benches READY TO SIMULATE (real RTL, the tutorials' code in the marked sections); no simulator is run
 ```
 
 F5 in VSCode (the configuration "Run the extension (examples/: demo_top
@@ -1608,12 +1609,19 @@ designs — do not reintroduce the name collision.
   webview needs them and must not bundle `yaml` (yamlops re-exports them).
   What is edited is the library ENTRY, never a body (docs/07 anti-scope, as
   amended): a directed / reset / error sequence is a skeleton, its body lives
-  in the generated file's pragma. Facts that cost a probe each: (1) quick-uvm
-  refuses a duplicate sequence name only INSIDE an agent and against that
-  agent's `<agent>_seq`; the same name on two agents, or a name that is a
-  test / a virtual sequence / another agent's default sequence, **exits 0 and
-  writes one file twice** — `sequenceNameBlocker` (yamlops) is the only wall,
-  and "Add test…" / "Virtual sequence" check the library's names too. (2)
+  in the generated file's pragma. Facts that cost a probe, a review finding or
+  a simulation each: (1) quick-uvm refuses a duplicate sequence name only
+  INSIDE an agent and against that agent's `<agent>_seq`; the same name on two
+  agents, a name that is a test / a virtual sequence / another agent's default
+  sequence, or an AGENT created or renamed so that one of its classes
+  (`<name>_seq`, `<name>_driver`, …) is a library sequence's name, **exits 0
+  and writes one file for two classes**. The wall has two sides and both are
+  mutation-level: `sequenceNameBlocker` (the sequence's side; it also knows
+  the per-scoreboard file names `<dut>_<sb>_scoreboard`, `tb_top`, `clkgen`)
+  and `agentNameVsSequences` in `createAgent` / `renameAgent` (the agent's
+  side — the first cut guarded one direction only; the proposal strip creates
+  agents with no input box, so a host-only check would not have covered it);
+  `addTest` / `addVirtualSequence` refuse a library sequence's name too. (2)
   `<agent>_seq` repeats **the FIRST test's `num_items`**, whichever test
   starts it: a later test's Items row does not shorten the default sequence
   (a generator fact the Tests section does not say yet). (3) `sequence` and
@@ -1621,28 +1629,75 @@ designs — do not reintroduce the name collision.
   `setTestField("vseq")` drops `sequence`. (4) Removing a sequence cascades
   (`removeAgentSequence`: nested steps, a nested sequence left empty,
   virtual-sequence steps, a virtual sequence left empty, the tests that named
-  any of them) and `removeAgent` now drops the test selectors of that agent;
-  making an agent passive does NOT cascade (as for virtual-sequence steps) —
-  the generator refuses at generate. (5) A kind change to incrementing /
-  nested needs a field / steps: the host asks, the user may cancel, so the
-  panel's Kind select is reset to the YAML's value until `config/full` says
-  otherwise. (6) Two agents with `enum` ports cannot share value names: both
-  `typedef enum` land in one package (exit 0; a redefinition to slang) —
-  neither quick-uvm nor Architect checks it; part 2 of the series avoids
-  enums for that reason. (7) **A C predictor is legal on one shape only** —
-  the bench's sole, single-stream, unwindowed scoreboard, no replicas /
-  instances / parameters, fields ≤ 64 bits: the Predictor row offered C
+  any of them); `removeAgent` and `removeVirtualSequence` drop the test
+  selectors and the `vseq:` of the tests that pointed at what went (they left
+  them dangling before — the generator refuses a `vseq:` that names nothing).
+  (5) What a gesture ELSEWHERE breaks is REPORTED, not cascaded: an agent made
+  passive / a responder / replicated under a test or a virtual sequence that
+  runs on it, a stepped field given an enum or a constraint — the
+  `sequence-unusable` finding (`sequenceIssues`, pure; `test:configcheck`,
+  `test:status`), an error on the agent's box and in Problems, with "Run the
+  default sequence" as the test's repair. Each is the generator's refusal
+  (scenario 18 holds three of them). Do not turn these into cascades:
+  `setAgentActive(false)` is what "Wire connections" does to a child config.
+  (6) The no-op invariant is judged on EFFECTIVE values (an entry that spells
+  `kind: random` / `count: 100` and one that omits them are the same); a
+  selector is edited key by key (a replaced node lost the entry's comments and
+  made a phantom edit on key order); only a `virtual_sequences` list THIS
+  removal emptied is pruned; an aliased library (`sequences: *lib`) is refused
+  by "add" and reported by "remove" — never replaced by a private list. (7) A
+  kind change may be cancelled or refused by the host, so the panel's Kind
+  select is always reset to the YAML's value and the re-render shows the new
+  one; a count the generator refuses (0, a typo) is not sent and the field
+  shows the YAML again; the host's reads of a library are defensive
+  (`sequencesOf`: `sequences:` is not one of the shapes `shapeError` reports —
+  `sequences: 5` threw in "Add test…", silently). (8) Two agents with `enum`
+  ports cannot share value names: both `typedef enum` land in one package
+  (exit 0; a redefinition to slang) — neither quick-uvm nor Architect checks
+  it; part 2 of the series avoids enums for that reason. (9) **A C predictor
+  is legal on one shape only** — the bench's sole, single-stream, unwindowed
+  scoreboard, no replicas / instances / parameters, fields ≤ 64 bits (packed
+  dimensions multiply, struct members add up): the Predictor row offered C
   everywhere and the generator refused (`needs the SOLE scoreboard`).
   `cPredictorBlocker` (`src/quickuvm.ts`) holds the walls; `addScoreboard`
-  and `setScoreboardField` check the RESULT (`assertCPredictors`), the row is
-  disabled with the reason. (8) The proposal strip groups pins by the name up
-  to the LAST underscore, so a pin named `<prefix>_sugar_free` is not in the
-  `<prefix>` group ("from 4 pins" on a five-pin stream) — part 2 says so and
-  selects by hand. The series' benches are folded ONCE, in
-  `scripts/candy-benches.mjs`, for both the e2e and the figures; a listing in
-  a part is tagged `<!-- listing: <stage> -->` and must be that stage's text
-  or a run of its whole lines (`listingMismatch`) — an untagged ```yaml block
-  fails the suite. A scene file may carry `openSections` (the harness returns
+  and `setScoreboardField` refuse an edit only when IT introduces a violation
+  (`assertCPredictors(before, after)` — checked on the result alone, a file
+  with two C scoreboards could not be repaired: each one's fix threw about
+  the other), and the row is disabled with the reason. Switching the language
+  over an ALREADY GENERATED bench is refused by quick-uvm itself (the old
+  `…_reference_model.svh` has a `prediction_logic` section the bridge has no
+  place for; the extension passes no `--allow-drop`): part 1 says to delete
+  that file first, and scenario 18 holds the refusal. (10) The proposal strip
+  groups pins by the name up to the LAST underscore, so `<prefix>_sugar_free`
+  is not in the `<prefix>` group ("from 4 pins" on a five-pin stream), and a
+  dismissed strip comes back when its set changes (after the first agent) —
+  part 2 says both and selects by hand. (11) A click on a LEAF module's name
+  in the hierarchy opens its inside view (ports as flags, "ports only"), not
+  the symbol — the symbol of the top is the "top module" root (the tutorials
+  click that; the sentence about leaves "falling back to the symbol" further
+  down in this file is older than that view). **The series' own machinery**:
+  the benches are folded ONCE, in `scripts/candy-benches.mjs`, for the e2e,
+  the figures and the simulation folders. A YAML listing in a part is tagged
+  `<!-- listing: <stage> -->` and must be that stage's text or a run of its
+  whole lines (`listingMismatch`); a code fragment is tagged `<!-- seam:
+  <file>:<section> -->`, shows the section WHOLE (its two marker lines
+  included) and must fit a section of a generated file of its bench
+  (`applySeam`) — an untagged ```yaml / ```systemverilog / ```c block fails
+  the suite. `npm run sim:candy -- <dir>` builds each bench ready to simulate
+  from those fragments (real RTL over the stub, `tb/simulate.sh`); the
+  simulation is done by hand and RECORDED in `docs/tutorial-candy-lovers.md`
+  ("What was simulated": Xcelium 25.09, 29 Nov 2026, nine runs, all passing) —
+  a record, not a gate: after changing a fold, a fragment or a fixture, build
+  the folders again, and if they differ from what was run, the record is
+  stale until someone runs them. What only the simulator showed: a constraint
+  `(a -> b) && (c -> d)` generates and does not compile (written with `||`
+  now); without the driver's `drive_item_additional` section of part 3 every
+  register `read` returns 0 (the generated driver never reads the DUT's
+  outputs) while the scoreboard still passes. The register model of part 3
+  (`examples-candy/registers/ral/`) is hand-written UVM and is kept out of the
+  design sources by `quickuvm.sourceGlob: "*.sv"` in that folder's settings
+  (it imports `uvm_pkg`; the backend would refuse the model) — untested in a
+  VS Code window. A scene file may carry `openSections` (the harness returns
   it from `getState`), which is how a figure shows a section the user opened.
 
 ## Current phase
@@ -2041,13 +2096,16 @@ cursor shapes in both view families, the sidebar's "Reset route" (the relay
 through the host), ⟲ with its undo, and the refresh of a second surface (the
 panel and a per-file editor on the same level).
 **The sequence-library editor (D28) and the "Candy Lovers" tutorial series are
-implemented** (Nov 2026): parts 1 (the jelly-bean taster: one agent, enums and
-constraints, the sequence library, a single-stream scoreboard, a coverage model
-with a cross, a test that runs a nested sequence, the C predictor) and 2 (two
-tasters: two agents, a virtual sequence, a scoreboard and a collector per
-stream) — `docs/tutorial-candy-lovers*.md`, fixtures under `examples-candy/`,
+implemented** (Nov 2026): three parts — 1 (the jelly-bean taster: one agent,
+enums and constraints, the sequence library, a single-stream scoreboard, a
+coverage model with a cross, a test that runs a nested sequence, the C
+predictor), 2 (two tasters: two agents, a virtual sequence, a scoreboard and a
+collector per stream) and 3 (the taster with registers: a bus agent, a
+hand-written register model, the adapter and the driver's read data as marked
+sections) — `docs/tutorial-candy-lovers*.md`, fixtures under `examples-candy/`,
 `test:e2e` scenario 18, the figures under `docs/tutorial-shots/candy/`,
-`backend/tests/test_candy_fixtures.py`. The benches GENERATE; nothing in the
-series was simulated, and the walk through the steps in the Extension
-Development Host is the user's to do.
+`backend/tests/test_candy_fixtures.py`, `npm run sim:candy`. The benches
+generate, and they were simulated once by hand (Xcelium 25.09; the record is
+in the series' index). The walk through the steps in the Extension Development
+Host is the user's to do — none of the three parts has had it.
 The complete plan: `docs/06-plan-mvp.md`.

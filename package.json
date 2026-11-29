@@ -596,6 +596,7 @@
     "test:heuristics": "node scripts/test-heuristics.mjs",
     "test:configcheck": "node scripts/test-configcheck.mjs",
     "test:e2e": "node scripts/e2e-quickuvm.mjs",
+    "sim:candy": "node scripts/candy-sim.mjs",
     "vscode:prepublish": "npm run build",
     "test:tbtree": "node scripts/test-tbtree.mjs",
     "test:navfind": "node scripts/test-navfind.mjs",

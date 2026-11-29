@@ -1,0 +1,4 @@
+{
+  "quickuvm.top": "jelly_bean_reg_taster",
+  "quickuvm.sourceGlob": "*.sv"
+}

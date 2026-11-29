@@ -82,3 +82,29 @@ def test_the_subsystems_copy_of_the_taster_is_the_taster():
     a = (CANDY / "taster" / "jelly_bean_taster.sv").read_text(encoding="utf-8")
     b = (CANDY / "subsystem" / "jelly_bean_taster.sv").read_text(encoding="utf-8")
     assert a.replace("\r\n", "\n") == b.replace("\r\n", "\n")
+
+
+def test_the_register_taster_parses_with_the_pins_of_part_3(schema):
+    model = build("registers", ["jelly_bean_reg_taster.sv"], "jelly_bean_reg_taster")
+    jsonschema.validate(model, schema)
+    assert ports(model, "jelly_bean_reg_taster") == [
+        ("clk", "in", 1),
+        ("rst_n", "in", 1),
+        ("req", "in", 1),
+        ("we", "in", 1),
+        ("flavor", "in", 3),
+        ("color", "in", 2),
+        ("sugar_free", "in", 1),
+        ("sour", "in", 1),
+        ("taste", "out", 2),
+    ]
+
+
+def test_the_register_model_is_kept_out_of_the_design_sources():
+    """`ral/taster_reg_pkg.sv` imports uvm_pkg: the folder's settings read the
+    design from the top-level *.sv only, and nothing else there is SystemVerilog."""
+    folder = CANDY / "registers"
+    settings = json.loads((folder / ".vscode" / "settings.json").read_text(encoding="utf-8"))
+    assert settings["quickuvm.sourceGlob"] == "*.sv"
+    assert sorted(p.name for p in folder.glob("*.sv")) == ["jelly_bean_reg_taster.sv"]
+    assert (folder / "ral" / "taster_reg_pkg.sv").read_text(encoding="utf-8").count("import uvm_pkg::*;") == 1

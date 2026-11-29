@@ -7,7 +7,7 @@ Captures of the QuickUVM Architect webview for the tutorials:
 - the **`yapp_buffer`** closure tutorial, [`../tutorial-yapp-buffer.md`](../tutorial-yapp-buffer.md)
   — the files under [`yapp-buffer/`](yapp-buffer/);
 - the **"Candy Lovers"** series, [`../tutorial-candy-lovers.md`](../tutorial-candy-lovers.md)
-  — the files under [`candy/`](candy/), `1-…` for part 1 and `2-…` for part 2. Their
+  — the files under [`candy/`](candy/), `1-…`, `2-…` and `3-…` for the three parts. Their
   configurations are the ones `npm run test:e2e` holds the documents' listings to
   (`scripts/candy-benches.mjs`).
 

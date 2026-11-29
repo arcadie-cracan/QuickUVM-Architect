@@ -27,7 +27,9 @@ the clock and the reset; each has its own five data ports, with the prefixes
 > **What is verified, and how.** As in part 1: the fixture parses with `svmodel`,
 > the configuration generates cleanly with `quick-uvm` 1.3.0, every YAML listing
 > is compared with what the gestures write and the generated files the steps name
-> are checked (`npm run test:e2e`, scenario 18). Nothing was simulated, and the
+> are checked (`npm run test:e2e`, scenario 18). The bench was also
+> **simulated**: with the two sections of step 7 filled it runs both tests
+> without an error on Xcelium 25.09 — see ["What was simulated"](tutorial-candy-lovers.md#what-was-simulated). The
 > steps have not been walked in a VS Code window yet. The figures are captures of
 > the real webview (`npm run shots`).
 
@@ -35,8 +37,8 @@ the clock and the reset; each has its own five data ports, with the prefixes
 
 ## 0. Start the Extension Development Host
 
-Launch configuration **"Run the extension (candy 2: jelly_bean_taster_subsystem)"**,
-F5. The new window opens on `examples-candy/subsystem/`.
+The launch configuration whose name starts with **"Run the extension (candy 2:
+jelly_bean_taster_subsystem)"**, F5. The new window opens on `examples-candy/subsystem/`.
 
 ---
 
@@ -58,13 +60,14 @@ A strip above the canvas now proposes `Agent "jb1" from 4 pins jb1_*` and the
 same for `jb2`. **Dismiss it**: it groups pins by the name up to the last
 underscore, so `jb1_sugar_free` — whose last underscore is in the middle of
 "sugar_free" — is not in its group, and the proposed agents would leave one pin
-of each stream unmapped.
+of each stream unmapped. (The strip comes back after the first agent, offering
+`jb2` alone: dismiss it again.)
 
 1. In **Design Hierarchy**, click **"top module"**: the symbol of the subsystem,
    one box with all its pins.
-2. Select the five pins of the first stream — `jb1_flavor`, `jb1_color`,
-   `jb1_sugar_free`, `jb1_sour`, `jb1_taste` — and press **"Agent from selection
-   (5)"**; name the agent **`jb1`**.
+2. Select the five pins of the first stream, Ctrl+clicking them in this order
+   — `jb1_flavor`, `jb1_color`, `jb1_sugar_free`, `jb1_sour`, `jb1_taste` — and
+   press **"Agent from selection (5)"**; name the agent **`jb1`**.
 3. The same for the five `jb2_*` pins: agent **`jb2`**.
 
 <!-- listing: agents -->
@@ -112,7 +115,9 @@ entries, and two sets of generated classes (`jb1_driver.svh`, `jb2_driver.svh`,
 ## 3. A sequence for each stream
 
 Press **"Open verification view"**, double-click **Env**, and select the agent
-**jb1**. In its properties open **Sequences (0)**:
+**jb1**. (Once the file is saved, a strip above the canvas offers to write the
+components QuickUVM infers into the YAML; leave it — step 5 declares them.) In
+the agent's properties open **Sequences (0)**:
 
 1. **"Add sequence…"** → name `two_beans` → kind **Random** → number of items `2`.
 
@@ -173,8 +178,8 @@ starts them inside a `fork … join`, each on its agent's sequencer;
 `recipe_test.svh` starts the virtual sequence.
 
 Where the original keeps the two sequencer handles in the virtual sequence
-itself (and advises against a virtual sequencer), QuickUVM generates a virtual
-sequencer that holds them — `jelly_bean_taster_subsystem_virtual_sequencer.svh` —
+itself (its author prefers that to a virtual sequencer, in a reply under the
+post), QuickUVM generates a virtual sequencer that holds them — `jelly_bean_taster_subsystem_virtual_sequencer.svh` —
 and the environment hands it each agent's sequencer. On the diagram it is the
 dashed box in the Env, with a line to each agent it coordinates.
 
@@ -205,7 +210,7 @@ At the **Env** level, with nothing selected:
 The first gesture declares `analysis:`, so it keeps what QuickUVM had inferred —
 the collector on `jb1` — and replaces the inferred scoreboard, as in part 1.
 
-![Inside the Env: the two agents under the virtual sequencer, each with its scoreboard and its coverage collector.](tutorial-shots/candy/2-02-env.png)
+![Inside the Env: the two agents, the virtual sequencer between them with a line to each, and a scoreboard and a coverage collector for each stream.](tutorial-shots/candy/2-02-env.png)
 
 With two scoreboards the generated files carry the scoreboard's name:
 `jelly_bean_taster_subsystem_taste1_sb_reference_model.svh` and
@@ -315,15 +320,37 @@ analysis:
 ```
 
 As in part 1, the two `prediction_logic` sections are yours to write before the
-bench can pass; with plain fields the rule reads, for the first stream:
+bench can pass. With plain fields the rule reads, in
+`tb/jelly_bean_taster_subsystem_taste1_sb_reference_model.svh`:
 
+<!-- seam: jelly_bean_taster_subsystem_taste1_sb_reference_model.svh:prediction_logic -->
 ```systemverilog
   // pragma quickuvm custom prediction_logic begin
   extr.jb1_taste = (extr.jb1_flavor == 3'd4 && extr.jb1_sour) ? 2'd2 : 2'd1;
   // pragma quickuvm custom prediction_logic end
 ```
 
-> Written for this tutorial; **not compiled or simulated**.
+and in `tb/jelly_bean_taster_subsystem_taste2_sb_reference_model.svh`:
+
+<!-- seam: jelly_bean_taster_subsystem_taste2_sb_reference_model.svh:prediction_logic -->
+```systemverilog
+  // pragma quickuvm custom prediction_logic begin
+  extr.jb2_taste = (extr.jb2_flavor == 3'd4 && extr.jb2_sour) ? 2'd2 : 2'd1;
+  // pragma quickuvm custom prediction_logic end
+```
+
+To run the bench, the subsystem needs both its sources: put the real
+`jelly_bean_taster_subsystem.sv` in place of the generated stub **and** copy
+`jelly_bean_taster.sv` next to it in `tb/` (the generated `run.f` searches that
+folder for the modules it has not been given). Then, from `tb/`:
+
+```
+xrun -uvm -access +rwc -top tb_top -f run.f +UVM_TESTNAME=recipe_test
+```
+
+Run that way, both tests pass: in `recipe_test` each scoreboard compares the
+transactions of its stream while the two sequences run side by side —
+["What was simulated"](tutorial-candy-lovers.md#what-was-simulated).
 
 ---
 

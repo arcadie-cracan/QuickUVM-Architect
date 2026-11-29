@@ -23,8 +23,10 @@ point at the generated file where the original shows the class.
 | [25. Using a C-Model](https://cluelogic.com/2015/02/uvm-tutorial-for-candy-lovers-using-a-c-model/) | the taste check in C | step 10 |
 
 Read the original posts for the UVM itself — what a sequencer is, why a monitor
-publishes through an analysis port. This document does not re-explain it, and it
-borrows none of the original's text, code or figures.
+publishes through an analysis port. This document does not re-explain it. It
+uses none of the original's text, figures or source code; what it takes from the
+original is the design idea, and the names that are that idea — the taster, the
+fields of a jelly bean and their values.
 
 ## The design
 
@@ -50,9 +52,11 @@ yummy. The colour and the sugar change nothing — they exist to be covered.
 > configuration these steps produce generates cleanly with `quick-uvm` 1.3.0.
 > Every YAML listing below is compared with what the gestures write, in
 > `npm run test:e2e` (scenario 18), which also generates the bench, lints the
-> generated top and checks the generated files the steps name. **"Generates" is
-> not "simulates"**: nothing in this part was run in a simulator — see step 9.
-> The walk through the steps in a real VS Code window has not been done yet.
+> generated top and checks the generated files the steps name. "Generates" is
+> not "simulates", so the bench was also **simulated**: with the code of step 9
+> in its two marked sections it compiles and runs both tests without an error on
+> Xcelium 25.09 — see ["What was simulated"](tutorial-candy-lovers.md#what-was-simulated). The walk through the steps
+> in a real VS Code window has not been done yet.
 
 > **About the figures.** They are captures of the extension's real webview, fed
 > with a real `svmodel` run of the fixture and with the YAML of the step they
@@ -65,8 +69,8 @@ yummy. The colour and the sugar change nothing — they exist to be covered.
 ## 0. Start the Extension Development Host
 
 In VS Code, with the extension's repository open, pick the launch configuration
-**"Run the extension (candy 1: jelly_bean_taster)"** in **Run and Debug** and
-press F5. A new window opens on `examples-candy/taster/`, with
+whose name starts with **"Run the extension (candy 1: jelly_bean_taster)"** in
+**Run and Debug** and press F5. A new window opens on `examples-candy/taster/`, with
 `quickuvm.top = jelly_bean_taster` preset.
 
 Open the **QuickUVM Architect** side bar. Wherever a step says "Properties", it
@@ -78,8 +82,11 @@ means the **Properties** section of that side bar — the only inspector.
 
 *Original: posts 1 and 4 — the device under test.*
 
-1. In **Design Hierarchy**, click `jelly_bean_taster` (under "top module"). Its
-   symbol opens: one box, seven pins.
+1. In **Design Hierarchy**, click **"top module"**. The symbol of the top module,
+   `jelly_bean_taster`, opens: one box, seven pins. (Clicking the name
+   `jelly_bean_taster` under it shows the same module from the inside — its
+   ports as flags around an empty interior. The steps below work there too; the
+   figures show the symbol.)
 2. In Properties, press **"Set as DUT"**. Confirm the clock (`clk`) and the reset
    (`rst_n`, active low) it proposes.
 
@@ -109,13 +116,15 @@ it is derived, not asked (the reset pin never belongs to an agent). The test
 
 *Original: post 4 — `jelly_bean_if`, the driver, the monitor, the agent.*
 
-1. On the symbol, select the five data pins: `flavor`, `color`, `sugar_free`,
-   `sour` and `taste` (Ctrl+click each, or drag a lasso over them).
+1. On the symbol, select the five data pins, Ctrl+clicking them in this order:
+   `flavor`, `color`, `sugar_free`, `sour`, `taste`. (The agent's ports are
+   written in the order of the selection; another order gives the same agent
+   with its ports listed differently.)
 2. Properties now offers **"Agent from selection (5)"**. Press it and name the
    agent **`jb`**.
 
-The extension turns the DUT's point of view around: the four inputs of the taster
-are what the agent **drives**, its output is what the agent **samples**.
+The ports keep the DUT's directions: the four `inputs` of the taster are what
+the agent **drives**, its output is what the agent **samples**.
 
 <!-- listing: agent -->
 ```yaml
@@ -148,8 +157,8 @@ holds its classes:
 One detail of the original carries over without anybody writing it: its monitor
 pairs the recipe seen on one clock edge with the taste seen on the next. The
 generated monitor does the same — it samples the driven pins, waits one clock,
-then samples `taste` — which is exactly what a DUT with one clock of latency
-needs.
+then samples `taste` — which fits this DUT's one clock of latency (the
+scoreboard of step 5 passes on it in simulation).
 
 ---
 
@@ -169,12 +178,14 @@ enumerations and the constraints are properties of each port.
    - **Constraint**: `flavor != NO_FLAVOR`
 3. Under `color (in)`, **All**:
    - **Enum**: `RED=0, GREEN=1, BLUE=2`
-   - **Constraint**: `(flavor == APPLE -> color != BLUE) && (flavor == BLUEBERRY -> color == BLUE)`
+   - **Constraint**: `(flavor != APPLE || color != BLUE) && (flavor != BLUEBERRY || color == BLUE)`
 4. Under `taste (out)`, **All**:
    - **Enum**: `UNKNOWN=0, YUMMY=1, YUCKY=2`
 
 (A field is written when you leave it or press Enter. Once a key is in the YAML
-its row moves up, out of "All".)
+its row moves up, out of "All". Fill in **Enum** before **Constraint**, although
+the panel lists them the other way round: the constraint uses the enumeration's
+names, and the YAML keeps the keys in the order they were entered.)
 
 <!-- listing: item -->
 ```yaml
@@ -190,7 +201,7 @@ its row moves up, out of "All".)
             name: color,
             width: 2,
             enum: { RED: 0, GREEN: 1, BLUE: 2 },
-            constraint: (flavor == APPLE -> color != BLUE) && (flavor == BLUEBERRY -> color == BLUE)
+            constraint: (flavor != APPLE || color != BLUE) && (flavor != BLUEBERRY || color == BLUE)
           }
         - { name: sugar_free }
         - { name: sour }
@@ -272,7 +283,9 @@ Go back to the **Env** level (the breadcrumb at the top left of the diagram). If
 the configuration has been saved, the Env shows two dashed boxes: a scoreboard
 `sbd` and a coverage collector. Nothing in the YAML mentions them — a
 configuration without an `analysis:` block gets both from QuickUVM, on its first
-agent, and the diagram draws what will be generated.
+agent, and the diagram draws what will be generated. A strip above the canvas
+offers to write the two into the YAML as they are ("Write analysis"); leave it —
+the gesture below does that and names the scoreboard.
 
 In Properties, under **Add component**, press **"Scoreboard"** (it reads
 "Scoreboard from jb" while the agent is selected). There is one agent, so the
@@ -304,8 +317,10 @@ the original's check function — and is a seam you fill in (step 9).
 *Original: post 5 — `jelly_bean_fc_subscriber`: four coverpoints and their cross.*
 
 Click the **`jb_cov`** box. Properties shows **Coverage model** and says
-"routing only": the collector is connected, and its covergroup is the generated
-default (one coverpoint per field).
+"routing only — no covergroup content is generated": the YAML entry is a bare
+agent name, which connects the collector and describes no covergroup. (QuickUVM
+then writes a default one, a coverpoint per field of the transaction — `taste`
+included.)
 
 1. In the **Coverpoint** list pick `flavor`. The entry becomes a model of its own.
 2. In the **Coverpoint** list pick, one at a time, `color`, `sugar_free`, `sour`.
@@ -331,7 +346,8 @@ default (one coverpoint per field).
 
 ![Properties with the collector selected: the four coverpoints and the cross flavor × color × sugar_free × sour.](tutorial-shots/candy/1-06-coverage-model.png)
 
-In the generated `jb_cov.svh` the covergroup now has the four coverpoints and
+In the generated `jb_cov.svh` the covergroup now has exactly the four
+coverpoints declared (the default one on `taste` is gone) and
 `flavor_x_color_x_sugar_free_x_sour`. Like the original's, this cross cannot
 reach 100 %: the constraints of step 3 forbid some of its bins (a bean without a
 flavour, a blue apple). Excluding them is an `ignore_bins` clause on the cross,
@@ -372,9 +388,10 @@ sequence, which is all the original's test does in its run phase.
 
 What the original's test does besides — replacing the transaction with a
 sugar-free variant through a factory override — has no key in the configuration.
-The generated code creates everything through the factory, so the override works
-as in the original; the place for it is the `build_phase_additional` section of
-the generated test.
+The generated code creates its items and components through the factory
+(`type_id::create`), which is what an override needs; the place for one is the
+`build_phase_additional` section of the generated test. It was not tried in
+this series.
 
 ---
 
@@ -441,7 +458,7 @@ agents:
             name: color,
             width: 2,
             enum: { RED: 0, GREEN: 1, BLUE: 2 },
-            constraint: (flavor == APPLE -> color != BLUE) && (flavor == BLUEBERRY -> color == BLUE)
+            constraint: (flavor != APPLE || color != BLUE) && (flavor != BLUEBERRY || color == BLUE)
           }
         - { name: sugar_free }
         - { name: sour }
@@ -490,6 +507,7 @@ the expected one. As generated, the section ends the simulation with
 observed with itself and report a pass. Replace the whole section body with the
 rule:
 
+<!-- seam: jelly_bean_taster_reference_model.svh:prediction_logic -->
 ```systemverilog
   // pragma quickuvm custom prediction_logic begin
   extr.taste = (extr.flavor == CHOCOLATE && extr.sour) ? YUCKY : YUMMY;
@@ -499,6 +517,7 @@ rule:
 **The run of one flavour** — `tb/same_flavor_run.svh`, section `body`. Replace the
 generated loop with one that picks a flavour and keeps it:
 
+<!-- seam: same_flavor_run.svh:body -->
 ```systemverilog
     // pragma quickuvm custom body begin
     begin
@@ -519,13 +538,20 @@ generated loop with one that picks a flavour and keeps it:
     // pragma quickuvm custom body end
 ```
 
-> **These two fragments were written for this tutorial and have not been
-> compiled or simulated.** Neither has the bench: the extension has no simulator,
-> and `npm run test:e2e` checks that the bench *generates* and that the signals
-> its top connects are declared — not that it elaborates, and not that it passes.
-> To run it: from `tb/`, with the real `jelly_bean_taster.sv` in place of the
-> stub, `xrun -uvm -access +rwc -top tb_top -f run.f +UVM_TESTNAME=gift_box_test`
-> (Xcelium; the generated `run.f` is a plain file list).
+To run the bench: from `tb/`, with the real `jelly_bean_taster.sv` in place of
+the stub,
+
+```
+xrun -uvm -access +rwc -top tb_top -f run.f +UVM_TESTNAME=gift_box_test
+```
+
+(Xcelium; the generated `run.f` is its file list.) The extension has no
+simulator, and `npm run test:e2e` only checks that the bench *generates*. The
+bench with exactly these two sections was run by hand:
+`jelly_bean_taster_test` compares 101 transactions and `gift_box_test` 13, all
+passing, and the log of the gift box shows its three runs of one flavour each —
+["What was simulated"](tutorial-candy-lovers.md#what-was-simulated). With the prediction left as generated, the run
+stops at the first transaction with the `UNFILLED_PREDICTOR` fatal.
 
 ---
 
@@ -541,13 +567,31 @@ Click the scoreboard **`taste_sb`**. In its properties open **All** and set
     - { name: taste_sb, source: jb, reference_model: { language: c } }
 ```
 
-"Generate testbench" now also writes `tb/jelly_bean_taster_reference_model.c` —
-a C function that receives the fields of the transaction as scalars and returns
-the expected ones — and lists it in `run.f`; the SystemVerilog side becomes the
-bridge that calls it. The rule of step 9 is then written in the C file's
-`reference_model` section instead. (As generated, that section answers 0 —
-`UNKNOWN` — for every bean, so the unwritten C model fails by mismatching, not
-with the `UNFILLED_PREDICTOR` fatal of the SystemVerilog one.)
+A bench generated with this setting has one more file,
+`tb/jelly_bean_taster_reference_model.c` — a C function that receives the fields
+of the transaction as scalars and writes the expected ones through pointers —
+listed in `run.f`; `…_reference_model.svh` becomes the bridge that calls it.
+
+> **On a bench that is already generated, "Generate testbench" is refused after
+> this change**, and rightly: the existing `…_reference_model.svh` has a
+> `prediction_logic` section — your rule of step 9, perhaps — and the bridge
+> that would replace it has no such section. quick-uvm does not overwrite a
+> file when a marked section would be lost. Keep the rule elsewhere if you want
+> it, delete `tb/jelly_bean_taster_reference_model.svh`, and generate again.
+> (Going back to SystemVerilog needs no such step; the `.c` file is left behind,
+> no longer listed.) The rule of step 9 is then written in the C file's
+`reference_model` section instead:
+
+<!-- seam: jelly_bean_taster_reference_model.c:reference_model -->
+```c
+  // pragma quickuvm custom reference_model begin
+  *taste = (flavor == 4 && sour) ? 2 : 1;
+  // pragma quickuvm custom reference_model end
+```
+
+(As generated, that section answers 0 — `UNKNOWN` — for every bean, so an
+unwritten C model fails by mismatching, not with the `UNFILLED_PREDICTOR` fatal
+of the SystemVerilog one. With the line above, both tests pass in simulation.)
 
 The choice is offered only where QuickUVM can honour it: on the bench's **only**
 scoreboard, single-stream, with fields of at most 64 bits. Elsewhere the row is
