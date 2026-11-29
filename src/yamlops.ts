@@ -760,9 +760,11 @@ function cPredictorViolations(doc: Document): [string, string][] {
  * with two C scoreboards has to be made one scoreboard at a time.
  */
 function assertCPredictors(before: Document, after: Document): void {
-  const had = new Set(cPredictorViolations(before).map(([sb, why]) => `${sb}\0${why}`));
+  // by scoreboard, not by reason: the blocker names the first wall it meets,
+  // and a repair that takes one down may uncover the next
+  const had = new Set(cPredictorViolations(before).map(([sb]) => sb));
   for (const [sb, why] of cPredictorViolations(after)) {
-    if (!had.has(`${sb}\0${why}`)) {
+    if (!had.has(sb)) {
       throw new Error(
         `scoreboard "${sb}" predicts in C: ${why} — set its predictor back to SystemVerilog first, or keep it the only scoreboard`
       );
@@ -1246,6 +1248,11 @@ export function renameAgent(text: string, oldName: string, newName: string): str
         for (const st of body.items) {
           if (isMap(st) && st.get("agent") === oldName) {
             st.set("agent", newName);
+            // the step "Virtual sequence" writes by default is the agent's
+            // `<agent>_seq`: its name is derived from the agent's
+            if (st.get("sequence") === `${oldName}_seq`) {
+              st.set("sequence", `${newName}_seq`);
+            }
           }
         }
       }
@@ -1569,6 +1576,10 @@ export function sequenceNameBlocker(text: string, name: string): string | null {
   if (name === top || name === "clkgen" || name === "env_vseq_base") {
     return `"${name}" is a name QuickUVM generates in every bench`;
   }
+  const taken = registerModelNames(cfg);
+  if (taken.includes(name)) {
+    return `"${name}" is a class of the register model's wiring (the generated register test, the adapter, the model's own classes)`;
+  }
   if (dut) {
     const parts = ["scoreboard", "predictor", "comparator", "reference_model"];
     const generated = [
@@ -1583,6 +1594,28 @@ export function sequenceNameBlocker(text: string, name: string): string | null {
     }
   }
   return null;
+}
+
+/** the class names a `register_model:` block brings into the bench: the
+ *  generated register test (`reg_test` — its FILE is `<dut>_reg_test.svh`),
+ *  the adapter, the per-kind CSR tests, and the package and block it names */
+function registerModelNames(cfg: QuvmConfig): string[] {
+  const rm = cfg.register_model as Record<string, unknown> | undefined | null;
+  if (!rm || typeof rm !== "object") {
+    return [];
+  }
+  const s = (v: unknown, dflt: string): string => (typeof v === "string" && v ? v : dflt);
+  const out = [s(rm.adapter, "reg_adapter"), s(rm.package, ""), s(rm.block, ""), s(rm.frontdoor, "")];
+  if (rm.reg_test !== false) {
+    out.push("reg_test");
+  }
+  const dut = cfg.dut?.name;
+  for (const kind of Array.isArray(rm.csr_tests) ? rm.csr_tests : []) {
+    if (dut && typeof kind === "string") {
+      out.push(`${dut}_csr_${kind}_test`);
+    }
+  }
+  return out.filter(Boolean);
 }
 
 /** the agent whose library has a sequence `name`, or null */
@@ -1872,6 +1905,11 @@ export function setAgentSequenceField(
     ? seqs.items.find((s): s is YAMLMap => isMap(s) && s.get("name") === name)
     : undefined;
   const cur = sequencesOf(js).find((s) => s.name === name);
+  if (isAlias(seqs)) {
+    throw new Error(
+      `the sequences of agent "${agent}" are an alias (a library shared in the YAML) — edit the shared list in the text`
+    );
+  }
   if (!node || !cur) {
     throw new Error(`sequence "${name}" does not exist on agent "${agent}"`);
   }
@@ -2303,6 +2341,10 @@ const TEST_DEFAULTS: Record<TestField, string | number> = {
  *  (and a declared test colliding with a generated one). */
 export function addTest(text: string, name: string): string {
   const doc = parse(text);
+  if (registerModelNames((doc.toJS() as QuvmConfig | null) ?? {}).includes(name)) {
+    // e.g. `reg_test`: the generated register test is a class of that name
+    throw new Error(`"${name}" is a class the register model brings into the bench — choose another test name`);
+  }
   if (librarySequenceOwner(doc, name) !== null) {
     throw new Error(
       `"${name}" is a sequence of agent "${librarySequenceOwner(doc, name)}" — a test and a sequence are both classes of that name`

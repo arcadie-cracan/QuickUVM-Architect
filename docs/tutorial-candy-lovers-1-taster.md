@@ -417,8 +417,13 @@ Where each of the original's classes went:
 | the package | `jelly_bean_taster_tb_pkg.sv`, with the filelists `pkg.f` and `run.f` |
 
 `tb/jelly_bean_taster.sv` is a stub of the DUT that the generator writes so that
-the bench compiles on its own; to simulate, compile the real
-`jelly_bean_taster.sv` in its place.
+the bench compiles on its own; to simulate, the real `jelly_bean_taster.sv` is
+copied over it.
+
+> **The stub comes back.** Every "Generate testbench" writes the stub again
+> (your copy of the real file is kept next to it as `.bak`): copy the real
+> source over the stub **after** each generation, as the last thing before a
+> run. The marked sections are a different matter — those the generator keeps.
 
 The whole configuration, as the seven steps leave it:
 
@@ -538,8 +543,8 @@ generated loop with one that picks a flavour and keeps it:
     // pragma quickuvm custom body end
 ```
 
-To run the bench: from `tb/`, with the real `jelly_bean_taster.sv` in place of
-the stub,
+To run the bench: from `tb/`, with the real `jelly_bean_taster.sv` copied over
+the stub (again, if you have generated since),
 
 ```
 xrun -uvm -access +rwc -top tb_top -f run.f +UVM_TESTNAME=gift_box_test
@@ -591,7 +596,9 @@ listed in `run.f`; `…_reference_model.svh` becomes the bridge that calls it.
 
 (As generated, that section answers 0 — `UNKNOWN` — for every bean, so an
 unwritten C model fails by mismatching, not with the `UNFILLED_PREDICTOR` fatal
-of the SystemVerilog one. With the line above, both tests pass in simulation.)
+of the SystemVerilog one. With the line above — and the real `jelly_bean_taster.sv`
+copied over the stub once more, this generation having rewritten it — both tests
+pass in simulation.)
 
 The choice is offered only where QuickUVM can honour it: on the bench's **only**
 scoreboard, single-stream, with fields of at most 64 bits. Elsewhere the row is

@@ -1513,7 +1513,12 @@ test("renameAgent: the name, its conventional interface/seq_item and every refer
   assert.deepEqual(cfg.analysis.coverage, ["req"]);
   assert.deepEqual(cfg.analysis.scoreboards.map((s) => [s.source, s.monitor]), [["req", "rsp"], ["u_a.cmd", undefined]]);
   assert.deepEqual(cfg.virtual_sequences[0].body.map((s) => s.agent), ["req", "rsp"]);
-  assert.deepEqual(cfg.virtual_sequences[0].body.map((s) => s.sequence), ["cmd_seq", "rsp_seq"], "sequence names are the user's");
+  // the DEFAULT sequence's name is derived from the agent's (`<agent>_seq`), so it
+  // follows the rename: left as `cmd_seq`, quick-uvm refuses the step ("not a
+  // library sequence of agent 'req' (nor its default)" — second review, D28).
+  // This line used to assert the opposite ("sequence names are the user's"),
+  // which holds for a LIBRARY sequence — see the review test below.
+  assert.deepEqual(cfg.virtual_sequences[0].body.map((s) => s.sequence), ["req_seq", "rsp_seq"]);
   // a rich coverage entry and the RAL bus agent follow too
   const rich = text.replace("coverage: [ cmd ]", "coverage:\n    - { agent: cmd, coverpoints: [] }") + "register_model:\n  package: p\n  block: b\n  bus_agent: cmd\n";
   const rcfg = ops.parseQuvm(ops.renameAgent(rich, "cmd", "req"));
@@ -2218,6 +2223,71 @@ test("review: the C predictor's walls stop only the edit that breaks one — a f
     /80 bits/
   );
   assert.equal(blocker(one.replace("{ name: x, width: 4 }", "{ name: x, packed_dims: [ 4, 8 ] }")), null);
+});
+
+// ---- second review (D28): each case was a reproduced defect
+
+test("review 2: a rename carries the agent's DEFAULT sequence in virtual-sequence steps; a library sequence keeps its name", () => {
+  let t = ops.addAgentSequence(seqBench(), "a", { name: "burst", kind: "random" });
+  t = ops.addVirtualSequence(t, { name: "v", mode: "sequential",
+    steps: [{ agent: "a", sequence: "a_seq" }, { agent: "a", sequence: "burst" }, { agent: "b", sequence: "b_seq" }] });
+  const body = ops.parseQuvm(ops.renameAgent(t, "a", "front")).virtual_sequences[0].body;
+  assert.deepEqual(body, [
+    { agent: "front", sequence: "front_seq" },
+    { agent: "front", sequence: "burst" },
+    { agent: "b", sequence: "b_seq" },
+  ]);
+});
+
+test("review 2: the names createAgent itself writes, and the register model's classes, are in the wall", () => {
+  // `<agent>_if` / `<agent>_seq_item` from the agent's side
+  const t = ops.addAgentSequence(seqBench(), "a", { name: "late_if", kind: "random" });
+  assert.throws(() => ops.createAgent(t, { name: "late", inputs: [{ name: "q", width: 1 }], outputs: [] }), /late_if/);
+  const u = ops.addAgentSequence(seqBench(), "a", { name: "late_seq_item", kind: "random" });
+  assert.throws(() => ops.renameAgent(u, "b", "late"), /late_seq_item/);
+  // the generated register test is `class reg_test` (its file is <dut>_reg_test.svh)
+  const ral = ops.addRegisterModel(seqBench(), { package: "my_reg_pkg", block: "my_reg_block", bus_agent: "a" });
+  for (const n of ["reg_test", "reg_adapter", "my_reg_pkg", "my_reg_block"]) {
+    assert.match(ops.sequenceNameBlocker(ral, n) ?? "(accepted)", /register model/, n);
+  }
+  assert.throws(() => ops.addTest(ral, "reg_test"), /register model/);
+  assert.equal(ops.sequenceNameBlocker(seqBench(), "reg_test"), null, "without a register model the name is free");
+  const off = ops.setRegisterModelField(ral, "reg_test", false);
+  assert.equal(ops.sequenceNameBlocker(off, "reg_test"), null, "with the generated test switched off too");
+  assert.match(ops.sequenceNameBlocker(ops.setRegisterModelField(ral, "csr_tests", ["rw"]), "soc_top_csr_rw_test"), /register model/);
+});
+
+test("review 2: the generator's YAML is 1.1 and it tests truthiness — the rules read values its way", () => {
+  // `enum:` with no value and `type: null` are "not typed"; `randomize: no` is false
+  const t = seqBench()
+    .replace("{ name: x, width: 4 }", "{ name: x, width: 4, enum: , type: null }")
+    .replace("{ name: bx, width: 4 }", "{ name: bx, width: 4, randomize: no }");
+  const cfg = ops.parseQuvm(t);
+  assert.deepEqual(ops.incrementableFields(cfg.agents[0]), ["x"]);
+  assert.deepEqual(ops.incrementableFields(cfg.agents[1]), []);
+  // `proactive: yes` is a hybrid; `active: no` is passive
+  assert.equal(ops.testSequenceBlocker({ name: "r", mode: "responder", proactive: "yes" }), null);
+  assert.match(ops.testSequenceBlocker({ name: "r", mode: "responder", proactive: "no" }), /responder/);
+  assert.match(ops.testSequenceBlocker({ name: "p", active: "no" }), /passive/);
+  assert.equal(ops.testSequenceBlocker({ name: "p", active: "yes" }), null);
+});
+
+test("review 2: a C scoreboard already in violation can be repaired one wall at a time; an aliased library says so on an edit", () => {
+  // two-stream AND a replicated agent: clearing the monitor uncovers the next reason
+  let t = ops.addScoreboard(seqBench(), { name: "sb1", source: "a", monitor: "b" });
+  t = t.replace("{ name: sb1, source: a, monitor: b }", "{ name: sb1, source: a, monitor: b, reference_model: { language: c } }");
+  t = ops.setAgentField(t, "b", "replicas", 2);
+  const cleared = ops.setScoreboardField(t, "sb1", "monitor", "");
+  assert.equal(ops.parseQuvm(cleared).analysis.scoreboards[0].monitor, undefined);
+  const aliased = [
+    "project: { name: s }",
+    "lib: &lib",
+    "  - { name: one }",
+    "agents:",
+    "  - { name: a, interface: a_if, sequence_item: a_item, ports: { inputs: [ { name: x } ] }, sequences: *lib }",
+    "",
+  ].join("\n");
+  assert.throws(() => ops.setAgentSequenceField(aliased, "a", "one", "count", 5), /alias/);
 });
 
 if (failures) {

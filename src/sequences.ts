@@ -40,6 +40,30 @@ export function sequencesOf(agent: unknown): SeqJs[] {
     : [];
 }
 
+/**
+ * The generator loads the file with a YAML 1.1 parser and then tests
+ * TRUTHINESS; this extension parses YAML 1.2. So `proactive: yes` is `true` to
+ * quick-uvm and the string "yes" here, and `enum:` with no value is "no enum"
+ * there and `null` here. The rules below read the values the generator's way —
+ * read strictly, they raised errors on configurations that generate.
+ */
+function yes(v: unknown): boolean {
+  return v === true || (typeof v === "string" && /^(y|yes|on|true)$/i.test(v));
+}
+function no(v: unknown): boolean {
+  return v === false || (typeof v === "string" && /^(n|no|off|false)$/i.test(v));
+}
+/** set to something: not absent, null, "", an empty list or an empty mapping */
+function present(v: unknown): boolean {
+  if (v === undefined || v === null || v === "" || v === false) {
+    return false;
+  }
+  if (Array.isArray(v)) {
+    return v.length > 0;
+  }
+  return typeof v === "object" ? Object.keys(v as object).length > 0 : true;
+}
+
 /** the input ports of an agent an `incrementing` sequence may step: randomizable,
  *  a plain integral field (no enum / type / packed dims / struct) and without a
  *  per-port constraint — the three refusals of QuickUVM's validator */
@@ -51,12 +75,12 @@ export function incrementableFields(agent: QuvmAgent | undefined): string[] {
       return (
         p &&
         typeof p.name === "string" &&
-        p.randomize !== false &&
-        rich.enum === undefined &&
-        p.type === undefined &&
-        p.packed_dims === undefined &&
-        p.struct === undefined &&
-        !rich.constraint
+        !no(p.randomize) &&
+        !present(rich.enum) &&
+        !present(p.type) &&
+        !present(p.packed_dims) &&
+        !present(p.struct) &&
+        !present(rich.constraint)
       );
     })
     .map((p) => p.name as string);
@@ -84,10 +108,10 @@ export function testSequenceBlocker(agent: QuvmAgent | undefined): string | null
   if (agent.from_vip !== undefined) {
     return null; // the VIP's library is in its manifest: QuickUVM checks it
   }
-  if (agent.active === false) {
+  if (no(agent.active)) {
     return "a passive agent builds no sequencer to run a sequence on";
   }
-  if (agent.mode === "responder" && agent.proactive !== true) {
+  if (agent.mode === "responder" && !yes(agent.proactive)) {
     return "a responder's sequencer is owned by its responder sequence";
   }
   if ((agent.replicas ?? 1) > 1 || (Array.isArray(agent.instances) && agent.instances.length)) {
@@ -101,9 +125,11 @@ export function testSequenceBlocker(agent: QuvmAgent | undefined): string | null
  *  take one of these names, and an agent cannot take a name that makes one of
  *  them collide with an existing library sequence */
 export function agentGeneratedNames(agent: string): string[] {
-  return ["seq", "agent", "cfg", "cov", "driver", "monitor", "sequencer", "responder_seq", "pkg"].map(
-    (sfx) => `${agent}_${sfx}`
-  );
+  return [
+    "seq", "agent", "cfg", "cov", "driver", "monitor", "sequencer", "responder_seq", "pkg",
+    // the interface and the sequence item, as `createAgent` names them
+    "if", "seq_item",
+  ].map((sfx) => `${agent}_${sfx}`);
 }
 
 /**
@@ -154,6 +180,8 @@ export interface SequenceIssue {
     | "no-steps";
   /** `field`: the field; `step`: the step */
   detail?: string;
+  /** `what: "vseq"`: the index of the step in the virtual sequence's body */
+  step?: number;
 }
 
 /**
@@ -222,10 +250,10 @@ export function sequenceIssues(config: {
     if (!agent) {
       return "unknown-agent";
     }
-    if (agent.active === false) {
+    if (no(agent.active)) {
       return "passive";
     }
-    if (agent.mode === "responder" && agent.proactive !== true) {
+    if (agent.mode === "responder" && !yes(agent.proactive)) {
       return "responder";
     }
     if (agent.from_vip !== undefined) {
@@ -265,18 +293,18 @@ export function sequenceIssues(config: {
     if (!v) {
       return;
     }
-    for (const rawStep of list(v.body)) {
+    list(v.body).forEach((rawStep, step) => {
       const st = obj(rawStep);
       if (!st) {
-        continue;
+        return;
       }
       const agentName = str(st.agent);
       const sequence = str(st.sequence);
       const why = runnable(agentName, sequence, true);
       if (why) {
-        out.push({ what: "vseq", owner: str(v.name), index, agent: agentName, sequence, why });
+        out.push({ what: "vseq", owner: str(v.name), index, agent: agentName, sequence, why, step });
       }
-    }
+    });
   });
   return out;
 }

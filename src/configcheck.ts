@@ -245,13 +245,24 @@ export function checkConfig(
   // decision D28 — the sequences a gesture ELSEWHERE left unusable
   const agentIndex = (name: string): number =>
     (Array.isArray(cfg.agents) ? cfg.agents : []).findIndex((a) => a?.name === name);
-  for (const issue of sequenceIssues(cfg)) {
+  // YAML merge keys (`<<: *common`) are resolved by the generator's loader and
+  // not by this parser: an agent that takes its library through one looks
+  // empty here. Judging such a file would raise errors on a configuration
+  // that generates — it is not judged (the whole extension reads merge keys
+  // this way; a finding with a repair must not be built on that).
+  const usesMerge = /(^|\n)\s*(-\s+)?<<\s*:/.test(ydoc.toString());
+  for (const issue of usesMerge ? [] : sequenceIssues(cfg)) {
+    const ai = agentIndex(issue.agent);
     const node =
       issue.what === "test"
         ? (ydoc.getIn(["tests", issue.index, "sequence"], true) ?? ydoc.getIn(["tests", issue.index], true))
         : issue.what === "vseq"
-          ? ydoc.getIn(["virtual_sequences", issue.index], true)
-          : ydoc.getIn(["agents", agentIndex(issue.agent), "sequences", issue.index], true);
+          ? (ydoc.getIn(["virtual_sequences", issue.index, "body", issue.step ?? 0], true) ??
+            ydoc.getIn(["virtual_sequences", issue.index], true))
+          : // an aliased library has no entry of its own under the agent
+            (ydoc.getIn(["agents", ai, "sequences", issue.index], true) ??
+            ydoc.getIn(["agents", ai, "sequences"], true) ??
+            ydoc.getIn(["agents", ai], true));
     findings.push({
       kind: "sequence-unusable",
       span: spanOf(node),

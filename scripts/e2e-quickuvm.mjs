@@ -2333,6 +2333,29 @@ endpackage
     console.log("  ok    candy: an agent whose default sequence is a library sequence's name is REFUSED by the generator (fixed upstream); the mutations refuse it too");
   }
 
+  // (second review) a rename carries the agent's DEFAULT sequence in the steps of a
+  // virtual sequence — left with the old name, the generator refuses the step
+  {
+    const dflt = ops.addVirtualSequence(sub.agents, {
+      name: "both", mode: "parallel",
+      steps: [{ agent: "jb1", sequence: "jb1_seq" }, { agent: "jb2", sequence: "jb2_seq" }],
+    });
+    wall("a step that names the default sequence of the agent's OLD name",
+      dflt.replace(/\bjb2\b(?!_seq)/g, "second").replace(/\bjb2_(?!seq\b)/g, "second_"),
+      /not a library sequence of agent 'second'/);
+    generate("candy_renamed_agent", ops.renameAgent(dflt, "jb2", "second"), ["second_seq.svh", "both.svh"]);
+    // the generated register test is `class reg_test`: a test of that name is a
+    // second class of it (exit 0) — "Add test…" refuses the name on a RAL bench
+    assert.throws(() => ops.addTest(reg.final, "reg_test"), /register model/);
+    const twice = refused(reg.final.replace("- { name: recipe_reg_test }", "- { name: reg_test }"));
+    if (twice.status === 0) {
+      const pkg = read(twice.dir, "jelly_bean_reg_taster_tb_pkg.sv");
+      assert.ok(/`include "reg_test\.svh"/.test(pkg) && /`include "jelly_bean_reg_taster_reg_test\.svh"/.test(pkg),
+        "expected a declared test reg_test next to the generated register test of the same class name");
+    }
+    console.log("  ok    candy: a renamed agent's default sequence follows it into the virtual sequences (the bench generates); a test named reg_test is refused on a RAL bench");
+  }
+
   // (e) the C predictor over a bench that is ALREADY generated (part 1, step 10):
   //     quick-uvm will not drop the `prediction_logic` section of the existing
   //     file — the extension passes no --allow-drop, so "Generate testbench" fails

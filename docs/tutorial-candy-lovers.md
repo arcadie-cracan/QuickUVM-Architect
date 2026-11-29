@@ -106,8 +106,8 @@ about UVM's register layer as such, and apply to its model unchanged.
 ## What was simulated
 
 The extension has no simulator, and neither have its tests. The benches of this
-series were simulated **by hand, once**, and this section is the record of that
-run — not a claim that stays true by itself.
+series were simulated **by hand, in one session**, and this section is the
+record of it — not a claim that stays true by itself.
 
 `npm run sim:candy -- <folder>` builds, for each bench, a folder ready to
 simulate: the testbench `quick-uvm` generates for the tutorial's configuration,
@@ -130,7 +130,7 @@ exactly the code the part shows for it. Those folders were run with
 | | `recipe_test` | passed — 4 compared by each scoreboard; the drivers' log shows two beans on the first stream and three on the second, starting on the same clock |
 | part 3, the registers | `jelly_bean_reg_taster_test` | passed — 46 accesses compared |
 | | `recipe_reg_test` | passed — 52 compared; the three recipes read back 2 (yucky), 1, 1 (yummy) through the register model |
-| | `reg_test` (generated) | ran UVM's reset and bit-bash sequences to the end, 0 UVM errors |
+| | `reg_test` (generated) | ran UVM's reset and bit-bash sequences to the end, 0 UVM errors — which on this model shows that the plumbing runs, not more (part 3, step 7) |
 
 Three things the simulator showed that generation could not:
 

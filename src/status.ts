@@ -159,16 +159,25 @@ export function decosFromFindings(
               : `sequence "${owner}": ${reason}`
         );
         // a test goes back to the default sequence with the gesture of its row
+        // (a count on a nested sequence: only the count is wrong, only it goes)
         const fixes: StatusFix[] =
-          what === "test"
-            ? [
-                {
-                  label: `Run the default sequence in "${owner}"`,
-                  action: "editTest",
-                  args: { name: owner, field: "sequence", value: "" },
-                },
-              ]
-            : [];
+          what !== "test"
+            ? []
+            : why === "count-on-nested"
+              ? [
+                  {
+                    label: `Drop the item count of "${owner}"`,
+                    action: "editTest",
+                    args: { name: owner, field: "sequence.count", value: "" },
+                  },
+                ]
+              : [
+                  {
+                    label: `Run the default sequence in "${owner}"`,
+                    action: "editTest",
+                    args: { name: owner, field: "sequence", value: "" },
+                  },
+                ];
         out.push(
           why === "unknown-agent" || !agent
             ? { scope: "env", severity: f.severity, message: msg, fixes }

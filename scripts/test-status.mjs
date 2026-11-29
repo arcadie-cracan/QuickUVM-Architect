@@ -280,6 +280,11 @@ test("sequence-unusable: on the agent's box, a test's selector with its repair; 
     { label: 'Run the default sequence in "t1"', action: "editTest", args: { name: "t1", field: "sequence", value: "" } },
   ]);
   assert.deepEqual(decos[1].fixes, [], "a step has no one-click repair");
+  // a count on a nested sequence: only the count is wrong, only the count goes
+  const nested = decosFromFindings([
+    F("sequence-unusable", "error", { what: "test", owner: "t2", agent: "cmd", sequence: "box", why: "count-on-nested" }),
+  ]);
+  assert.deepEqual(nested[0].fixes.map((f) => f.args), [{ name: "t2", field: "sequence.count", value: "" }]);
   assert.match(decos[2].message, /sequence "walk": it steps "mode"/);
   assert.ok(statusIdsTb(decos, new Set(["agent:cmd", "env"])).has("agent:cmd"));
 });

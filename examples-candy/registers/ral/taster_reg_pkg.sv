@@ -86,7 +86,7 @@ package taster_reg_pkg;
     endfunction
   endclass
 
-  // Writes two recipes through the register model and reads the taste of each.
+  // Writes three recipes through the register model and reads the taste of each.
   class recipe_reg_seq extends uvm_reg_sequence #(uvm_sequence #(uvm_reg_item));
     `uvm_object_utils(recipe_reg_seq)
 

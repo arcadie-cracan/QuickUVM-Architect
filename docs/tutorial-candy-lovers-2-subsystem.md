@@ -339,10 +339,12 @@ and in `tb/jelly_bean_taster_subsystem_taste2_sb_reference_model.svh`:
   // pragma quickuvm custom prediction_logic end
 ```
 
-To run the bench, the subsystem needs both its sources: put the real
-`jelly_bean_taster_subsystem.sv` in place of the generated stub **and** copy
+To run the bench, the subsystem needs both its sources: copy the real
+`jelly_bean_taster_subsystem.sv` over the generated stub **and**
 `jelly_bean_taster.sv` next to it in `tb/` (the generated `run.f` searches that
-folder for the modules it has not been given). Then, from `tb/`:
+folder for the modules it has not been given). As in part 1, every "Generate
+testbench" writes the stub again, so this is the last thing before a run. Then,
+from `tb/`:
 
 ```
 xrun -uvm -access +rwc -top tb_top -f run.f +UVM_TESTNAME=recipe_test

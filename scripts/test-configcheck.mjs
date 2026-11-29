@@ -497,4 +497,52 @@ virtual_sequences:
   }
 });
 
+test("sequence-unusable (second review): no false error on a configuration that generates", () => {
+  const only = (r) => r.findings.filter((f) => f.kind === "sequence-unusable").map((f) => [f.params.what, f.params.why]);
+  // a YAML merge key: the generator resolves it, this parser does not — not judged
+  const merged = `dut: { name: soc_top, reset: '' }
+agents:
+  - <<: &common { sequences: [ { name: a_burst } ] }
+    name: a
+    interface: a_if
+    sequence_item: a_item
+    ports: { inputs: [ { name: din, width: 8 } ] }
+tests:
+  - { name: t1, sequence: { agent: a, name: a_burst } }
+`;
+  assert.deepEqual(only(check(merged, MODEL)), []);
+  // YAML 1.1 booleans and explicit nulls, read the generator's way
+  const hybrid = `dut: { name: soc_top, reset: '' }
+agents:
+  - name: a
+    interface: a_if
+    sequence_item: a_item
+    mode: responder
+    proactive: yes
+    ports:
+      inputs: [ { name: din, width: 8, enum: , type: null } ]
+    sequences:
+      - { name: one }
+      - { name: walk, kind: incrementing, field: din }
+tests:
+  - { name: t1, sequence: { agent: a, name: one } }
+`;
+  assert.deepEqual(only(check(hybrid, MODEL)), []);
+  // ... and `active: no` IS passive
+  assert.deepEqual(only(check(hybrid.replace("mode: responder\n    proactive: yes", "active: no"), MODEL)), [["test", "passive"]]);
+  // a virtual sequence's finding sits on the STEP, not on the whole entry
+  const steps = `dut: { name: soc_top, reset: '' }
+agents:
+  - { name: a, interface: a_if, sequence_item: a_item, ports: { inputs: [ { name: din, width: 8 } ] } }
+virtual_sequences:
+  - name: v
+    body:
+      - { agent: a, sequence: a_seq }
+      - { agent: a, sequence: nope }
+`;
+  const f = check(steps, MODEL).findings.filter((x) => x.kind === "sequence-unusable");
+  assert.equal(f.length, 1);
+  assert.equal(steps.slice(...f[0].span), "{ agent: a, sequence: nope }");
+});
+
 console.log(`\ntest-configcheck: ${passed} tests passed.`);

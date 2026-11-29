@@ -1675,7 +1675,37 @@ designs — do not reintroduce the name collision.
   in the hierarchy opens its inside view (ports as flags, "ports only"), not
   the symbol — the symbol of the top is the "top module" root (the tutorials
   click that; the sentence about leaves "falling back to the symbol" further
-  down in this file is older than that view). **The series' own machinery**:
+  down in this file is older than that view). From the SECOND review (of the first one's fixes, and of part 3): (12) the
+  generator loads the file with a YAML 1.1 parser and tests TRUTHINESS, this
+  extension parses YAML 1.2 — `proactive: yes` is a hybrid to quick-uvm and
+  the string "yes" here, `enum:` with no value is "no enum" there and `null`
+  here. `yes` / `no` / `present` in `src/sequences.ts` read values the
+  generator's way; read strictly, `sequence-unusable` raised ERRORS (with a
+  repair that deleted a legal selector) on configurations that generate. A
+  file with a YAML merge key (`<<:`) is not judged at all: this parser does
+  not resolve it (a blind spot of the whole extension — an agent that takes
+  its library through one looks empty). A new finding with a repair must be
+  probed against LEGAL files first. (13) `renameAgent` carries the agent's
+  DEFAULT sequence in virtual-sequence steps (`<old>_seq` -> `<new>_seq`: the
+  name is derived from the agent's; a test asserted the opposite — "sequence
+  names are the user's" — and quick-uvm refused every renamed bench with a
+  gesture-made virtual sequence). (14) `agentGeneratedNames` includes
+  `<agent>_if` and `<agent>_seq_item`; `sequenceNameBlocker` and `addTest`
+  know the register model's classes — the generated register test is `class
+  reg_test` (its FILE is `<dut>_reg_test.svh`), a test or a sequence of that
+  name is a second class of it, exit 0. (15) `assertCPredictors` keys a
+  violation by SCOREBOARD, not by reason: the blocker names the first wall
+  only, and a repair that took one down "introduced" the next. (16) A vseq
+  finding's span is the STEP; an aliased library falls back to the agent's
+  entry (a null span is line 1, column 1); a count on a nested sequence is
+  repaired by dropping the count, not the selector. (17) **Every "Generate
+  testbench" rewrites the DUT stub** (`tb/<dut>.sv`; the real file copied over
+  it is kept as `.bak`): the parts say to copy the real RTL LAST, after each
+  generation — the first text put the copy before a regenerate, and the run
+  that followed would have compiled the stub. (18) On part 3's model the
+  generated `reg_test` cannot fail (a write-only register, a volatile one, no
+  address): the parts say it shows the plumbing runs, not that the registers
+  are right. **The series' own machinery**:
   the benches are folded ONCE, in `scripts/candy-benches.mjs`, for the e2e,
   the figures and the simulation folders. A YAML listing in a part is tagged
   `<!-- listing: <stage> -->` and must be that stage's text or a run of its

@@ -886,8 +886,12 @@ function tbTestsEditor(cfg: QuvmConfig): void {
         ...library.map((l) => [l.value, l.value] as const),
       ];
       if (selected && !known) {
-        // in the YAML, but not something a test can run: shown, never hidden
-        options.push([selected, `${selected} (not available)`] as const);
+        // in the YAML, but not in the lists above: shown, never hidden. A VIP
+        // agent's library is in its manifest, not in this file — nothing wrong
+        const vip = (Array.isArray(cfg.agents) ? cfg.agents : []).some(
+          (a) => a?.name === selAgent && a.from_vip !== undefined
+        );
+        options.push([selected, vip ? `${selected} (VIP)` : `${selected} (not available)`] as const);
       }
       const seqRow = tbPropRow("Sequence", tbSelect(options, selected, (v) => send("sequence", v)));
       seqRow.title =

@@ -56,8 +56,8 @@ written for this series:
 The register layout is the original's. Its bus is not: the original adds a
 command with three values; this design has a request strobe and a write flag, so
 that the generated monitor can publish only the clocks that carry an access.
-There is no address input — one register can be written, the other read — and
-the adapter (step 6) is where that is said.
+Like the original's, the design has no address input — one register can be
+written, the other read — and the adapter (step 6) is where that is said.
 
 > **What is verified, and how.** As in the other parts, the fixture parses, the
 > configuration generates with `quick-uvm` 1.3.0 and the listings are held to
@@ -164,7 +164,7 @@ post:
 | the predictor | a `uvm_reg_predictor` in `jelly_bean_reg_taster_env.svh` |
 | in the environment's connect phase: the map's sequencer and adapter, auto-prediction off, the predictor's map and adapter, the agent's analysis port into the predictor | the same five lines, in `jelly_bean_reg_taster_env.svh` |
 | the base test building the model and handing it to the environment | `jelly_bean_reg_taster_base_test.svh` creates `taster_reg_block`, calls `build()` and `lock_model()` |
-| — | `jelly_bean_reg_taster_reg_test.svh`: a test `reg_test` that runs UVM's `uvm_reg_hw_reset_seq` and `uvm_reg_bit_bash_seq` on the model, with the data-path scoreboard switched off |
+| — | `jelly_bean_reg_taster_reg_test.svh`: a test `reg_test` that runs UVM's `uvm_reg_hw_reset_seq` and `uvm_reg_bit_bash_seq` on the model, with the data-path scoreboard switched off (on this model they have little to compare — step 7) |
 
 The other rows of the **Register model** section edit the rest of the block:
 **CSR tests** (a test per built-in UVM register sequence), **Reg coverage**, and
@@ -187,10 +187,13 @@ analysis:
   coverage: [ bus ]
 ```
 
-The register model checks the registers; this scoreboard checks the bus, on
-every test that is not `reg_test` — including the hundred random accesses of the
-default test. Its rule needs memory now (the taste read is the verdict on the
-*last recipe written*); step 6 shows it.
+This scoreboard checks the bus, on every test that is not `reg_test` —
+including the default test's hundred random items, about half of which carry a
+request. Its rule needs memory now (the taste read is the verdict on the *last
+recipe written*); step 6 shows it. The register model does not replace it: on
+this design the model has nothing of its own to compare (a write-only register
+and a volatile one), so the checks of a register test are the ones its sequence
+makes.
 
 ---
 
@@ -322,12 +325,12 @@ part 1, with one bit of memory:
   // pragma quickuvm custom prediction_logic begin
   begin
     // the TASTE register, as the model knows it: kept between calls
-    static logic [1:0] taste_reg = 2'd0;
+    static logic [1:0] last_taste = 2'd0;
     if (extr.we) begin
-      taste_reg  = (extr.flavor == 3'd4 && extr.sour) ? 2'd2 : 2'd1;
-      extr.taste = 2'd0;       // a write shows nothing on `taste`
+      last_taste = (extr.flavor == 3'd4 && extr.sour) ? 2'd2 : 2'd1;
+      extr.taste = 2'd0;        // a write shows nothing on `taste`
     end else begin
-      extr.taste = taste_reg;  // a read shows the TASTE register
+      extr.taste = last_taste;  // a read shows the TASTE register
     end
   end
   // pragma quickuvm custom prediction_logic end
@@ -350,7 +353,7 @@ starts it — `tb/recipe_reg_test.svh`:
 ```
 
 The section sits after the test's own sequence, so `recipe_reg_test` first sends
-the default sequence's hundred random accesses and then the three recipes.
+the default sequence's hundred random items and then the three recipes.
 
 ---
 
@@ -358,7 +361,8 @@ the default sequence's hundred random accesses and then the three recipes.
 
 The register model's package is compiled **before** the generated file list —
 the generated testbench package imports it. From `tb/`, with the real
-`jelly_bean_reg_taster.sv` in place of the generated stub:
+`jelly_bean_reg_taster.sv` copied over the generated stub (every "Generate
+testbench" writes the stub again — copy it last):
 
 ```
 xrun -uvm -access +rwc -top tb_top ../ral/taster_reg_pkg.sv -f run.f +UVM_TESTNAME=recipe_reg_test
@@ -366,12 +370,16 @@ xrun -uvm -access +rwc -top tb_top ../ral/taster_reg_pkg.sv -f run.f +UVM_TESTNA
 
 Three tests:
 
-- `jelly_bean_reg_taster_test` — a hundred random accesses; the scoreboard
+- `jelly_bean_reg_taster_test` — a hundred random items; the scoreboard
   compares each one that carries a request.
 - `recipe_reg_test` — the same, then the register sequence: sour chocolate reads
-  back yucky, a green apple and a sugar-free chocolate read back yummy.
+  back yucky, a green apple and a sugar-free chocolate read back yummy. The
+  three comparisons are the sequence's own `if`.
 - `reg_test` — generated: UVM's reset and bit-bash sequences on the register
-  model, the scoreboard off.
+  model, the scoreboard off. On this model it shows that the plumbing runs, not
+  that the registers are right: RECIPE is write-only and TASTE is volatile, so
+  the model never compares a value read back, and without an address the
+  sequences' accesses land on whichever register the write flag selects.
 
 The original's later register posts (16, 17, 24, 29, 30, 36) are about the
 register layer itself — what each access method does to the model, the back
