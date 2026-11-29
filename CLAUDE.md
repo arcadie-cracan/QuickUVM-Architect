@@ -1959,10 +1959,16 @@ designs — do not reintroduce the name collision.
   section `dut_connections`, which regeneration keeps verbatim**. That
   last one is the generator's, and larger than this finding: a bench
   generated with one agent and generated again after a second is added
-  does NOT connect the new agent's ports to the DUT (exit 0; reproduced,
-  not filed, not guarded — see
-  `docs/upstream-quickuvm-candy-findings.md`). "Generates" after an edit
-  is a claim about a FRESH folder. Known and left: a VIP agent's names
+  does NOT connect the new agent's ports to the DUT (exit 0; reproduced on
+  1.3.0). The DUT stub, the predictor and the clock / reset generators
+  are such bodies too. FIXED in the generator, not here:
+  arcadie-cracan/QuickUVM#139 (open on 30 Nov 2026, in no release) —
+  `quickuvm_sections.json` in the output folder records what was
+  generated in each such section, so an untouched body follows the
+  configuration and an edited one is kept and reported; `test:e2e` is
+  green on both generators. On 1.3.0 and older nothing in the extension
+  warns about it. "Generates" after an edit is a claim about a FRESH
+  folder until that release is the minimum. Known and left: a VIP agent's names
   are in its manifest, so a local agent that takes a VIP agent's
   interface name generates two definitions that nothing here sees (and no
   file is written twice to give it away); a merge key (`<<: *base` — the

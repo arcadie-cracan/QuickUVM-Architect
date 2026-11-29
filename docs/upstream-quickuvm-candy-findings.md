@@ -104,13 +104,36 @@ manifest; tb_top then declares one instance twice, with no file written
 twice to give it away), and names that differ only by case on a
 case-insensitive file system.
 
-Seen while the repair was reviewed, and NOT filed yet: tb_top's DUT
-instance is the marked section `dut_connections`, which regeneration keeps
-verbatim. A bench generated with one agent and generated again after a
-second agent is added keeps the old instance — the new agent's ports are
-not connected to the DUT, exit 0, `12 created, 8 updated`; a fresh folder
-connects them. Every "add something, generate again" flow of the
-extension passes through it. A generator fact the repair of
+Seen while the repair was reviewed: tb_top's DUT instance is the marked
+section `dut_connections`, which regeneration kept verbatim. A bench
+generated with one agent and generated again after a second agent is added
+kept the old instance — the new agent's ports not connected to the DUT,
+exit 0, `12 created, 8 updated`; a fresh folder connects them. Every "add
+something, generate again" flow of the extension passes through it, and
+the DUT instance is not the only such body: the DUT stub (`dut_logic`), the
+predictor (`prediction_logic`), the clock and reset generators follow the
+configuration too. The merger could only compare the body on disk with the
+NEW default, and a default generated for the old configuration differs from
+it exactly as a hand edit does.
+
+This one was FIXED in the generator rather than reported:
+[arcadie-cracan/QuickUVM#139](https://github.com/arcadie-cracan/QuickUVM/pull/139)
+(30 Nov 2026; open, in no released quick-uvm at the time of writing). The
+generator keeps `quickuvm_sections.json` next to the generated files — a
+fingerprint of the body it wrote in each such section: a body that still
+carries it was never edited and follows the configuration; an edited one is
+kept, and reported when what is generated there has changed; a folder
+without the record (1.3.0 or older) behaves as before, and says what it
+kept. It also closes #135 (an untouched stub no longer blocks the language
+switch). `test:e2e` passes on both generators — run against that branch,
+126 checks, with scenario 18's line reading "now regenerates as it is".
+On this side until a release has it: on 1.3.0 and older a bench generated
+again after an agent, a clock or a reset changed must be compared with a
+fresh generation (or generated into an empty folder) — nothing in the
+extension says so yet. With the fix, the output folder gains one file,
+which the extension neither reads nor minds.
+
+A generator fact the repair of
 #137 had to learn (not a gap, but nowhere in the YAML): once a virtual sequence is
 declared there is no auto virtual sequence, and every test with neither
 `vseq:` nor `sequence:` runs the default sequence of the FIRST agent that
