@@ -129,6 +129,7 @@ import {
   QuickMarks,
   rankPalette,
   rtlParentPath,
+  designReturn,
   tbParentFocus,
   titleUpscale,
   unionBounds,
@@ -359,15 +360,14 @@ function openTbView(): void {
  *  returns to the view and mode from before entering TB (D24: there is no longer a
  *  switch, so a single "Design" button, not Symbol/Schematic) */
 function leaveTbView(): void {
-  const target = lastRtl?.viewId ?? state.model?.tops[0];
-  if (!target) {
+  // the mode as it was left: a leaf's inside view is `schematic` too (designReturn)
+  const back = designReturn(lastRtl, state.model?.tops[0]);
+  if (!back) {
     return;
   }
+  const target = back.viewId;
   state.viewId = target;
-  state.mode =
-    lastRtl?.mode === "schematic" && hasSchematic(state.model, target)
-      ? "schematic"
-      : "symbol";
+  state.mode = back.mode;
   state.selection.clear();
   postSelection();
   persistState();

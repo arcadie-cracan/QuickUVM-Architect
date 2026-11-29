@@ -1926,7 +1926,12 @@ interconnect: the webview draws it from the inside — its ports as boundary
 flags around an empty interior, the header saying "ports only"
 (`buildLeafScene`, `leafInside` in `renderHeader`). It does NOT fall back to
 the symbol, as it first did: the symbol is the module from outside, and only
-the "top module" root shows it. A "Set top module" button on
+the "top module" root shows it. Nothing that NAVIGATES may decide between the
+two with `hasSchematic` ("has child instances"): the "Design" button of the
+verification view did, and brought a user back from a leaf DUT's inside view
+to its symbol (`designReturn` in `src/webview/navfind.ts` hands the mode back
+as it was left; `test:navfind`). The sidebar's `properties.ts` reads a leaf's
+`schematic` as `symbol` on purpose, for the pin list only. A "Set top module" button on
 the root (inline `$(gear)` + context menu + a link in the welcome view).
 `nav/drill` carries `mode` so that the host can tell the top's symbol (reveal
 on the synthetic root) from its schematic (reveal on the instance's node):

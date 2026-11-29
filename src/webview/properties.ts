@@ -104,11 +104,14 @@ function render(): void {
   }
   const viewId = state.viewId;
   // A LEAF module has no `views` entry, so "Open Schematic View" on one leaves the host
-  // reporting mode "schematic" while the DIAGRAM has fallen back to drawing the symbol
-  // (main.ts does exactly this normalization before rendering). Mirror it, or the two
-  // surfaces disagree about what is on screen: `scene` would be null AND `pins` empty,
-  // so nothing resolves the selection and every pin-driven action ("Agent from
-  // selection", "Ignore selection") sits disabled on a perfectly good selection.
+  // reporting mode "schematic" with no schematic scene to build here. The diagram draws
+  // the leaf from the INSIDE then (its ports as boundary flags, "ports only"); this view
+  // has no canvas and only needs the selectable pins, which for a leaf are the module's
+  // own ports either way — the flags' ids are the same `<port>.x` the symbol's pins have.
+  // So the mode is read as `symbol` HERE, for the pin list: without it `scene` would be
+  // null AND `pins` empty, nothing would resolve the selection and every pin-driven
+  // action ("Agent from selection", "Ignore selection") would sit disabled on a
+  // perfectly good selection.
   if (
     state.mode === "schematic" &&
     !(state.model && viewId && hasSchematic(state.model, viewId))

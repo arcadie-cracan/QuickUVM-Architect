@@ -166,6 +166,35 @@ function escapeRe(s: string): string {
  * The parent level of a TB focus (D24): `agent:<name>` -> `env`, `env` -> `""`
  * (the testbench root), the root -> null (nothing above).
  */
+/** a design view as the verification view remembers it */
+export interface DesignView {
+  viewId: string;
+  mode: "symbol" | "schematic";
+}
+
+/**
+ * Where "Design" leads from the verification view: the last design view, in
+ * the mode it was LEFT in — or, with none remembered (the panel was opened on
+ * the verification view), the symbol of the top. Null without a model.
+ *
+ * The mode is taken as it is. The first cut kept `schematic` only for a view
+ * that has a schematic and turned every other one into the symbol — a rule
+ * older than the leaf's inside view (`schematic` on a module that instantiates
+ * nothing draws its ports as boundary flags, "ports only"). So a user who
+ * opened a leaf DUT by its name, went to the verification view and came back
+ * landed on a view they had not been on. Which of the two a leaf's `schematic`
+ * draws is the renderer's to decide, not the navigation's.
+ */
+export function designReturn(
+  last: DesignView | null,
+  top: string | undefined
+): DesignView | null {
+  if (last) {
+    return { viewId: last.viewId, mode: last.mode === "schematic" ? "schematic" : "symbol" };
+  }
+  return top ? { viewId: top, mode: "symbol" } : null;
+}
+
 export function tbParentFocus(focus: string): string | null {
   if (focus === "") {
     return null;

@@ -898,7 +898,9 @@ confirmation) adds its messages here as well, at implementation time.
   `tb:` prefix). It is populated from `config/full` (the same signal as the
   overlay). From the TB view,
   the "Design" button in the header returns to the last design view visited
-  (viewId + mode); the local navigation is announced to the host through
+  (viewId + mode, the mode exactly as it was left — `designReturn` in
+  `src/webview/navfind.ts`: a leaf opened by its name comes back as its
+  inside view, not as the symbol); the local navigation is announced to the host through
   `nav/drill` (the panel's title stays in sync). The final packaging remains
   `CustomTextEditorProvider` on `*.quickuvm.yaml` (D22).
 
