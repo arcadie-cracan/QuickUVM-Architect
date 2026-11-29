@@ -6,9 +6,15 @@
 
 import { Document, isAlias, isMap, isScalar, isSeq, parseDocument, Scalar, YAMLMap, YAMLSeq } from "yaml";
 import { SV_IDENT_RE, SV_KEYWORDS } from "./heuristics";
-import { cPredictorBlocker, constraintBody, doubledSemicolon, enumClashes } from "./quickuvm";
+import {
+  compositionBlockers,
+  cPredictorBlocker,
+  constraintBody,
+  doubledSemicolon,
+  enumClashes,
+} from "./quickuvm";
 // the rule is quickuvm.ts's (the panel uses it too); re-exported for the host and the tests
-export { cPredictorBlocker } from "./quickuvm";
+export { compositionBlockers, cPredictorBlocker } from "./quickuvm";
 import type { QuvmAgent, QuvmConfig } from "./quickuvm";
 import {
   SEQUENCE_DEFAULT_COUNT,
@@ -511,7 +517,9 @@ export interface SubenvSpec {
   params: Record<string, number>;
 }
 
-/** Adds subenvs (H1 composition, docs/03); throws on a duplicate name.
+/** Adds subenvs (H1 composition, docs/03); throws on a duplicate name, and on a
+ *  bench that has something QuickUVM refuses on a composition's top
+ *  (`compositionBlockers`) when THIS edit is what makes it a composition.
  *  The composition requires `layout: packaged` (validated by QuickUVM: each child
  *  block is a reusable env package) — the mutation ensures it on the top. */
 export function createSubenvs(text: string, specs: SubenvSpec[]): string {
@@ -519,20 +527,21 @@ export function createSubenvs(text: string, specs: SubenvSpec[]): string {
   if (doc.getIn(["layout"]) !== "packaged") {
     doc.setIn(["layout"], "packaged");
   }
-  // A PURE subsystem top (without its own agents) is a combinational SHELL
-  // (the QuickUVM corpus convention: `dut: {combinational: true, reset: ''}`):
-  // quick-uvm >= 1.0.0 REJECTS at generate a top clock that nothing
-  // connects to the DUT (the ghost-clock guard in tb_top). A HYBRID top
-  // (boundary agents, H2) keeps its clock — the agents wire it.
-  const agentsNode = doc.getIn(["agents"]);
-  const hasAgents = isSeq(agentsNode) && agentsNode.items.length > 0;
-  if (!hasAgents) {
-    doc.setIn(["dut", "combinational"], true);
-    doc.setIn(["dut", "reset"], "");
-    // the reset config of a port that no longer exists is dead decoration
-    if (isMap(doc.getIn(["reset"]))) {
-      doc.deleteIn(["reset"]);
-    }
+  // The top of a composition is a combinational SHELL (the QuickUVM corpus
+  // convention: `dut: {combinational: true, reset: ''}`): its tb_top instantiates
+  // the BLOCKS' DUTs, never the top's own, and quick-uvm REJECTS at generate a
+  // top clock that nothing connects to a DUT (the phantom-clock guard, `clock
+  // 'clk' is not connected to the DUT`). With boundary agents too (H2) — probed
+  // on quick-uvm 1.3.0: their interfaces take the shell's pacing clock. The
+  // first cut kept a hybrid top's clock ("the agents wire it"), and "Create
+  // subenv" on any clocked bench with an agent wrote a bench that does not
+  // generate.
+  doc.setIn(["dut", "combinational"], true);
+  doc.setIn(["dut", "reset"], "");
+  // the reset config of a port that no longer exists is dead decoration — and
+  // `external: true` without a reset port is refused
+  if (isMap(doc.getIn(["reset"]))) {
+    doc.deleteIn(["reset"]);
   }
   const existing = doc.getIn(["subenvs"]);
   const names = new Set<string>();
@@ -564,8 +573,9 @@ export function createSubenvs(text: string, specs: SubenvSpec[]): string {
   if (!isSeq(existing)) {
     doc.setIn(["subenvs"], seq);
   }
-  // a composition's scoreboards predict in SystemVerilog
-  return cGuarded(text, doc.toString(TO_STRING));
+  // what a composition's top cannot have (coverage, a single-stream scoreboard,
+  // a probe, …), then the C predictor's own walls
+  return cGuarded(text, compGuarded(text, doc.toString(TO_STRING)));
 }
 
 export interface ConnSpec {
@@ -793,6 +803,65 @@ function cGuarded(text: string, out: string): string {
     assertCPredictors(parse(text), parse(out));
   }
   return out;
+}
+
+/** the configuration a document holds, or `{}` when it cannot be read */
+function configOf(doc: Document): QuvmConfig {
+  try {
+    const js: unknown = doc.toJS();
+    return js !== null && typeof js === "object" && !Array.isArray(js) ? (js as QuvmConfig) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** what stands in the way of a composition on `cfg`, when it IS one (it has
+ *  subenvs) — `compositionBlockers`, or nothing for a bench without blocks */
+function composedBlockers(cfg: QuvmConfig): string[] {
+  return Array.isArray(cfg.subenvs) && cfg.subenvs.length > 0 ? compositionBlockers(cfg) : [];
+}
+
+function compositionMessage(reasons: string[]): string {
+  return `QuickUVM generates no composition (subenvs) on a bench with ${reasons.join("; ")}`;
+}
+
+/**
+ * The result of an edit, once it is known to put nothing on the top of a
+ * composition that QuickUVM refuses there (`compositionBlockers`, each probed
+ * on quick-uvm 1.3.0 and held against the generator by scenario 19 of
+ * `test:e2e`). Same rule as the C predictor's guard: only what THIS edit
+ * introduces stops it — a composition that already has a blocker (written by
+ * hand, or by an older version of the gesture) takes one more block.
+ */
+function compGuarded(text: string, out: string): string {
+  if (out === text) {
+    return out;
+  }
+  const after = composedBlockers(configOf(parse(out)));
+  if (after.length === 0) {
+    return out;
+  }
+  const had = new Set(composedBlockers(configOf(parse(text))));
+  const fresh = after.filter((r) => !had.has(r));
+  if (fresh.length) {
+    throw new Error(compositionMessage(fresh));
+  }
+  return out;
+}
+
+/**
+ * Why "Create subenv" would refuse this configuration, or null — for the host,
+ * which asks BEFORE it shows the block list and creates block configs. A
+ * configuration that is already a composition is never refused here: what it
+ * has was not introduced by one more block.
+ */
+export function compositionRefusal(text: string): string | null {
+  const cfg = configOf(parse(text));
+  if (Array.isArray(cfg.subenvs) && cfg.subenvs.length > 0) {
+    return null;
+  }
+  const reasons = compositionBlockers(cfg);
+  return reasons.length ? compositionMessage(reasons) : null;
 }
 
 /**

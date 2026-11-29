@@ -979,7 +979,12 @@ confirmation) adds its messages here as well, at implementation time.
    schematic view — instances or folds, expanded into their members — or the
    `quickuvm.createSubenv` command in the palette); a multi-select
    confirmation with the summary of the new block configs and of the H1
-   constraints (docs/03).
+   constraints (docs/03). A top that has something a composition's top cannot
+   have (coverage, a single-stream or customised scoreboard, a probe, a
+   regression, a register model, clock / reset lists, a responder, replicated
+   or parameterized agent — docs/03) is refused with all of it named, before
+   the list is shown; a top with a clock becomes a combinational shell, its
+   agents kept as boundary agents, and the success message says so.
 5. **The coverage indicator** (permanent in the inspector): "N/M ports mapped",
    with the list of the unmapped ports as a checklist; the states per port:
    agent X / clock-reset / explicitly ignored / unmapped.

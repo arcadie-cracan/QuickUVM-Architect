@@ -481,6 +481,118 @@ export function cPredictorBlocker(config: QuvmConfig, name: string): string | nu
   return null;
 }
 
+/**
+ * What QuickUVM refuses on the TOP of a composition (a configuration with
+ * `subenvs`), each as a phrase that names the element and says why — or `[]`
+ * when the bench can be composed. `config` is judged as if it were a
+ * composition, so "Create subenv" can ask before it writes.
+ *
+ * Each line is one of the generator's refusals, probed on quick-uvm 1.3.0 (a
+ * combinational top with two boundary agents and two blocks, then the one
+ * change): `a `subenvs` top does not wire `analysis.coverage``, `a composition
+ * scoreboard is two-stream`, `match/match_key/max_latency/window/
+ * reference_model are not supported on a composition scoreboard yet`,
+ * `whitebox `probes` are not yet supported on a subsystem bench`, ``regress`
+ * is not yet supported on a subsystem bench`, `a `subenvs` top must not set
+ * register_model/coverage_models`, `must not declare top-level `clock:`/
+ * `resets:` lists`, `boundary agent …: `mode: responder` is not supported at a
+ * subsystem top yet`, `parameters/instances/replicas are not supported at a
+ * subsystem top yet`, and `kind: vip`, which drops `subenvs`.
+ *
+ * What is NOT here, probed the same way (each generates): a two-stream
+ * scoreboard on two boundary agents, or from a boundary agent to a block's;
+ * `match: in_order` and `reference_model: {language: sv}` spelled out; an
+ * empty `analysis: {}`; tests, a sequence library, virtual sequences; a
+ * passive boundary agent, one with an inout, an enum or a constraint;
+ * `dut.unverified_ports`; a `clock:` mapping; `kind: selftest`. A CLOCKED top
+ * is refused too (`clock 'clk' is not connected to the DUT`, with or without
+ * boundary agents), but that is not a reason to refuse: `createSubenvs` makes
+ * the top the combinational shell a composition needs. Fewer than two subenvs
+ * is refused as well and is left to the user (the blocks are added one by one).
+ */
+export function compositionBlockers(config: QuvmConfig): string[] {
+  const out: string[] = [];
+  const objects = <T>(v: unknown): T[] =>
+    Array.isArray(v) ? (v.filter((x) => x !== null && typeof x === "object") as T[]) : [];
+  const quoted = (names: string[]): string => names.map((n) => `"${n}"`).join(", ");
+
+  if (config.kind === "vip") {
+    out.push("`kind: vip` (a VIP is agent packages only: it has no blocks to compose)");
+  }
+  if (Array.isArray(config.clock)) {
+    out.push("a `clock:` list (each composed block carries its own clock)");
+  }
+  if (Array.isArray(config.reset)) {
+    out.push("a `reset:` list (each composed block carries its own reset)");
+  }
+  for (const a of objects<QuvmAgent>(config.agents)) {
+    const name = a.name ?? "";
+    if (a.mode === "responder") {
+      out.push(`the responder agent "${name}" (a responder belongs to a block's configuration)`);
+    }
+    if (typeof a.replicas === "number" && a.replicas > 1) {
+      out.push(`the replicated agent "${name}" (no replicas on a composition's top)`);
+    }
+    const parameters = (a as { parameters?: unknown }).parameters;
+    if (
+      (Array.isArray(parameters) && parameters.length > 0) ||
+      (Array.isArray(a.instances) && a.instances.length > 0)
+    ) {
+      out.push(`the parameterized agent "${name}" (no parameters on a composition's top)`);
+    }
+  }
+  const analysis: QuvmAnalysis | null | undefined = config.analysis;
+  const covered = (Array.isArray(analysis?.coverage) ? (analysis.coverage as unknown[]) : [])
+    .map((c) =>
+      typeof c === "string"
+        ? c
+        : c !== null && typeof c === "object"
+          ? String((c as { agent?: unknown }).agent ?? "")
+          : ""
+    )
+    .filter((n) => n !== "");
+  if (covered.length) {
+    out.push(
+      `coverage on ${covered.join(", ")} (a composition's top wires no collector: coverage belongs to the blocks)`
+    );
+  }
+  for (const sb of objects<QuvmScoreboard>(analysis?.scoreboards)) {
+    const name = sb.name ?? "sbd";
+    if (!sb.monitor) {
+      out.push(
+        `the single-stream scoreboard "${name}" (a composition's scoreboard compares two streams: give it a monitor)`
+      );
+    }
+    const extras = [
+      sb.match && sb.match !== "in_order" ? `match: ${sb.match}` : "",
+      sb.match_key ? "match_key" : "",
+      sb.max_latency ? "max_latency" : "",
+      sb.window ? "a window" : "",
+      sb.reference_model?.language === "c" ? "a C predictor" : "",
+    ].filter((x) => x !== "");
+    if (extras.length) {
+      out.push(
+        `scoreboard "${name}" with ${extras.join(", ")} (a composition's scoreboard is in-order and predicts in SystemVerilog)`
+      );
+    }
+  }
+  const probes = objects<QuvmProbe>(config.probes)
+    .map((p) => p.name ?? "")
+    .filter((n) => n !== "");
+  if (probes.length) {
+    out.push(
+      `the probe${probes.length > 1 ? "s" : ""} ${quoted(probes)} (a probe's path is relative to one DUT, and a composition has one per block: probe the block's own configuration)`
+    );
+  }
+  if (config.regress !== undefined && config.regress !== null) {
+    out.push("a `regress:` block (QuickUVM generates no regression for a composition)");
+  }
+  if (config.register_model !== undefined && config.register_model !== null) {
+    out.push("a register model (it belongs to a block's configuration)");
+  }
+  return out;
+}
+
 /** the number of bits of a port as QuickUVM counts them: packed dimensions
  *  multiply, the members of an inline struct add up; a width that is not in
  *  the YAML (a parameter, a user type) counts as its declared `width` */

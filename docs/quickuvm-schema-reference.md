@@ -631,12 +631,52 @@ generated trees on this commit.
 2. **≥2 subenvs** per level (wall, §2-A10). Nesting OK; the ≥2 rule applies per
    level (§2-A12).
 3. **Hybrid is legal (new)**: the top may declare its own `agents` (boundary
-   agents). A pure subsystem (no agents) remains the common case; the container
-   `dut` there is a combinational shell (`combinational: true, reset: ''`).
-   Note: a synthetic top with a clocked `dut` and no boundary agents fails
-   generation's phantom-clock self-check
-   (`tb_top.sv: clock 'clk' is not connected to the DUT …` — a *generation-time*
-   error, after validation).
+   agents). The container `dut` is a combinational shell (`combinational:
+   true, reset: ''`) — **with boundary agents too** (re-probed on 1.3.0, Nov
+   2026): a clocked top fails generation's phantom-clock self-check
+   (`tb_top.sv: clock 'clk' is not connected to the DUT …` — a
+   *generation-time* error, after validation) whether it has agents or not,
+   and whether the blocks are clocked or combinational; the boundary agents'
+   interfaces take the shell's pacing clock. (This note used to say "a clocked
+   `dut` and no boundary agents": the case with agents had not been probed,
+   and Architect kept the clock of such a top.) Architect's `createSubenvs`
+   makes the top a shell, agents or not.
+   **What the top of a composition cannot have** — each probed on 1.3.0 (a
+   combinational top with two boundary agents and two blocks, then the one
+   change); Architect holds them in `compositionBlockers` (`src/quickuvm.ts`)
+   and refuses to MAKE a composition of such a bench (`test:e2e` scenario 19):
+   `analysis.coverage`, bare or rich (``a `subenvs` top does not wire
+   `analysis.coverage` (this slice) — coverage belongs on the child blocks.``;
+   a rich entry: `a `subenvs` top must not set register_model/coverage_models`);
+   a single-stream scoreboard (`a composition scoreboard is two-stream — name
+   a `monitor:` endpoint`); a scoreboard with `match: out_of_order`,
+   `match_key`, `max_latency`, `window` or `reference_model: {language: c}`
+   (`match/match_key/max_latency/window/reference_model are not supported on
+   a composition scoreboard yet (cross-block sets are in-order two-stream SV
+   this slice).`); `probes` (``whitebox `probes` are not yet supported on a
+   subsystem bench (`subenvs`)``); `regress`, an empty mapping included
+   (`` `regress` is not yet supported on a subsystem bench (`subenvs`)``);
+   `register_model`; a `clock:` or `reset:` LIST (``a subsystem (`subenvs`)
+   bench must not declare top-level `clock:`/`resets:` lists``); a boundary
+   agent with `mode: responder` (``boundary agent 't2': `mode: responder` is
+   not supported at a subsystem top yet``), with `parameters`
+   (`parameters/instances/replicas are not supported at a subsystem top yet`)
+   or with `replicas` > 1 (refused earlier, by the replicas rules: `must be
+   the SOLE agent for now`, or `needs `reset: {external: true}`` on a sole
+   agent); `kind: vip` (`these sections would be silently dropped from the
+   output: ['connections', 'subenvs']`). `instances` was not probed on its
+   own (it requires `parameters`).
+   **Accepted on the top** (each generates): a two-stream scoreboard between
+   two boundary agents, or from a boundary agent to a block's agent, also
+   with `match: in_order` / `reference_model: {language: sv}` spelled out and
+   without a name; `analysis: {}` and empty lists; `tests`, an agent's
+   sequence library with a test's `sequence:`, `virtual_sequences` on
+   boundary agents with a test's `vseq:`; a passive boundary agent, one with
+   an inout, an enum, a constraint or `seq_item_style: field_macros`;
+   `dut.unverified_ports`; a `clock:` mapping; `kind: selftest`;
+   `dut.reset` left on a combinational top (ignored), but not
+   `reset: {external: true}` without a reset port (`requires dut.reset to
+   name the reset port`).
 4. **Namespace**: `dut.name`s unique across blocks and vs the top;
    agent/interface/transaction/sequence names unique across **distinct**
    configs (both walls verbatim in §2-A11). Same-config reuse is auto-namespaced

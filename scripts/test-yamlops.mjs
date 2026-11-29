@@ -2686,13 +2686,20 @@ test("C predictor: createSubenvs refuses to make a composition of a bench that p
     { name: "p1", config: "producer.quickuvm.yaml", params: {} },
     { name: "c1", config: "consumer.quickuvm.yaml", params: {} },
   ];
-  assert.throws(() => ops.createSubenvs(cBench(), subs), /predicts in C.*composition/);
-  assert.deepEqual(ops.parseQuvm(ops.createSubenvs(cBench({ c: false }), subs)).subenvs.map((s) => s.name), ["p1", "c1"]);
-  // back to SystemVerilog first, as the message says
-  const sv = ops.setScoreboardField(cBench(), "sb1", "reference_model.language", "sv");
-  assert.equal(ops.parseQuvm(ops.createSubenvs(sv, subs)).subenvs.length, 2);
+  // a C scoreboard is single-stream by its own wall, and a composition's is
+  // two-stream: the composition's refusal names both (the tests further down)
+  assert.throws(
+    () => ops.createSubenvs(cBench(), subs),
+    /single-stream scoreboard "sb1".*scoreboard "sb1" with a C predictor \(.*predicts in SystemVerilog\)/
+  );
+  // without a scoreboard the bench is composed
+  const plain = ops.createAgent(ops.setDut(ops.newConfigText("s"), DUT), {
+    name: "a", inputs: [{ name: "x", width: 8 }], outputs: [{ name: "y", width: 8 }],
+  });
+  const composed = ops.createSubenvs(plain, subs);
+  assert.deepEqual(ops.parseQuvm(composed).subenvs.map((s) => s.name), ["p1", "c1"]);
   // a composition that already has a C scoreboard (by hand): one more block is not what broke it
-  const broken = byHand(ops.createSubenvs(cBench({ c: false }), subs), "{ name: sb1, source: a }", C_ON_A);
+  const broken = `${composed}analysis:\n  scoreboards:\n    - ${C_ON_A}\n`;
   assert.match(cBlocker(broken), /composition/);
   assert.equal(
     ops.parseQuvm(ops.createSubenvs(broken, [{ name: "c2", config: "consumer.quickuvm.yaml", params: {} }])).subenvs.length,
@@ -2711,6 +2718,161 @@ test("C predictor: what quick-uvm generates is not refused — type, enum, a VIP
   assert.equal(ops.parseQuvm(selftest).kind, "selftest");
   assert.equal(ops.parseQuvm(ops.setAgentActive(c, "a", false)).agents[0].active, false);
   assert.equal(cBlocker(selftest), null);
+});
+
+// ------------------------------------------------ the top of a composition
+// "Create subenv" on a bench that is more than an empty shell. Each wall below
+// is a refusal of quick-uvm 1.3.0 (`compositionBlockers`, src/quickuvm.ts);
+// scenario 19 of `test:e2e` asks the generator for each of them.
+
+const COMP_SUBS = [
+  { name: "p1", config: "producer.quickuvm.yaml", params: {} },
+  { name: "c1", config: "consumer.quickuvm.yaml", params: {} },
+];
+/** the usual bench: a clocked DUT with its reset, two agents */
+function benchWithAgents() {
+  let t = ops.setDut(ops.newConfigText("sys"), DUT);
+  t = ops.createAgent(t, { name: "cmd", inputs: [{ name: "x", width: 8 }], outputs: [] });
+  return ops.createAgent(t, { name: "rsp", inputs: [], outputs: [{ name: "y", width: 8 }] });
+}
+
+test("composition: createSubenvs makes the top a combinational shell, with boundary agents too", () => {
+  const bench = benchWithAgents();
+  const before = ops.parseQuvm(bench);
+  assert.equal(before.dut.reset, "rst_n");
+  assert.equal(before.reset.external, true, "the bench the gestures write drives its reset from the top");
+  assert.notEqual(before.dut.combinational, true);
+
+  const cfg = ops.parseQuvm(ops.createSubenvs(bench, COMP_SUBS));
+  // quick-uvm refuses a clocked top on a composition, agents or not
+  assert.equal(cfg.dut.combinational, true);
+  assert.equal(cfg.dut.reset, "");
+  assert.equal(cfg.reset, undefined, "`external: true` without a reset port is refused");
+  assert.equal(cfg.dut.clock, "clk", "the pacing clock stays");
+  assert.equal(cfg.layout, "packaged");
+  // the agents are the composition's boundary agents now: nothing of theirs goes
+  assert.deepEqual(cfg.agents, before.agents);
+  assert.deepEqual(cfg.subenvs.map((s) => s.name), ["p1", "c1"]);
+
+  // a composition whose top still has its clock (written by the gesture before
+  // this rule, or by hand) is repaired by the next block
+  const old = byHand(
+    byHand(ops.createSubenvs(bench, COMP_SUBS), "combinational: true", "combinational: false"),
+    'reset: ""', "reset: rst_n"
+  );
+  assert.equal(ops.parseQuvm(old).dut.combinational, false);
+  const repaired = ops.parseQuvm(
+    ops.createSubenvs(old, [{ name: "c2", config: "consumer.quickuvm.yaml", params: {} }])
+  );
+  assert.equal(repaired.dut.combinational, true);
+  assert.equal(repaired.dut.reset, "");
+  assert.equal(repaired.subenvs.length, 3);
+});
+
+test("composition: createSubenvs refuses what a composition's top cannot have, and names all of it", () => {
+  const bench = benchWithAgents();
+  const refused = (text, re) => assert.throws(() => ops.createSubenvs(text, COMP_SUBS), re);
+
+  // the bench every tutorial ends with: coverage, a single-stream scoreboard
+  const covered = ops.addCoverage(bench, "cmd");
+  refused(covered, /no composition \(subenvs\) on a bench with coverage on cmd \(/);
+  refused(ops.addCoverage(covered, "rsp"), /coverage on cmd, rsp/);
+  const single = ops.addScoreboard(bench, { name: "sb1", source: "cmd" });
+  refused(single, /the single-stream scoreboard "sb1" \(.*give it a monitor\)/);
+  // a rich coverage entry is coverage too
+  refused(
+    `${bench}analysis:\n  coverage:\n    - agent: rsp\n      coverpoints:\n        - { field: y }\n`,
+    /coverage on rsp/
+  );
+
+  // a two-stream scoreboard is what a composition has — but in order, unwindowed, in SystemVerilog
+  const two = ops.addScoreboard(bench, { name: "sb1", source: "cmd", monitor: "rsp" });
+  const keyed = ops.setScoreboardField(ops.setScoreboardField(two, "sb1", "match", "out_of_order"), "sb1", "match_key", "x");
+  refused(keyed, /scoreboard "sb1" with match: out_of_order, match_key \(/);
+  refused(ops.setScoreboardField(two, "sb1", "max_latency", 4), /scoreboard "sb1" with max_latency \(/);
+  // a windowed C scoreboard: single-stream AND customised — both are said
+  refused(
+    byHand(single, "{ name: sb1, source: cmd }", "{ name: sb1, source: cmd, window: { boundary: x, length: 4 }, reference_model: { language: c } }"),
+    /single-stream scoreboard "sb1".*scoreboard "sb1" with a window, a C predictor/
+  );
+
+  // a probe, a regression, a register model
+  const probed = ops.addProbe(bench, { name: "pr", path: "u.x", width: 4 });
+  refused(probed, /the probe "pr" \(/);
+  refused(ops.addProbe(probed, { name: "qr", path: "u.y" }), /the probes "pr", "qr" \(/);
+  refused(`${bench}regress: { seeds: 2 }\n`, /a `regress:` block/);
+  refused(`${bench}register_model: { package: ral_pkg, block: blk, bus_agent: cmd }\n`, /a register model/);
+
+  // everything in the way is named at once, not one refusal per attempt
+  let all = ops.addCoverage(ops.addProbe(single, { name: "pr", path: "u.x" }), "cmd");
+  assert.throws(
+    () => ops.createSubenvs(all, COMP_SUBS),
+    (e) => /coverage on cmd/.test(e.message) && /single-stream scoreboard "sb1"/.test(e.message) && /the probe "pr"/.test(e.message)
+  );
+  // ... and taking them away, one gesture at a time, opens the way
+  all = ops.removeProbe(ops.removeCoverage(ops.setScoreboardField(all, "sb1", "monitor", "rsp"), "cmd"), "pr");
+  const done = ops.parseQuvm(ops.createSubenvs(all, COMP_SUBS));
+  assert.equal(done.subenvs.length, 2);
+  assert.deepEqual(done.analysis.scoreboards, [{ name: "sb1", source: "cmd", monitor: "rsp" }]);
+});
+
+test("composition: the walls that only a hand-written top has — domains, a responder, replicas, parameters, a VIP", () => {
+  const b = (cfg) => ops.compositionBlockers(cfg);
+  assert.match(b({ clock: [{ name: "clk" }, { name: "clk2" }] })[0], /a `clock:` list/);
+  assert.match(b({ reset: [{ name: "rst_n" }] })[0], /a `reset:` list/);
+  assert.match(b({ agents: [{ name: "r", mode: "responder" }] })[0], /the responder agent "r"/);
+  assert.match(b({ agents: [{ name: "r", replicas: 2 }] })[0], /the replicated agent "r"/);
+  assert.match(b({ agents: [{ name: "r", parameters: [{ name: "W", default: 8 }] }] })[0], /the parameterized agent "r"/);
+  assert.match(b({ kind: "vip" })[0], /`kind: vip`/);
+  // through the mutation: a reset list is refused, not shelled away
+  const listed = byHand(benchWithAgents(), "reset:\n  external: true\n", "reset:\n  - { name: rst_n, active_low: true }\n");
+  assert.throws(() => ops.createSubenvs(listed, COMP_SUBS), /a `reset:` list/);
+
+  // what is NOT a wall (each generates on a composition's top)
+  for (const legal of [
+    {},
+    { clock: { period: 20 }, reset: { active_low: true } },
+    { agents: [{ name: "a", active: false }, { name: "b", mode: "initiator", replicas: 1, parameters: [], instances: [] }] },
+    { analysis: {} },
+    { analysis: { scoreboards: [], coverage: [] } },
+    { analysis: { scoreboards: [{ name: "s", source: "a", monitor: "b", match: "in_order", reference_model: { language: "sv" } }] } },
+    { analysis: { scoreboards: [{ name: "s", source: "a", monitor: "p1.x" }, { source: "p1.x", monitor: "c1.y" }] } },
+    { probes: [], regress: null, register_model: null, kind: "selftest" },
+    { dut: { name: "d", unverified_ports: ["dbg"] }, tests: [{ name: "t" }], virtual_sequences: [{ name: "v", body: [] }] },
+  ]) {
+    assert.deepEqual(b(legal), [], JSON.stringify(legal));
+  }
+  // a half-typed file is judged without a throw (the host asks on every gesture)
+  for (const junk of [
+    { agents: 5, analysis: null, probes: "x" },
+    { agents: [null, 7, {}], analysis: { scoreboards: [null, 5], coverage: 5 } },
+    { analysis: { scoreboards: "sb", coverage: [null, {}, 3] }, probes: [null, {}] },
+  ]) {
+    assert.doesNotThrow(() => b(junk), JSON.stringify(junk));
+  }
+});
+
+test("composition: only what the edit introduces is refused, and the host can ask first", () => {
+  const bench = benchWithAgents();
+  const covered = ops.addCoverage(bench, "cmd");
+  // the host's early answer is the mutation's
+  assert.equal(ops.compositionRefusal(bench), null);
+  const why = ops.compositionRefusal(covered);
+  assert.match(why, /coverage on cmd/);
+  assert.throws(() => ops.createSubenvs(covered, COMP_SUBS), (e) => e.message === why);
+  // a composition that already has coverage on its top (by hand): one more
+  // block is not what broke it, and nothing is refused "first"
+  const broken = `${ops.createSubenvs(bench, COMP_SUBS)}analysis:\n  coverage: [cmd]\n`;
+  assert.match(ops.compositionBlockers(ops.parseQuvm(broken))[0], /coverage on cmd/);
+  assert.equal(ops.compositionRefusal(broken), null);
+  assert.equal(
+    ops.parseQuvm(ops.createSubenvs(broken, [{ name: "c2", config: "consumer.quickuvm.yaml", params: {} }])).subenvs.length,
+    3
+  );
+  // `subenvs: []` is not a composition yet: the first block is what makes one
+  assert.throws(() => ops.createSubenvs(`${covered}subenvs: []\n`, COMP_SUBS), /coverage on cmd/);
+  // an unreadable text refuses nothing here (the parser's own error is shown elsewhere)
+  assert.equal(ops.compositionRefusal("agents: [\n"), null);
 });
 
 if (failures) {

@@ -119,6 +119,7 @@
   "agent \"{0}\"": "agentul „{0}”",
   "agents set passive: {0}": "agenți puși pasivi: {0}",
   "already subenvs: {0}": "deja subenv-uri: {0}",
+  "the top is now a combinational shell — a composition instantiates the blocks' DUTs, not its own": "topul este acum o carcasă combinațională — o compoziție instanțiază DUT-urile blocurilor, nu pe al său",
   "an agent with this name already exists": "există deja un agent cu acest nume",
   "configure and passivate the agent for: {0}": "configurează și pasivează agentul pentru: {0}",
   "excluded: {0}": "excluse: {0}",

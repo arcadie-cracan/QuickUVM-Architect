@@ -156,6 +156,32 @@ Implementation (Jul 2026, the `createSubenv` action):
 - the mutation ensures `layout: packaged` on the top config (composition
   requires it: every child block is a reusable env package; validated by
   QuickUVM);
+- the top becomes a **combinational shell** (`dut: {combinational: true,
+  reset: ''}`, the single `reset:` mapping removed) — **with agents of its own
+  too**, which stay as the composition's boundary agents (Nov 2026): the
+  subsystem's tb_top instantiates the blocks' DUTs, never the top's, and
+  quick-uvm refuses a clocked top there (`clock 'clk' is not connected to the
+  DUT`; probed on 1.3.0 with and without boundary agents, with combinational
+  and with clocked blocks). The first implementation kept the clock of a top
+  that had agents, and "Create subenv" on any clocked bench with an agent wrote
+  a bench that did not generate. The success message says that the top is now a
+  shell when it was not one before;
+- what QuickUVM refuses on a composition's top is refused by the gesture
+  BEFORE the block list is shown and before any block config is created, all
+  of it named in one message (`compositionBlockers` in `src/quickuvm.ts`, held
+  by the `createSubenvs` mutation; the host asks through
+  `compositionRefusal`): coverage (`analysis.coverage`, bare or rich), a
+  single-stream scoreboard, a scoreboard with `match: out_of_order` /
+  `match_key` / `max_latency` / a window / a C predictor, a probe, a
+  `regress:` block, a register model, a `clock:` or `reset:` list, a
+  responder, replicated or parameterized agent, `kind: vip`. Nothing is
+  removed for the user (decided Nov 2026: refuse and name, not a cascade):
+  coverage and probes belong to the blocks' configurations, a scoreboard is
+  given a monitor first. Only a bench that BECOMES a composition is judged —
+  one more block on a composition that already has such a thing (written by
+  hand) is written. The other direction is NOT guarded: coverage, a
+  single-stream scoreboard or a clock domain added to a bench that already is
+  a composition is written, and refused by the generator;
 - the block configs that are created do not disturb the active config:
   discovery is stable (the active file stays active as long as it exists), and
   the initial choice among several files excludes those referenced as

@@ -606,11 +606,13 @@ function generate(name, yamlText, expectFiles, extraFiles = {}) {
   console.log("  ok    probe: removeProbe -> the probe's artifacts disappear");
 
   // H1 (the reason for proposeProbe's refusal): quick-uvm REFUSES probes+subenvs
+  // (composed first: `createSubenvs` itself refuses a top that has a probe —
+  // scenario 19)
   let h1 = ops.setDut(ops.newConfigText("soc_top"), soc);
-  h1 = ops.addProbe(h1, { name: "x", path: "u_add.dout", width: 8 });
   h1 = ops.createSubenvs(h1, [
     { name: "u_add", config: "adder.quickuvm.yaml", params: {} },
   ]);
+  h1 = ops.addProbe(h1, { name: "x", path: "u_add.dout", width: 8 });
   const hd = mkdtempSync(join(tmpdir(), "quickuvm-e2e-h1-"));
   const hcfg = join(hd, "soc_top.quickuvm.yaml");
   writeFileSync(hcfg, h1);
@@ -2415,8 +2417,8 @@ endpackage
       existsSync(join(dir, "tb")) ? listFiles(join(dir, "tb")).filter((f) => f.endsWith(".c")) : [];
     const accepted = [];
     /** a wall: refused by the mutation; by the generator too, or the leg says so */
-    const cWall = (label, mutate, shape, re, files = {}) => {
-      assert.throws(mutate, /predicts in C/, `${label}: the mutation should refuse it`);
+    const cWall = (label, mutate, shape, re, files = {}, said = /predicts in C/) => {
+      assert.throws(mutate, said, `${label}: the mutation should refuse it`);
       const r = refusedWith(shape, files);
       if (r.status !== 0) {
         assert.match(r.out, re, `${label}: refused for another reason:\n${r.out}`);
@@ -2489,9 +2491,12 @@ endpackage
     const leafSb = ops.addScoreboard(shell, { name: "sb1", source: "topcmd" });
     const compose = (t) => ops.addConnections(ops.createSubenvs(t, subs), [{ from: "p1.dout", to: "c1.din" }]);
     cLegal("the bench before it is composed: a boundary agent, its scoreboard in C", toC(leafSb), blocks);
+    // (the composition's own wall answers: a single-stream scoreboard, in C or
+    // not, is not composed — scenario 19; the shape is written around it)
     cWall("subenvs under a C scoreboard",
       () => ops.createSubenvs(toC(leafSb), subs),
-      inC(compose(leafSb)), /composition scoreboard/, blocks);
+      inC(ops.addScoreboard(compose(shell), { name: "sb1", source: "topcmd" })), /composition scoreboard/, blocks,
+      /single-stream scoreboard "sb1".*with a C predictor/);
     const cross = ops.addScoreboard(compose(shell), { name: "sb1", source: "p1.prod_agent", monitor: "c1.cons_agent" });
     assert.equal(refusedWith(cross, blocks).status, 0, "the composition with a SystemVerilog cross-block scoreboard should generate");
     cWall("a cross-block scoreboard in C",
@@ -2596,6 +2601,163 @@ endpackage
       console.log("  ok    candy 1: switching the predictor to C over a generated bench now regenerates as it is (the step's warning may go)");
     }
   }
+}
+
+// --- scenario 19 (Nov 2026): "CREATE SUBENV" ON A BENCH THAT IS MORE THAN A SHELL.
+// The composition scenarios above start from an empty top. The gesture is also
+// offered on an ordinary bench — a clocked DUT, agents, a scoreboard, coverage —
+// and there quick-uvm 1.3.0 has two kinds of answer, both probed:
+//   (1) a CLOCKED top is refused, with or without agents ("clock 'clk' is not
+//       connected to the DUT": the subsystem's tb_top instantiates the blocks'
+//       DUTs, never the top's). `createSubenvs` makes the top the combinational
+//       shell a composition needs; the shape it wrote before (the clock kept on
+//       a top with agents) is held here as a mutation proof.
+//   (2) what the top has and a composition cannot — coverage, a single-stream or
+//       customised scoreboard, a probe, a regression, a register model, clock /
+//       reset lists, a responder, replicas, parameters, `kind: vip`. The mutation
+//       refuses to MAKE the composition and names them (`compositionBlockers`);
+//       each is asked of the generator, and a generator that accepts one prints
+//       another line — that wall may then go.
+{
+  const blockOf = (name, agent, active) => [
+    `project: {name: ${name}}`,
+    `dut: {name: ${name}, clock: clk, reset: "", combinational: true}`,
+    "agents:",
+    `  - name: ${agent}`,
+    `    interface: ${agent}_if`,
+    `    sequence_item: ${agent}_item`,
+    ...(active ? [] : ["    active: false"]),
+    "    ports:",
+    "      inputs: [{name: din, width: 8}]",
+    "      outputs: [{name: dout, width: 8, randomize: false}]",
+    "",
+  ].join("\n");
+  const blocks = {
+    "producer.quickuvm.yaml": blockOf("producer", "prod_agent", true),
+    "consumer.quickuvm.yaml": blockOf("consumer", "cons_agent", false),
+  };
+  const subs = [
+    { name: "p1", config: "producer.quickuvm.yaml", params: {} },
+    { name: "c1", config: "consumer.quickuvm.yaml", params: {} },
+  ];
+  const wire = (t) => ops.addConnections(t, [{ from: "p1.dout", to: "c1.din" }]);
+  /** a hand edit that must apply */
+  const byHand = (text, from, to) => {
+    const out = text.replace(from, to);
+    assert.notEqual(out, text, `the hand edit did not apply: ${from}`);
+    return out;
+  };
+  const ask = (text) => {
+    const d = mkdtempSync(join(tmpdir(), "quickuvm-e2e-shell-"));
+    writeFileSync(join(d, "sys_top.quickuvm.yaml"), text);
+    for (const [f, body] of Object.entries(blocks)) {
+      writeFileSync(join(d, f), body);
+    }
+    const r = quickUvm(["generate", "-c", join(d, "sys_top.quickuvm.yaml"), "-o", join(d, "tb")], d);
+    return { status: r.status, out: (r.stdout ?? "") + (r.stderr ?? "") };
+  };
+
+  // the ordinary bench: a clocked DUT with its reset (driven by the top), two agents
+  let bench = ops.setDut(ops.newConfigText("sys_top"), {
+    module: "sys_top", clock: "clk", reset: "rst_n", resetActiveLow: true, combinational: false,
+  });
+  bench = ops.createAgent(bench, { name: "cmd", inputs: [{ name: "x", width: 8 }], outputs: [] });
+  bench = ops.createAgent(bench, {
+    name: "rsp", inputs: [{ name: "r", width: 8 }], outputs: [{ name: "y", width: 8 }, { name: "v", width: 1 }],
+  });
+  generate("shell_before", bench, ["tb_top.sv"]);
+
+  // (1) composed: a shell, the agents kept as boundary agents — it generates
+  const composed = wire(ops.createSubenvs(bench, subs));
+  const cc = ops.parseQuvm(composed);
+  assert.equal(cc.dut.combinational, true);
+  assert.deepEqual(cc.agents.map((a) => a.name), ["cmd", "rsp"]);
+  generate("sys_top", composed, ["tb_top.sv"], blocks);
+  // the shape the gesture wrote before: the top's clock and reset kept
+  const kept = `${byHand(composed, '  reset: ""\n  combinational: true\n', "  reset: rst_n\n")}reset:\n  external: true\n`;
+  assert.equal(ops.parseQuvm(kept).reset.external, true);
+  const old = ask(kept);
+  if (old.status !== 0) {
+    assert.match(old.out, /clock 'clk' is not connected to the DUT/, `the clocked top failed for another reason:\n${old.out}`);
+    console.log("  ok    create subenv: a clocked bench with agents is composed as a combinational shell and generates; with its clock kept (the old shape) the generator refuses it");
+  } else {
+    console.log("  ok    create subenv: quick-uvm now GENERATES a composition on a clocked top (changed upstream) — createSubenvs need not make a hybrid top a shell any more");
+  }
+
+  // (2) the walls. `add` puts the thing on a text — on the bench, where the
+  //     mutation must refuse to compose, and on the composition, for the generator
+  const accepted = [];
+  const wall = (label, add, mutRe, genRe) => {
+    assert.throws(() => ops.createSubenvs(add(bench), subs), mutRe, `${label}: the mutation should refuse it`);
+    const r = ask(add(composed));
+    if (r.status !== 0) {
+      assert.match(r.out, genRe, `${label}: refused for another reason:\n${r.out}`);
+    } else {
+      accepted.push(label);
+    }
+  };
+  const legal = (label, add) => {
+    const r = ask(wire(ops.createSubenvs(add(bench), subs)));
+    assert.equal(r.status, 0,
+      `${label}: quick-uvm refuses it now — compositionBlockers (src/quickuvm.ts) needs this wall:\n${r.out.slice(-600)}`);
+  };
+  const twoStream = (t) => ops.addScoreboard(t, { name: "sb1", source: "cmd", monitor: "rsp" });
+  const CUSTOM = /not supported on a composition scoreboard/;
+
+  wall("coverage", (t) => ops.addCoverage(t, "cmd"), /coverage on cmd/, /does not wire `analysis\.coverage`/);
+  wall("a single-stream scoreboard", (t) => ops.addScoreboard(t, { name: "sb1", source: "cmd" }),
+    /single-stream scoreboard "sb1"/, /composition scoreboard is two-stream/);
+  wall("an out-of-order scoreboard",
+    (t) => ops.setScoreboardField(ops.setScoreboardField(twoStream(t), "sb1", "match", "out_of_order"), "sb1", "match_key", "x"),
+    /scoreboard "sb1" with match: out_of_order, match_key/, CUSTOM);
+  wall("a scoreboard with max_latency", (t) => ops.setScoreboardField(twoStream(t), "sb1", "max_latency", 4),
+    /scoreboard "sb1" with max_latency/, CUSTOM);
+  wall("a probe", (t) => ops.addProbe(t, { name: "pr", path: "u.x", width: 4 }),
+    /the probe "pr"/, /`probes` are not yet supported on a subsystem bench/);
+  wall("a regression", (t) => `${t}regress: { seeds: 2 }\n`,
+    /a `regress:` block/, /`regress` is not yet supported on a subsystem bench/);
+  wall("a register model", (t) => `${t}register_model: { package: ral_pkg, block: blk, bus_agent: cmd }\n`,
+    /a register model/, /must not set register_model/);
+  wall("a clock list",
+    (t) => byHand(t, "clock:\n  period: 10\n  unit: ns\n", "clock:\n  - { name: clk, period: 10 }\n  - { name: clk2, period: 7 }\n"),
+    /a `clock:` list/, /must not declare top-level `clock:`/);
+  wall("a reset list",
+    (t) => (t.includes("reset:\n  external: true\n")
+      ? byHand(t, "reset:\n  external: true\n", "reset:\n  - { name: rst_n, active_low: true }\n")
+      : `${byHand(t, '  reset: ""\n  combinational: true\n', "  reset: rst_n\n")}reset:\n  - { name: rst_n, active_low: true }\n`),
+    /a `reset:` list/, /must not declare top-level `clock:`/);
+  wall("a responder agent",
+    (t) => byHand(t, "    interface: rsp_if\n", "    interface: rsp_if\n    mode: responder\n    request_valid: v\n"),
+    /the responder agent "rsp"/, /`mode: responder` is not supported at a subsystem top/);
+  wall("a parameterized agent",
+    (t) => byHand(t, "    interface: cmd_if\n", "    interface: cmd_if\n    parameters: [{ name: W, default: 8 }]\n"),
+    /the parameterized agent "cmd"/, /parameters\/instances\/replicas are not supported at a subsystem top/);
+  wall("a replicated agent", (t) => byHand(t, "    interface: cmd_if\n", "    interface: cmd_if\n    replicas: 2\n"),
+    /the replicated agent "cmd"/, /replicas/);
+  wall("kind: vip", (t) => ops.setBenchField(ops.setBenchField(t, "layout", "packaged"), "kind", "vip"),
+    /`kind: vip`/, /kind: vip/);
+
+  // what a composition's top MAY have: the mutation composes it and it generates
+  legal("a two-stream scoreboard between two boundary agents", twoStream);
+  legal("a scoreboard from a boundary agent to a block's agent",
+    (t) => ops.addScoreboard(t, { name: "sb1", source: "cmd", monitor: "c1.cons_agent" }));
+  legal("an empty analysis block", (t) => `${t}analysis: {}\n`);
+  legal("a passive boundary agent", (t) => ops.setAgentActive(t, "rsp", false));
+  legal("a second test", (t) => ops.addTest(t, "t_two"));
+
+  // the way through for the bench a tutorial ends with: refused with everything
+  // named, then composed once the collectors are gone and the scoreboard has a monitor
+  const full = ops.addCoverage(ops.addCoverage(ops.addScoreboard(bench, { name: "sb1", source: "cmd" }), "cmd"), "rsp");
+  assert.throws(() => ops.createSubenvs(full, subs),
+    (e) => /coverage on cmd, rsp/.test(e.message) && /single-stream scoreboard "sb1"/.test(e.message));
+  const cleared = ops.removeCoverage(ops.removeCoverage(ops.setScoreboardField(full, "sb1", "monitor", "rsp"), "cmd"), "rsp");
+  generate("sys_top", wire(ops.createSubenvs(cleared, subs)), ["tb_top.sv"], blocks);
+
+  console.log(
+    accepted.length === 0
+      ? "  ok    create subenv: 13 things a composition's top cannot have are refused by the mutation (all named at once) and by the generator; a two-stream scoreboard, an empty analysis, a passive agent and a second test compose and generate"
+      : `  ok    create subenv: quick-uvm now GENERATES a composition whose top has: ${accepted.join("; ")} (changed upstream) — those walls of compositionBlockers may go; the mutation still refuses them`
+  );
 }
 
 console.log("the end-to-end flow (yamlops -> quick-uvm generate) is green");

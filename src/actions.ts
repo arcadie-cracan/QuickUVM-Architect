@@ -902,6 +902,16 @@ export class Actions {
     if (!topUri) {
       return;
     }
+    // what QuickUVM refuses on a composition's top (coverage, a single-stream
+    // scoreboard, a probe, …): said BEFORE the block list is shown and anything
+    // is created — the mutation below is the wall, this is the same answer early
+    const refusal = ops.compositionRefusal(await this.config.readText());
+    if (refusal) {
+      void vscode.window.showErrorMessage(
+        vscode.l10n.t("QuickUVM Architect: {0}", refusal)
+      );
+      return;
+    }
 
     // the selection -> child instances: the folds are unfolded, the interfaces are skipped
     const rels = [...new Set(nodeIds.flatMap(expandFold))];
@@ -1119,13 +1129,21 @@ export class Actions {
 
     // A bench that keeps its own agents AND composes subenvs is VALID in
     // QuickUVM 1.0 (assumption A9 lifted): the own agents become boundary agents
-    // (H2), wired at the subsystem boundary — `createSubenvs` already preserves
-    // them (it keeps the top clock only in this hybrid case). So there is no
-    // rejection to guard against: we compose directly, no blocking modal.
+    // (H2), wired at the subsystem boundary — `createSubenvs` preserves them.
+    // The top itself becomes a combinational shell, with agents or without
+    // (quick-uvm refuses a clocked top on a composition), and what a
+    // composition's top cannot have was refused above.
 
     // 2. the subenvs entries into the top config (a single WorkspaceEdit)
     if (await this.config.apply((t) => ops.createSubenvs(t, specs))) {
       const notes: string[] = [];
+      if (ops.parseQuvm(topOld).dut?.combinational !== true) {
+        notes.push(
+          vscode.l10n.t(
+            "the top is now a combinational shell — a composition instantiates the blocks' DUTs, not its own"
+          )
+        );
+      }
       if (creations.length) {
         notes.push(
           vscode.l10n.t(

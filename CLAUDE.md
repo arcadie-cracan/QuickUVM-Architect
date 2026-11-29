@@ -364,10 +364,34 @@ designs — do not reintroduce the name collision.
   its own at the top — the "hybrid" diagnostic was REMOVED from ConfigService,
   and the lock in `test:e2e` now guards the opposite direction (if the
   generator forbade it again, the composition gesture with agents at the top
-  would die silently). A PURE subsystem top (no agents) remains a
-  combinational SHELL (`dut: {combinational: true, reset: ''}`) —
-  `createSubenvs` sets it so, otherwise the phantom-clock guard of 1.0 refuses
-  the generation (a top clock not connected to the DUT). **Nesting
+  would die silently). **The top of a composition is a combinational SHELL**
+  (`dut: {combinational: true, reset: ''}`), **with boundary agents too** —
+  `createSubenvs` sets it so on every top, otherwise the phantom-clock guard
+  refuses the generation (`clock 'clk' is not connected to the DUT`: the
+  subsystem's tb_top instantiates the blocks' DUTs, never the top's). Until Nov
+  2026 the mutation kept the clock of a top that had agents ("the agents wire
+  it") — a claim never asked of the generator, because every composition test
+  started from a shell and added the agent AFTERWARDS; re-probed on 1.3.0, a
+  clocked top is refused with agents too, so "Create subenv" on any ordinary
+  bench wrote one that does not generate. A test of a gesture must start where
+  the gesture is used: from a bench, not from the shape that is known to work.
+  **What the top has and a composition cannot** — coverage (every tutorial
+  bench has it), a single-stream scoreboard, one with `match: out_of_order` /
+  `match_key` / `max_latency` / a window / a C predictor, a probe, `regress`,
+  a register model, a `clock:` / `reset:` list, a responder, replicated or
+  parameterized agent, `kind: vip`, each probed — is `compositionBlockers`
+  (`src/quickuvm.ts`): `createSubenvs` refuses to MAKE a composition of such
+  a bench and names ALL of it in one message (`compGuarded`, the C guard's
+  rule — only what the edit introduces: one more block on a hand-written
+  composition that has such a thing is written), and the host asks first
+  (`compositionRefusal`), before the block list is shown and before a block
+  config is created. Nothing is removed for the user (the user's decision:
+  refuse and name, no cascade). Scenario 19 of `test:e2e` asks the generator
+  for each wall and keeps the old clocked shape as a mutation proof. NOT
+  guarded: the other direction — coverage, a single-stream scoreboard, a clock
+  domain ADDED to a bench that already is a composition (`addCoverage`,
+  `addScoreboard`, `addClockDomain`, …; only `proposeProbe` refuses) — and
+  fewer than two subenvs. **Nesting
   WORKS**: a subenv whose config is itself a subsystem is accepted
   (composition on several levels is valid, but every level requires ≥2). A
   corollary for "Compose into parent bench" (`composeIntoParent` → the pure
