@@ -2077,7 +2077,8 @@ endpackage
 
   /** every tagged listing of a document against the stages of its bench */
   const checkListings = (docPath, stages, mustHave) => {
-    const doc = readFileSync(docPath, "utf8");
+    // (a Windows checkout has CRLF documents: the tags are matched line by line)
+    const doc = readFileSync(docPath, "utf8").replace(/\r\n/g, "\n");
     const listings = candy.taggedListings(doc);
     for (const [stage, listing] of listings) {
       assert.ok(stage in stages, `${docPath}: listing "${stage}" names no step of the bench`);
@@ -2222,7 +2223,7 @@ endpackage
     }
     let count = 0;
     for (const [docPath, set] of taken) {
-      const doc = readFileSync(docPath, "utf8");
+      const doc = readFileSync(docPath, "utf8").replace(/\r\n/g, "\n");
       for (const s of candy.taggedSeams(doc)) {
         assert.ok(set.has(`${s.file}:${s.section}`),
           `${docPath}: the code shown for ${s.file}:${s.section} fits no section of a generated bench`);
@@ -2371,6 +2372,148 @@ endpackage
     /SOLE scoreboard/);
   assert.equal(ops.cPredictorBlocker(ops.parseQuvm(taster.final), "taste_sb"), null);
   console.log("  ok    candy: a C predictor on a two-scoreboard bench is refused by the mutation and by the generator");
+
+  // (c2) the same walls reached from OUTSIDE the scoreboard: the bench stops being
+  //      the one shape a C predictor is generated on, by an edit of an agent, a
+  //      pin or the composition. Each leg: the mutation refuses the edit, and the
+  //      text it would have written is given to the generator — which refuses it
+  //      for the C predictor's own reason (probed on quick-uvm 1.3.0). A generator
+  //      that accepts a shape prints another line: that wall of `cPredictorBlocker`
+  //      may then go. The shapes that are NOT walls are held the other way round:
+  //      the mutation writes them and the generator must produce the `.c` file.
+  {
+    const dutC = { module: "cbox", clock: "clk", reset: "rst_n", resetActiveLow: true, combinational: false };
+    const agentA = { name: "a", inputs: [{ name: "x", width: 8 }], outputs: [{ name: "y", width: 8 }] };
+    const agentB = { name: "b", inputs: [{ name: "bx", width: 8 }], outputs: [{ name: "by", width: 8 }] };
+    const dutOnly = ops.setDut(ops.newConfigText("cbox"), dutC);
+    /** agent a (and b), the scoreboard sb1 on `on`, predicting in SystemVerilog */
+    const svBench = (second, on) => {
+      let t = ops.createAgent(dutOnly, agentA);
+      if (second) {
+        t = ops.createAgent(t, agentB);
+      }
+      return ops.addScoreboard(t, { name: "sb1", source: on });
+    };
+    /** the Predictor row, by hand: a broken shape cannot be written by the mutation */
+    const inC = (text) => {
+      const out = text.replace(/\{ name: sb1, source: ([\w.]+)((?:, monitor: [\w.]+)?) \}/,
+        "{ name: sb1, source: $1$2, reference_model: { language: c } }");
+      assert.notEqual(out, text, "the hand-written C predictor was not applied");
+      return out;
+    };
+    const toC = (text) => ops.setScoreboardField(text, "sb1", "reference_model.language", "c");
+    const refusedWith = (text, files) => {
+      const d = mkdtempSync(join(tmpdir(), "quickuvm-e2e-candy-cwall-"));
+      writeFileSync(join(d, "b.quickuvm.yaml"), text);
+      for (const [f, body] of Object.entries(files)) {
+        writeFileSync(join(d, f), body);
+      }
+      const r = quickUvm(["generate", "-c", join(d, "b.quickuvm.yaml"), "-o", join(d, "tb")], d);
+      return { status: r.status, out: (r.stdout ?? "") + (r.stderr ?? ""), dir: d };
+    };
+    const cFiles = (dir) =>
+      existsSync(join(dir, "tb")) ? listFiles(join(dir, "tb")).filter((f) => f.endsWith(".c")) : [];
+    const accepted = [];
+    /** a wall: refused by the mutation; by the generator too, or the leg says so */
+    const cWall = (label, mutate, shape, re, files = {}) => {
+      assert.throws(mutate, /predicts in C/, `${label}: the mutation should refuse it`);
+      const r = refusedWith(shape, files);
+      if (r.status !== 0) {
+        assert.match(r.out, re, `${label}: refused for another reason:\n${r.out}`);
+      } else {
+        accepted.push(label);
+      }
+    };
+    /** not a wall: written by the mutation, generated with the bridge's .c file */
+    const cLegal = (label, text, files = {}) => {
+      const r = refusedWith(text, files);
+      assert.equal(r.status, 0,
+        `${label}: quick-uvm refuses it now — cPredictorBlocker (src/quickuvm.ts) needs this wall:\n${r.out.slice(-600)}`);
+      assert.equal(cFiles(r.dir).length, 1, `${label}: generated without the C bridge's file`);
+    };
+    const WIDE = /marshals <=64-bit SCALARS/;
+    const one = svBench(false, "a");
+    cLegal("the base: one agent, its only scoreboard in C", toC(one));
+
+    // a field of the FIRST agent wider than 64 bits — by each gesture that makes one
+    cWall("a 65-bit field (the width)",
+      () => ops.setAgentPortWidth(toC(one), "a", "x", 65),
+      inC(ops.setAgentPortWidth(one, "a", "x", 65)), WIDE);
+    const widePin = { inputs: [], outputs: [], inouts: [{ name: "io", width: 65 }] };
+    cWall("a 65-bit pin added to the agent",
+      () => ops.addAgentPorts(toC(one), "a", widePin),
+      inC(ops.addAgentPorts(one, "a", widePin)), WIDE);
+    const noAgent = `${dutOnly}analysis:\n  scoreboards:\n    - { name: sb1, source: a, reference_model: { language: c } }\n`;
+    const wideA = { name: "a", inputs: [{ name: "x", width: 65 }], outputs: [] };
+    cWall("a first agent with a 65-bit field",
+      () => ops.createAgent(noAgent, wideA),
+      inC(ops.addScoreboard(ops.createAgent(dutOnly, wideA), { name: "sb1", source: "a" })), WIDE);
+    // ... and by the agent in front of a wide one going away
+    const wideSecond = ops.setAgentPortWidth(svBench(true, "b"), "b", "bx", 65);
+    cLegal("a 65-bit field on the SECOND agent, the scoreboard's own source", toC(wideSecond));
+    cWall("the first agent removed in front of a wide one",
+      () => ops.removeAgent(toC(wideSecond), "a"),
+      inC(ops.removeAgent(wideSecond, "a")), WIDE);
+
+    // a replicated agent
+    cWall("replicas on the agent",
+      () => ops.setAgentField(toC(one), "a", "replicas", 2),
+      inC(ops.setAgentField(one, "a", "replicas", 2)), /not supported with `instances`\/`replicas`/);
+
+    // a composition: no scoreboard of one predicts in C, single-stream or two-stream
+    const blockOf = (name, agent, active) => [
+      `project: {name: ${name}}`,
+      `dut: {name: ${name}, clock: clk, reset: "", combinational: true}`,
+      "agents:",
+      `  - name: ${agent}`,
+      `    interface: ${agent}_if`,
+      `    sequence_item: ${agent}_item`,
+      ...(active ? [] : ["    active: false"]),
+      "    ports:",
+      "      inputs: [{name: din, width: 8}]",
+      "      outputs: [{name: dout, width: 8, randomize: false}]",
+      "",
+    ].join("\n");
+    const blocks = {
+      "producer.quickuvm.yaml": blockOf("producer", "prod_agent", true),
+      "consumer.quickuvm.yaml": blockOf("consumer", "cons_agent", false),
+    };
+    const subs = [
+      { name: "p1", config: "producer.quickuvm.yaml", params: {} },
+      { name: "c1", config: "consumer.quickuvm.yaml", params: {} },
+    ];
+    let shell = ops.setDut(ops.newConfigText("sys_top"), {
+      module: "sys_top", clock: "clk", reset: null, resetActiveLow: false, combinational: true,
+    });
+    shell = ops.createAgent(shell, { name: "topcmd", inputs: [{ name: "z", width: 8 }], outputs: [] });
+    const leafSb = ops.addScoreboard(shell, { name: "sb1", source: "topcmd" });
+    const compose = (t) => ops.addConnections(ops.createSubenvs(t, subs), [{ from: "p1.dout", to: "c1.din" }]);
+    cLegal("the bench before it is composed: a boundary agent, its scoreboard in C", toC(leafSb), blocks);
+    cWall("subenvs under a C scoreboard",
+      () => ops.createSubenvs(toC(leafSb), subs),
+      inC(compose(leafSb)), /composition scoreboard/, blocks);
+    const cross = ops.addScoreboard(compose(shell), { name: "sb1", source: "p1.prod_agent", monitor: "c1.cons_agent" });
+    assert.equal(refusedWith(cross, blocks).status, 0, "the composition with a SystemVerilog cross-block scoreboard should generate");
+    cWall("a cross-block scoreboard in C",
+      () => ops.setScoreboardField(cross, "sb1", "reference_model.language", "c"),
+      inC(cross), /reference_model are not supported on a composition scoreboard/, blocks);
+
+    // what is NOT a wall: the mutations write it, the generator makes the bridge
+    cLegal("a user type on a field", ops.setAgentPortField(toC(one), "a", "x", "type", "my_t"));
+    cLegal("an enum on a field", ops.setAgentPortField(toC(one), "a", "x", "enum", { P: 0, Q: 1 }));
+    cLegal("a second agent with a 65-bit field",
+      ops.createAgent(toC(one), { name: "b", inputs: [{ name: "bx", width: 65 }], outputs: [] }));
+    cLegal("a 65-bit field on the second agent, the scoreboard on the first",
+      ops.setAgentPortWidth(toC(svBench(true, "a")), "b", "bx", 65));
+    cLegal("a selftest",
+      ops.setBenchField(ops.setBenchField(toC(one), "layout", "packaged"), "kind", "selftest"));
+
+    console.log(
+      accepted.length === 0
+        ? "  ok    candy: a C predictor's walls outside the scoreboard (a wide field by 4 gestures, replicas, a composition x2) are refused by the mutations and by the generator; type, enum, a wide second agent and a selftest generate"
+        : `  ok    candy: quick-uvm now GENERATES a C predictor on: ${accepted.join("; ")} (changed upstream) — those walls of cPredictorBlocker may go; the mutations still refuse them`
+    );
+  }
 
   // (d) review: what a gesture ELSEWHERE can break is the generator's refusal too
   //     (the `sequence-unusable` finding reports each before a generate)

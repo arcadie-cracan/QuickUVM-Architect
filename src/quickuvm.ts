@@ -435,6 +435,13 @@ export function doubledSemicolon(text: string): number {
  * `predict()` in SystemVerilog and would ignore it (probed on quick-uvm 1.3.0;
  * each line below is one of its validation errors). `name` is judged as if it
  * were the C one, so the panel can ask before the user picks.
+ *
+ * What is NOT a wall, probed the same way (each generates with its `.c` file):
+ * a port with `type:` or `enum:`, a wide field on any agent but the first, a
+ * second agent, a VIP agent (`from_vip`), a passive or responder agent,
+ * `layout: packaged`, `kind: selftest`, a probe, a register model, clock and
+ * reset domains. `kind: vip` and a single-stream scoreboard on a composition
+ * are refused with or without C: they are not this function's.
  */
 export function cPredictorBlocker(config: QuvmConfig, name: string): string | null {
   const list = config.analysis?.scoreboards;
@@ -464,9 +471,12 @@ export function cPredictorBlocker(config: QuvmConfig, name: string): string | nu
   if (agents.some((a) => Array.isArray((a as { parameters?: unknown }).parameters) && ((a as { parameters: unknown[] }).parameters.length > 0))) {
     return "a parameterized agent needs a SystemVerilog predictor (the C bridge needs concrete field widths)";
   }
+  // the PRIMARY agent's fields (inputs, outputs, inouts), whichever agent the
+  // scoreboard names as its source: with two agents and the scoreboard on the
+  // second, a 65-bit field is refused on the first and generated on the second
   const wide = agentPortList(agents[0]).find((p) => portBits(p) > 64);
   if (wide) {
-    return `the C bridge passes each field as a scalar of at most 64 bits — "${wide.name ?? ""}" is ${portBits(wide)} bits`;
+    return `the C bridge passes each field of the bench's first agent ("${agents[0]?.name ?? ""}") as a scalar of at most 64 bits — "${wide.name ?? ""}" is ${portBits(wide)} bits`;
   }
   return null;
 }

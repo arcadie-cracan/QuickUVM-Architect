@@ -1692,7 +1692,27 @@ designs — do not reintroduce the name collision.
   and `setScoreboardField` refuse an edit only when IT introduces a violation
   (`assertCPredictors(before, after)` — checked on the result alone, a file
   with two C scoreboards could not be repaired: each one's fix threw about
-  the other), and the row is disabled with the reason. Switching the language
+  the other), and the row is disabled with the reason. The walls are about
+  the BENCH, so the scoreboard's edits are not the only way into them: with a
+  C scoreboard in place a width of 65, `replicas: 2` or "Create subenv" was
+  written without a word and refused at the next generate. Every mutation
+  that can take a C bench off the shape passes its result through `cGuarded`
+  (the same `assertCPredictors`, skipped when the text has no
+  `reference_model`): `setAgentPortWidth`, `addAgentPorts`, `createAgent`
+  (a FIRST agent only matters), `removeAgent` (the next agent becomes the
+  first), `setAgentField` (`replicas`), `createSubenvs`. Each was PROBED
+  first, and the probes corrected two guesses: the 64-bit wall is on the FIRST
+  agent's fields whichever agent the scoreboard's `source` is (65 bits on
+  the scoreboard's own second agent generates), and `type:` / `enum:` on a
+  field, a VIP agent and `kind: selftest` are NOT walls — do not guard them.
+  `kind: vip` and a single-stream scoreboard on a composition are refused
+  with or without C: not this guard's. No mutation writes `instances` or
+  `parameters`; by hand they are the row's note and the generator's refusal.
+  A new mutation that touches agents, ports or `subenvs` returns through
+  `cGuarded`; scenario 18 holds each wall against the generator and prints
+  another line the day one of them falls. `setAgentField` and
+  `setAgentPortWidth` return the ORIGINAL text for a value the key already
+  has (`textOrOriginal`; they re-serialised a hand-formatted file). Switching the language
   over an ALREADY GENERATED bench is refused by quick-uvm itself (the old
   `…_reference_model.svh` has a `prediction_logic` section the bridge has no
   place for; the extension passes no `--allow-drop`): part 1 says to delete

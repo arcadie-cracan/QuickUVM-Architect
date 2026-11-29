@@ -208,6 +208,28 @@ confirmation) adds its messages here as well, at implementation time.
   `removeVirtualSequence`/`removeAgent`/`removeProbe`.
   `editScoreboard {name, field, value}` edits inline (one `WorkspaceEdit`
   per field) through `setScoreboardField`.
+  The scoreboard editor's **Predictor** row (`reference_model.language`:
+  SystemVerilog, or C through the generated DPI bridge) offers C only on the
+  one shape of bench where QuickUVM generates the bridge — the bench's only
+  scoreboard, single-stream, unwindowed, not on a composition, no replicated /
+  multi-instance / parameterized agent, every field of the FIRST agent at most
+  64 bits wide (`cPredictorBlocker`, `src/quickuvm.ts`); elsewhere the select
+  is disabled and a note under it gives the reason. The host holds the same
+  walls from the other side: an edit that would take a bench that ALREADY
+  predicts in C off that shape is refused with the reason (an error message,
+  nothing written) instead of written and refused at the next "Generate
+  testbench" — a second scoreboard, a monitor or a window (`addScoreboard`,
+  `setScoreboardField`), and the edits outside the scoreboard: a width over
+  64 bits on the first agent (the port's Width field and the width quick-fix
+  through `setAgentPortWidth`, a pin dropped on the agent through
+  `addAgentPorts`, a first agent through `createAgent`, the first agent
+  deleted in front of a wider one through `removeAgent`), the agent's
+  **Replicas** field (`setAgentField`), and "Create subenv" / "Compose into
+  parent bench" (`createSubenvs`). Only what the edit INTRODUCES is refused: on
+  a file that already breaks a wall (hand-written) every edit goes through,
+  the repair included. A user type or an enum on a field, a wide field on any
+  other agent, a VIP agent and `kind: selftest` are not walls (quick-uvm
+  generates them next to a C predictor) and are not refused.
 - **Context menu in the RTL views** (from the quick-wins validation, Jul 2026):
   a right-click offers the target's actions — on a **child block** in the
   schematic: "Open schematic" (only if it has a schematic), "Go to source" (the

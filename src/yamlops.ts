@@ -427,7 +427,8 @@ export function createAgent(text: string, spec: AgentSpec): string {
     seq.add(node);
     doc.setIn(["agents"], seq);
   }
-  return doc.toString(TO_STRING);
+  // a FIRST agent is the primary one, whose fields the C bridge marshals
+  return cGuarded(text, doc.toString(TO_STRING));
 }
 
 /**
@@ -498,7 +499,7 @@ export function addAgentPorts(
   append("inputs", spec.inputs, false);
   append("outputs", spec.outputs, true);
   append("inouts", spec.inouts ?? [], false);
-  return added ? doc.toString(TO_STRING) : text;
+  return added ? cGuarded(text, doc.toString(TO_STRING)) : text;
 }
 
 export interface SubenvSpec {
@@ -563,7 +564,8 @@ export function createSubenvs(text: string, specs: SubenvSpec[]): string {
   if (!isSeq(existing)) {
     doc.setIn(["subenvs"], seq);
   }
-  return doc.toString(TO_STRING);
+  // a composition's scoreboards predict in SystemVerilog
+  return cGuarded(text, doc.toString(TO_STRING));
 }
 
 export interface ConnSpec {
@@ -767,10 +769,40 @@ function assertCPredictors(before: Document, after: Document): void {
   for (const [sb, why] of cPredictorViolations(after)) {
     if (!had.has(sb)) {
       throw new Error(
-        `scoreboard "${sb}" predicts in C: ${why} — set its predictor back to SystemVerilog first, or keep it the only scoreboard`
+        `scoreboard "${sb}" predicts in C: ${why} — set its predictor back to SystemVerilog first`
       );
     }
   }
+}
+
+/**
+ * The result of an edit OUTSIDE the scoreboard, once it is known to put no C
+ * predictor where QuickUVM refuses it. The walls of `cPredictorBlocker` are
+ * about the whole bench, so the scoreboard's own edits are not the only way
+ * into them (each probed on quick-uvm 1.3.0, scenario 18 of `test:e2e`): a
+ * field of the PRIMARY agent made wider than 64 bits (`setAgentPortWidth`,
+ * `addAgentPorts`, a first agent from `createAgent`, `removeAgent` when the
+ * next agent becomes the primary one), `replicas` (`setAgentField`), a
+ * composition (`createSubenvs`). Same rule as the scoreboard edits: only a
+ * violation THIS edit introduces stops it.
+ */
+function cGuarded(text: string, out: string): string {
+  // without the key there is no C predictor to protect (the cheap way out:
+  // every agent and port edit passes through here)
+  if (out !== text && out.includes("reference_model")) {
+    assertCPredictors(parse(text), parse(out));
+  }
+  return out;
+}
+
+/**
+ * `doc` as text — or the ORIGINAL text when the edit changed nothing (a value
+ * the key already had): serialising again would reformat a hand-written file,
+ * a phantom edit. Judged on what the parser read, not on the bytes.
+ */
+function textOrOriginal(text: string, doc: Document): string {
+  const out = doc.toString(TO_STRING);
+  return out === text || out === parse(text).toString(TO_STRING) ? text : out;
 }
 
 /** Does an `analysis.coverage` entry cover `agent`? Entries come in TWO forms — a
@@ -1141,7 +1173,8 @@ export function removeAgent(text: string, name: string): string {
       }
     }
   }
-  return doc.toString(TO_STRING);
+  // the agent after it becomes the primary one: its fields are the C bridge's now
+  return cGuarded(text, doc.toString(TO_STRING));
 }
 
 // ------------------------------------------------ in-place rename (docs/08 R14)
@@ -1490,7 +1523,8 @@ export function setAgentField(
           item.delete("proactive");
         }
       }
-      return doc.toString(TO_STRING);
+      // `replicas` is one of the C predictor's walls
+      return cGuarded(text, textOrOriginal(text, doc));
     }
   }
   throw new Error(`agent "${name}" does not exist in the configuration`);
@@ -3834,7 +3868,8 @@ export function setAgentPortWidth(
           } else {
             p.delete("width");
           }
-          return doc.toString(TO_STRING);
+          // the primary agent's fields are the C bridge's: 64 bits at most
+          return cGuarded(text, textOrOriginal(text, doc));
         }
       }
     }

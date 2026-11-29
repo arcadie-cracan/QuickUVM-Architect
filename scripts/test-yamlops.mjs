@@ -2539,6 +2539,180 @@ test("review 2: a C scoreboard already in violation can be repaired one wall at 
   assert.throws(() => ops.setAgentSequenceField(aliased, "a", "one", "count", 5), /alias/);
 });
 
+// ---- the C predictor's walls, reached from OUTSIDE the scoreboard. Each refusal
+// below is quick-uvm 1.3.0's (scenario 18 of test:e2e asks it); each "written"
+// is a shape it generates.
+
+/** a bench with agent `a` (x in, y out), optionally `b` (bx in, by out), and the
+ *  scoreboard `sb1` on `on` — predicting in C unless `c` is false */
+function cBench({ second = false, on = "a", c = true } = {}) {
+  let t = ops.setDut(ops.newConfigText("s"), DUT);
+  t = ops.createAgent(t, { name: "a", inputs: [{ name: "x", width: 8 }], outputs: [{ name: "y", width: 8 }] });
+  if (second) {
+    t = ops.createAgent(t, { name: "b", inputs: [{ name: "bx", width: 8 }], outputs: [{ name: "by", width: 8 }] });
+  }
+  t = ops.addScoreboard(t, { name: "sb1", source: on });
+  return c ? ops.setScoreboardField(t, "sb1", "reference_model.language", "c") : t;
+}
+/** a hand edit that must apply (a test that edits nothing proves nothing) */
+function byHand(text, from, to) {
+  const out = text.replace(from, to);
+  assert.notEqual(out, text, `the hand edit did not apply: ${from}`);
+  return out;
+}
+const cBlocker = (text) => ops.cPredictorBlocker(ops.parseQuvm(text), "sb1");
+const C_ON_A = "{ name: sb1, source: a, reference_model: { language: c } }";
+
+test("C predictor: setAgentPortWidth refuses a field of the first agent made wider than 64 bits", () => {
+  const c = cBench();
+  assert.equal(cBlocker(c), null);
+  assert.throws(() => ops.setAgentPortWidth(c, "a", "x", 65), /predicts in C.*first agent \("a"\).*"x" is 65 bits/);
+  assert.throws(() => ops.setAgentPortWidth(c, "a", "y", 65), /"y" is 65 bits/, "an output is a field too");
+  assert.equal(ops.parseQuvm(ops.setAgentPortWidth(c, "a", "x", 64)).agents[0].ports.inputs[0].width, 64);
+  // without a C predictor the same edit is written
+  assert.equal(ops.parseQuvm(ops.setAgentPortWidth(cBench({ c: false }), "a", "x", 65)).agents[0].ports.inputs[0].width, 65);
+  // only the FIRST agent's fields go through the bridge — even when the
+  // scoreboard's source is the second (quick-uvm generates both)
+  for (const on of ["a", "b"]) {
+    const two = cBench({ second: true, on });
+    assert.equal(ops.parseQuvm(ops.setAgentPortWidth(two, "b", "bx", 65)).agents[1].ports.inputs[0].width, 65, on);
+    assert.throws(() => ops.setAgentPortWidth(two, "a", "x", 65), /at most 64 bits/, on);
+  }
+  // a file already in violation: every edit goes through, the repair included
+  const broken = byHand(c, "{ name: x, width: 8 }", "{ name: x, width: 80 }");
+  assert.match(cBlocker(broken), /"x" is 80 bits/);
+  assert.equal(ops.parseQuvm(ops.setAgentPortWidth(broken, "a", "y", 72)).agents[0].ports.outputs[0].width, 72);
+  const repaired = ops.setAgentPortWidth(broken, "a", "x", 32);
+  assert.equal(cBlocker(repaired), null);
+  // a width the port already has is no edit: the ORIGINAL text, hand formatting kept
+  const hand = byHand(c, "{ name: x, width: 8 }", "{name: x,   width: 8}   # mine");
+  assert.equal(ops.setAgentPortWidth(hand, "a", "x", 8), hand);
+  assert.equal(ops.setAgentPortWidth(hand, "a", "y", 8), hand);
+  assert.match(ops.setAgentPortWidth(hand, "a", "x", 16), /width: 16/);
+});
+
+test("C predictor: addAgentPorts refuses a too-wide pin on the first agent", () => {
+  const c = cBench();
+  const wideIn = { inputs: [{ name: "w", width: 65 }], outputs: [] };
+  assert.throws(() => ops.addAgentPorts(c, "a", wideIn), /predicts in C.*"w" is 65 bits/);
+  assert.throws(
+    () => ops.addAgentPorts(c, "a", { inputs: [], outputs: [], inouts: [{ name: "io", width: 65 }] }),
+    /"io" is 65 bits/,
+    "an inout is a field too"
+  );
+  assert.deepEqual(
+    ops.parseQuvm(ops.addAgentPorts(c, "a", { inputs: [{ name: "w", width: 64 }], outputs: [] })).agents[0].ports.inputs.map((p) => p.name),
+    ["x", "w"]
+  );
+  // no C predictor, or not the first agent: written
+  assert.equal(ops.parseQuvm(ops.addAgentPorts(cBench({ c: false }), "a", wideIn)).agents[0].ports.inputs[1].width, 65);
+  assert.equal(ops.parseQuvm(ops.addAgentPorts(cBench({ second: true }), "b", wideIn)).agents[1].ports.inputs[1].width, 65);
+  // already in violation: another wide pin is not what broke it
+  const broken = byHand(c, "{ name: x, width: 8 }", "{ name: x, width: 80 }");
+  assert.equal(ops.parseQuvm(ops.addAgentPorts(broken, "a", wideIn)).agents[0].ports.inputs[1].width, 65);
+  // nothing to add: the original text
+  const hand = byHand(c, "{ name: x, width: 8 }", "{name: x,   width: 8}");
+  assert.equal(ops.addAgentPorts(hand, "a", { inputs: [{ name: "x", width: 65 }], outputs: [] }), hand);
+});
+
+test("C predictor: createAgent refuses a too-wide FIRST agent; a later agent may be as wide as it likes", () => {
+  // a C scoreboard written before its agent exists (by hand): the agent created
+  // now is the first one, whose fields the bridge marshals
+  const empty = `${ops.setDut(ops.newConfigText("s"), DUT)}analysis:\n  scoreboards:\n    - ${C_ON_A}\n`;
+  assert.equal(ops.parseQuvm(empty).analysis.scoreboards[0].reference_model.language, "c");
+  assert.equal(cBlocker(empty), null);
+  const wide = { name: "a", inputs: [{ name: "x", width: 65 }], outputs: [] };
+  assert.throws(() => ops.createAgent(empty, wide), /predicts in C.*"x" is 65 bits/);
+  assert.equal(ops.parseQuvm(ops.createAgent(empty, { ...wide, inputs: [{ name: "x", width: 64 }] })).agents[0].name, "a");
+  // a second agent is not the bridge's: written, C or not
+  const second = { name: "b", inputs: [{ name: "bx", width: 65 }], outputs: [] };
+  assert.equal(ops.parseQuvm(ops.createAgent(cBench(), second)).agents[1].ports.inputs[0].width, 65);
+  assert.equal(ops.parseQuvm(ops.createAgent(cBench({ c: false }), second)).agents[1].ports.inputs[0].width, 65);
+  // without a C predictor the wide first agent is written
+  assert.equal(ops.parseQuvm(ops.createAgent(ops.setDut(ops.newConfigText("s"), DUT), wide)).agents[0].ports.inputs[0].width, 65);
+  // a file already in violation (a C scoreboard with a monitor): not this edit's
+  const broken = byHand(empty, "source: a,", "source: a, monitor: b,");
+  assert.match(cBlocker(broken), /two-stream/);
+  assert.equal(ops.parseQuvm(ops.createAgent(broken, wide)).agents[0].ports.inputs[0].width, 65);
+  // (createAgent has no no-op: a name that exists throws)
+  assert.throws(() => ops.createAgent(cBench(), { name: "a", inputs: [], outputs: [] }), /already exists/);
+});
+
+test("C predictor: removeAgent refuses to make a too-wide agent the first one", () => {
+  // C on b; b has a 65-bit field, which is legal while a is the first agent
+  const two = ops.setAgentPortWidth(cBench({ second: true, on: "b" }), "b", "bx", 65);
+  assert.equal(cBlocker(two), null);
+  assert.throws(() => ops.removeAgent(two, "a"), /predicts in C.*first agent \("b"\).*"bx" is 65 bits/);
+  // with b narrow, or without the C predictor, the agent goes
+  assert.deepEqual(ops.parseQuvm(ops.removeAgent(cBench({ second: true, on: "b" }), "a")).agents.map((a) => a.name), ["b"]);
+  const sv = ops.setAgentPortWidth(cBench({ second: true, on: "b", c: false }), "b", "bx", 65);
+  assert.deepEqual(ops.parseQuvm(ops.removeAgent(sv, "a")).agents.map((a) => a.name), ["b"]);
+  // removing the scoreboard's own agent takes the scoreboard with it: nothing to refuse
+  assert.equal(ops.parseQuvm(ops.removeAgent(two, "b")).analysis.scoreboards, undefined);
+  // the repair: the first agent is the wide one, and it is the one that goes
+  const broken = ops.setAgentPortWidth(
+    byHand(cBench({ second: true, on: "b" }), "{ name: x, width: 8 }", "{ name: x, width: 80 }"),
+    "b", "bx", 16
+  );
+  assert.match(cBlocker(broken), /first agent \("a"\).*80 bits/);
+  assert.equal(cBlocker(ops.removeAgent(broken, "a")), null);
+  // an agent the file does not have: the original text
+  assert.equal(ops.removeAgent(two, "nope"), two);
+});
+
+test("C predictor: setAgentField refuses `replicas` under a C predictor, and nothing else", () => {
+  const c = cBench();
+  assert.throws(() => ops.setAgentField(c, "a", "replicas", 2), /predicts in C.*replicated/);
+  assert.equal(ops.parseQuvm(ops.setAgentField(cBench({ c: false }), "a", "replicas", 2)).agents[0].replicas, 2);
+  // the other fields are not walls (each generates next to a C predictor)
+  assert.equal(ops.parseQuvm(ops.setAgentField(c, "a", "seq_item_style", "field_macros")).agents[0].seq_item_style, "field_macros");
+  assert.equal(ops.parseQuvm(ops.setAgentField(c, "a", "emit_when", "y")).agents[0].emit_when, "y");
+  // already in violation (replicas written by hand): 3 goes through, 1 repairs
+  const broken = byHand(c, "    interface: a_if\n", "    interface: a_if\n    replicas: 2   # mine\n");
+  assert.match(cBlocker(broken), /replicated/);
+  assert.equal(ops.parseQuvm(ops.setAgentField(broken, "a", "replicas", 3)).agents[0].replicas, 3);
+  const repaired = ops.setAgentField(broken, "a", "replicas", 1);
+  assert.equal(ops.parseQuvm(repaired).agents[0].replicas, undefined);
+  assert.equal(cBlocker(repaired), null);
+  // the value the key already has is no edit: the original text, comment and all
+  assert.equal(ops.setAgentField(broken, "a", "replicas", 2), broken);
+  const hand = byHand(c, "{ name: x, width: 8 }", "{name: x,   width: 8}");
+  assert.equal(ops.setAgentField(hand, "a", "replicas", 1), hand);
+  assert.equal(ops.setAgentField(hand, "a", "mode", "initiator"), hand);
+});
+
+test("C predictor: createSubenvs refuses to make a composition of a bench that predicts in C", () => {
+  const subs = [
+    { name: "p1", config: "producer.quickuvm.yaml", params: {} },
+    { name: "c1", config: "consumer.quickuvm.yaml", params: {} },
+  ];
+  assert.throws(() => ops.createSubenvs(cBench(), subs), /predicts in C.*composition/);
+  assert.deepEqual(ops.parseQuvm(ops.createSubenvs(cBench({ c: false }), subs)).subenvs.map((s) => s.name), ["p1", "c1"]);
+  // back to SystemVerilog first, as the message says
+  const sv = ops.setScoreboardField(cBench(), "sb1", "reference_model.language", "sv");
+  assert.equal(ops.parseQuvm(ops.createSubenvs(sv, subs)).subenvs.length, 2);
+  // a composition that already has a C scoreboard (by hand): one more block is not what broke it
+  const broken = byHand(ops.createSubenvs(cBench({ c: false }), subs), "{ name: sb1, source: a }", C_ON_A);
+  assert.match(cBlocker(broken), /composition/);
+  assert.equal(
+    ops.parseQuvm(ops.createSubenvs(broken, [{ name: "c2", config: "consumer.quickuvm.yaml", params: {} }])).subenvs.length,
+    3
+  );
+  // (createSubenvs has no no-op: a name that exists throws)
+  assert.throws(() => ops.createSubenvs(broken, [subs[0]]), /already exists/);
+});
+
+test("C predictor: what quick-uvm generates is not refused — type, enum, a VIP agent, a selftest, a second scoreboard's absence", () => {
+  const c = cBench();
+  assert.equal(ops.parseQuvm(ops.setAgentPortField(c, "a", "x", "type", "my_t")).agents[0].ports.inputs[0].type, "my_t");
+  assert.deepEqual(ops.parseQuvm(ops.setAgentPortField(c, "a", "x", "enum", { P: 0, Q: 1 })).agents[0].ports.inputs[0].enum, { P: 0, Q: 1 });
+  assert.equal(ops.parseQuvm(ops.addVipAgent(c, "io", "vip/io.qvip")).agents[1].from_vip, "vip/io.qvip");
+  const selftest = ops.setBenchField(ops.setBenchField(c, "layout", "packaged"), "kind", "selftest");
+  assert.equal(ops.parseQuvm(selftest).kind, "selftest");
+  assert.equal(ops.parseQuvm(ops.setAgentActive(c, "a", false)).agents[0].active, false);
+  assert.equal(cBlocker(selftest), null);
+});
+
 if (failures) {
   console.error(`\n${failures} tests failed`);
   process.exit(1);
