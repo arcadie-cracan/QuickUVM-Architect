@@ -4,9 +4,9 @@
 // import `vscode`: the host (config.ts) applies the result as a WorkspaceEdit,
 // and the tests run it directly in Node (scripts/test-yamlops.mjs).
 
-import { Document, isAlias, isMap, isScalar, isSeq, parseDocument, YAMLMap, YAMLSeq } from "yaml";
+import { Document, isAlias, isMap, isScalar, isSeq, parseDocument, Scalar, YAMLMap, YAMLSeq } from "yaml";
 import { SV_IDENT_RE, SV_KEYWORDS } from "./heuristics";
-import { cPredictorBlocker, constraintBody, enumClashes } from "./quickuvm";
+import { cPredictorBlocker, constraintBody, doubledSemicolon, enumClashes } from "./quickuvm";
 // the rule is quickuvm.ts's (the panel uses it too); re-exported for the host and the tests
 export { cPredictorBlocker } from "./quickuvm";
 import type { QuvmAgent, QuvmConfig } from "./quickuvm";
@@ -2543,6 +2543,28 @@ function findPort(
 }
 
 /**
+ * Would a YAML 1.1 loader — the generator's — read the PLAIN scalar `s` as
+ * something other than this string? This library writes YAML 1.2 and quotes
+ * what 1.2 would misread (`true`, `null`, `12`); the words and number forms
+ * only 1.1 knows it leaves bare: `on` / `off` / `yes` / `no` / `y` / `n` are
+ * booleans there, `7_77` and `1:30` integers. An enum label `ON` written bare
+ * is a boolean KEY to quick-uvm, which refuses it ("Input should be a valid
+ * string"); a constraint `on` likewise (review finding, generated).
+ */
+function yaml11Misread(s: string): boolean {
+  return /^(y|n|yes|no|on|off)$/i.test(s) || /^[-+]?\d[\d_]*(_|:)[\d_:.]*$/.test(s);
+}
+
+/** a string as a scalar node the generator reads as that string */
+function stringNode(value: string): Scalar {
+  const node = new Scalar(value);
+  if (yaml11Misread(value)) {
+    node.type = Scalar.QUOTE_DOUBLE;
+  }
+  return node;
+}
+
+/**
  * Refuses an `enum` edit that makes two enumerations of one package share a
  * value name (`enumClashes`: QuickUVM generates both typedefs, exits 0, and the
  * package does not compile). Only what THIS edit introduces stops it — a name
@@ -2550,10 +2572,16 @@ function findPort(
  * `enum-clash` finding reports, and an edit that leaves it must still be
  * possible (a clash is repaired one port at a time).
  */
-function assertNoNewEnumClash(before: string, after: Document, agent: string, port: string): void {
+function assertNoNewEnumClash(
+  before: string,
+  after: Document,
+  agent: string,
+  port: string,
+  perAgent: boolean
+): void {
   const involving = (cfg: QuvmConfig): Map<string, string> => {
     const names = new Map<string, string>();
-    for (const c of enumClashes(cfg)) {
+    for (const c of enumClashes(cfg, { perAgent })) {
       const mine = c.agent === agent && c.port === port;
       const theirs = c.otherAgent === agent && c.otherPort === port;
       if (!mine && !theirs) {
@@ -2599,7 +2627,12 @@ export function setAgentPortField(
   agent: string,
   port: string,
   field: PortField,
-  value: string | boolean | Record<string, number> | undefined
+  value: string | boolean | Record<string, number> | undefined,
+  /** `composedChild`: the file is a block config composed into a parent bench,
+   *  where each agent has its own package whatever this file's `layout` says
+   *  — the enum wall then looks inside one agent only (the host knows; a
+   *  mutation is text -> text) */
+  opts: { composedChild?: boolean } = {}
 ): string {
   if (field === "constraint" && typeof value === "string") {
     value = constraintBody(value);
@@ -2658,8 +2691,14 @@ export function setAgentPortField(
       if (field === "enum") {
         const node = doc.createNode(value) as YAMLMap;
         node.flow = true; // `enum: { IDLE: 0, BUSY: 1 }`
+        for (const pair of node.items) {
+          // `ON` / `OFF` / `YES` / `NO` are legal labels and YAML 1.1 booleans
+          if (isScalar(pair.key) && typeof pair.key.value === "string" && yaml11Misread(pair.key.value)) {
+            pair.key.type = Scalar.QUOTE_DOUBLE;
+          }
+        }
         p.set("enum", node);
-        assertNoNewEnumClash(text, doc, agent, port);
+        assertNoNewEnumClash(text, doc, agent, port, opts.composedChild === true);
       } else {
         p.set("type", value);
       }
@@ -2673,7 +2712,7 @@ export function setAgentPortField(
   if (empty || (field === "randomize" && value === true)) {
     p.delete(field);
   } else {
-    p.set(field, value);
+    p.set(field, field === "constraint" && typeof value === "string" ? stringNode(value) : value);
   }
   return doc.toString(TO_STRING);
 }
@@ -3692,7 +3731,9 @@ export function unignorePorts(text: string, ports: string[]): string {
 }
 
 /**
- * Removes the closing `;` of every constraint in the file — each port's
+ * Removes the `;` the generator would double (`doubledSemicolon` — a closing
+ * comment is not code, and a constraint that needs its own `;` keeps it) from
+ * every constraint in the file — each port's
  * `constraint:` and each entry of an agent's `constraints:` list — in ONE
  * edit: the repair of the `constraint-semicolon` finding (src/configcheck.ts).
  * quick-uvm appends the semicolon itself, so the file's own is never needed,
@@ -3707,11 +3748,14 @@ export function stripConstraintSemicolons(text: string): string {
   const deref = (n: unknown): unknown => (isAlias(n) ? n.resolve(doc) : n);
   const stripped = (n: unknown): string | null => {
     const s = deref(n);
-    if (!isScalar(s) || typeof s.value !== "string" || !/;\s*$/.test(s.value)) {
+    if (!isScalar(s) || typeof s.value !== "string" || doubledSemicolon(s.value) < 0) {
       return null;
     }
     const body = constraintBody(s.value);
     s.value = body;
+    if ((s.type === undefined || s.type === Scalar.PLAIN) && yaml11Misread(body)) {
+      s.type = Scalar.QUOTE_DOUBLE; // `on;` must not become the boolean `on`
+    }
     return body;
   };
   let changed = false;

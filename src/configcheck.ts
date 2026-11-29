@@ -9,7 +9,7 @@
 import { Document, isMap, isScalar, isSeq, visit } from "yaml";
 import type { ProjectModel } from "./model";
 import { coveredAgent } from "./coverage";
-import { enumClashes, isCrossBlockSb, scoreboardNodeIds } from "./quickuvm";
+import { doubledSemicolon, enumClashes, isCrossBlockSb, scoreboardNodeIds } from "./quickuvm";
 import type { QuvmConfig } from "./quickuvm";
 import { no, sequenceIssues } from "./sequences";
 
@@ -72,6 +72,8 @@ export type FindingKind =
    *  quick-uvm validates it and exits 0; the package does not compile
    *  (`enumClashes` in src/quickuvm.ts has the shapes, each compiled;
    *  QuickUVM#130). No repair: which side is renamed is the user's choice.
+   *  With `composed: 1` it is a WARNING: two agents of a flat block config
+   *  that a parent composes — only the block's standalone bench is flat.
    *  A YAML-internal rule. */
   | "enum-clash";
 
@@ -103,20 +105,22 @@ export interface ConstraintSemicolon {
 }
 
 /**
- * The constraints of `cfg` that end with `;` AND that quick-uvm renders — each
- * probed on 1.3.0:
+ * The constraints of `cfg` whose own `;` the generator's would double
+ * (`doubledSemicolon`: judged on the code, a closing comment is not code) AND
+ * that quick-uvm renders — each probed on 1.3.0:
  *   - every string entry of an agent's `constraints:` list (rendered for an
  *     active and a passive agent alike);
  *   - the `constraint:` of a port in `ports.inputs` that is randomized. With
- *     `randomize: false` (or a YAML 1.1 `no`) the generator REFUSES the
- *     configuration for that reason, and it refuses a constraint on an output;
- *     a constraint on an inout is accepted and rendered nowhere. None of those
- *     is this finding: its message says what the generated class contains.
+ *     `randomize` or `rand_mode` false (as the generator reads it: a YAML 1.1
+ *     `no`, pydantic's `0` / `"f"`) the generator REFUSES the configuration
+ *     for that reason, and it refuses a constraint on an output; a constraint
+ *     on an inout is accepted and rendered nowhere. None of those is this
+ *     finding: its message says what the generated class contains.
  * Trailing white space counts (`x != 0; ` is rendered `x != 0; ;`). Defensive:
  * it runs on every edit of a half-typed file.
  */
 export function constraintSemicolons(cfg: QuvmConfig): ConstraintSemicolon[] {
-  const ends = (v: unknown): boolean => typeof v === "string" && /;\s*$/.test(v);
+  const ends = (v: unknown): boolean => typeof v === "string" && doubledSemicolon(v) >= 0;
   const out: ConstraintSemicolon[] = [];
   const agents: unknown[] = Array.isArray(cfg?.agents) ? cfg.agents : [];
   agents.forEach((raw, agentIndex) => {
@@ -130,8 +134,8 @@ export function constraintSemicolons(cfg: QuvmConfig): ConstraintSemicolon[] {
       if (!p || typeof p !== "object") {
         return;
       }
-      const port = p as { name?: unknown; constraint?: unknown; randomize?: unknown };
-      if (ends(port.constraint) && !no(port.randomize)) {
+      const port = p as { name?: unknown; constraint?: unknown; randomize?: unknown; rand_mode?: unknown };
+      if (ends(port.constraint) && !no(port.randomize) && !no(port.rand_mode)) {
         out.push({ agent, agentIndex, port: typeof port.name === "string" ? port.name : "", portIndex });
       }
     });
@@ -169,11 +173,64 @@ function getPortNode(
 }
 
 /** The model<->YAML validations; findings order = the historical emission order. */
+/**
+ * `cfg` with its containers in the SHAPE the checks walk: the lists are lists
+ * of mappings (a junk entry becomes `{}`, so indices — the spans — are kept),
+ * `dut` / `analysis` / an agent's `ports` are mappings. The host calls
+ * `checkConfig` on every edit, with whatever the parser returned for a file
+ * being typed: `agents: 5`, a bare `-` under `subenvs:` or `scoreboards:`,
+ * `unverified_ports: 5` each threw somewhere below and stopped the diagnostics
+ * of the whole file (review finding; `shapeError` reports those shapes to the
+ * diagram, it does not stop this call).
+ */
+function shaped(cfg: QuvmConfig): QuvmConfig {
+  const isObj = (v: unknown): v is Record<string, unknown> =>
+    Boolean(v) && typeof v === "object" && !Array.isArray(v);
+  const objs = (v: unknown): Record<string, unknown>[] =>
+    Array.isArray(v) ? v.map((e) => (isObj(e) ? e : {})) : [];
+  const c = isObj(cfg) ? cfg : {};
+  const dut = isObj(c.dut) ? c.dut : undefined;
+  const analysis = isObj(c.analysis) ? c.analysis : undefined;
+  return {
+    ...c,
+    dut: dut && {
+      ...dut,
+      unverified_ports: Array.isArray(dut.unverified_ports)
+        ? dut.unverified_ports.filter((p) => typeof p === "string")
+        : undefined,
+    },
+    agents: objs(c.agents).map((a) => {
+      const ports = isObj(a.ports) ? a.ports : undefined;
+      return {
+        ...a,
+        ports: ports && {
+          ...ports,
+          ...Object.fromEntries(
+            ["inputs", "outputs", "inouts"].filter((k) => k in ports).map((k) => [k, objs(ports[k])])
+          ),
+        },
+      };
+    }),
+    subenvs: c.subenvs === undefined ? undefined : objs(c.subenvs),
+    analysis: analysis && {
+      ...analysis,
+      ...("scoreboards" in analysis ? { scoreboards: objs(analysis.scoreboards) } : {}),
+      ...("coverage" in analysis
+        ? { coverage: Array.isArray(analysis.coverage) ? analysis.coverage : [] }
+        : {}),
+    },
+  } as QuvmConfig;
+}
+
 export function checkConfig(
   ydoc: Document,
-  cfg: QuvmConfig,
-  model: ProjectModel | undefined
+  rawCfg: QuvmConfig,
+  model: ProjectModel | undefined,
+  /** `composedChild`: the file is a block config another bench composes
+   *  (`subenvs[].config`) — the host knows, the file does not say */
+  opts: { composedChild?: boolean } = {}
 ): CheckResult {
+  const cfg = shaped(rawCfg);
   const findings: Finding[] = [];
   const orphans: string[] = [];
   const dutName = cfg.dut?.name;
@@ -388,19 +445,25 @@ export function checkConfig(
   // two enumerations of one package that share a value name (QuickUVM#130)
   for (const c of usesMerge ? [] : enumClashes(cfg)) {
     const portPath = ["agents", c.agentIndex, "ports", c.side, c.portIndex];
+    // Two AGENTS of a flat block config that a parent bench composes: built
+    // through the parent each agent has its own package and this compiles;
+    // only the block's own standalone bench is flat. A warning that says so,
+    // not an error on a bench that compiles (review finding, generated).
+    const viaParent = opts.composedChild === true && c.agentIndex !== c.otherAgentIndex;
     findings.push({
       kind: "enum-clash",
       span:
         spanOf(ydoc.getIn([...portPath, "enum"], true)) ??
         spanOf(ydoc.getIn(portPath, true)) ??
         spanOf(ydoc.getIn(["agents", c.agentIndex], true)),
-      severity: "error",
+      severity: viaParent ? "warning" : "error",
       params: {
         agent: c.agent,
         port: c.port,
         otherAgent: c.otherAgent,
         otherPort: c.otherPort,
         values: c.values.join(", "),
+        ...(viaParent ? { composed: 1 } : {}),
       },
     });
   }
@@ -476,8 +539,8 @@ export function undrivenReset(
   if (external === true || (typeof external === "string" && /^(true|yes|on|y)$/i.test(external))) {
     return null;
   }
-  const agents = (cfg.agents ?? []).filter((a) => a && typeof a === "object");
-  if (!agents.length && (cfg.subenvs ?? []).length) {
+  const agents = (Array.isArray(cfg.agents) ? cfg.agents : []).filter((a) => a && typeof a === "object");
+  if (!agents.length && (Array.isArray(cfg.subenvs) ? cfg.subenvs : []).length) {
     return null;
   }
   let repair: "external" | "clear" = "external";

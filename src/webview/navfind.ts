@@ -162,10 +162,6 @@ function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/**
- * The parent level of a TB focus (D24): `agent:<name>` -> `env`, `env` -> `""`
- * (the testbench root), the root -> null (nothing above).
- */
 /** a design view as the verification view remembers it */
 export interface DesignView {
   viewId: string;
@@ -195,6 +191,10 @@ export function designReturn(
   return top ? { viewId: top, mode: "symbol" } : null;
 }
 
+/**
+ * The parent level of a TB focus (D24): `agent:<name>` -> `env`, `env` -> `""`
+ * (the testbench root), the root -> null (nothing above).
+ */
 export function tbParentFocus(focus: string): string | null {
   if (focus === "") {
     return null;

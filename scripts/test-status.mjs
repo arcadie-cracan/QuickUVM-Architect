@@ -319,6 +319,13 @@ test("enum-clash: on the later port's pin and on both agents' boxes, no one-clic
   ]);
   assert.match(decos[0].message, /the enum of port "b_op" declares IDLE, GO, and so does the enum of port "a_op" of agent "a"/);
   assert.ok(decos.every((d) => d.severity === "error" && d.fixes.length === 0));
+  // a block a parent composes: a warning, and the message says where it compiles
+  const composed = decosFromFindings([
+    F("enum-clash", "warning", { agent: "b", port: "b_op", otherAgent: "a", otherPort: "a_op", values: "IDLE", composed: 1 }),
+  ]);
+  assert.ok(composed.every((d) => d.severity === "warning"));
+  assert.match(composed[0].message, /composed into its parent bench each agent has its own package and this compiles/);
+  assert.doesNotMatch(composed[0].message, /the bench would not compile/);
   // two ports of ONE agent: one box, and the message does not repeat the agent
   const same = decosFromFindings([
     F("enum-clash", "error", { agent: "a", port: "mode", otherAgent: "a", otherPort: "op", values: "IDLE" }),

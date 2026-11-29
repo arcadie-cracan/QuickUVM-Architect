@@ -1627,9 +1627,16 @@ designs — do not reintroduce the name collision.
   The Tests section says so under each Items row (`testItemsNote` in
   `src/sequences.ts`, probed with 777 / 333 on twelve shapes; the exception
   is a responder-only bench, where each test waits its own count of clock
-  edges; nothing is said where the file cannot tell — a `from_vip` agent, a
-  composition). The two tutorial figures of that section show the notes: a
-  change of their text needs `npm run shots`. (3) `sequence` and
+  PERIODS — not "edges": with a DUT-driven clock the generator writes
+  `#(N * period)`; nothing is said where the file cannot tell — a `from_vip`
+  agent, a composition, a merge key). A note shown to the user must be true
+  on EVERY bench it is shown on: the review of the first cut found it false
+  on five shapes (`active: 0` read as active, `proactive: 1` as not, a count
+  quoted from `"777"`, advice to use a Sequence row that was not there, "also
+  … in the other tests" where no test runs a default sequence). `yes` / `no`
+  in `src/sequences.ts` are pydantic's lax boolean since then (`0`, `"f"`,
+  `"off"` …), for every rule that reads a flag. The two tutorial figures of
+  that section show the notes: a change of their text needs `npm run shots`. (3) `sequence` and
   `vseq` are exclusive on a test: `setTestSequence` drops `vseq`,
   `setTestField("vseq")` drops `sequence`. (4) Removing a sequence cascades
   (`removeAgentSequence`: nested steps, a nested sequence left empty,
@@ -1668,8 +1675,15 @@ designs — do not reintroduce the name collision.
   name the edit INTRODUCES (the C predictor's lesson: judged on the result
   alone, a file with a clash could not be repaired one port at a time); a
   clash by hand or by a change of layout is the `enum-clash` error, on the
-  later port and both agents' boxes, with no repair on offer. Part 2 of the
-  series still avoids enums and says why. (9) **A C predictor
+  later port and both agents' boxes, with no repair on offer. The scope is
+  NOT only the file's: a flat block config that a parent composes is built
+  with one package per agent (generated; its packages compile), so across
+  agents the finding is a WARNING there and the wall lets the edit through
+  (`composedChild`, which the HOST passes — `checkConfig`'s and
+  `setAgentPortField`'s `opts`; ConfigService scans the workspace only when
+  the file has such a clash). Labels that are YAML 1.1 booleans (`ON`,
+  `OFF`) are written quoted. Part 2 of the series still avoids enums and
+  says why. (9) **A C predictor
   is legal on one shape only** — the bench's sole, single-stream, unwindowed
   scoreboard, no replicas / instances / parameters, fields ≤ 64 bits (packed
   dimensions multiply, struct members add up): the Predictor row offered C
@@ -1757,12 +1771,23 @@ designs — do not reintroduce the name collision.
   reported (probed): a randomized input's `constraint:` and the entries of
   the agent's `constraints:` list — a constraint on a non-randomized input or
   an output is refused by quick-uvm for that reason, on an inout it is
-  rendered nowhere. Writing that finding's test found two older throws in
+  rendered nowhere. The rule is `doubledSemicolon` (`src/quickuvm.ts`): it
+  asks whether the generator's `;` makes an empty statement, on the CODE —
+  the first cut tested the last character, raised the error on `x != 0; //
+  why` (which compiles: the generator's `;` lands in the comment) and its
+  repair then moved the statement's only semicolon into a comment (review,
+  reproduced; the shapes are compiled). A repaired body a YAML 1.1 loader
+  reads as a boolean is written quoted (`yaml11Misread`). A constraint that
+  ends with `}` is the generator's to fix. Writing that finding's test found two older throws in
   `checkConfig`, which the host calls on EVERY edit with nothing around it:
   the merge-key test stringified the document, and `Document.toString()`
   throws on one with a syntax error (the diagnostics of a half-typed file
   stopped — it is read from the nodes now, `visit`); and a bare `-` under
-  `agents:` / `inputs:` was dereferenced. A new check there gets a junk list
+  `agents:` / `inputs:` was dereferenced. The review found five more
+  (`subenvs: 5`, a bare `-` under `subenvs:` / `scoreboards:`,
+  `unverified_ports: 5`, `agents: 5` in `undrivenReset`): `checkConfig` now
+  walks a `shaped` copy (lists of mappings, indices kept), and the host
+  catches what is left and logs it. A new check there gets a junk list
   WITH a syntax error in it —, `num_items` on the first test
   only, the `<agent>_sequence` word in a message, the register read path,
   the refused language switch, the stub written back over the real DUT).
@@ -1925,12 +1950,17 @@ named node → its internal **schematic** (`openSchematicView`). A LEAF has no
 interconnect: the webview draws it from the inside — its ports as boundary
 flags around an empty interior, the header saying "ports only"
 (`buildLeafScene`, `leafInside` in `renderHeader`). It does NOT fall back to
-the symbol, as it first did: the symbol is the module from outside, and only
-the "top module" root shows it. Nothing that NAVIGATES may decide between the
+the symbol, as it first did: the symbol is the module from outside, which the
+TREE shows only on its "top module" root (the inspector's "Open symbol" on a
+selected block and the "Open Symbol View" command still show any
+instance's). Nothing that NAVIGATES may decide between the
 two with `hasSchematic` ("has child instances"): the "Design" button of the
 verification view did, and brought a user back from a leaf DUT's inside view
 to its symbol (`designReturn` in `src/webview/navfind.ts` hands the mode back
-as it was left; `test:navfind`). The sidebar's `properties.ts` reads a leaf's
+as it was left; `test:navfind`). The design view is remembered at EVERY
+entry into the verification view (`rememberDesignView`: the header button, a
+`view/show` from the host, the history) — remembered only at the button, the
+Verification Hierarchy's clicks led "Design" to the top's symbol. The sidebar's `properties.ts` reads a leaf's
 `schematic` as `symbol` on purpose, for the pin list only. A "Set top module" button on
 the root (inline `$(gear)` + context menu + a link in the welcome view).
 `nav/drill` carries `mode` so that the host can tell the top's symbol (reveal

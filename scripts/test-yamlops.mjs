@@ -736,6 +736,16 @@ test("setAgentPortField: a constraint is written without its closing semicolon",
   assert.equal("constraint" in ops.parseQuvm(ops.setAgentPortField(plain, "cmd", "op", "constraint", ";")).agents[0].ports.inputs[0], false);
   assert.equal(ops.setAgentPortField(base, "cmd", "op", "constraint", " ; "), base);
   assert.equal(ops.setAgentPortField(base, "cmd", "op", "constraint", undefined), base);
+  // a `;` the generator's would NOT double stays: before a closing `//` comment the
+  // generator's own lands inside the comment (review: the first cut stripped by the
+  // last character and moved the statement's only semicolon into a comment)
+  assert.equal(constraintOf(ops.setAgentPortField(base, "cmd", "op", "constraint", "op != 0; // not idle")), "op != 0; // not idle");
+  assert.equal(constraintOf(ops.setAgentPortField(base, "cmd", "op", "constraint", "op != 0; /* why */")), "op != 0 /* why */");
+  assert.equal(constraintOf(ops.setAgentPortField(base, "cmd", "op", "constraint", 'op != ";" ;')), 'op != ";"');
+  // a body the generator's YAML 1.1 loader would read as a boolean is written quoted
+  const bool = ops.setAgentPortField(base, "cmd", "op", "constraint", "on;");
+  assert.match(bool, /constraint: "on"/);
+  assert.equal(constraintOf(bool), "on");
   // (the whole-file repair is stripConstraintSemicolons, below)
   // a constraint the file already holds WITH a semicolon is repaired by retyping it
   const old = plain.replace("constraint: op != 0", "constraint: op != 0;");
@@ -750,9 +760,10 @@ test("testItemsNote: only the first test's count is read — what each Items row
   const note = (cfg, i) => ops.testItemsNote(cfg, i);
   const two = { agents: [agent()], tests: [{ name: "t1", num_items: 500 }, { name: "t2", num_items: 3 }] };
   assert.equal(note(two, 0).kind, "shared");
-  assert.match(note(two, 0).text, /every default sequence in the other tests/);
+  // true whether or not any test starts a default sequence, this one included
+  assert.equal(note(two, 0).text, "the length of each agent's default sequence, whichever test starts it");
   assert.equal(note(two, 1).kind, "unused");
-  assert.match(note(two, 1).text, /^no effect — the default sequences repeat the first test's count \(t1: 500\)/);
+  assert.equal(note(two, 1).text, "no effect — the default sequences repeat the first test's count (t1: 500). Clear it");
   // a later test without the key: the same fact, as a warning before it is typed
   const bare = { agents: [agent()], tests: [{ name: "t1" }, { name: "t2" }] };
   assert.match(note(bare, 1).text, /first test's count \(t1: 100\) — a value here would have no effect/);
@@ -763,9 +774,38 @@ test("testItemsNote: only the first test's count is read — what each Items row
     tests: [{ name: "t1", sequence: { agent: "a", name: "burst" } }, { name: "t2", num_items: 9, vseq: "v" }] };
   assert.equal(note(lib, 1).kind, "unused");
   assert.match(note(lib, 1).text, /\(t1: 100\)/);
+  // the advice names the Sequence row only where a test CAN run a library sequence
+  // with a count: not without a library (above), not on a replicated or passive agent
+  // (quick-uvm refuses the selector there), not when the library is nested only
+  assert.match(note(lib, 1).text, /or give this test a library sequence with its own count \(the Sequence row\)$/);
+  const seqs = [{ name: "burst", count: 5 }];
+  for (const extra of [{ replicas: 2 }, { active: false }, { sequences: [{ name: "box", kind: "nested", steps: ["x"] }] }]) {
+    const cfg = { agents: [agent({ sequences: seqs, ...extra })], tests: [{ name: "t1" }, { name: "t2", num_items: 9 }] };
+    assert.doesNotMatch(note(cfg, 1).text, /library sequence/, JSON.stringify(extra));
+  }
+  // the first test's count is quoted only when it is a plain integer HERE: the
+  // generator also takes "777", 7_77 and true, and a wrong number is worse than none
+  for (const [raw, shown] of [["777", "(t1)"], [true, "(t1)"], [7.5, "(t1)"], [0, "(t1: 0)"], [null, "(t1: 100)"]]) {
+    const cfg = { agents: [agent()], tests: [{ name: "t1", num_items: raw }, { name: "t2" }] };
+    assert.ok(note(cfg, 1).text.includes(`count ${shown} —`), `${JSON.stringify(raw)}: ${note(cfg, 1).text}`);
+  }
+  assert.match(note({ agents: [agent()], tests: [{ num_items: 5 }, { name: "t2" }] }, 1).text, /count \(5\) —/);
   // a responder-only bench: each test's own length, in clock edges — on every test
   const resp = { agents: [agent({ mode: "responder" })], tests: [{ name: "t1" }, { name: "t2", num_items: 3 }] };
   assert.deepEqual([note(resp, 0).kind, note(resp, 1).kind], ["clocks", "clocks"]);
+  // "clock periods", not "clock edges": with a DUT-driven clock the generator
+  // waits wall-clock time (`#(N * period)`), and counts no edge (review)
+  assert.match(note(resp, 0).text, /in clock periods$/);
+  // the generator's reading of the flags: `active: 0` / "0" is a passive agent (so the
+  // responder beside it makes the bench responder-only), `proactive: 1` a hybrid
+  for (const off of [0, "0", "off", "f", "no"]) {
+    const cfg = { agents: [agent({ active: off }), agent({ name: "r", mode: "responder" })], tests: two.tests };
+    assert.equal(note(cfg, 1).kind, "clocks", `active: ${JSON.stringify(off)}`);
+  }
+  for (const on of [1, "1", "t", "on"]) {
+    const cfg = { agents: [agent({ mode: "responder", proactive: on })], tests: two.tests };
+    assert.equal(note(cfg, 1).kind, "unused", `proactive: ${JSON.stringify(on)}`);
+  }
   // … but not a proactive responder, a responder next to a stimulus agent, or passive agents only
   for (const agents of [
     [agent({ mode: "responder", proactive: true })],
@@ -780,6 +820,10 @@ test("testItemsNote: only the first test's count is read — what each Items row
   for (const cfg of [
     { agents: [{ name: "v", from_vip: "x.yaml" }], tests: two.tests },
     { agents: [agent()], subenvs: [{ name: "s" }], tests: two.tests },
+    // a YAML merge key is not resolved by this parser: a `mode` or a count taken
+    // through one is invisible here, so nothing is said (review, generated)
+    { agents: [agent({ mode: "responder" }), { "<<": { mode: "responder" }, name: "s" }], tests: two.tests },
+    { agents: [agent()], tests: [{ "<<": { num_items: 9 }, name: "t1" }, { name: "t2", num_items: 3 }] },
     { tests: two.tests },
     { agents: 5, tests: two.tests },
     { agents: [null], tests: two.tests },
@@ -822,6 +866,16 @@ test("setAgentPortField: an enum that would share a value name inside one packag
   const half = ops.setAgentPortField(clash, "b", "b_op", "enum", { B_IDLE: 0, GO: 1 });
   assert.deepEqual(ops.parseQuvm(half).agents[1].ports.inputs[0].enum, { B_IDLE: 0, GO: 1 });
   assert.throws(() => ops.setAgentPortField(half, "a", "a_mode", "enum", { B_IDLE: 0 }), /enum value "B_IDLE"/);
+  // A BLOCK A PARENT COMPOSES (`composedChild`, the host's knowledge): through the
+  // parent each agent has its own package, so the names of two AGENTS do not meet
+  // — written; inside one agent they still do (review, generated)
+  assert.doesNotThrow(() => ops.setAgentPortField(first, "b", "b_op", "enum", { IDLE: 0, RUN: 1 }, { composedChild: true }));
+  assert.throws(() => ops.setAgentPortField(first, "a", "a_mode", "enum", { GO: 0 }, { composedChild: true }), /enum value "GO"/);
+  // labels that are YAML 1.1 booleans are written QUOTED: bare, `ON` is a boolean
+  // key to the generator's loader, which refuses the file (review, generated)
+  const onOff = ops.setAgentPortField(base, "a", "a_op", "enum", { OFF: 0, ON: 1, IDLE: 2, Yes: 3 });
+  assert.match(onOff, /enum: \{ "OFF": 0, "ON": 1, IDLE: 2, "Yes": 3 \}/);
+  assert.deepEqual(ops.parseQuvm(onOff).agents[0].ports.inputs[0].enum, { OFF: 0, ON: 1, IDLE: 2, Yes: 3 });
   // removing an enum is never refused
   assert.equal("enum" in ops.parseQuvm(ops.setAgentPortField(clash, "b", "b_op", "enum", {})).agents[1].ports.inputs[0], false);
 });
@@ -864,6 +918,20 @@ agents:
   for (const kept of [/^# a hand-written bench$/m, /- "x != 0"\s+# the list's first rule/, /constraint: 'x != 3' \}\s+# a port's rule/, /"y != 1; y != 2"/]) {
     assert.match(fixed, kept);
   }
+  // what must NOT be touched: a `;` a comment protects — the ORIGINAL text comes back
+  for (const kept of [
+    "      - \"x != 0; // was: x != 3;\"\n",
+    "      - |\n        x != 0\n        // x != 3;\n",
+    "      - 'x != 0 /* a; b; */'\n",
+  ]) {
+    const t = `agents:\n  - name: a\n    constraints:\n${kept}`;
+    assert.equal(ops.stripConstraintSemicolons(t), t, kept);
+  }
+  // … and what must: the `;` before a closing block comment; a bare `on;` becomes
+  // the STRING "on", not the YAML 1.1 boolean
+  const tail = ops.stripConstraintSemicolons("agents:\n  - name: a\n    constraints:\n      - x != 0; /* why */\n      - on;\n");
+  assert.deepEqual(ops.parseQuvm(tail).agents[0].constraints, ["x != 0 /* why */", "on"]);
+  assert.match(tail, /- "on"/);
   // nothing left to strip: the ORIGINAL text, and no finding-shaped residue
   assert.equal(ops.stripConstraintSemicolons(fixed), fixed);
   assert.equal(/;\s*['"]?\s*(#.*)?$/m.test(fixed.replace(/y != 1; y != 2/, "")), false, fixed);

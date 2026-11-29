@@ -210,7 +210,7 @@ Two entry shapes in one list — **declared** (full config) or **reference**
 | `ports` | `{inputs:[], outputs:[], inouts:[]}` | all `[]` | see §1.5.1 |
 | `sequences` | list | `[]` | `{name (req), kind: random|incrementing|directed|reset|error|nested = random, count: 100, field, steps[]}` |
 | `fields` | list | `[]` | extra non-port item fields: `{name (req), element_width: 8, kind: dynamic|queue, randomize: true, min_size: 0, max_size: 64, bound_size: true}` |
-| `constraints` | list[str] | `[]` | verbatim SV constraint bodies, each WITHOUT its closing `;` — the generator appends one, and `x != 0;` is rendered `x != 0;;` (exit 0, does not compile; QuickUVM#131) |
+| `constraints` | list[str] | `[]` | verbatim SV constraint bodies, each WITHOUT its closing `;` — the generator appends one, and `x != 0;` is rendered `x != 0;;` (exit 0, does not compile; QuickUVM#131). Two consequences, both compiled: after a closing `//` comment the appended `;` is inside the comment, so the body needs its own; a body that ends with `}` cannot be written (the appended `;` after the brace is refused) |
 | `emit_when` | str \| null | null | monitor gating expression |
 | `parameters` | list | `[]` | `{name (req), type: int, default (req int)}` |
 | `instances` | list | `[]` | per-instance param overrides `{name (req), values: {param: int}}`; requires `parameters` (`agent 'ch': `instances` requires `parameters` — each instance overrides the agent's parameter values.`) |
@@ -289,7 +289,8 @@ The three **exit 0** rows are why Architect checks the names itself
 `tests[0].num_items` times — the FIRST test's — whichever test starts it, so a
 later test's `num_items` does not shorten the default sequence it runs
 (QuickUVM#132; Architect says so on the test's Items row). The exception is a
-responder-only bench, where each test waits its own `num_items` clock edges.
+responder-only bench, where each test waits its own `num_items` clock periods
+(edges of the primary agent's clock; `#(N * period)` when the DUT drives it).
 
 ### 1.6 `analysis:` {#analysis}
 

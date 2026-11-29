@@ -189,8 +189,11 @@ export function decosFromFindings(
         // on the later port's pin and on BOTH agents' boxes: either side can be
         // the one renamed, so there is no one-click repair
         const otherAgent = String(f.params.otherAgent ?? "");
+        const tail = f.params.composed
+          ? " — composed into its parent bench each agent has its own package and this compiles; as a bench of its own, this configuration would not"
+          : " — both are generated into one package, where a value name can exist once, and the bench would not compile";
         const msg = text(
-          `the enum of port "${port}" declares ${String(f.params.values)}, and so does the enum of port "${String(f.params.otherPort)}"${otherAgent && otherAgent !== agent ? ` of agent "${otherAgent}"` : ""} — both are generated into one package, where a value name can exist once, and the bench would not compile`
+          `the enum of port "${port}" declares ${String(f.params.values)}, and so does the enum of port "${String(f.params.otherPort)}"${otherAgent && otherAgent !== agent ? ` of agent "${otherAgent}"` : ""}${tail}`
         );
         if (port) {
           out.push({ scope: "port", port, severity: f.severity, message: msg, fixes: [] });

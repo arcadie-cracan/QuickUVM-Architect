@@ -104,8 +104,9 @@ python -m pytest backend/tests # 14 tests on the extractor
 Then F5 in VSCode (the configuration "Run the extension (examples/: demo_top
 regression design)"): an Extension Development Host opens on `examples/`, with
 `quickuvm.top=demo_top` preset; the view "QuickUVM Architect → Design
-Hierarchy" shows the tree, a click on an instance opens the symbol view, a
-double-click on a pin jumps to the port's declaration.
+Hierarchy" shows the tree: a click on the "top module" root opens the symbol
+of the top, a click on an instance opens its schematic (a leaf: its ports,
+from the inside), a double-click on a pin jumps to the port's declaration.
 
 For validation on a real Bender project there is the launch configuration
 "Run the extension (Bender: common_cells)", which opens the clone in

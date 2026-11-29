@@ -1300,7 +1300,7 @@ function tbAgentPorts(agent: QuvmAgent): void {
           cIn.value = rich.constraint ?? "";
           cIn.placeholder = "e.g. op inside {[0:2]}";
           cIn.title =
-            "A constraint expression on this field, without the closing semicolon — the generator adds it.";
+            "A constraint expression on this field, without the closing semicolon — the generator adds it (so end with code, not with a // comment).";
           cIn.addEventListener("change", () => {
             // the field shows what is written: a typed `;` at the end would be a
             // second one in the generated class (QuickUVM#131)

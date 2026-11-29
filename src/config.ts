@@ -15,7 +15,8 @@ import { changedSpan, minimalEdit, wholeLines } from "./textedit";
 import { overlayOf } from "./overlay";
 import { QuvmConfig } from "./quickuvm";
 import { docParseError, parseQuvm, type QuvmParseError } from "./yamlops";
-import { newConfigText, topConfigPaths } from "./yamlops";
+import { isComposedChild, newConfigText, topConfigPaths } from "./yamlops";
+import { enumClashes } from "./quickuvm";
 
 // re-export: the width quick-fix code lives in the pure core
 export { WIDTH_CODE } from "./configcheck";
@@ -235,6 +236,26 @@ export class ConfigService implements vscode.Disposable {
     return vscode.Uri.file(pick);
   }
 
+  /** Is the config at `uri` referenced as `subenvs[].config` by another one of
+   *  the workspace? (the pure predicate is yamlops' `isComposedChild`) */
+  private async referencedByAnotherConfig(uri: vscode.Uri): Promise<boolean> {
+    try {
+      const found = await vscode.workspace.findFiles(GLOB, "**/node_modules/**");
+      if (found.length < 2) {
+        return false;
+      }
+      const files = await Promise.all(
+        found.map(async (u) => ({
+          path: u.fsPath,
+          text: Buffer.from(await vscode.workspace.fs.readFile(u)).toString("utf8"),
+        }))
+      );
+      return isComposedChild(files, uri.fsPath);
+    } catch {
+      return false;
+    }
+  }
+
   /**
    * Did the last `ensureConfig` CREATE the file (rather than find an existing one)?
    *
@@ -415,7 +436,23 @@ export class ConfigService implements vscode.Disposable {
     await this.loadChildAgents();
     // the validation core is PURE (configcheck.ts, tested); here we only map
     // findings -> vscode.Diagnostic with the localized messages (D19)
-    const res = checkConfig(ydoc, this.current, this.model);
+    // Two agents of a FLAT config whose enums share a value name: an error for
+    // a bench of its own, fine when a parent composes this block (each agent
+    // then has its own package). Only that rare state costs the workspace scan.
+    let composedChild = false;
+    let res: ReturnType<typeof checkConfig>;
+    try {
+      if (enumClashes(this.current).some((c) => c.agentIndex !== c.otherAgentIndex)) {
+        composedChild = await this.referencedByAnotherConfig(doc.uri);
+      }
+      res = checkConfig(ydoc, this.current, this.model, { composedChild });
+    } catch (e) {
+      // the checks are defensive and tested on junk shapes; if one still throws
+      // on a file being typed, the YAML errors above must reach Problems and
+      // the diagram must keep its overlay — not a dead refresh
+      this.log.appendLine(`[config] the model<->YAML checks failed: ${(e as Error).message}`);
+      res = { findings: [], orphans: [] };
+    }
     // the status decorations for the diagram (docs/05): pure derivation from
     // the same findings; extension.ts posts them at onOverlay
     this.decorations = decosFromFindings(res.findings);
@@ -694,6 +731,16 @@ function findingMessage(f: Finding): string {
             );
     }
     case "enum-clash":
+      if (p.composed) {
+        return vscode.l10n.t(
+          'The enum of port "{0}" (agent "{1}") declares {2}, and so does the enum of port "{3}" (agent "{4}"). Composed into its parent bench each agent has its own package, and this compiles; generated as a bench of its own, this configuration puts both into one package, where a value name can exist once, and would not compile.',
+          String(p.port),
+          String(p.agent),
+          String(p.values),
+          String(p.otherPort),
+          String(p.otherAgent)
+        );
+      }
       return vscode.l10n.t(
         'The enum of port "{0}" (agent "{1}") declares {2}, and so does the enum of port "{3}" (agent "{4}"): both are generated into one package, where a value name can exist once — the bench would generate and not compile. Rename the values on one side (a prefix is enough).',
         String(p.port),

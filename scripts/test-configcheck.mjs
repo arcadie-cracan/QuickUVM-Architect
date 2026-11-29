@@ -37,9 +37,9 @@ function test(name, fn) {
 }
 
 /** runs checkConfig on a YAML text + a minimal model */
-function check(text, model) {
+function check(text, model, opts) {
   const ydoc = parseDocument(text);
-  return { ...checkConfig(ydoc, ydoc.toJS() ?? {}, model), text };
+  return { ...checkConfig(ydoc, ydoc.toJS() ?? {}, model, opts), text };
 }
 
 const MODEL = {
@@ -557,10 +557,18 @@ ${extra}    ports:
       outputs: [ { name: dout, width: 16, randomize: false } ]
 `;
   const only = (r) => r.findings.filter((f) => f.kind === "constraint-semicolon");
-  // legal files first: no semicolon, a semicolon INSIDE, a block that ends with a brace
+  // legal files first: no semicolon, a semicolon INSIDE; and a `;` that the
+  // generator's own does NOT double, because a comment is not code — after a
+  // closing `//` comment the generator's lands inside the comment, so the
+  // user's is the one that ends the statement (review: an ERROR on files that
+  // compile, and a repair that broke them)
   for (const legal of [
     cfg("{ name: din, width: 8, constraint: 'din != 0' }"),
     cfg("{ name: din, width: 8, constraint: 'din != 0; din != 3' }"),
+    cfg("{ name: din, width: 8, constraint: 'din != 0; // was: din != 3;' }"),
+    cfg("{ name: din, width: 8 }", "    constraints:\n      - |\n        din != 0\n        // din != 3;\n"),
+    cfg("{ name: din, width: 8 }", "    constraints: [ 'din != 0 /* a; b; */' ]\n"),
+    // not this finding (the generator's `;` after a `}` is its own matter)
     cfg("{ name: din, width: 8, constraint: 'if (din > 2) { din != 5; }' }"),
     cfg("{ name: din, width: 8 }", "    constraints: [ 'din != 0', 'din < 200' ]\n"),
     cfg("{ name: din, width: 8 }"),
@@ -574,6 +582,9 @@ ${extra}    ports:
   assert.equal(pf.severity, "error");
   assert.equal(pf.code, "quickuvm.constraint-semicolon");
   assert.equal(port.text.slice(...pf.span), "'din != 0;'", "the span is the constraint itself");
+  // the generator's `;` comes AFTER a closing block comment: still doubled
+  assert.equal(only(check(cfg("{ name: din, width: 8, constraint: 'din != 0; /* why */' }"), MODEL)).length, 1);
+  assert.equal(only(check(cfg("{ name: din, width: 8, constraint: 'if (din > 2) { din != 5; };' }"), MODEL)).length, 1);
   // trailing white space counts: quick-uvm renders `din != 0; ;`
   assert.equal(only(check(cfg("{ name: din, width: 8, constraint: 'din != 0; ' }"), MODEL)).length, 1);
   // the agent's list: one finding per entry that ends with one, on the entry
@@ -587,6 +598,10 @@ ${extra}    ports:
   // constraint on an inout is accepted and rendered nowhere
   assert.deepEqual(only(check(cfg("{ name: din, width: 8, randomize: false, constraint: 'din != 0;' }"), MODEL)), []);
   assert.deepEqual(only(check(cfg("{ name: din, width: 8, randomize: no, constraint: 'din != 0;' }"), MODEL)), []);
+  // … as the generator READS false: pydantic's lax boolean, and `rand_mode`
+  for (const off of ["randomize: 0", "randomize: '0'", "randomize: f", "randomize: 'off'", "rand_mode: false"]) {
+    assert.deepEqual(only(check(cfg(`{ name: din, width: 8, ${off}, constraint: 'din != 0;' }`), MODEL)), [], off);
+  }
   const elsewhere = cfg("{ name: din, width: 8 }")
     .replace("{ name: dout, width: 16, randomize: false }", "{ name: dout, width: 16, randomize: false, constraint: 'dout != 0;' }")
     .replace("      outputs:", "      inouts: [ { name: io, constraint: 'io != 0;' } ]\n      outputs:");
@@ -607,6 +622,16 @@ ${extra}    ports:
     cfg("{ name: din, constraint: }"),
     cfg("{ name: din }", "    constraints: 'din != 0;'\n"),
     cfg("{ name: din }", "    constraints: [ 5, ~, { a: 1 } ]\n"),
+    // shapes that threw elsewhere in checkConfig (review): every list and mapping it walks
+    cfg("{ name: din }") + "subenvs:\n  -\n",
+    cfg("{ name: din }") + "subenvs: 5\n",
+    cfg("{ name: din }") + "analysis:\n  scoreboards:\n    -\n",
+    cfg("{ name: din }") + "analysis: { scoreboards: 5, coverage: 5 }\n",
+    cfg("{ name: din }") + "analysis: 5\n",
+    "dut: { name: soc_top, unverified_ports: 5 }\nagents: 5\n",
+    "dut: 5\nagents:\n  - 5\n  - { name: a, ports: 5 }\n  - { name: b, ports: { inputs: 5, outputs: [ 5 ] } }\n",
+    "5\n",
+    "- a\n- b\n",
     // a SYNTAX error: the host still calls checkConfig on what could be read
     // (the merge-key test once stringified the document, which throws on one)
     cfg("{ name: din }", "    constraints: [ 5, , { a: 1 } ]\n"),
@@ -640,7 +665,8 @@ ${tail}`;
     two("", "enum: { B_IDLE: 0, B_GO: 1 }"),
     two("", "enum: { idle: 0, go: 1 }"), // SystemVerilog is case-sensitive
     two("layout: packaged\n"),
-    two("kind: vip\n"),
+    two("layout: packaged\nkind: vip\n"),
+    two("layout: packaged\nkind: selftest\n"),
     bench("", agent("a", "{ name: a_op, width: 2 }", "{ name: a_q, width: 2, randomize: false }")),
   ]) {
     assert.deepEqual(only(check(legal, MODEL)), [], legal);
@@ -680,6 +706,17 @@ ${tail}`;
     agent("b", `{ name: b_op, width: 2, ${E} }`, ""),
     agent("c", `{ name: c_op, width: 2, ${E} }`, ""));
   assert.deepEqual(only(check(three, MODEL)).map((f) => [f.params.port, f.params.otherPort]), [["b_op", "a_op"], ["c_op", "a_op"]]);
+  // a flat `kind: vip` is refused by the generator; read like a packaged one anyway
+  assert.deepEqual(only(check(two("kind: vip\n"), MODEL)), []);
+  // A FLAT BLOCK CONFIG THAT A PARENT COMPOSES (the host knows, `composedChild`):
+  // through the parent each agent has its own package and two agents compile —
+  // a warning that says so, not an error (review; generated). Inside ONE agent
+  // it is the same file either way: still an error.
+  const viaParent = only(check(two(""), MODEL, { composedChild: true }));
+  assert.deepEqual(viaParent.map((f) => [f.severity, f.params.composed, f.params.port]), [["warning", 1, "b_op"]]);
+  const oneAgent = bench("", agent("a", `{ name: op, width: 2, ${E} }, { name: mode, width: 2, ${E} }`, ""));
+  assert.deepEqual(only(check(oneAgent, MODEL, { composedChild: true })).map((f) => [f.severity, f.params.composed]),
+    [["error", undefined]]);
   // a merge key is not judged; a file being typed never throws
   assert.deepEqual(only(check(two("x: &p { width: 2 }\n").replace("{ name: b_op,", "{ <<: *p, name: b_op,"), MODEL)), []);
   for (const junk of [

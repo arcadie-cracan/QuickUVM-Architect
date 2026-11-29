@@ -46,12 +46,18 @@ export function sequencesOf(agent: unknown): SeqJs[] {
  * quick-uvm and the string "yes" here, and `enum:` with no value is "no enum"
  * there and `null` here. The rules below read the values the generator's way —
  * read strictly, they raised errors on configurations that generate.
+ *
+ * After the loader, pydantic coerces what is left (its lax boolean): `0` / `1`
+ * and the strings `0 1 f t false true n y no yes off on`. So `active: 0` is a
+ * passive agent and `proactive: 1` a hybrid — read as "not false" / "not true",
+ * they made the Tests section state the opposite of what was generated
+ * (review finding, each shape generated).
  */
-function yes(v: unknown): boolean {
-  return v === true || (typeof v === "string" && /^(y|yes|on|true)$/i.test(v));
+export function yes(v: unknown): boolean {
+  return v === true || v === 1 || (typeof v === "string" && /^(1|y|yes|on|t|true)$/i.test(v));
 }
 export function no(v: unknown): boolean {
-  return v === false || (typeof v === "string" && /^(n|no|off|false)$/i.test(v));
+  return v === false || v === 0 || (typeof v === "string" && /^(0|n|no|off|f|false)$/i.test(v));
 }
 /** set to something: not absent, null, "", an empty list or an empty mapping */
 function present(v: unknown): boolean {
@@ -122,9 +128,9 @@ export function testSequenceBlocker(agent: QuvmAgent | undefined): string | null
 
 /** what a test's `num_items` does on this bench */
 export interface TestItemsNote {
-  /** `shared`: the first test's count, which every other test's default
-   *  sequences repeat too; `unused`: a later test's count, read nowhere;
-   *  `clocks`: a responder-only bench, where it is that test's own length */
+  /** `shared`: the first test's count — the length of every default sequence;
+   *  `unused`: a later test's count, read nowhere; `clocks`: a responder-only
+   *  bench, where it is that test's own length in clock periods */
   kind: "shared" | "unused" | "clocks";
   text: string;
 }
@@ -138,12 +144,24 @@ export interface TestItemsNote {
  * generated code (QuickUVM#132). Probed on quick-uvm 1.3.0 with 777 on the first
  * test and 333 on the second, on each shape: one agent, two agents (the auto
  * virtual sequence), a library sequence or a virtual sequence on either test,
- * replicas, `layout: packaged`, a passive agent, a responder next to a stimulus
- * agent, a proactive responder. The one exception is a RESPONDER-ONLY bench
- * (active agents, none a test may start a sequence on): there each test waits
- * its own `num_items` clock edges of the primary agent before it ends.
- * Not judged — null: a bench with a `from_vip` agent (its mode is in the VIP's
- * manifest), a composition (`subenvs`), a bench with no agents.
+ * replicas, `layout: packaged`, `kind: selftest`, a passive agent, a responder
+ * next to a stimulus agent, a proactive responder. The one exception is a
+ * RESPONDER-ONLY bench (active agents, none a test may start a sequence on):
+ * there each test waits its own `num_items` clock PERIODS before it ends —
+ * edges of the primary agent's clock, or that many periods of wall-clock time
+ * when the DUT drives that clock (`source: dut`: its edges are not counted).
+ *
+ * Every sentence must be true on every bench it is shown on, so:
+ *   - nothing is said where the file cannot tell — a `from_vip` agent (its mode
+ *     is in the VIP's manifest), a composition (`subenvs`), no agents, and a
+ *     YAML merge key on an agent or a test (this parser does not resolve it:
+ *     a `mode` taken through one is invisible here — review finding);
+ *   - `active` / `proactive` are read as the generator reads them (`yes` / `no`);
+ *   - the first test's count is QUOTED only when it is a plain integer here
+ *     (the generator also takes `"777"`, `7_77`, `true` — and reads `0777` as
+ *     octal, which this parser cannot tell from 777: a known blind spot);
+ *   - the advice to use a library sequence is given only when some agent has
+ *     one a test can run with a count of its own.
  */
 export function testItemsNote(config: QuvmConfig, index: number): TestItemsNote | null {
   const tests = Array.isArray(config?.tests) ? config.tests : [];
@@ -155,7 +173,13 @@ export function testItemsNote(config: QuvmConfig, index: number): TestItemsNote 
     (a): a is QuvmAgent => Boolean(a) && typeof a === "object"
   );
   const subenvs = Array.isArray(config?.subenvs) ? config.subenvs : [];
-  if (!agents.length || subenvs.length || agents.some((a) => a.from_vip !== undefined)) {
+  const merged = (o: unknown): boolean => Boolean(o) && typeof o === "object" && "<<" in (o as object);
+  if (
+    !agents.length ||
+    subenvs.length ||
+    agents.some((a) => a.from_vip !== undefined || merged(a)) ||
+    tests.some(merged)
+  ) {
     return null;
   }
   const active = agents.filter((a) => !no(a.active));
@@ -163,24 +187,38 @@ export function testItemsNote(config: QuvmConfig, index: number): TestItemsNote 
   if (active.length && !stimulus.length) {
     return {
       kind: "clocks",
-      text: "a responder-only bench sends nothing of its own: this is how many clock edges the test waits before it ends",
+      text: "a responder-only bench sends nothing of its own: this is how long the test waits before it ends, in clock periods",
     };
   }
-  const first = tests[0];
-  const count = typeof first?.num_items === "number" ? first.num_items : SEQUENCE_DEFAULT_COUNT;
-  const firstName = typeof first?.name === "string" ? first.name : "";
   if (index === 0) {
+    // true whether or not any test starts a default sequence, this one included
     return tests.length > 1
-      ? { kind: "shared", text: "also the length of every default sequence in the other tests" }
+      ? { kind: "shared", text: "the length of each agent's default sequence, whichever test starts it" }
       : null;
   }
-  const where = `the default sequences repeat the first test's count (${firstName}: ${count})`;
+  const first = tests[0] as { name?: unknown; num_items?: unknown } | null;
+  const raw = first?.num_items;
+  const count =
+    raw === undefined || raw === null
+      ? String(SEQUENCE_DEFAULT_COUNT)
+      : typeof raw === "number" && Number.isInteger(raw)
+        ? String(raw)
+        : "";
+  const name = typeof first?.name === "string" ? first.name : "";
+  const quoted = [name, count].filter(Boolean).join(": ");
+  const where = `the default sequences repeat the first test's count${quoted ? ` (${quoted})` : ""}`;
+  if (test.num_items === undefined || test.num_items === null) {
+    return { kind: "unused", text: `${where} — a value here would have no effect` };
+  }
+  // a library sequence a test can run, with a count of its own (not a nested one)
+  const library = agents.some(
+    (a) => testSequenceBlocker(a) === null && sequencesOf(a).some((s) => Boolean(s?.name) && s.kind !== "nested")
+  );
   return {
     kind: "unused",
-    text:
-      test.num_items != null
-        ? `no effect — ${where}. Clear it, or give this test a library sequence with its own count (the Sequence row)`
-        : `${where} — a value here would have no effect`,
+    text: `no effect — ${where}. Clear it${
+      library ? ", or give this test a library sequence with its own count (the Sequence row)" : ""
+    }`,
   };
 }
 

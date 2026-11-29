@@ -142,14 +142,19 @@ confirmation) adds its messages here as well, at implementation time.
   `num_items`, and every test and virtual sequence that starts it repeats
   that — a later test's count is read nowhere. The Tests section therefore
   puts a note under the row (`testItemsNote` in `src/sequences.ts`, pure):
-  on the first test of several, "also the length of every default sequence
-  in the other tests"; on a later test, that the default sequences repeat
-  the first test's count (named, with its value) and that a value here has
-  no effect — and the row's placeholder is empty there, not `100`. On a
-  responder-only bench every row says the count is how many clock edges
-  that test waits. No note where it cannot be known from the file: a
-  `from_vip` agent, a composition, no agents. A note, not a finding: the
-  key is legal and does no harm.
+  on the first test of several, "the length of each agent's default
+  sequence, whichever test starts it"; on a later test, that the default
+  sequences repeat the first test's count (named; its value is quoted only
+  when it is a plain integer in the file) and that a value here has no
+  effect — with the advice to use a library sequence only where a test can
+  run one with a count of its own — and the row's placeholder is empty
+  there, not `100`. On a responder-only bench every row says the count is
+  how long that test waits, in clock periods (edges of the primary agent's
+  clock, or wall-clock time when the DUT drives it). No note where it
+  cannot be known from the file: a `from_vip` agent, a composition, no
+  agents, a YAML merge key on an agent or a test. `active` / `proactive`
+  are read as the generator reads them (`yes`, `0`, `"f"` …). A note, not a
+  finding: the key is legal and does no harm.
 - **Enumerations that share a value name** (Nov 2026; QuickUVM#130): a port's
   `enum:` becomes a `typedef enum` in its agent's item file, and an
   enumeration's names belong to the package — two of them cannot declare
@@ -162,7 +167,15 @@ confirmation) adds its messages here as well, at implementation time.
   can be repaired one port at a time); a clash written by hand, or made by
   a change of layout, is the finding `enum-clash`: an error in Problems on
   the later port's enum, on that pin and on both agents' boxes. No one-click
-  repair — which side is renamed is the user's choice.
+  repair — which side is renamed is the user's choice. One context the file
+  does not show: a FLAT block config that another bench composes
+  (`subenvs[].config`) is built through its parent with one package per
+  agent, so two of its agents do not clash there — only in the block's own
+  standalone bench. The host knows (`isComposedChild`): the finding is then a
+  WARNING that says both, and the Enum field writes the edit; inside one
+  agent nothing changes. The field also writes a label that is a YAML 1.1
+  boolean (`ON`, `OFF`, `YES`, `NO`) in quotes — bare, the generator's
+  loader reads a boolean key and refuses the file.
 - **A constraint that ends with `;`** (Nov 2026; QuickUVM#131): quick-uvm
   appends the semicolon when it renders the item's constraint block, so the
   file's own gives `;;` — exit 0, a class that does not compile. The port
@@ -178,7 +191,14 @@ confirmation) adds its messages here as well, at implementation time.
   what the generator RENDERS is reported: a randomized input's constraint
   and the list's entries (a constraint on a non-randomized input or on an
   output is refused by quick-uvm for that reason; on an inout it is rendered
-  nowhere).
+  nowhere). And only a semicolon the generator's own really DOUBLES
+  (`doubledSemicolon`, judged on the code): after a closing `//` comment the
+  generator's `;` lands inside the comment, so `x != 0; // why` needs its own
+  and is left alone, while `x != 0;` followed by a block comment is reported
+  — each compiled. A stripped body that a YAML 1.1 loader would read as a
+  boolean (`on`) is written in quotes. Not solved on this side: a
+  constraint that ends with `}` (an `if` / `foreach` block) gets the
+  generator's `;` after the brace, which the simulator refuses.
 - **Editing — deletion and properties** (slice 2, Jul 2026):
   `deleteComponent {kind, name}` (kind ∈ scoreboard | coverage | vseq |
   agent | probe) — three paths to the same gesture: the Delete button in the
@@ -900,7 +920,11 @@ confirmation) adds its messages here as well, at implementation time.
   the "Design" button in the header returns to the last design view visited
   (viewId + mode, the mode exactly as it was left — `designReturn` in
   `src/webview/navfind.ts`: a leaf opened by its name comes back as its
-  inside view, not as the symbol); the local navigation is announced to the host through
+  inside view, not as the symbol). The view is remembered at EVERY entry
+  into the verification view — the header button, a `view/show` from the
+  host (the command, a click in the Verification Hierarchy), the history —
+  and a remembered view that a recompile removed is not returned to (the
+  top's symbol instead); the local navigation is announced to the host through
   `nav/drill` (the panel's title stays in sync). The final packaging remains
   `CustomTextEditorProvider` on `*.quickuvm.yaml` (D22).
 
@@ -955,7 +979,7 @@ JSON, versioned (`v: 1`), typed in TypeScript in a single shared file
 | `model/stale` | `{errors: n}` | compilation failed: keep the model, show the banner |
 | `layout/full` | `{sidecar}` | the sidecar's content (doc. 04): `{schema_version, views: {<viewId>: {nodes: {<nodeId>: {x?, y?, collapsed?, flipH?, flipV?}}}}, orphans[]}` — sent at `ready` and on the changes not initiated by the webview (an external edit of the file, graceful invalidation, cleaning the orphans); its own gestures get no echo, the webview has already applied them locally. The webview applies the positions as overrides over the computed layout |
 | `overlay/config` | `{dut, configPath, agents[], roles{}, coverage, orphans[]}` | the state derived from the YAML: who the DUT is, the agents' colours, the pins' roles, the coverage |
-| `view/show` | `{viewId, mode?}` | navigate to the requested view (from the tree view / the editor); `mode` is optional (`symbol` \| `schematic`) — absent: the webview keeps the current mode (the symbol by default); `schematic` on a LEAF — a module that instantiates nothing, so the model has no view of it — draws the module from the inside: its ports as boundary flags around an empty interior, the header saying "ports only" (it does not fall back to the symbol, which is the module from OUTSIDE and belongs to the "top module" root) |
+| `view/show` | `{viewId, mode?}` | navigate to the requested view (from the tree view / the editor); `mode` is optional (`symbol` \| `schematic`) — absent: the webview keeps the current mode (the symbol by default); `schematic` on a LEAF — a module that instantiates nothing, so the model has no view of it — draws the module from the inside: its ports as boundary flags around an empty interior, the header saying "ports only" (it does not fall back to the symbol — the module from OUTSIDE, which the tree shows only on its "top module" root; an explicit "Open symbol" on a selected block, or the "Open Symbol View" command, still shows any instance's) |
 | `select/reveal` | `{ids[]}` | highlight elements (synchronization from the editor) |
 | `proposals/full` | `{viewId, mode, items[]}` | docs/08 R12 — the designer-assistance proposals of the view the host shows (`src/proposals.ts`, pure, `test:proposals`): `items[]` = `{id, kind, label, detail?, action, args}`, every one an existing host action with its arguments filled in. Kinds: `agent-iface` (a DUT interface port without an agent → `createAgentFromIface {port, name}`), `agent-group` (DUT pins sharing a prefix — the name up to its LAST underscore, a trailing direction token `_i/_o/_io/_in/_out/_n/_ni/_no` stripped first, so PULP `src_valid_i` joins `src` while `valid_i`/`valid_o` make no group — two or more, none claimed, no clock/reset/waived/ref/unsized/unpacked port → `createAgentFromPins {pins, name}`; a lone pin is never proposed, and an agent of the prefix's name that claims nothing makes the group ambiguous → no proposal, the SmartDesign rule), `connections` (a subsystem of ≥2 subenvs whose blocks the design wires but the YAML does not, and whose children already have agents — the wire cables agent ports; ambiguous subenv names or a derivation warning = no proposal → `wireConnections`, through the same `deriveConnections`), `materialize` (on an implicit-mode bench — no `analysis:` key — the components quick-uvm infers, one row per ghost of `src/resolved.ts`). Sent by the panel after `view/show`, `model/full`, `overlay/config`, `config/full` and the drill, and by the per-file editor with its `config/full` (ghosts only — it has no model); an empty list clears the strip. The webview shows the strip only while `viewId` matches the view it displays |
 | `card/full` | `{id, yaml, files[], primary, manifest}` | docs/08 R15 — the answer to `card/request`: what a TB element will generate. `yaml` = the element's own entry, verbatim (the R4 map `elementRange` on the document text; null = no entry of its own), `files[]` = `{file, exists}` the element OWNS in the generated bench (the CACHED `quick-uvm manifest`, never a generator run; the aggregates are not listed), `primary` = the absolute path "Open generated code" opens (null = none yet), `manifest` = `ok` / `unavailable` (quick-uvm < 1.1.0, an invalid config — the card says "not resolved" instead of "no files") / `inactive` (the per-file editor's document is not the active config, whose manifest it is). The per-file editor answers from ITS document, with the files only when the document is the active config |

@@ -249,6 +249,7 @@ export interface EnumClash {
   portIndex: number;
   /** the earlier one */
   otherAgent: string;
+  otherAgentIndex: number;
   otherPort: string;
   /** the value names both declare, in the later map's order */
   values: string[];
@@ -269,17 +270,22 @@ export interface EnumClash {
  *     same names elaborate clean — NOT a clash;
  *   - an `enum` on an inout generates no typedef at all — not read.
  * A `kind: vip` bench is read like the packaged one (only what is certain in
- * any layout). The order is the generator's: agents as listed, outputs before
- * inputs. Enumerations nested in a `struct`, and a probe's, are not read (not
- * probed). Defensive: it runs
+ * any layout). `perAgent` forces that reading for a FLAT block config that is
+ * composed as a subenv: built through its parent it gets one package per
+ * agent too (generated; only its own standalone bench is flat) — the first
+ * cut raised the error, and refused the edit, on a bench that compiles. The order is the generator's: agents as listed, outputs before
+ * inputs. NOT read: an enumeration nested in a `struct` (its labels share the
+ * package too — a missed clash, generated), a probe's (class-scoped), and a
+ * label that equals another generated identifier of the package (`b_item`).
+ * Defensive: it runs
  * on every edit of a half-typed file.
  */
-export function enumClashes(config: QuvmConfig): EnumClash[] {
+export function enumClashes(config: QuvmConfig, opts: { perAgent?: boolean } = {}): EnumClash[] {
   const out: EnumClash[] = [];
-  const perAgent = config?.layout === "packaged" || config?.kind === "vip";
+  const perAgent = opts.perAgent === true || config?.layout === "packaged" || config?.kind === "vip";
   const agents: unknown[] = Array.isArray(config?.agents) ? config.agents : [];
   /** value name -> its first declaration in the current package */
-  let seen = new Map<string, { agent: string; port: string }>();
+  let seen = new Map<string, { agent: string; agentIndex: number; port: string }>();
   agents.forEach((raw, agentIndex) => {
     if (!raw || typeof raw !== "object") {
       return;
@@ -305,10 +311,10 @@ export function enumClashes(config: QuvmConfig): EnumClash[] {
         for (const value of Object.keys(map)) {
           const first = seen.get(value);
           if (!first) {
-            seen.set(value, { agent, port });
+            seen.set(value, { agent, agentIndex, port });
             continue;
           }
-          const key = `${first.agent}\0${first.port}`;
+          const key = `${first.agentIndex}\0${first.port}`;
           const clash = shared.get(key) ?? {
             agent,
             agentIndex,
@@ -316,6 +322,7 @@ export function enumClashes(config: QuvmConfig): EnumClash[] {
             port,
             portIndex,
             otherAgent: first.agent,
+            otherAgentIndex: first.agentIndex,
             otherPort: first.port,
             values: [],
           };
@@ -335,11 +342,89 @@ export function enumClashes(config: QuvmConfig): EnumClash[] {
  * so `ax != 0;` in the file becomes `ax != 0;;` in the generated class — the
  * configuration validates, `generate` exits 0 and the item does not compile
  * (probed on quick-uvm 1.3.0, Xcelium `*E,ILLPRI`; QuickUVM#131). Only the
- * END is touched: a semicolon between two expressions (`a < 5; b > 2`) is the
- * user's and stays. Returns "" for a text that holds nothing else.
+ * semicolon that would be DOUBLED goes (`doubledSemicolon`): one between two
+ * expressions (`a < 5; b > 2`) is the user's and stays, and so does the one
+ * before a closing `//` comment. Returns "" for a text that holds nothing else.
  */
 export function constraintBody(text: string): string {
-  return text.replace(/[\s;]+$/, "").replace(/^\s+/, "");
+  let s = text;
+  for (let at = doubledSemicolon(s); at >= 0; at = doubledSemicolon(s)) {
+    s = s.slice(0, at) + s.slice(at + 1);
+  }
+  const body = s.trim();
+  // White space at the ends is not content — except the newline that ends a
+  // `//` comment line: without it the generator's own `;` lands inside the comment.
+  const swallowed = body !== "" && svBlank(`${body};`)[body.length] !== ";";
+  return swallowed && /\n\s*$/.test(s) ? `${body}\n` : body;
+}
+
+/**
+ * `text` with what is not SystemVerilog CODE blanked, character for character
+ * (so an index means the same in both): `//` comments to the end of their
+ * line, block comments (slash-star … star-slash), the content of string literals.
+ */
+function svBlank(text: string): string {
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    const two = text.slice(i, i + 2);
+    let stop = i + 1;
+    if (two === "//") {
+      const end = text.indexOf("\n", i);
+      stop = end < 0 ? text.length : end;
+      out += " ".repeat(stop - i);
+    } else if (two === "/*") {
+      const end = text.indexOf("*/", i + 2);
+      stop = end < 0 ? text.length : end + 2;
+      out += text.slice(i, stop).replace(/[^\n]/g, " ");
+    } else if (text[i] === '"') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '"' && text[j] !== "\n") {
+        j += text[j] === "\\" ? 2 : 1;
+      }
+      stop = Math.min(text.length, j + 1);
+      out += text.slice(i, stop).replace(/[^"\n]/g, "_");
+    } else {
+      out += text[i];
+    }
+    i = stop;
+  }
+  return out;
+}
+
+/**
+ * The index in `text` of the semicolon that makes an EMPTY statement (`;;`)
+ * once QuickUVM has appended its own `;` to the constraint, or -1.
+ *
+ * Judged on the code, not on the last character: a comment is not code. So
+ * `x != 0; // why` is fine (the generator's `;` lands inside the comment, and
+ * the user's is the one that ends the statement), a block scalar `x != 0` +
+ * newline + `// x != 3;` is fine (the semicolon is a comment's), and
+ * `x != 0;` followed by a block comment is not (the generator's comes after it). The
+ * first cut tested `/;\s*$/` on the raw text: an ERROR on files that compile,
+ * and a repair that moved the generator's `;` into a comment and broke them
+ * (review finding, reproduced with a SystemVerilog front end).
+ */
+export function doubledSemicolon(text: string): number {
+  const code = svBlank(`${text};`);
+  const lastCode = (before: number): number => {
+    let i = before - 1;
+    while (i >= 0 && /\s/.test(code[i])) {
+      i--;
+    }
+    return i;
+  };
+  const last = lastCode(code.length);
+  if (last < 0 || code[last] !== ";") {
+    return -1;
+  }
+  const prev = lastCode(last);
+  if (prev < 0 || code[prev] !== ";") {
+    return -1;
+  }
+  // `last` is the generator's own when it survived (it is past the text);
+  // swallowed by a comment, both are the user's and the later one goes
+  return last < text.length ? last : prev;
 }
 
 /**
