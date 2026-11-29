@@ -697,6 +697,138 @@ export function agentFirstEffects(config: QuvmConfig, name: string): AgentFirstE
   return out;
 }
 
+/** the two names of an agent that become FILES of their own: `<interface>.sv`
+ *  and `<sequence_item>.svh` */
+export type AgentFileName = "interface" | "sequence_item";
+export const AGENT_FILE_NAMES: readonly AgentFileName[] = ["interface", "sequence_item"];
+
+/** the names `createAgent` gives an agent's interface and sequence item */
+export const ownAgentNames = (agent: string): Record<AgentFileName, string> => ({
+  interface: `${agent}_if`,
+  sequence_item: `${agent}_seq_item`,
+});
+
+/** the agents of a configuration that name their own files: mappings with a
+ *  name, a VIP reference left out (its interface and item are the VIP's) */
+function namingAgents(config: QuvmConfig): { agent: QuvmAgent; name: string; index: number }[] {
+  const all: unknown[] = Array.isArray(config.agents) ? config.agents : [];
+  const out: { agent: QuvmAgent; name: string; index: number }[] = [];
+  all.forEach((a, index) => {
+    const agent = a as QuvmAgent | null;
+    if (
+      agent &&
+      typeof agent === "object" &&
+      typeof agent.name === "string" &&
+      agent.name &&
+      (agent as { from_vip?: unknown }).from_vip === undefined
+    ) {
+      out.push({ agent, name: agent.name, index });
+    }
+  });
+  return out;
+}
+
+/** the agent, other than `except`, that names `name` as its `field` — or null */
+export function agentNaming(
+  config: QuvmConfig,
+  field: AgentFileName,
+  name: string,
+  except?: string
+): string | null {
+  const hit = namingAgents(config).find((a) => a.name !== except && a.agent[field] === name);
+  return hit ? hit.name : null;
+}
+
+/** two agents that name one interface or one sequence item */
+export interface SharedAgentName {
+  /** the LATER agent — the one whose file replaces the earlier agent's */
+  agent: string;
+  /** its index in `agents` */
+  agentIndex: number;
+  field: AgentFileName;
+  /** the shared name */
+  name: string;
+  /** the earlier agent that names it too */
+  otherAgent: string;
+}
+
+/**
+ * Agents that name the same `interface` or the same `sequence_item`. QuickUVM
+ * writes ONE file per name (`<interface>.sv`, `<sequence_item>.svh`), the
+ * second agent's over the first's: `generate` exits 0 — "1 updated" and a
+ * `.bak.0` in an empty folder are the only sign — and the bench does not
+ * compile (QuickUVM#138; probed on quick-uvm 1.3.0 and elaborated with
+ * Xcelium: the item shared in the flat layout `*E,DUPIDN`, packaged
+ * `*E,NOTCLM`; the interface shared `*E,DUPIDN` in both). The way into it by
+ * hand is an agent entry copied with only its `name` changed.
+ *
+ * Read per KIND: an item named like another agent's INTERFACE is two files
+ * (`.svh`, `.sv`) and elaborates, as does a name that is the DUT's — compiled
+ * too, and not reported. Not read: an item named like another agent's
+ * component class (`<agent>_driver`: one file again, compiled), which nobody
+ * types by accident. Agents of the same NAME are the generator's own refusal.
+ * One entry per later agent and field, against the first agent of that name.
+ */
+export function sharedAgentNames(config: QuvmConfig): SharedAgentName[] {
+  const out: SharedAgentName[] = [];
+  const agents = namingAgents(config);
+  for (const field of AGENT_FILE_NAMES) {
+    const first = new Map<string, string>();
+    for (const a of agents) {
+      const value = a.agent[field];
+      if (typeof value !== "string" || !value) {
+        continue;
+      }
+      const owner = first.get(value);
+      if (owner === undefined) {
+        first.set(value, a.name);
+      } else if (owner !== a.name) {
+        out.push({ agent: a.name, agentIndex: a.index, field, name: value, otherAgent: owner });
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Why `agent` cannot be given `createAgent`'s names (`<agent>_if`,
+ * `<agent>_seq_item`) in place of the ones it shares with another agent — or
+ * null (also when it shares nothing). The repair of `agent-name-shared` must
+ * not move the clash: the name it would write may itself be another agent's,
+ * or a library sequence's (one `.svh` for two classes, QuickUVM#129).
+ */
+export function ownNamesBlocker(config: QuvmConfig, agent: string): string | null {
+  const agents = namingAgents(config);
+  const mine = agents.find((a) => a.name === agent);
+  if (!mine) {
+    return null;
+  }
+  for (const field of AGENT_FILE_NAMES) {
+    const value = mine.agent[field];
+    if (typeof value !== "string" || !value || agentNaming(config, field, value, agent) === null) {
+      continue;
+    }
+    const own = ownAgentNames(agent)[field];
+    const taken = agentNaming(config, field, own, agent);
+    if (taken) {
+      return `"${own}" is already the ${field === "interface" ? "interface" : "sequence item"} of agent "${taken}"`;
+    }
+    if (field === "sequence_item") {
+      const all: unknown[] = Array.isArray(config.agents) ? config.agents : [];
+      for (const a of all) {
+        const lib = (a as { sequences?: unknown } | null)?.sequences;
+        const owner = (a as { name?: unknown } | null)?.name;
+        for (const s of Array.isArray(lib) ? lib : []) {
+          if (s && typeof s === "object" && (s as { name?: unknown }).name === own) {
+            return `"${own}" is already a sequence of agent "${typeof owner === "string" ? owner : "?"}"`;
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
+
 /** A cross-block scoreboard = an `analysis.scoreboards` entry with endpoints
  *  qualified `<subenv>.<agent>` (quick-uvm >= 1.0.0 — the top-level
  *  `subenv_scoreboards` key NO longer exists; 1.0 rejects it with a teaching error). */

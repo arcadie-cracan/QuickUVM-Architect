@@ -3776,6 +3776,27 @@ export class Actions {
     }
   }
 
+  /**
+   * The repair of the `agent-name-shared` finding — the badge's fix on the
+   * agents' boxes and the Problems quick-fix are this one gesture: the agent
+   * gets `<agent>_if` / `<agent>_seq_item` for the interface / sequence item
+   * it shares with another agent. (`apply` shows a refusal itself.)
+   */
+  async giveAgentOwnNames(agent: string, cfg: TbEditTarget = this.config): Promise<void> {
+    if (!agent) {
+      return;
+    }
+    if (await cfg.apply((t) => ops.giveAgentOwnNames(t, agent))) {
+      this.log.appendLine(`[actions] giveAgentOwnNames: ${agent}`);
+      void vscode.window.showInformationMessage(
+        vscode.l10n.t(
+          'QuickUVM Architect: "{0}" has an interface and a sequence item of its own now. Files already generated under the shared name stay in the output folder.',
+          agent
+        )
+      );
+    }
+  }
+
   // ------------------------------------------------------------ intern
 
   /** The agent actions require a DUT that is set and matches the current view. */

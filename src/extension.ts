@@ -517,6 +517,9 @@ export function activate(context: vscode.ExtensionContext): void {
         case "makeAgentFirst":
           void actions.makeAgentFirst(String(args.agent ?? ""));
           break;
+        case "giveAgentOwnNames":
+          void actions.giveAgentOwnNames(String(args.agent ?? ""));
+          break;
         case "editSequence":
           void actions.editSequence(
             typeof args.op === "string" ? args.op : "",
@@ -1488,6 +1491,10 @@ export function activate(context: vscode.ExtensionContext): void {
     // as the badge's fix on the scoreboard's box
     vscode.commands.registerCommand("quickuvm.makeAgentFirst", (agent: string) => {
       void actions.makeAgentFirst(agent);
+    }),
+    // the YAML quick-fix of the `agent-name-shared` finding
+    vscode.commands.registerCommand("quickuvm.giveAgentOwnNames", (agent: string) => {
+      void actions.giveAgentOwnNames(agent);
     }),
 
     // docs/08 R20 — the code view follows the selection (HDL Coder's Code view):

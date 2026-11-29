@@ -18,14 +18,25 @@ import {
 } from "yaml";
 import { SV_IDENT_RE, SV_KEYWORDS } from "./heuristics";
 import {
+  AGENT_FILE_NAMES,
   agentFirstEffects,
+  agentNaming,
   cPredictorBlocker,
   constraintBody,
   doubledSemicolon,
   enumClashes,
+  ownAgentNames,
+  ownNamesBlocker,
+  type AgentFileName,
 } from "./quickuvm";
 // the rule is quickuvm.ts's (the panel uses it too); re-exported for the host and the tests
-export { agentFirstEffects, cPredictorBlocker, soleScoreboardOffFirst } from "./quickuvm";
+export {
+  agentFirstEffects,
+  cPredictorBlocker,
+  ownNamesBlocker,
+  sharedAgentNames,
+  soleScoreboardOffFirst,
+} from "./quickuvm";
 import type { QuvmAgent, QuvmConfig } from "./quickuvm";
 import {
   SEQUENCE_DEFAULT_COUNT,
@@ -410,6 +421,9 @@ export function createAgent(text: string, spec: AgentSpec): string {
       }
     }
   }
+  // the names this agent's FILES take may already be another agent's, written
+  // by hand: one file for two definitions, exit 0 (QuickUVM#138)
+  assertAgentNamesFree(text, spec.name, AGENT_FILE_NAMES);
 
   const port = (p: AgentPortSpec, out: boolean) => ({
     name: p.name,
@@ -661,6 +675,68 @@ export function setAgentActive(
     }
   }
   throw new Error(`agent "${agentName}" does not exist in the configuration`);
+}
+
+/**
+ * Throws when another agent already names the interface / sequence item that
+ * an agent `agent` gets by `createAgent`'s convention (`<agent>_if`,
+ * `<agent>_seq_item`): QuickUVM would write one file for the two definitions
+ * and exit 0 (QuickUVM#138). The wall of the gestures that WRITE those names —
+ * a new agent, a rename that carries them. `except` is the agent being renamed.
+ */
+function assertAgentNamesFree(
+  text: string,
+  agent: string,
+  fields: readonly AgentFileName[],
+  except?: string
+): void {
+  const cfg = parseQuvm(text);
+  for (const field of fields) {
+    const own = ownAgentNames(agent)[field];
+    const by = agentNaming(cfg, field, own, except);
+    if (by && by !== agent) {
+      throw new Error(
+        `agent "${by}" already names the ${field === "interface" ? "interface" : "sequence item"} "${own}", which an agent "${agent}" would name too — QuickUVM writes one file for both; rename it in the YAML first`
+      );
+    }
+  }
+}
+
+/**
+ * Gives an agent `createAgent`'s names for the interface / sequence item it
+ * SHARES with another agent (`<agent>_if`, `<agent>_seq_item`) — the repair of
+ * the `agent-name-shared` finding. Only a shared name changes: a hand-written
+ * name that is the agent's alone stays. Nothing else in the configuration
+ * refers to either name. Refused where the new name would be a clash of its
+ * own (`ownNamesBlocker`); an agent that shares nothing returns the ORIGINAL
+ * text; a missing one throws.
+ */
+export function giveAgentOwnNames(text: string, agent: string): string {
+  const cfg = parseQuvm(text);
+  const blocker = ownNamesBlocker(cfg, agent);
+  if (blocker) {
+    throw new Error(
+      `agent "${agent}" cannot be given names of its own by this gesture: ${blocker} — name them apart in the YAML`
+    );
+  }
+  const doc = parse(text);
+  const agents = doc.getIn(["agents"]);
+  const entry = isSeq(agents)
+    ? agents.items.find((item) => isMap(item) && item.get("name") === agent)
+    : undefined;
+  if (!isMap(entry)) {
+    throw new Error(`agent "${agent}" does not exist in the configuration`);
+  }
+  let changed = false;
+  for (const field of AGENT_FILE_NAMES) {
+    const cur = entry.get(field);
+    const own = ownAgentNames(agent)[field];
+    if (typeof cur === "string" && cur !== own && agentNaming(cfg, field, cur, agent) !== null) {
+      entry.set(field, own);
+      changed = true;
+    }
+  }
+  return changed ? doc.toString(TO_STRING) : text;
 }
 
 /**
@@ -1381,6 +1457,14 @@ export function renameAgent(text: string, oldName: string, newName: string): str
       `agent "${oldName}" is a VIP reference (from_vip): its name is the manifest's — rename it in the VIP`
     );
   }
+  // the conventional names move with the agent: they must be free under the
+  // new name (another agent's hand-written `<new>_if` is one file for two)
+  assertAgentNamesFree(
+    text,
+    newName,
+    AGENT_FILE_NAMES.filter((f) => target.get(f) === ownAgentNames(oldName)[f]),
+    oldName
+  );
   target.set("name", newName);
   if (target.get("interface") === `${oldName}_if`) {
     target.set("interface", `${newName}_if`);

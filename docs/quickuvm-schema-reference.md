@@ -203,8 +203,8 @@ Two entry shapes in one list — **declared** (full config) or **reference**
 | key | type | default | notes |
 |-----|------|---------|-------|
 | `name` | str | **required** | SV identifier |
-| `interface` | str | **required** | no defaulting from `name` |
-| `sequence_item` | str | **required** | no defaulting from `name` |
+| `interface` | str | **required** | no defaulting from `name`. **Not checked for uniqueness** (1.3.0, QuickUVM#138): two agents with one `interface` write `<interface>.sv` twice, exit 0, `*E,DUPIDN` on the instance in tb_top. Architect: `agent-name-shared`. |
+| `sequence_item` | str | **required** | no defaulting from `name`. **Not checked for uniqueness** (QuickUVM#138): two agents with one `sequence_item` write `<sequence_item>.svh` twice, exit 0 — `*E,DUPIDN` flat, `*E,NOTCLM` packaged; so does an item named like another agent's component class. A class and an interface of one name are two files and elaborate. |
 | `seq_item_style` | `manual` \| `field_macros` | `manual` | |
 | `active` | bool | `true` | |
 | `ports` | `{inputs:[], outputs:[], inouts:[]}` | all `[]` | see §1.5.1 |

@@ -1915,6 +1915,35 @@ designs — do not reintroduce the name collision.
   exercised in a VS Code window: the badge's fix, the Problems quick fix,
   the question and the message.
 
+- **Two agents may name one `interface` or one `sequence_item`, and
+  quick-uvm writes one file for both** (QuickUVM#138, Nov 2026; seen while
+  the rule above was probed). The second agent's file replaces the first's
+  within the run: exit 0, "1 updated" and a `.bak.0` in an EMPTY output
+  folder, and a bench that does not compile (the item: `*E,DUPIDN` flat,
+  `*E,NOTCLM` packaged; the interface: `*E,DUPIDN` on `<iface>_inst` in
+  tb_top). The way in is an agent entry copied by hand with only its `name`
+  changed — the gestures write `<agent>_if` / `<agent>_seq_item`. The rule
+  is `sharedAgentNames` (`src/quickuvm.ts`), the finding
+  `agent-name-shared` (an ERROR on the later agent's key, on both boxes),
+  the repair `giveAgentOwnNames` (the agent gets `createAgent`'s names for
+  what it SHARES, nothing else; `blocked` and no fix where those are taken
+  — by another agent, or by a library sequence, #129's clash). The same
+  rule is a WALL where a gesture writes those names: `createAgent`, and a
+  `renameAgent` that carries the conventional names (one that keeps a
+  hand-written name writes nothing new and is not asked). What the probes
+  decided: the clash is per FILE, so per kind — an item named like another
+  agent's INTERFACE (`.svh` next to `.sv`), an interface named like
+  another's item, an item named like the DUT all elaborate and are NOT
+  reported. Not
+  read, on purpose: an item named like another agent's component class
+  (`<agent>_driver` — one file again, compiled; nobody types it by
+  accident) and the four shapes the generator refuses by accident (the
+  pragma guard trips on the second write: "Refusing to overwrite to avoid
+  losing hand-written code" in an empty folder). No simulator in the
+  suites: `test:e2e` scenario 20 reads the `.bak.0` of a fresh run. Not
+  exercised in a VS Code window; this commit has had no adversarial
+  review.
+
 ## Current phase
 
 Phases 0–2 are closed: 0 (backend validation), 1 (extension skeleton + the

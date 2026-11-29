@@ -1157,6 +1157,112 @@ test("makeAgentFirst: the C predictor's walls are asked again (the bridge marsha
   assert.deepEqual(ops.parseQuvm(ops.makeAgentFirst(narrow, "b")).agents.map((a) => a.name), ["b", "a"]);
 });
 
+// ---- two agents that name one interface / one sequence item (QuickUVM#138)
+const SHARED = [
+  "dut: { name: cbox, clock: clk, reset: rst_n }",
+  "agents:",
+  "  - name: a",
+  "    interface: bus_if   # the bus",
+  "    sequence_item: bus_item",
+  "    ports: { inputs: [ { name: ax } ] }",
+  "  - name: b",
+  "    interface: bus_if",
+  "    sequence_item: bus_item",
+  "    ports: { inputs: [ { name: bx } ] }",
+  "",
+].join("\n");
+const shared = (text) => ops.sharedAgentNames(ops.parseQuvm(text));
+
+test("sharedAgentNames: the later agent, per name, against the first that has it", () => {
+  assert.deepEqual(shared(SHARED), [
+    { agent: "b", agentIndex: 1, field: "interface", name: "bus_if", otherAgent: "a" },
+    { agent: "b", agentIndex: 1, field: "sequence_item", name: "bus_item", otherAgent: "a" },
+  ]);
+  // one name shared, the other not
+  assert.deepEqual(shared(SHARED.replace("    sequence_item: bus_item\n    ports: { inputs: [ { name: bx", "    sequence_item: b_item\n    ports: { inputs: [ { name: bx")).map((s) => s.field), ["interface"]);
+  // three agents: each later one against the FIRST
+  const three = `${SHARED}  - name: c\n    interface: bus_if\n    sequence_item: c_item\n`;
+  assert.deepEqual(shared(three).filter((s) => s.field === "interface").map((s) => [s.agent, s.agentIndex, s.otherAgent]),
+    [["b", 1, "a"], ["c", 2, "a"]]);
+  // what the gestures write never shares
+  assert.deepEqual(shared(TWO_AGENTS), []);
+});
+
+test("sharedAgentNames: read per kind, and silent where the file cannot tell", () => {
+  // an item named like another agent's INTERFACE is two files (.svh, .sv): compiled, not reported
+  assert.deepEqual(shared(SHARED.replace("    sequence_item: bus_item\n    ports: { inputs: [ { name: bx", "    sequence_item: bus_if2\n    ports: { inputs: [ { name: bx")
+    .replace("    interface: bus_if\n    sequence_item: bus_if2", "    interface: bus_item\n    sequence_item: bus_if2")), []);
+  // a VIP reference has no names of its own here (one that carries any is a
+  // file the generator refuses: a reference entry carries only name + from_vip)
+  assert.deepEqual(shared("agents:\n  - { name: a, interface: x_if, sequence_item: x_item }\n  - { name: io, from_vip: v.qvip, interface: x_if }\n"), []);
+  // agents of ONE name are the generator's own refusal, not this finding's
+  assert.deepEqual(shared("agents:\n  - { name: a, interface: x_if }\n  - { name: a, interface: x_if }\n"), []);
+  // the index is the entry's, a null in front included (the span is taken by it)
+  assert.deepEqual(shared("agents:\n  -\n  - { name: a, interface: x_if }\n  - { name: b, interface: x_if }\n").map((s) => s.agentIndex), [2]);
+  // junk never throws
+  for (const junk of ["agents: 5\n", "agents:\n  - 5\n  - { name: a, interface: 7 }\n  - { name: b, interface: 7 }\n", "agents:\n  - { name: a, interface: [ x ] }\n", ""]) {
+    assert.doesNotThrow(() => shared(junk), junk);
+    assert.deepEqual(shared(junk), [], junk);
+  }
+});
+
+test("giveAgentOwnNames: only the shared names change, to createAgent's", () => {
+  const out = ops.giveAgentOwnNames(SHARED, "b");
+  const [a, b] = ops.parseQuvm(out).agents;
+  assert.deepEqual([a.interface, a.sequence_item], ["bus_if", "bus_item"]);
+  assert.deepEqual([b.interface, b.sequence_item], ["b_if", "b_seq_item"]);
+  assert.deepEqual(shared(out), []);
+  assert.match(out, /interface: bus_if +# the bus/);
+  // the EARLIER agent can be the one that changes: the fix names the agent
+  const first = ops.parseQuvm(ops.giveAgentOwnNames(SHARED, "a")).agents;
+  assert.deepEqual([first[0].interface, first[1].interface], ["a_if", "bus_if"]);
+  // a hand-written name that is the agent's alone stays
+  const oneShared = SHARED.replace("    sequence_item: bus_item\n    ports: { inputs: [ { name: bx", "    sequence_item: my_b_item\n    ports: { inputs: [ { name: bx");
+  const kept = ops.parseQuvm(ops.giveAgentOwnNames(oneShared, "b")).agents[1];
+  assert.deepEqual([kept.interface, kept.sequence_item], ["b_if", "my_b_item"]);
+  // nothing shared: the ORIGINAL text; a missing agent throws
+  assert.equal(ops.giveAgentOwnNames(TWO_AGENTS, "b"), TWO_AGENTS);
+  const odd = "agents:\n  - name:   a\n    interface: a_if\n";
+  assert.equal(ops.giveAgentOwnNames(odd, "a"), odd);
+  assert.throws(() => ops.giveAgentOwnNames(SHARED, "nobody"), /does not exist/);
+});
+
+test("giveAgentOwnNames: refused where the name it would write is taken too", () => {
+  // `b_if` is a THIRD agent's interface: the repair would only move the clash
+  const taken = `${SHARED}  - name: c\n    interface: b_if\n    sequence_item: c_item\n`;
+  assert.match(ops.ownNamesBlocker(ops.parseQuvm(taken), "b"), /"b_if" is already the interface of agent "c"/);
+  assert.throws(() => ops.giveAgentOwnNames(taken, "b"), /cannot be given names of its own.*"b_if" is already the interface of agent "c"/);
+  // ... while `a` can still be the one that changes
+  assert.equal(ops.ownNamesBlocker(ops.parseQuvm(taken), "a"), null);
+  // `b_seq_item` is a library sequence: one .svh for two classes (QuickUVM#129)
+  const seq = SHARED.replace("    ports: { inputs: [ { name: ax } ] }\n", "    ports: { inputs: [ { name: ax } ] }\n    sequences: [ { name: b_seq_item, kind: directed } ]\n");
+  assert.match(ops.ownNamesBlocker(ops.parseQuvm(seq), "b"), /"b_seq_item" is already a sequence of agent "a"/);
+  assert.throws(() => ops.giveAgentOwnNames(seq, "b"), /already a sequence/);
+  // an agent that shares nothing has no blocker, whatever its names
+  assert.equal(ops.ownNamesBlocker(ops.parseQuvm(TWO_AGENTS), "b"), null);
+});
+
+test("createAgent / renameAgent: refuse the conventional names another agent already has", () => {
+  // a hand-written agent `x` that names `a_if`: a new agent `a` would name it too
+  const hand = "dut: { name: cbox, clock: clk, reset: rst_n }\nagents:\n  - name: x\n    interface: a_if\n    sequence_item: x_item\n";
+  const spec = { name: "a", inputs: [{ name: "ax", width: 4 }], outputs: [] };
+  assert.throws(() => ops.createAgent(hand, spec), /agent "x" already names the interface "a_if"/);
+  assert.throws(() => ops.createAgent(hand.replace("a_if", "x_if").replace("x_item", "a_seq_item"), spec),
+    /agent "x" already names the sequence item "a_seq_item"/);
+  // free names: written
+  assert.equal(ops.parseQuvm(ops.createAgent(hand, { ...spec, name: "c" })).agents.length, 2);
+  // a rename CARRIES the conventional names: refused when the new ones are taken
+  const two = ops.createAgent(hand, { ...spec, name: "c" });
+  assert.throws(() => ops.renameAgent(two, "c", "a"), /agent "x" already names the interface "a_if"/);
+  // ... and not when the renamed agent's names are hand-written (they do not move)
+  const own = two.replace("interface: c_if", "interface: my_if");
+  assert.notEqual(own, two);
+  const renamed = ops.parseQuvm(ops.renameAgent(own, "c", "a")).agents[1];
+  assert.deepEqual([renamed.name, renamed.interface, renamed.sequence_item], ["a", "my_if", "a_seq_item"]);
+  // a rename onto the agent's OWN old names is not a clash with itself
+  assert.equal(ops.parseQuvm(ops.renameAgent(two, "c", "d")).agents[1].interface, "d_if");
+});
+
 test("stripConstraintSemicolons: every closing semicolon in one edit, the rest of the file untouched", () => {
   const file = `# a hand-written bench
 dut: { name: soc_top, reset: '' }
