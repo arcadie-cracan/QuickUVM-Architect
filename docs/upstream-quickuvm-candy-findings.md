@@ -1,0 +1,103 @@
+# Upstream notes for QuickUVM — what the "Candy Lovers" series ran into
+
+*Written from QuickUVM Architect's side; observed on quick-uvm 1.3.0 while
+writing `docs/tutorial-candy-lovers*.md`. Filed upstream on 29 Nov 2026 as
+[arcadie-cracan/QuickUVM#129](https://github.com/arcadie-cracan/QuickUVM/issues/129)
+… [#136](https://github.com/arcadie-cracan/QuickUVM/issues/136), one issue
+per finding; the issues hold the full text and the suggested fixes. This note
+is the record on this side: what was seen, how far each claim was taken
+(generated, compiled, simulated) and what Architect does about it meanwhile.
+None is fixed in a released quick-uvm at the time of writing.*
+
+## The eight findings
+
+"Compiled" and "simulated" mean Xcelium 25.09, by hand; "generated" means
+`quick-uvm generate` was run and its output read, nothing more.
+
+| # | finding | exit code | taken as far as | what Architect does meanwhile |
+|---|---|---|---|---|
+| [#129](https://github.com/arcadie-cracan/QuickUVM/issues/129) | a library sequence named like another generated class (a sequence of another agent, a test, another agent's `<agent>_seq`, a virtual sequence; an agent whose classes take a sequence's name; a test `reg_test` next to a register model) — one file written for two classes | 0 | compiled: a bench with the first three clashes at once fails (`*E,SVNOTY` on the test's file, included among the sequences); the others generated only | the gestures refuse these names (`sequenceNameBlocker`, `agentNameVsSequences`, `addTest`, `addVirtualSequence`); a hand-written clash is NOT reported |
+| [#130](https://github.com/arcadie-cracan/QuickUVM/issues/130) | two agents whose `enum` ports share a value name — both `typedef enum` land in one package | 0 | compiled: `*E,DUPIDN` on each shared name. One agent with two such ports: generated only | nothing checks it; part 2 of the series uses plain numbers and says why |
+| [#131](https://github.com/arcadie-cracan/QuickUVM/issues/131) | a constraint that ends with `;` is rendered as `;;` — the agent's `constraints:` list and the per-port `constraint:` alike | 0 | compiled for the list (`*E,ILLPRI`); generated only for the per-port key | nothing: the port editor's Constraint field writes what is typed. The series' rules are written without the semicolon |
+| [#132](https://github.com/arcadie-cracan/QuickUVM/issues/132) | `tests[].num_items` has an effect on the FIRST test only — `<agent>_seq` is rendered once, with the first test's count | 0 | generated (the count read in `<agent>_seq.svh`, with the two tests in both orders) | the Tests section's Items row does not say it (noted in `CLAUDE.md`, not yet in the panel) |
+| [#133](https://github.com/arcadie-cracan/QuickUVM/issues/133) | the refusal of a virtual-sequence step names the agent's default sequence `<agent>_sequence`; it is `<agent>_seq` | 1 | generated (the message, and the same file accepted with `<agent>_seq`) | "Add virtual sequence" offers the default by its real name; `renameAgent` carries it |
+| [#134](https://github.com/arcadie-cracan/QuickUVM/issues/134) | with `register_model:`, the generated driver never copies the DUT's outputs into the item, so a front-door `read` returns the request's own value (0) | 0 | simulated: three reads return 0 and the data-path scoreboard passes; with the driver's section filled in they return 2, 1, 1 | part 3 gives the driver's `drive_item_additional` section, locked as a seam by `test:e2e` scenario 18 |
+| [#135](https://github.com/arcadie-cracan/QuickUVM/issues/135) | `reference_model.language` switched to `c` over a generated bench is refused by the pragma guard even when the stub was never edited | 1 | generated (the refusal; then the file deleted and the same config accepted) | part 1 says to delete `<dut>_reference_model.svh` first; scenario 18 holds the refusal; the extension passes no `--allow-drop` |
+| [#136](https://github.com/arcadie-cracan/QuickUVM/issues/136) | the real design copied over the DUT stub — what the stub's header suggests — is replaced by the stub at the next `generate`, kept as `.bak`, one `[~]` line | 0 | generated (the file read back after the second run) | the parts say to copy the RTL LAST, after each generation; `npm run sim:candy` copies it after generating |
+
+The first three are the ones that hurt: the generator exits 0 and the result
+does not compile, so nothing short of a simulator says so — and the extension
+has none (the reset pitfall in `CLAUDE.md`, D25, is the same lesson). #132 and
+#134 compile and run and are silently not what the configuration reads as.
+#133 is a wrong word in a message. #135 and #136 are friction around
+regeneration rather than wrong output.
+
+## The reproductions
+
+Each issue carries its own. They are all cuts of one bench — a clocked DUT
+`one` with `reset: {external: true}` and an agent `a` with one 4-bit input
+`ax` and one sampled output `ay` — plus the one key the finding is about:
+
+- **#129** — a second agent `b`; agent `a` with `sequences: [burst, smoke,
+  b_seq]`, agent `b` with `sequences: [burst]`, a test `smoke`. Into an empty
+  folder the run reports `36 created, 3 updated`: three files written twice.
+  The package then includes `burst.svh`, `smoke.svh` and `b_seq.svh` twice
+  each, and the test's file among the sequences, before its base class.
+- **#130** — a second agent; `enum: {IDLE: 0, GO: 1}` on an input of each.
+  `a_item.svh` and `b_item.svh` both declare `IDLE` and `GO`; the type names
+  differ (`a_op_e`, `b_op_e`), the value names meet.
+- **#131** — `constraints: ["ax != 0;"]`, or `constraint: "ax != 0;"` on the
+  port: `ax != 0;;` inside the item's constraint block.
+- **#132** — `tests: [{name: long_test, num_items: 500}, {name: short_test,
+  num_items: 3}]`: `a_seq.svh` has `repeat(500)` and `short_test.svh`
+  mentions no count. Swapped, `repeat(3)`. The template is rendered with the
+  first test in its context (`generator.py`); a test's own `num_items` is read
+  only on a responder-only bench, as a time bound.
+- **#133** — `virtual_sequences: [{name: v, body: [{agent: a, sequence:
+  a_sequence}]}]`. The valid set is built from `default_seq_name`
+  (`<agent>_seq`), the message from `<agent>_sequence`.
+- **#134** — the bench of part 3 (`examples-candy/registers/`, built ready to
+  simulate by `npm run sim:candy`), with and without the driver's section.
+  The adapter's skeleton suggests `rw.data = tr.rsp_data;` — a field nothing
+  writes — and mentions `provides_responses`; the driver's empty section says
+  nothing.
+- **#135** — a scoreboard `{name: sbd, source: a}`, generate, add
+  `reference_model: {language: c}`, generate: `section "prediction_logic" has
+  no home in the regenerated file`. The message says the previous file is
+  backed up; no `.bak` is written on this path. The way back (`c` to `sv`)
+  is accepted and leaves the `.c` file behind, out of `run.f`.
+- **#136** — generate, copy any module over `tb/one.sv`, generate: `0 created,
+  1 updated, 22 unchanged`, the stub back in place, the copy in
+  `one.sv.bak.0`.
+
+## What to do on this side when one is fixed
+
+- **#129** — `sequenceNameBlocker` and `agentNameVsSequences` stay: they are
+  right on every 1.x, and a refusal at the gesture is better than one at
+  generate. `test:e2e` scenario 18 holds two of the clashes (one name on two
+  agents, an agent whose default sequence is a library sequence's name) and
+  passes on both generators: its line says "exits 0 and includes one file
+  twice" or "REFUSED by the generator (fixed upstream)". The third it
+  holds, a test `reg_test` on the register bench, is checked only while the
+  generator still exits 0 and says nothing when it stops.
+- **#130** — if the fix is a refusal, a finding of the same shape belongs in
+  `checkConfig`; if the names become scoped, part 2's box about enumerations
+  goes, and the part could use the enumerations of part 1.
+- **#131** — nothing, unless Architect strips the semicolon itself first (an
+  open follow-up: `setAgentPortField("constraint")` writes the text as typed).
+- **#132** — the Tests section's Items row could then be trusted for every
+  test; until then it wants a note on every test but the first.
+- **#134** — if the generator starts to write the read path, part 3's seam
+  for `bus_driver.svh:drive_item_additional` will stop fitting and scenario 18
+  will say so.
+- **#135** — scenario 18 runs the switch and has a branch for each answer;
+  when its line stops saying "is refused", part 1's "delete the file
+  first" goes.
+- **#136** — the "copy the RTL last" sentences of the three parts, and the
+  order in `scripts/candy-sim.mjs`.
+
+## Looked at and not filed
+
+- `project.uvm_version` changes nothing in the generated code except the
+  back-door register test. Not a gap as far as this side can tell — noted so
+  that nobody probes it again.

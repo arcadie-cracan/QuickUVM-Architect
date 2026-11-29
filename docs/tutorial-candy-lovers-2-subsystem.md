@@ -106,9 +106,11 @@ entries, and two sets of generated classes (`jb1_driver.svh`, `jb2_driver.svh`,
 > between the two agents (`JB1_APPLE`, `JB2_APPLE`, …): QuickUVM writes both
 > agents' `typedef enum` into one package, where a value name can exist once, and
 > version 1.3.0 does not check it — the configuration generates, with the same
-> names declared twice. (Two such typedefs in one package are a redefinition to
-> `slang`; the generated bench itself was not compiled.) This part leaves the
-> fields as plain numbers.
+> names declared twice. (A minimal bench of that shape — two agents, one
+> shared pair of value names — was generated and given to Xcelium 25.09, which
+> refuses it: `*E,DUPIDN`, identifier previously declared. Reported upstream
+> as [QuickUVM#130](https://github.com/arcadie-cracan/QuickUVM/issues/130).)
+> This part leaves the fields as plain numbers.
 
 ---
 

@@ -1653,8 +1653,9 @@ designs — do not reintroduce the name collision.
   (`sequencesOf`: `sequences:` is not one of the shapes `shapeError` reports —
   `sequences: 5` threw in "Add test…", silently). (8) Two agents with `enum`
   ports cannot share value names: both `typedef enum` land in one package
-  (exit 0; a redefinition to slang) — neither quick-uvm nor Architect checks
-  it; part 2 of the series avoids enums for that reason. (9) **A C predictor
+  (exit 0; Xcelium refuses a minimal two-agent bench with `*E,DUPIDN`) —
+  neither quick-uvm nor Architect checks it; part 2 of the series avoids
+  enums for that reason. (9) **A C predictor
   is legal on one shape only** — the bench's sole, single-stream, unwindowed
   scoreboard, no replicas / instances / parameters, fields ≤ 64 bits (packed
   dimensions multiply, struct members add up): the Predictor row offered C
@@ -1729,6 +1730,16 @@ designs — do not reintroduce the name collision.
   (it imports `uvm_pkg`; the backend would refuse the model) — untested in a
   VS Code window. A scene file may carry `openSections` (the harness returns
   it from `getState`), which is how a figure shows a section the user opened.
+  **The generator gaps the series met are reported upstream** (29 Nov 2026,
+  QuickUVM#129 … #136: the sequence namespace, the shared enum value names,
+  `;;` from a constraint that ends with `;` — the per-port key included,
+  and the port editor writes what is typed —, `num_items` on the first test
+  only, the `<agent>_sequence` word in a message, the register read path,
+  the refused language switch, the stub written back over the real DUT).
+  `docs/upstream-quickuvm-candy-findings.md` says how far each was taken
+  (generated / compiled / simulated) and what changes here when one is
+  fixed; the Architect-side walls stay, as the reset's and the resolve
+  fence's did.
 
 ## Current phase
 

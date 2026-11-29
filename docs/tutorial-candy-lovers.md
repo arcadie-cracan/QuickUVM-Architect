@@ -144,5 +144,10 @@ Three things the simulator showed that generation could not:
   `UVM_ERROR`s. The section is there because of that run.
 
 Not simulated: any other simulator; anything beyond these tests (coverage
-figures were not collected); the two-agent enumeration clash that part 2
-describes, which was checked with `slang` on a two-typedef example only.
+figures were not collected); this series' own benches with the two-agent
+enumeration clash that part 2 describes — the clash was compiled on a minimal
+two-agent bench instead, where Xcelium refuses it (`*E,DUPIDN`).
+
+What the series ran into in the generator is reported upstream, one issue per
+finding (QuickUVM#129 … #136); the record on this side is
+[`upstream-quickuvm-candy-findings.md`](upstream-quickuvm-candy-findings.md).
