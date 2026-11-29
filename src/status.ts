@@ -185,6 +185,25 @@ export function decosFromFindings(
         );
         break;
       }
+      case "enum-clash": {
+        // on the later port's pin and on BOTH agents' boxes: either side can be
+        // the one renamed, so there is no one-click repair
+        const otherAgent = String(f.params.otherAgent ?? "");
+        const msg = text(
+          `the enum of port "${port}" declares ${String(f.params.values)}, and so does the enum of port "${String(f.params.otherPort)}"${otherAgent && otherAgent !== agent ? ` of agent "${otherAgent}"` : ""} — both are generated into one package, where a value name can exist once, and the bench would not compile`
+        );
+        if (port) {
+          out.push({ scope: "port", port, severity: f.severity, message: msg, fixes: [] });
+        }
+        const boxes = [...new Set([agent, otherAgent].filter(Boolean))];
+        for (const box of boxes) {
+          out.push({ scope: "agent", agent: box, severity: f.severity, message: msg, fixes: [] });
+        }
+        if (!boxes.length) {
+          out.push({ scope: "env", severity: f.severity, message: msg, fixes: [] });
+        }
+        break;
+      }
       case "constraint-semicolon": {
         // on the agent's box, and on the DUT pin when it is a port's own
         // constraint; ONE repair for the file (the Problems quick-fix's)

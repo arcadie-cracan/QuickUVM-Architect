@@ -618,4 +618,78 @@ ${extra}    ports:
   }
 });
 
+// ---- two enumerations of one package that share a value name (QuickUVM#130)
+test("enum-clash: value names meet where the typedefs share a package — flat: the bench, packaged: the agent", () => {
+  const E = "enum: { IDLE: 0, GO: 1 }";
+  const agent = (name, ins, outs, tail = "") => `  - name: ${name}
+    interface: ${name}_if
+    sequence_item: ${name}_item
+    ports:
+      inputs: [ ${ins} ]
+      outputs: [ ${outs} ]
+${tail}`;
+  const bench = (head, ...agents) => `dut: { name: soc_top, reset: '' }\n${head}agents:\n${agents.join("")}`;
+  const only = (r) => r.findings.filter((f) => f.kind === "enum-clash");
+  const two = (head, bEnum = E) => bench(head,
+    agent("a", `{ name: a_op, width: 2, ${E} }`, "{ name: a_q, width: 2, randomize: false }"),
+    agent("b", `{ name: b_op, width: 2, ${bEnum} }`, "{ name: b_q, width: 2, randomize: false }"));
+
+  // legal files first: distinct names; no enum; the same names in two PACKAGED
+  // agents (each has its own package — compiled clean on Xcelium)
+  for (const legal of [
+    two("", "enum: { B_IDLE: 0, B_GO: 1 }"),
+    two("", "enum: { idle: 0, go: 1 }"), // SystemVerilog is case-sensitive
+    two("layout: packaged\n"),
+    two("kind: vip\n"),
+    bench("", agent("a", "{ name: a_op, width: 2 }", "{ name: a_q, width: 2, randomize: false }")),
+  ]) {
+    assert.deepEqual(only(check(legal, MODEL)), [], legal);
+  }
+  // flat (the default, and spelled out): the later port, naming the earlier one
+  for (const head of ["", "layout: flat\n"]) {
+    const r = check(two(head), MODEL);
+    const [f, ...rest] = only(r);
+    assert.deepEqual(rest, []);
+    assert.deepEqual(f.params, { agent: "b", port: "b_op", otherAgent: "a", otherPort: "a_op", values: "IDLE, GO" });
+    assert.equal(f.severity, "error");
+    assert.equal(r.text.slice(...f.span), "{ IDLE: 0, GO: 1 }", "the span is the later enum");
+    assert.ok(r.text.slice(0, f.span[0]).includes("b_op"), "… of the LATER port");
+  }
+  // only the names both declare are listed
+  assert.deepEqual(only(check(two("", "enum: { B_IDLE: 0, GO: 1, STOP: 2 }"), MODEL)).map((f) => f.params.values), ["GO"]);
+  // an input against an OUTPUT (both get a typedef); an inout gets none
+  const inOut = bench("",
+    agent("a", `{ name: a_op, width: 2, ${E} }`, "{ name: a_q, width: 2, randomize: false }"),
+    agent("b", "{ name: b_op, width: 2 }", `{ name: b_q, width: 2, randomize: false, ${E} }`));
+  assert.deepEqual(only(check(inOut, MODEL)).map((f) => [f.params.port, f.params.otherPort]), [["b_q", "a_op"]]);
+  const inout = bench("",
+    agent("a", `{ name: a_op, width: 2, ${E} }`, "{ name: a_q, width: 2, randomize: false }", `      inouts: [ { name: io, ${E} } ]\n`));
+  assert.deepEqual(only(check(inout, MODEL)), []);
+  // one agent, two ports: one file, so it clashes in EITHER layout. The generator
+  // declares outputs before inputs, so the input is the later one.
+  for (const head of ["", "layout: packaged\n"]) {
+    const one = bench(head, agent("a", `{ name: op, width: 2, ${E} }, { name: mode, width: 2, enum: { IDLE: 0, FAST: 1 } }`,
+      `{ name: q, width: 2, randomize: false, enum: { FAST: 0, SLOW: 1 } }`));
+    assert.deepEqual(only(check(one, MODEL)).map((f) => [f.params.port, f.params.otherPort, f.params.values]), [
+      ["mode", "op", "IDLE"], ["mode", "q", "FAST"],
+    ]);
+  }
+  // three agents: each later port against the FIRST declaration of the name
+  const three = bench("",
+    agent("a", `{ name: a_op, width: 2, ${E} }`, ""),
+    agent("b", `{ name: b_op, width: 2, ${E} }`, ""),
+    agent("c", `{ name: c_op, width: 2, ${E} }`, ""));
+  assert.deepEqual(only(check(three, MODEL)).map((f) => [f.params.port, f.params.otherPort]), [["b_op", "a_op"], ["c_op", "a_op"]]);
+  // a merge key is not judged; a file being typed never throws
+  assert.deepEqual(only(check(two("x: &p { width: 2 }\n").replace("{ name: b_op,", "{ <<: *p, name: b_op,"), MODEL)), []);
+  for (const junk of [
+    two("", "enum: 5"), two("", "enum: [ IDLE, GO ]"), two("", "enum:"), two("", "enum: { }"),
+  ]) {
+    assert.doesNotThrow(() => check(junk, MODEL), junk);
+    assert.deepEqual(only(check(junk, MODEL)), [], junk);
+  }
+  // a SYNTAX error: no throw (what the parser could still read is judged)
+  assert.doesNotThrow(() => check(two("", "enum: { IDLE: 0,"), MODEL));
+});
+
 console.log(`\ntest-configcheck: ${passed} tests passed.`);

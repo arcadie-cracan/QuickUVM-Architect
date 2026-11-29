@@ -693,6 +693,15 @@ function findingMessage(f: Finding): string {
               reason
             );
     }
+    case "enum-clash":
+      return vscode.l10n.t(
+        'The enum of port "{0}" (agent "{1}") declares {2}, and so does the enum of port "{3}" (agent "{4}"): both are generated into one package, where a value name can exist once — the bench would generate and not compile. Rename the values on one side (a prefix is enough).',
+        String(p.port),
+        String(p.agent),
+        String(p.values),
+        String(p.otherPort),
+        String(p.otherAgent)
+      );
     case "constraint-semicolon":
       return p.port !== undefined
         ? vscode.l10n.t(

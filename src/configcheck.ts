@@ -9,7 +9,7 @@
 import { Document, isMap, isScalar, isSeq, visit } from "yaml";
 import type { ProjectModel } from "./model";
 import { coveredAgent } from "./coverage";
-import { isCrossBlockSb, scoreboardNodeIds } from "./quickuvm";
+import { enumClashes, isCrossBlockSb, scoreboardNodeIds } from "./quickuvm";
 import type { QuvmConfig } from "./quickuvm";
 import { no, sequenceIssues } from "./sequences";
 
@@ -65,7 +65,15 @@ export type FindingKind =
    *  the item does not compile (probed on quick-uvm 1.3.0, Xcelium `*E,ILLPRI`;
    *  QuickUVM#131). Only what the generator RENDERS is reported
    *  (`constraintSemicolons`). Carries `code`. A YAML-internal rule. */
-  | "constraint-semicolon";
+  | "constraint-semicolon"
+  /** two enumerations of one package declare the same value name — {agent,
+   *  port, otherAgent, otherPort, values} (`values` joined with ", "): the
+   *  later port and the earlier one, as a compiler reports a redeclaration.
+   *  quick-uvm validates it and exits 0; the package does not compile
+   *  (`enumClashes` in src/quickuvm.ts has the shapes, each compiled;
+   *  QuickUVM#130). No repair: which side is renamed is the user's choice.
+   *  A YAML-internal rule. */
+  | "enum-clash";
 
 export interface Finding {
   kind: FindingKind;
@@ -375,6 +383,25 @@ export function checkConfig(
         ...(c.port !== undefined ? { port: c.port } : { index: c.index ?? 0 }),
       },
       code: CONSTRAINT_CODE,
+    });
+  }
+  // two enumerations of one package that share a value name (QuickUVM#130)
+  for (const c of usesMerge ? [] : enumClashes(cfg)) {
+    const portPath = ["agents", c.agentIndex, "ports", c.side, c.portIndex];
+    findings.push({
+      kind: "enum-clash",
+      span:
+        spanOf(ydoc.getIn([...portPath, "enum"], true)) ??
+        spanOf(ydoc.getIn(portPath, true)) ??
+        spanOf(ydoc.getIn(["agents", c.agentIndex], true)),
+      severity: "error",
+      params: {
+        agent: c.agent,
+        port: c.port,
+        otherAgent: c.otherAgent,
+        otherPort: c.otherPort,
+        values: c.values.join(", "),
+      },
     });
   }
   const undriven = undrivenReset(cfg);

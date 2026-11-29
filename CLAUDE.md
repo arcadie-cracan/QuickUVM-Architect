@@ -1654,8 +1654,17 @@ designs — do not reintroduce the name collision.
   `sequences: 5` threw in "Add test…", silently). (8) Two agents with `enum`
   ports cannot share value names: both `typedef enum` land in one package
   (exit 0; Xcelium refuses a minimal two-agent bench with `*E,DUPIDN`) —
-  neither quick-uvm nor Architect checks it; part 2 of the series avoids
-  enums for that reason. (9) **A C predictor
+  quick-uvm does not check it (QuickUVM#130); Architect does, through
+  `enumClashes` (`src/quickuvm.ts`, pure, each shape COMPILED): the names
+  meet where two typedefs share a package — the whole bench in the flat
+  layout (outputs get a typedef too, an inout gets none), one agent in
+  `layout: packaged`, where two agents with the same names elaborate clean
+  and must NOT be reported. `setAgentPortField("enum")` refuses only a shared
+  name the edit INTRODUCES (the C predictor's lesson: judged on the result
+  alone, a file with a clash could not be repaired one port at a time); a
+  clash by hand or by a change of layout is the `enum-clash` error, on the
+  later port and both agents' boxes, with no repair on offer. Part 2 of the
+  series still avoids enums and says why. (9) **A C predictor
   is legal on one shape only** — the bench's sole, single-stream, unwindowed
   scoreboard, no replicas / instances / parameters, fields ≤ 64 bits (packed
   dimensions multiply, struct members add up): the Predictor row offered C

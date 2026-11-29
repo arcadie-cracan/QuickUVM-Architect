@@ -743,6 +743,41 @@ test("setAgentPortField: a constraint is written without its closing semicolon",
   assert.equal(constraintOf(ops.setAgentPortField(old, "cmd", "op", "constraint", "op != 0;")), "op != 0");
 });
 
+test("setAgentPortField: an enum that would share a value name inside one package is refused", () => {
+  // quick-uvm writes both typedefs into one package, exits 0, and the package does
+  // not compile (QuickUVM#130); flat = the whole bench, packaged = each agent
+  let base = ops.setDut(ops.newConfigText("s"), DUT);
+  base = ops.createAgent(base, { name: "a", inputs: [{ name: "a_op", width: 2 }, { name: "a_mode", width: 2 }], outputs: [] });
+  base = ops.createAgent(base, { name: "b", inputs: [{ name: "b_op", width: 2 }], outputs: [] });
+  const first = ops.setAgentPortField(base, "a", "a_op", "enum", { IDLE: 0, GO: 1 });
+  // another agent of a flat bench, and another port of the same agent
+  assert.throws(() => ops.setAgentPortField(first, "b", "b_op", "enum", { IDLE: 0, RUN: 1 }),
+    /enum value "IDLE" is already a value of port "a_op" of agent "a".*for example B_IDLE/s);
+  assert.throws(() => ops.setAgentPortField(first, "a", "a_mode", "enum", { FAST: 0, GO: 1 }), /enum value "GO"/);
+  // the EARLIER port given a name a later one has is refused too
+  const later = ops.setAgentPortField(base, "b", "b_op", "enum", { IDLE: 0, RUN: 1 });
+  assert.throws(() => ops.setAgentPortField(later, "a", "a_op", "enum", { IDLE: 0 }), /already a value of port "b_op" of agent "b"/);
+  // distinct names are written; so is the same enum typed again (no new clash)
+  const ok = ops.setAgentPortField(first, "b", "b_op", "enum", { B_IDLE: 0, B_GO: 1 });
+  assert.deepEqual(ops.parseQuvm(ok).agents[1].ports.inputs[0].enum, { B_IDLE: 0, B_GO: 1 });
+  assert.doesNotThrow(() => ops.setAgentPortField(ok, "a", "a_op", "enum", { IDLE: 0, GO: 1 }));
+  // a packaged bench: each agent has its own package — the same names are legal
+  // across agents, and still refused inside one
+  const packaged = first.replace(/^dut:/m, "layout: packaged\ndut:");
+  assert.notEqual(packaged, first);
+  assert.doesNotThrow(() => ops.setAgentPortField(packaged, "b", "b_op", "enum", { IDLE: 0, GO: 1 }));
+  assert.throws(() => ops.setAgentPortField(packaged, "a", "a_mode", "enum", { GO: 0 }), /enum value "GO"/);
+  // a clash the file ALREADY has is repaired one name at a time: an edit that
+  // leaves an old shared name is not refused for it, a new one still is
+  const clash = first.replace("{ name: b_op, width: 2 }", "{ name: b_op, width: 2, enum: { IDLE: 0, GO: 1 } }");
+  assert.notEqual(clash, first, "the hand-written clash was not applied");
+  const half = ops.setAgentPortField(clash, "b", "b_op", "enum", { B_IDLE: 0, GO: 1 });
+  assert.deepEqual(ops.parseQuvm(half).agents[1].ports.inputs[0].enum, { B_IDLE: 0, GO: 1 });
+  assert.throws(() => ops.setAgentPortField(half, "a", "a_mode", "enum", { B_IDLE: 0 }), /enum value "B_IDLE"/);
+  // removing an enum is never refused
+  assert.equal("enum" in ops.parseQuvm(ops.setAgentPortField(clash, "b", "b_op", "enum", {})).agents[1].ports.inputs[0], false);
+});
+
 test("stripConstraintSemicolons: every closing semicolon in one edit, the rest of the file untouched", () => {
   const file = `# a hand-written bench
 dut: { name: soc_top, reset: '' }

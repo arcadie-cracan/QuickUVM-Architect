@@ -246,7 +246,7 @@ Missing manifest (CLI): `Error: Invalid config: agent 'io': VIP manifest not fou
 | `width_param` | str \| null | null | width from a declared parameter |
 | `randomize` / `rand_mode` | bool | `true` | |
 | `open_drain` | bool | `false` | inouts; `pullup: false` — a pullup is mandatory for open-drain nets (validator-enforced) |
-| `enum` | dict[str,int] \| null | null | symbolic values (also drives symbolic coverage bins) |
+| `enum` | dict[str,int] \| null | null | symbolic values (also drives symbolic coverage bins). The value names are declared at PACKAGE level: two enums of one package cannot share a name — the whole bench in the flat layout, one agent in `layout: packaged` (exit 0, `*E,DUPIDN` at compile; QuickUVM#130; Architect: `enum-clash`). On an inout no typedef is generated |
 | `type` | str \| null | null | user SV type name |
 | `packed_dims` | list[int] \| null | null | |
 | `struct` | list \| null | null | inline struct members `{name, width: 1, packed_dims, struct, enum}` (recursive) |

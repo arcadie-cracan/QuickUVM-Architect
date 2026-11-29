@@ -239,6 +239,96 @@ export interface QuvmRegress {
   coverage?: boolean;
 }
 
+/** two enumerations that declare the same value name in one package */
+export interface EnumClash {
+  /** the LATER declaration — where a compiler reports the redeclaration */
+  agent: string;
+  agentIndex: number;
+  side: "inputs" | "outputs";
+  port: string;
+  portIndex: number;
+  /** the earlier one */
+  otherAgent: string;
+  otherPort: string;
+  /** the value names both declare, in the later map's order */
+  values: string[];
+}
+
+/**
+ * The ports whose `enum:` shares a value name with an enumeration declared
+ * before it IN THE SAME PACKAGE. QuickUVM writes a port's enum as `typedef enum
+ * { NAME = value, … } <port>_e;` at the top of its agent's sequence-item file,
+ * and an enumeration's names belong to the enclosing scope — so two typedefs in
+ * one package cannot share a name. The configuration validates, `generate`
+ * exits 0 and the package does not compile (QuickUVM#130). Each shape below
+ * was generated with quick-uvm 1.3.0 and compiled with Xcelium 25.09:
+ *   - the default flat layout puts EVERY agent's item into one package: two
+ *     agents clash (`*E,DUPIDN`), an input against an output too;
+ *   - one agent with two such ports clashes in either layout (one file);
+ *   - `layout: packaged` gives each agent its own package: two agents with the
+ *     same names elaborate clean — NOT a clash;
+ *   - an `enum` on an inout generates no typedef at all — not read.
+ * A `kind: vip` bench is read like the packaged one (only what is certain in
+ * any layout). The order is the generator's: agents as listed, outputs before
+ * inputs. Enumerations nested in a `struct`, and a probe's, are not read (not
+ * probed). Defensive: it runs
+ * on every edit of a half-typed file.
+ */
+export function enumClashes(config: QuvmConfig): EnumClash[] {
+  const out: EnumClash[] = [];
+  const perAgent = config?.layout === "packaged" || config?.kind === "vip";
+  const agents: unknown[] = Array.isArray(config?.agents) ? config.agents : [];
+  /** value name -> its first declaration in the current package */
+  let seen = new Map<string, { agent: string; port: string }>();
+  agents.forEach((raw, agentIndex) => {
+    if (!raw || typeof raw !== "object") {
+      return;
+    }
+    if (perAgent) {
+      seen = new Map();
+    }
+    const a = raw as { name?: unknown; ports?: Record<string, unknown> | null };
+    const agent = typeof a.name === "string" ? a.name : "";
+    for (const side of ["outputs", "inputs"] as const) {
+      const list = a.ports?.[side];
+      (Array.isArray(list) ? list : []).forEach((p: unknown, portIndex: number) => {
+        if (!p || typeof p !== "object") {
+          return;
+        }
+        const { name, enum: map } = p as { name?: unknown; enum?: unknown };
+        if (!map || typeof map !== "object" || Array.isArray(map)) {
+          return;
+        }
+        const port = typeof name === "string" ? name : "";
+        // grouped by the earlier declaration: one clash per pair of ports
+        const shared = new Map<string, EnumClash>();
+        for (const value of Object.keys(map)) {
+          const first = seen.get(value);
+          if (!first) {
+            seen.set(value, { agent, port });
+            continue;
+          }
+          const key = `${first.agent}\0${first.port}`;
+          const clash = shared.get(key) ?? {
+            agent,
+            agentIndex,
+            side,
+            port,
+            portIndex,
+            otherAgent: first.agent,
+            otherPort: first.port,
+            values: [],
+          };
+          clash.values.push(value);
+          shared.set(key, clash);
+        }
+        out.push(...shared.values());
+      });
+    }
+  });
+  return out;
+}
+
 /**
  * A constraint as the YAML holds it: the expression WITHOUT its closing `;`.
  * QuickUVM appends the semicolon when it renders the item's constraint block,

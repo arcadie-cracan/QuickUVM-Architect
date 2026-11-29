@@ -6,7 +6,7 @@
 
 import { Document, isAlias, isMap, isScalar, isSeq, parseDocument, YAMLMap, YAMLSeq } from "yaml";
 import { SV_IDENT_RE, SV_KEYWORDS } from "./heuristics";
-import { cPredictorBlocker, constraintBody } from "./quickuvm";
+import { cPredictorBlocker, constraintBody, enumClashes } from "./quickuvm";
 // the rule is quickuvm.ts's (the panel uses it too); re-exported for the host and the tests
 export { cPredictorBlocker } from "./quickuvm";
 import type { QuvmAgent, QuvmConfig } from "./quickuvm";
@@ -2542,6 +2542,39 @@ function findPort(
 }
 
 /**
+ * Refuses an `enum` edit that makes two enumerations of one package share a
+ * value name (`enumClashes`: QuickUVM generates both typedefs, exits 0, and the
+ * package does not compile). Only what THIS edit introduces stops it — a name
+ * the port already shared before is the file's state, which the
+ * `enum-clash` finding reports, and an edit that leaves it must still be
+ * possible (a clash is repaired one port at a time).
+ */
+function assertNoNewEnumClash(before: string, after: Document, agent: string, port: string): void {
+  const involving = (cfg: QuvmConfig): Map<string, string> => {
+    const names = new Map<string, string>();
+    for (const c of enumClashes(cfg)) {
+      const mine = c.agent === agent && c.port === port;
+      const theirs = c.otherAgent === agent && c.otherPort === port;
+      if (!mine && !theirs) {
+        continue;
+      }
+      for (const v of c.values) {
+        names.set(v, mine ? `port "${c.otherPort}" of agent "${c.otherAgent}"` : `port "${c.port}" of agent "${c.agent}"`);
+      }
+    }
+    return names;
+  };
+  const was = involving((parse(before).toJS() ?? {}) as QuvmConfig);
+  for (const [value, where] of involving((after.toJS() ?? {}) as QuvmConfig)) {
+    if (!was.has(value)) {
+      throw new Error(
+        `enum value "${value}" is already a value of ${where} — both enumerations are generated into one package, where a value name can exist once (the bench would generate and not compile). Give it another name, for example ${agent.toUpperCase()}_${value}`
+      );
+    }
+  }
+}
+
+/**
  * Edits one field of an agent port; a default value deletes the key.
  *
  * Two QuickUVM couplings are enforced here rather than at generate time:
@@ -2625,6 +2658,7 @@ export function setAgentPortField(
         const node = doc.createNode(value) as YAMLMap;
         node.flow = true; // `enum: { IDLE: 0, BUSY: 1 }`
         p.set("enum", node);
+        assertNoNewEnumClash(text, doc, agent, port);
       } else {
         p.set("type", value);
       }

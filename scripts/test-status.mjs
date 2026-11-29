@@ -309,4 +309,23 @@ test("constraint-semicolon: on the port and the agent's box, one repair for the 
   assert.ok(statusIdsTb(decos, new Set(["agent:cmd", "env"])).has("agent:cmd"));
 });
 
+// --- two enumerations that share a value name (QuickUVM#130): the pin, both boxes
+test("enum-clash: on the later port's pin and on both agents' boxes, no one-click repair", () => {
+  const decos = decosFromFindings([
+    F("enum-clash", "error", { agent: "b", port: "b_op", otherAgent: "a", otherPort: "a_op", values: "IDLE, GO" }),
+  ]);
+  assert.deepEqual(decos.map((d) => [d.scope, d.port, d.agent]), [
+    ["port", "b_op", undefined], ["agent", undefined, "b"], ["agent", undefined, "a"],
+  ]);
+  assert.match(decos[0].message, /the enum of port "b_op" declares IDLE, GO, and so does the enum of port "a_op" of agent "a"/);
+  assert.ok(decos.every((d) => d.severity === "error" && d.fixes.length === 0));
+  // two ports of ONE agent: one box, and the message does not repeat the agent
+  const same = decosFromFindings([
+    F("enum-clash", "error", { agent: "a", port: "mode", otherAgent: "a", otherPort: "op", values: "IDLE" }),
+  ]);
+  assert.deepEqual(same.map((d) => [d.scope, d.agent]), [["port", undefined], ["agent", "a"]]);
+  assert.doesNotMatch(same[0].message, /of agent/);
+  assert.ok(statusIdsTb(decos, new Set(["agent:a", "agent:b", "env"])).has("agent:a"));
+});
+
 console.log(`\ntest-status: ${passed} tests passed.`);

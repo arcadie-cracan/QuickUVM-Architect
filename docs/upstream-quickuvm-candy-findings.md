@@ -17,7 +17,7 @@ None is fixed in a released quick-uvm at the time of writing.*
 | # | finding | exit code | taken as far as | what Architect does meanwhile |
 |---|---|---|---|---|
 | [#129](https://github.com/arcadie-cracan/QuickUVM/issues/129) | a library sequence named like another generated class (a sequence of another agent, a test, another agent's `<agent>_seq`, a virtual sequence; an agent whose classes take a sequence's name; a test `reg_test` next to a register model) — one file written for two classes | 0 | compiled: a bench with the first three clashes at once fails (`*E,SVNOTY` on the test's file, included among the sequences); the others generated only | the gestures refuse these names (`sequenceNameBlocker`, `agentNameVsSequences`, `addTest`, `addVirtualSequence`); a hand-written clash is NOT reported |
-| [#130](https://github.com/arcadie-cracan/QuickUVM/issues/130) | two agents whose `enum` ports share a value name — both `typedef enum` land in one package | 0 | compiled: `*E,DUPIDN` on each shared name. One agent with two such ports: generated only | nothing checks it; part 2 of the series uses plain numbers and says why |
+| [#130](https://github.com/arcadie-cracan/QuickUVM/issues/130) | two agents whose `enum` ports share a value name — both `typedef enum` land in one package | 0 | compiled, each shape: two agents of a flat bench, an input against an output, one agent with two such ports (in either layout) — `*E,DUPIDN` on each shared name. Two agents of a `layout: packaged` bench elaborate clean | the port editor refuses an enum that would share a name inside one package (`setAgentPortField`), and one written by hand is the `enum-clash` error (`enumClashes` in `src/quickuvm.ts`; `test:configcheck`, `test:yamlops`, a leg of scenario 18). Part 2 of the series still uses plain numbers and says why |
 | [#131](https://github.com/arcadie-cracan/QuickUVM/issues/131) | a constraint that ends with `;` is rendered as `;;` — the agent's `constraints:` list and the per-port `constraint:` alike | 0 | compiled for the list (`*E,ILLPRI`); generated only for the per-port key | the port editor's Constraint field writes the rule WITHOUT its closing `;` (`constraintBody`, in the mutation `setAgentPortField`; `test:yamlops`, and a leg of `test:e2e` scenario 18 that asks the generator). A semicolon written by hand — on a port or in the agent-level `constraints:` list, which has no editor — is the `constraint-semicolon` error (`test:configcheck`), with a one-edit repair for the whole file (`fixConstraints`) |
 | [#132](https://github.com/arcadie-cracan/QuickUVM/issues/132) | `tests[].num_items` has an effect on the FIRST test only — `<agent>_seq` is rendered once, with the first test's count | 0 | generated (the count read in `<agent>_seq.svh`, with the two tests in both orders) | the Tests section's Items row does not say it (noted in `CLAUDE.md`, not yet in the panel) |
 | [#133](https://github.com/arcadie-cracan/QuickUVM/issues/133) | the refusal of a virtual-sequence step names the agent's default sequence `<agent>_sequence`; it is `<agent>_seq` | 1 | generated (the message, and the same file accepted with `<agent>_seq`) | "Add virtual sequence" offers the default by its real name; `renameAgent` carries it |
@@ -45,7 +45,11 @@ Each issue carries its own. They are all cuts of one bench — a clocked DUT
   each, and the test's file among the sequences, before its base class.
 - **#130** — a second agent; `enum: {IDLE: 0, GO: 1}` on an input of each.
   `a_item.svh` and `b_item.svh` both declare `IDLE` and `GO`; the type names
-  differ (`a_op_e`, `b_op_e`), the value names meet.
+  differ (`a_op_e`, `b_op_e`), the value names meet. The names meet wherever
+  two typedefs share a package: the whole bench in the default flat layout
+  (outputs get a typedef too), one agent's item in `layout: packaged` — where
+  two agents with the same names compile, each in its own package. An enum
+  on an inout generates no typedef.
 - **#131** — `constraints: ["ax != 0;"]`, or `constraint: "ax != 0;"` on the
   port: `ax != 0;;` inside the item's constraint block.
 - **#132** — `tests: [{name: long_test, num_items: 500}, {name: short_test,
@@ -80,9 +84,12 @@ Each issue carries its own. They are all cuts of one bench — a clocked DUT
   twice" or "REFUSED by the generator (fixed upstream)". The third it
   holds, a test `reg_test` on the register bench, is checked only while the
   generator still exits 0 and says nothing when it stops.
-- **#130** — if the fix is a refusal, a finding of the same shape belongs in
-  `checkConfig`; if the names become scoped, part 2's box about enumerations
-  goes, and the part could use the enumerations of part 1.
+- **#130** — if the fix is a refusal, nothing changes here (the wall and the
+  finding say the same thing earlier). If the names become scoped, the
+  `enum-clash` finding and the refusal in `setAgentPortField` report a
+  bench that compiles and go for that version on, with part 2's box about
+  enumerations. Scenario 18's line says which generator it met ("declares it
+  twice in one package", "REFUSED" or "no longer declared twice").
 - **#131** — the mutation's strip is right on any generator and stays.
   Scenario 18's line says which one it met ("renders ;;", "rendered with
   ONE semicolon" or "REFUSED"). If the generator starts to strip the

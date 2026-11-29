@@ -110,7 +110,9 @@ entries, and two sets of generated classes (`jb1_driver.svh`, `jb2_driver.svh`,
 > shared pair of value names — was generated and given to Xcelium 25.09, which
 > refuses it: `*E,DUPIDN`, identifier previously declared. Reported upstream
 > as [QuickUVM#130](https://github.com/arcadie-cracan/QuickUVM/issues/130).)
-> This part leaves the fields as plain numbers.
+> Architect stops it earlier: the Enum field of the second port refuses a
+> name the first one has, and a clash typed in the YAML is an error on both
+> agents. This part leaves the fields as plain numbers.
 
 ---
 

@@ -137,6 +137,19 @@ confirmation) adds its messages here as well, at implementation time.
   (`sequenceIssues` in `src/sequences.ts`): an error in Problems and on the
   agent's box, with "Run the default sequence" as a test's repair. It is
   reported, never cascaded.
+- **Enumerations that share a value name** (Nov 2026; QuickUVM#130): a port's
+  `enum:` becomes a `typedef enum` in its agent's item file, and an
+  enumeration's names belong to the package — two of them cannot declare
+  the same name. quick-uvm validates it and exits 0; the package does not
+  compile. `enumClashes` (`src/quickuvm.ts`, pure) holds the rule, each shape
+  compiled: the whole bench is one package in the default flat layout
+  (inputs and outputs of every agent), each agent is its own in `layout:
+  packaged`; an inout's enum generates nothing. The port editor's Enum field
+  refuses an edit that INTRODUCES a shared name (a clash the file already has
+  can be repaired one port at a time); a clash written by hand, or made by
+  a change of layout, is the finding `enum-clash`: an error in Problems on
+  the later port's enum, on that pin and on both agents' boxes. No one-click
+  repair — which side is renamed is the user's choice.
 - **A constraint that ends with `;`** (Nov 2026; QuickUVM#131): quick-uvm
   appends the semicolon when it renders the item's constraint block, so the
   file's own gives `;;` — exit 0, a class that does not compile. The port

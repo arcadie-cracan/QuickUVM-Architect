@@ -2277,6 +2277,33 @@ endpackage
       console.log("  ok    candy: a constraint that ends with ; is rendered with ONE semicolon by the generator (fixed upstream); the mutation writes it without");
     }
   }
+  // (a3) two agents whose enumerations share a value name: both `typedef enum` land
+  //      in the flat bench's one package — exit 0, a package that does not compile
+  //      (QuickUVM#130; compiled by hand, `*E,DUPIDN`). The mutation refuses the
+  //      second enum; written by hand it is the `enum-clash` finding.
+  {
+    const one = ops.setAgentPortField(sub.agents, "jb1", "jb1_flavor", "enum", { APPLE: 1, CHOCOLATE: 2 });
+    assert.throws(() => ops.setAgentPortField(one, "jb2", "jb2_flavor", "enum", { APPLE: 1, CHOCOLATE: 2 }),
+      /enum value "APPLE" is already a value of port "jb1_flavor"/);
+    const byHand = ops
+      .setAgentPortField(one, "jb2", "jb2_flavor", "enum", { X_APPLE: 1, X_CHOCOLATE: 2 })
+      .replace("X_APPLE", "APPLE")
+      .replace("X_CHOCOLATE", "CHOCOLATE");
+    assert.deepEqual(ops.parseQuvm(byHand).agents[1].ports.inputs.find((p) => p.name === "jb2_flavor").enum,
+      { APPLE: 1, CHOCOLATE: 2 }, "the hand-written clash was not applied");
+    const dup = refused(byHand);
+    const declares = (f) => /\bAPPLE\s*=/.test(code(dup.dir, f));
+    if (dup.status !== 0) {
+      console.log("  ok    candy: one enum value name on two agents is REFUSED by the generator (fixed upstream); the mutation refuses it too");
+    } else if (declares("jb1_seq_item.svh") && declares("jb2_seq_item.svh")) {
+      const pkg = read(dup.dir, "jelly_bean_taster_subsystem_tb_pkg.sv");
+      assert.ok(/`include "jb1_seq_item\.svh"/.test(pkg) && /`include "jb2_seq_item\.svh"/.test(pkg),
+        "expected both item files in the bench's one package");
+      console.log("  ok    candy: one enum value name on two agents — the generator exits 0 and declares it twice in one package (it does not compile); the mutation refuses it");
+    } else {
+      console.log("  ok    candy: one enum value name on two agents is no longer declared twice by the generator (changed upstream); the mutation still refuses it");
+    }
+  }
   // (b) the rules the editor's lists are built from: each is a refusal of the generator
   const wall = (label, text, re) => {
     const r = refused(text);
