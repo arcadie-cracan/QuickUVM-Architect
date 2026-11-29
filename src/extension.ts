@@ -511,6 +511,12 @@ export function activate(context: vscode.ExtensionContext): void {
             typeof args.mode === "string" ? args.mode : ""
           );
           break;
+        case "editSequence":
+          void actions.editSequence(
+            typeof args.op === "string" ? args.op : "",
+            args as Parameters<typeof actions.editSequence>[1]
+          );
+          break;
         case "addTest":
           void actions.addTest();
           break;

@@ -225,7 +225,8 @@ export const AGENT_SPEC: FieldSpec = {
     mode: "back to initiator, the responder-only keys go too (respond, request_valid, request_ready, reorder_by, reorder_policy, proactive, idle)",
     respond: "back to on_request, reorder_by and reorder_policy go too",
   },
-  elsewhere: ["name", "ports"],
+  // `sequences` has its own section in the panel (decision D28)
+  elsewhere: ["name", "ports", "sequences"],
 };
 
 export const SCOREBOARD_SPEC: FieldSpec = {

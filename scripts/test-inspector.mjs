@@ -225,7 +225,7 @@ test("review: the read-only rows know the schema defaults — assertions: false 
   assert.deepEqual(g.other.map((o) => [o.key, o.modified, o.required]), [
     ["assertions", false, false],
     ["idle", false, false],
-    ["sequences", true, false],
+    // `sequences` is NOT here: it has an editor of its own (the Sequences section, D28)
     ["interface", false, true],
     ["rand", true, false],
   ], "a key with no known default is modified by any value");

@@ -18,7 +18,7 @@
 
 import { coveredAgent } from "../coverage";
 import { isCrossBlockSb, scoreboardNodeIds } from "../quickuvm";
-import type { QuvmConfig, QuvmScoreboard } from "../quickuvm";
+import type { QuvmAgent, QuvmConfig, QuvmScoreboard } from "../quickuvm";
 import { inferredComponents } from "../resolved";
 import type { ResolvedConfig } from "../resolved";
 
@@ -550,6 +550,12 @@ function levelEnv(
           : ["monitor"],
       },
     ];
+    // decision D28 — the agent's sequence library, when it has one (an agent
+    // without a library keeps its box as it was)
+    const library = librarySequences(a);
+    if (library.length) {
+      comp.push({ title: "sequences", items: library });
+    }
     const ports: TbPort[] = [];
     if (coordinated.has(name) && active) {
       ports.push(port(id, "sqr", "WEST", "sqr"));
@@ -823,6 +829,17 @@ function levelEnv(
   return { nodes, boundary: boundaries, edges };
 }
 
+/** the names of an agent's library sequences (`agents[].sequences`), a nested
+ *  one marked as such; defensive — the entries come from a file being typed */
+function librarySequences(agent: QuvmAgent | undefined): string[] {
+  const list: unknown = agent?.sequences;
+  return (Array.isArray(list) ? list : [])
+    .filter((s): s is { name: string; kind?: string } =>
+      s !== null && typeof s === "object" && typeof (s as { name?: unknown }).name === "string"
+    )
+    .map((s) => (s.kind === "nested" ? `${s.name} (nested)` : s.name));
+}
+
 /** an agent's level: sequencer / driver / monitor with interconnections */
 function levelAgent(
   config: QuvmConfig,
@@ -847,14 +864,15 @@ function levelAgent(
   const unit = (
     id: string,
     label: string,
-    ports: TbPort[]
+    ports: TbPort[],
+    compartments: TbCompartment[] = []
   ): void => {
     nodes.push({
       id,
       kind: "tbunit",
       label,
       stereotype: null,
-      compartments: [],
+      compartments,
       ports,
       drill: null,
       tooltip: label,
@@ -863,10 +881,20 @@ function levelAgent(
 
   if (active) {
     // sequencer: sqr(west) <- boundary; seq_item_port(east) -> driver
-    unit("u.sequencer", "sequencer", [
-      ...(coordinated ? [port("u.sequencer", "sqr", "WEST", "sqr")] : []),
-      port("u.sequencer", "seq", "EAST", "seq_item", { glyph: "export" }),
-    ]);
+    // decision D28 — what can run on this sequencer: the default sequence and
+    // the library, listed only when the agent declares a library
+    const library = librarySequences(
+      (Array.isArray(config.agents) ? config.agents : []).find((a) => a?.name === name)
+    );
+    unit(
+      "u.sequencer",
+      "sequencer",
+      [
+        ...(coordinated ? [port("u.sequencer", "sqr", "WEST", "sqr")] : []),
+        port("u.sequencer", "seq", "EAST", "seq_item", { glyph: "export" }),
+      ],
+      library.length ? [{ title: "sequences", items: [`${name}_seq`, ...library] }] : []
+    );
     // driver: seq(west) <- sequencer; if(east) -> boundary
     unit("u.driver", "driver", [
       port("u.driver", "seq", "WEST", "seq_item", { glyph: "port" }),

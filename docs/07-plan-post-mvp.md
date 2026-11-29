@@ -545,7 +545,8 @@ union with 17 members (`protocol.ts:38-62`) — there is no other write path.
   bench layer), so the blocked options are DISABLED with the reason shown —
   `benchid.ts` (pure, tested) computes them, and the e2e checks in BOTH directions
   that the guard's verdict coincides with what quick-uvm actually refuses/accepts.
-  Left: `tests[].sequence` (agent+name+count) and `project.imports`.
+  Left: `project.imports`. (`tests[].sequence` — agent + name + count — came
+  with the sequence library editor, decision D28, Nov 2026.)
 - **P2 — bench-level config forms** (pure config, form only). A "Verification
   settings" panel: `register_model` (RAL — `bus_agent` from the initiator agents,
   `csr_tests` multiselect, `coverage` bool), `regress`, `kind`/
@@ -675,9 +676,11 @@ bodies are *code* written by a human":
 - **Free SystemVerilog bodies**: `constraints: list[str]`, per-port/scoreboard
   `constraint` expressions, `emit_when`, and **the C/SV `predict()` body** of
   `reference_model`. The *language* button is exposed (P3), never the body.
-- **Directed/nested sequence bodies**: `sequences[].steps[]` with `directed`/
-  `nested` + a per-step `field` slide towards procedural code. At most `{name, kind:
-  random|incrementing, count}`.
+- **Sequence BODIES**: what a `directed` / `reset` / `error` sequence does is
+  procedural code and stays in the generated file's pragma section. (Amended by
+  decision D28, Nov 2026: the library ENTRIES — name, kind, count, the stepped
+  field, a nested sequence's list of sibling names — are configuration and have an
+  editor; this item used to stop at `{name, kind: random|incrementing, count}`.)
 - **Cross-bin `select` clauses**, `idle` dictionaries, custom `frontdoor` class
   names, a free probe `path` beyond the XMR derived from the model — niche, low-
   leverage, cleaner hand-edited (`createProbe` already derives the correct XMR; a free

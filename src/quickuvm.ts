@@ -21,6 +21,19 @@ export interface QuvmPort {
   type?: string;
 }
 
+/** one library sequence of an agent (`agents[].sequences[]`) */
+export interface QuvmSequence {
+  name?: string;
+  /** default `random` */
+  kind?: "random" | "incrementing" | "directed" | "reset" | "error" | "nested";
+  /** the item count, default 100 (not on `nested`) */
+  count?: number;
+  /** `incrementing`: the plain input port it steps */
+  field?: string;
+  /** `nested`: the sibling sequences it starts, in order */
+  steps?: string[];
+}
+
 export interface QuvmAgent {
   name?: string;
   interface?: string;
@@ -55,6 +68,9 @@ export interface QuvmAgent {
   reset_port?: string;
   /** C3 per-instance parameter overrides; they pin the bench to `layout: flat` */
   instances?: { name?: string }[];
+  /** the sequence LIBRARY (QuickUVM S2): each entry generates `<name>.svh` next to
+   *  the default `<agent>_seq`; `nested` starts sibling sequences in order */
+  sequences?: QuvmSequence[];
   /** F2' — this agent is CONSUMED BY REFERENCE from a generated VIP: the entry
    *  carries only `name` + `from_vip`, and the bench must be `layout: packaged` */
   from_vip?: string;
@@ -86,6 +102,9 @@ export interface QuvmTest {
   seeds?: number;
   /** the virtual sequence this test runs (instead of the per-agent default) */
   vseq?: string;
+  /** the ONE library sequence this test runs on an agent's sequencer instead of
+   *  the default `<agent>_seq` (QuickUVM S2); exclusive with `vseq` */
+  sequence?: { agent?: string; name?: string; count?: number };
 }
 
 /** declarative analysis C1/A2: scoreboard with a source stream (+ monitor at A2) */
@@ -218,6 +237,56 @@ export interface QuvmRegress {
   filelist?: string;
   seeds?: number;
   coverage?: boolean;
+}
+
+/**
+ * Why the scoreboard `name` cannot have its prediction in C (`reference_model:
+ * {language: c}`), or null. QuickUVM generates the DPI-C bridge on ONE shape only
+ * — the bench's single, single-stream, unwindowed scoreboard, with plain agents —
+ * and refuses the language everywhere else, because the other paths write their
+ * `predict()` in SystemVerilog and would ignore it (probed on quick-uvm 1.3.0;
+ * each line below is one of its validation errors). `name` is judged as if it
+ * were the C one, so the panel can ask before the user picks.
+ */
+export function cPredictorBlocker(config: QuvmConfig, name: string): string | null {
+  const list = config.analysis?.scoreboards;
+  const sbs = (Array.isArray(list) ? list : []).filter((s) => s && typeof s === "object");
+  const sb = sbs.find((s) => s.name === name);
+  if (!sb) {
+    return null;
+  }
+  if (sbs.length > 1) {
+    return "a C predictor needs the bench's only scoreboard — with several, QuickUVM writes one SystemVerilog predict() per scoreboard";
+  }
+  if (sb.monitor) {
+    return "a two-stream scoreboard predicts in SystemVerilog (the C bridge handles one transaction type)";
+  }
+  if (sb.window) {
+    return "a windowed scoreboard predicts in SystemVerilog (its accumulate / verdict code is SystemVerilog)";
+  }
+  const agents = (Array.isArray(config.agents) ? config.agents : []).filter(
+    (a) => a && typeof a === "object"
+  );
+  if ((Array.isArray(config.subenvs) ? config.subenvs : []).length) {
+    return "a composition's scoreboards predict in SystemVerilog";
+  }
+  if (agents.some((a) => (a.replicas ?? 1) > 1 || (Array.isArray(a.instances) && a.instances.length))) {
+    return "a bench with a replicated or multi-instance agent predicts in SystemVerilog, per instance";
+  }
+  if (agents.some((a) => Array.isArray((a as { parameters?: unknown }).parameters) && ((a as { parameters: unknown[] }).parameters.length > 0))) {
+    return "a parameterized agent needs a SystemVerilog predictor (the C bridge needs concrete field widths)";
+  }
+  const wide = agentPortList(agents[0]).find((p) => (p.width ?? 1) > 64);
+  if (wide) {
+    return `the C bridge passes each field as a scalar of at most 64 bits — "${wide.name ?? ""}" is ${wide.width} bits`;
+  }
+  return null;
+}
+
+/** an agent's ports in one list (inputs, outputs, inouts) */
+function agentPortList(agent: QuvmAgent | undefined): QuvmPort[] {
+  const p = agent?.ports;
+  return [p?.inputs, p?.outputs, p?.inouts].flatMap((l) => (Array.isArray(l) ? l : []));
 }
 
 /** A cross-block scoreboard = an `analysis.scoreboards` entry with endpoints

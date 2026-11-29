@@ -27,7 +27,7 @@ import { confirmGesture, PreviewProvider } from "./previewdiff";
 import { probeCoverageAllowed, proposeProbe } from "./probe";
 import { connectedIface } from "./proposals";
 import type { ProposalApply } from "./protocol";
-import { scoreboardNodeIds, type QuvmConfig } from "./quickuvm";
+import { scoreboardNodeIds, type QuvmAgent, type QuvmConfig } from "./quickuvm";
 import type { SignalField } from "./signals";
 import {
   configFileOf,
@@ -1151,6 +1151,16 @@ export class Actions {
   // ------------------------------------ the verification view (3b, slice 2)
 
   /** the names of the agents from the active config */
+  /** every library sequence of the configuration (D28): each is a class and a
+   *  file of its own, so a test or a virtual sequence cannot take its name */
+  private librarySequenceNames(cfg: TbEditTarget): Set<string> {
+    return new Set(
+      (cfg.current.agents ?? []).flatMap((a) =>
+        (a.sequences ?? []).map((s) => s.name).filter((n): n is string => Boolean(n))
+      )
+    );
+  }
+
   private agentNames(cfg: TbEditTarget, activeOnly = false): string[] {
     return (cfg.current.agents ?? [])
       .filter((a) => !activeOnly || a.active !== false)
@@ -1573,6 +1583,7 @@ export class Actions {
         .map((v) => v.name)
         .filter((n): n is string => Boolean(n))
     );
+    const librarySequences = this.librarySequenceNames(cfg);
     const name = await vscode.window.showInputBox({
       title: vscode.l10n.t("Virtual sequence name"),
       value: Actions.uniqueName("vseq", taken),
@@ -1581,7 +1592,9 @@ export class Actions {
           ? vscode.l10n.t("invalid SystemVerilog identifier")
           : taken.has(v)
             ? vscode.l10n.t("a virtual sequence with this name already exists")
-            : undefined,
+            : librarySequences.has(v)
+              ? vscode.l10n.t("a sequence has this name — a test and a sequence are both classes")
+              : undefined,
     });
     if (!name) {
       return;
@@ -1610,10 +1623,33 @@ export class Actions {
     if (!modePick) {
       return;
     }
+    // each agent runs its default sequence, or one of its library (D28) — asked
+    // only for an agent that has a library
+    const steps: { agent: string; sequence: string }[] = [];
+    for (const a of picked) {
+      const library = ((cfg.current.agents ?? []).find((x) => x.name === a)?.sequences ?? [])
+        .map((s) => s.name)
+        .filter((n): n is string => Boolean(n));
+      let sequence = `${a}_seq`;
+      if (library.length) {
+        const choice = await vscode.window.showQuickPick(
+          [
+            { label: sequence, description: vscode.l10n.t("the agent's default sequence") },
+            ...library.map((s) => ({ label: s })),
+          ],
+          { title: vscode.l10n.t("Virtual sequence {0}: the sequence agent {1} runs", name, a) }
+        );
+        if (!choice) {
+          return;
+        }
+        sequence = choice.label;
+      }
+      steps.push({ agent: a, sequence });
+    }
     const spec: ops.VseqSpec = {
       name,
       mode: modePick === PAR ? "parallel" : "sequential",
-      steps: picked.map((a) => ({ agent: a, sequence: `${a}_seq` })),
+      steps,
     };
     if (await cfg.apply((t) => ops.addVirtualSequence(t, spec))) {
       this.log.appendLine(`[actions] addVirtualSequence ${name} (${picked.join(", ")})`);
@@ -2206,6 +2242,7 @@ export class Actions {
       return this.warnNoConfig();
     }
     const taken = new Set((cfg.current.tests ?? []).map((t) => t.name));
+    const sequences = this.librarySequenceNames(cfg);
     const name = await vscode.window.showInputBox({
       title: vscode.l10n.t("New test"),
       value: `${cfg.current.dut?.name ?? "dut"}_test`,
@@ -2214,7 +2251,9 @@ export class Actions {
           ? vscode.l10n.t("SV identifier")
           : taken.has(v)
             ? vscode.l10n.t("a test with this name already exists")
-            : undefined,
+            : sequences.has(v)
+              ? vscode.l10n.t("a sequence has this name — a test and a sequence are both classes")
+              : undefined,
     });
     if (!name) {
       return;
@@ -2253,7 +2292,8 @@ export class Actions {
     }
   }
 
-  /** Edits one field of a test (`num_items`, `seeds`, `vseq`); empty ⇒ default. */
+  /** Edits one field of a test (`num_items`, `seeds`, `vseq`; `sequence` and
+   *  `sequence.count` go to `editTestSequence`); empty ⇒ default. */
   async editTest(
     name: string,
     field: string,
@@ -2262,6 +2302,9 @@ export class Actions {
   ): Promise<void> {
     if (!cfg.configUri || !name) {
       return;
+    }
+    if (field === "sequence" || field === "sequence.count") {
+      return this.editTestSequence(name, field, raw, cfg);
     }
     const fields: ops.TestField[] = ["num_items", "seeds", "vseq"];
     if (!fields.includes(field as ops.TestField)) {
@@ -2286,6 +2329,313 @@ export class Actions {
       }
     } catch (e) {
       // e.g. `seeds` with no `regress:` block — refused rather than written
+      void vscode.window.showWarningMessage(
+        vscode.l10n.t("QuickUVM Architect: {0}", (e as Error).message)
+      );
+    }
+  }
+
+  // --------------------------------------- the sequence library (D28, QuickUVM S2)
+
+  /** the kinds of a library sequence, as the QuickPick offers them */
+  private sequenceKindItems(): (vscode.QuickPickItem & { seqKind: ops.SequenceKind })[] {
+    return [
+      {
+        seqKind: "random",
+        label: vscode.l10n.t("Random"),
+        detail: vscode.l10n.t("N randomized items — complete as generated"),
+      },
+      {
+        seqKind: "incrementing",
+        label: vscode.l10n.t("Incrementing"),
+        detail: vscode.l10n.t("steps one plain field 0, 1, 2, … — complete as generated"),
+      },
+      {
+        seqKind: "directed",
+        label: vscode.l10n.t("Directed"),
+        detail: vscode.l10n.t("a skeleton: you write its body in the generated file"),
+      },
+      {
+        seqKind: "reset",
+        label: vscode.l10n.t("Reset"),
+        detail: vscode.l10n.t("a skeleton for a reset sequence: you write its body"),
+      },
+      {
+        seqKind: "error",
+        label: vscode.l10n.t("Error"),
+        detail: vscode.l10n.t("a skeleton for an error-injection sequence: you write its body"),
+      },
+      {
+        seqKind: "nested",
+        label: vscode.l10n.t("Nested (a sequence of sequences)"),
+        detail: vscode.l10n.t("starts other sequences of this agent, in order"),
+      },
+    ];
+  }
+
+  /**
+   * What a kind needs besides its name: the field an `incrementing` sequence
+   * steps, the steps of a `nested` one. Asked here, once, for "Add sequence…"
+   * and for a kind change in the panel. `undefined` = the user cancelled or the
+   * agent has nothing to offer (said in a warning); `{}` = nothing needed.
+   */
+  private async askSequenceExtra(
+    agent: QuvmAgent,
+    name: string,
+    kind: ops.SequenceKind
+  ): Promise<{ field?: string; steps?: string[] } | undefined> {
+    if (kind === "incrementing") {
+      const fields = ops.incrementableFields(agent);
+      if (!fields.length) {
+        void vscode.window.showWarningMessage(
+          vscode.l10n.t(
+            "QuickUVM Architect: agent {0} has no field an incrementing sequence can step — it needs a plain, randomizable input port with no enum and no constraint.",
+            agent.name ?? ""
+          )
+        );
+        return undefined;
+      }
+      const field =
+        fields.length === 1
+          ? fields[0]
+          : await vscode.window.showQuickPick(fields, {
+              title: vscode.l10n.t("Sequence {0}: the field it steps", name),
+            });
+      return field ? { field } : undefined;
+    }
+    if (kind === "nested") {
+      const candidates = ops.nestableSteps(agent, name);
+      if (!candidates.length) {
+        void vscode.window.showWarningMessage(
+          vscode.l10n.t(
+            "QuickUVM Architect: a nested sequence starts other sequences of agent {0}, and it has none yet — add a plain sequence first.",
+            agent.name ?? ""
+          )
+        );
+        return undefined;
+      }
+      const picked = await vscode.window.showQuickPick(
+        candidates.map((c) => ({ label: c, picked: true })),
+        {
+          canPickMany: true,
+          title: vscode.l10n.t("Sequence {0}: the sequences it starts, in this order", name),
+          placeHolder: vscode.l10n.t(
+            "to start one twice, or in another order, edit Steps in the Properties panel afterwards"
+          ),
+        }
+      );
+      const steps = picked?.map((p) => p.label) ?? [];
+      return steps.length ? { steps } : undefined;
+    }
+    return {};
+  }
+
+  /**
+   * The agent's sequence library (`agents[].sequences`). One entry point for the
+   * editor's gestures, like `editCoverage`: `add` (name, kind, what the kind
+   * needs, the item count), `remove` (confirmed, with the cascade spelled out)
+   * and `set` (one field; a kind change asks for what the new kind needs).
+   * Every refusal of the mutations is shown, never written.
+   */
+  async editSequence(
+    op: string,
+    args: { agent?: string; name?: string; field?: string; value?: string },
+    cfg: TbEditTarget = this.config
+  ): Promise<void> {
+    const agentName = args.agent ?? "";
+    if (!cfg.configUri || !agentName) {
+      return;
+    }
+    const agent = (cfg.current.agents ?? []).find((a) => a.name === agentName);
+    if (!agent) {
+      return;
+    }
+    const name = args.name ?? "";
+    try {
+      switch (op) {
+        case "add": {
+          // the namespace is checked against the LIVE text (unsaved edits count)
+          const text = await cfg.readText();
+          const taken = new Set(
+            (cfg.current.agents ?? []).flatMap((a) => (a.sequences ?? []).map((s) => s.name ?? ""))
+          );
+          const newName = await vscode.window.showInputBox({
+            title: vscode.l10n.t("New sequence of agent {0}", agentName),
+            value: Actions.uniqueName(`${agentName}_burst`, taken),
+            validateInput: (v) => ops.sequenceNameBlocker(text, v) ?? undefined,
+          });
+          if (!newName) {
+            return;
+          }
+          const kindPick = await vscode.window.showQuickPick(this.sequenceKindItems(), {
+            title: vscode.l10n.t("Sequence {0}: kind", newName),
+          });
+          if (!kindPick) {
+            return;
+          }
+          const extra = await this.askSequenceExtra(agent, newName, kindPick.seqKind);
+          if (!extra) {
+            return;
+          }
+          let count: number | undefined;
+          if (kindPick.seqKind !== "nested") {
+            const raw = await vscode.window.showInputBox({
+              title: vscode.l10n.t("Sequence {0}: number of items", newName),
+              value: "100",
+              validateInput: (v) =>
+                /^[1-9]\d*$/.test(v.trim()) ? undefined : vscode.l10n.t("an integer >= 1"),
+            });
+            if (raw === undefined) {
+              return;
+            }
+            count = Number(raw.trim());
+          }
+          const spec: ops.SequenceSpec = { name: newName, kind: kindPick.seqKind, count, ...extra };
+          if (await cfg.apply((t) => ops.addAgentSequence(t, agentName, spec))) {
+            this.log.appendLine(`[actions] editSequence add ${agentName}.${newName} (${spec.kind})`);
+          }
+          return;
+        }
+        case "remove": {
+          if (!name) {
+            return;
+          }
+          const cascade = ops.sequenceCascade(await cfg.readText(), agentName, name);
+          if (!cascade) {
+            return;
+          }
+          const lines: string[] = [];
+          if (cascade.nestedRemoved.length) {
+            lines.push(
+              vscode.l10n.t(
+                "Nested sequences left without a step, removed too: {0}.",
+                cascade.nestedRemoved.join(", ")
+              )
+            );
+          }
+          if (cascade.nestedEdited.length) {
+            lines.push(
+              vscode.l10n.t("Nested sequences that lose a step: {0}.", cascade.nestedEdited.join(", "))
+            );
+          }
+          if (cascade.vseqsRemoved.length) {
+            lines.push(
+              vscode.l10n.t(
+                "Virtual sequences left without a step, removed too: {0}.",
+                cascade.vseqsRemoved.join(", ")
+              )
+            );
+          }
+          if (cascade.vseqsEdited.length) {
+            lines.push(
+              vscode.l10n.t("Virtual sequences that lose a step: {0}.", cascade.vseqsEdited.join(", "))
+            );
+          }
+          const tests = [...new Set([...cascade.tests, ...cascade.vseqTests])];
+          if (tests.length) {
+            lines.push(
+              vscode.l10n.t(
+                "Tests that go back to the default sequence: {0}.",
+                tests.join(", ")
+              )
+            );
+          }
+          const mutate = (t: string): string => ops.removeAgentSequence(t, agentName, name);
+          const go = await this.confirmMutation(cfg, mutate, {
+            message: vscode.l10n.t("Remove the sequence {0} of agent {1}?", name, agentName),
+            detail: lines.length ? lines.join("\n") : undefined,
+            verb: vscode.l10n.t("Remove"),
+            title: vscode.l10n.t("Remove the sequence {0}", name),
+          });
+          if (go && (await cfg.apply(mutate))) {
+            this.log.appendLine(`[actions] editSequence remove ${agentName}.${name}`);
+          }
+          return;
+        }
+        case "set": {
+          const fields: ops.SequenceField[] = ["kind", "count", "field", "steps"];
+          if (!name || !fields.includes(args.field as ops.SequenceField)) {
+            return;
+          }
+          const f = args.field as ops.SequenceField;
+          const raw = (args.value ?? "").trim();
+          let value: string | number | string[] | undefined = raw === "" ? undefined : raw;
+          let extra: { field?: string; steps?: string[] } = {};
+          if (f === "count" && raw !== "") {
+            if (!/^[1-9]\d*$/.test(raw)) {
+              return; // the control already says so; never write a count of 0
+            }
+            value = Number(raw);
+          } else if (f === "steps") {
+            // `a, b, a` — one line, order and repeats as typed
+            value = raw.split(/[\s,]+/).filter(Boolean);
+          } else if (f === "kind") {
+            const current = (agent.sequences ?? []).find((s) => s.name === name);
+            const kind = (raw || "random") as ops.SequenceKind;
+            if (kind !== (current?.kind ?? "random")) {
+              const asked = await this.askSequenceExtra(agent, name, kind);
+              if (!asked) {
+                return;
+              }
+              extra = asked;
+            }
+          }
+          if (await cfg.apply((t) => ops.setAgentSequenceField(t, agentName, name, f, value, extra))) {
+            this.log.appendLine(
+              `[actions] editSequence ${agentName}.${name}.${f} = ${raw || "(default)"}`
+            );
+          }
+          return;
+        }
+        default:
+          return;
+      }
+    } catch (e) {
+      void vscode.window.showWarningMessage(
+        vscode.l10n.t("QuickUVM Architect: {0}", (e as Error).message)
+      );
+    }
+  }
+
+  /**
+   * The library sequence a test runs (`tests[].sequence`): `value` is
+   * `<agent>.<sequence>` (neither name can hold a dot) or "" for the agent's
+   * default sequence; `count` overrides the sequence's item count for this test.
+   * Selecting a sequence drops the test's `vseq` — QuickUVM takes one or the other.
+   */
+  async editTestSequence(
+    test: string,
+    field: "sequence" | "sequence.count",
+    raw: string,
+    cfg: TbEditTarget = this.config
+  ): Promise<void> {
+    if (!cfg.configUri || !test) {
+      return;
+    }
+    const cur = (cfg.current.tests ?? []).find((t) => t.name === test)?.sequence;
+    let sel: ops.TestSequenceSel | undefined;
+    if (field === "sequence") {
+      const dot = raw.indexOf(".");
+      if (raw !== "" && dot <= 0) {
+        return;
+      }
+      sel = raw === "" ? undefined : { agent: raw.slice(0, dot), name: raw.slice(dot + 1) };
+      // the count override belongs to the sequence it was set for
+    } else {
+      if (!cur?.agent || !cur.name) {
+        return;
+      }
+      const t = raw.trim();
+      if (t !== "" && !/^[1-9]\d*$/.test(t)) {
+        return;
+      }
+      sel = { agent: cur.agent, name: cur.name, ...(t === "" ? {} : { count: Number(t) }) };
+    }
+    try {
+      if (await cfg.apply((t) => ops.setTestSequence(t, test, sel))) {
+        this.log.appendLine(`[actions] editTest ${test}.${field} = ${raw || "(default)"}`);
+      }
+    } catch (e) {
       void vscode.window.showWarningMessage(
         vscode.l10n.t("QuickUVM Architect: {0}", (e as Error).message)
       );

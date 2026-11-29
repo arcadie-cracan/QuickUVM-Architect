@@ -252,6 +252,40 @@ Missing manifest (CLI): `Error: Invalid config: agent 'io': VIP manifest not fou
 | `struct` | list \| null | null | inline struct members `{name, width: 1, packed_dims, struct, enum}` (recursive) |
 | `constraint` | str \| null | null | per-port constraint expression |
 
+#### 1.5.2 The sequence library and a test's selector (probed on 1.3.0, Nov 2026) {#sequence-library}
+
+`agents[].sequences[]` entries are `{name (req), kind = random, count = 100,
+field, steps[]}`; each generates `<name>.svh` with `class <name>`, next to the
+default `<agent>_seq`. `tests[].sequence = {agent (req), name (req), count}`
+runs one instead of the default; a virtual-sequence step may name one too.
+What `generate` does with each shape (the messages verbatim):
+
+| shape | result |
+|---|---|
+| `kind: random` / `incrementing` | a complete body (`count` items; `incrementing` steps `field` 0, 1, 2, …) |
+| `kind: directed` / `reset` / `error` | a skeleton: the `body` pragma holds a loop of `count` randomized items, to be replaced |
+| `kind: nested`, `steps: [a, b, a]` | starts the sibling sequences in order on its own sequencer; a step may repeat |
+| `incrementing` without `field` | `sequence 's': kind 'incrementing' requires a 'field' to step.` |
+| `field` on an enum / typed port | `steps field 'f', which is enum/typed/composite — 'incrementing' needs a plain integral field.` |
+| `field` on a port with a `constraint` | `which also has a per-field constraint — stepping and constraining the same field conflict.` |
+| `field` on a sampled port | `which is not a randomizable input port.` |
+| `nested` step that is nested | `step 'n' is itself nested — only non-nested sequences may be composed (avoids cycles).` |
+| `count: 0` | `sequence 's': count must be >= 1.` |
+| a name equal to the agent's `<agent>_seq` | `collides with the generated default sequence — choose another name.` |
+| a SystemVerilog keyword as name | `sequence name 'begin' is a SystemVerilog reserved word` |
+| **the same name on two agents** | **exit 0** — one `<name>.svh`, included twice in the package |
+| **a name that is a test, a virtual sequence, another agent's `<agent>_seq`** | **exit 0** — the two classes share one file name |
+| test with `sequence` and `vseq` | `set either 'sequence' (single-agent) or 'vseq' (virtual sequence), not both.` |
+| test `sequence.count` on a nested sequence | `is a nested sequence-of-sequences and has no item count to override — set count on its steps instead.` |
+| test `sequence` on a passive agent | `sequence selector targets passive agent 'b' — a passive agent builds no sequencer to run on.` |
+| test `sequence` on an agent with `replicas` > 1 / `instances` | refused — read in the validator (`a `sequence` selector is not supported on a multi-instance agent`), not reached by a probe: a replicated agent next to a second one is refused earlier (`must be the SOLE agent for now`) |
+| sequences declared on a passive agent | exit 0 (generated, nothing can run them) |
+
+The two **exit 0** rows are why Architect checks the name itself
+(`sequenceNameBlocker`, `src/yamlops.ts`). Also measured: `<agent>_seq` repeats
+`tests[0].num_items` times — the FIRST test's — whichever test starts it, so a
+later test's `num_items` does not shorten the default sequence it runs.
+
 ### 1.6 `analysis:` {#analysis}
 
 **Presence — even `{}` — switches from implicit to declared wiring** (see §3).
@@ -278,7 +312,7 @@ Scoreboard entries (`ScoreboardSpec`):
 | `match_key` | str \| null | null | `scoreboard 'sbd': match_key is only used with match='out_of_order'.` |
 | `max_latency` | int \| null | null | **works with both match modes** (new); `scoreboard 'sbd': max_latency must be >= 1 cycle.` |
 | `window` | `{boundary (req), length (req)}` \| null | null | windowed N:1 statistic checking (single-stream only) |
-| `reference_model` | `{language: sv|c}` | `{language: sv}` | per-scoreboard predict() language (C via DPI bridge) |
+| `reference_model` | `{language: sv|c}` | `{language: sv}` | per-scoreboard predict() language (C via DPI bridge). **`c` is legal on ONE shape** (probed on 1.3.0): the bench's sole scoreboard, single-stream, unwindowed, no `replicas` / `instances` / parameterized agent, not on a composition, the primary agent's fields ≤ 64 bits — `reference_model.language 'c' needs the SOLE scoreboard (multi-scoreboard benches emit one SV predict() per set — the language would be silently ignored).`, `a two-stream scoreboard requires reference_model.language 'sv'`, `a windowed scoreboard needs a SystemVerilog reference model`. Architect's `cPredictorBlocker` (`src/quickuvm.ts`) holds them. |
 
 ### 1.7 `register_model:` (`RegisterModelConfig`)
 

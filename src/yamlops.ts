@@ -5,7 +5,32 @@
 // and the tests run it directly in Node (scripts/test-yamlops.mjs).
 
 import { Document, isAlias, isMap, isScalar, isSeq, parseDocument, YAMLMap, YAMLSeq } from "yaml";
-import type { QuvmConfig } from "./quickuvm";
+import { SV_IDENT_RE, SV_KEYWORDS } from "./heuristics";
+import { cPredictorBlocker } from "./quickuvm";
+// the rule is quickuvm.ts's (the panel uses it too); re-exported for the host and the tests
+export { cPredictorBlocker } from "./quickuvm";
+import type { QuvmAgent, QuvmConfig } from "./quickuvm";
+import {
+  SEQUENCE_DEFAULT_COUNT,
+  SEQUENCE_DEFAULT_KIND,
+  SEQUENCE_KINDS,
+  incrementableFields,
+  nestableSteps,
+  sequencesOf,
+  testSequenceBlocker,
+  type SequenceKind,
+} from "./sequences";
+
+// the rules of the sequence library live in the pure `sequences.ts` (the webview
+// uses them too, and must not bundle the `yaml` package): re-exported, so the
+// mutations and their rules are one import for the host and the tests
+export {
+  SEQUENCE_KINDS,
+  incrementableFields,
+  nestableSteps,
+  testSequenceBlocker,
+  type SequenceKind,
+} from "./sequences";
 
 /** The serialization options: a larger width so the flow ports don't break. */
 const TO_STRING = { lineWidth: 100 } as const;
@@ -690,7 +715,35 @@ export function addScoreboard(text: string, spec: ScoreboardSpec): string {
   if (!isSeq(existing)) {
     doc.setIn(["analysis", "scoreboards"], seq);
   }
+  assertCPredictors(doc);
   return doc.toString(TO_STRING);
+}
+
+/**
+ * A scoreboard whose prediction is in C (`reference_model: {language: c}`) is
+ * legal on one shape of bench only (`cPredictorBlocker`): an edit that leaves
+ * such a scoreboard on another shape — a second scoreboard next to it, a
+ * monitor or a window on it, the language set where it cannot be — is refused
+ * here with the reason, instead of written and refused at the next generate.
+ */
+function assertCPredictors(doc: Document): void {
+  let cfg: QuvmConfig;
+  try {
+    cfg = (doc.toJS() as QuvmConfig | null) ?? {};
+  } catch {
+    return;
+  }
+  const list = cfg.analysis?.scoreboards;
+  for (const sb of Array.isArray(list) ? list : []) {
+    if (sb && typeof sb === "object" && sb.reference_model?.language === "c" && sb.name) {
+      const why = cPredictorBlocker(cfg, sb.name);
+      if (why) {
+        throw new Error(
+          `scoreboard "${sb.name}" predicts in C: ${why} — set its predictor back to SystemVerilog first, or keep it the only scoreboard`
+        );
+      }
+    }
+  }
 }
 
 /** Does an `analysis.coverage` entry cover `agent`? Entries come in TWO forms — a
@@ -1021,6 +1074,18 @@ export function removeAgent(text: string, name: string): string {
   }
   if (vseqChanged) {
     pruneEmptySeq(doc, ["virtual_sequences"]);
+  }
+  // tests: a `sequence:` selector of the agent's library (it went with the agent) —
+  // QuickUVM refuses a selector that "references unknown agent"; the test runs the
+  // default sequence again
+  const tests = doc.getIn(["tests"]);
+  if (isSeq(tests)) {
+    for (const t of tests.items) {
+      const sel = isMap(t) ? t.get("sequence", true) : undefined;
+      if (isMap(t) && isMap(sel) && sel.get("agent") === name) {
+        t.delete("sequence");
+      }
+    }
   }
   return doc.toString(TO_STRING);
 }
@@ -1368,6 +1433,512 @@ export function setAgentField(
   throw new Error(`agent "${name}" does not exist in the configuration`);
 }
 
+// ------------------------------------ the agent's sequence library (QuickUVM S2)
+
+export interface SequenceSpec {
+  name: string;
+  kind: SequenceKind;
+  /** the item count (>= 1; 100 is the default and is not written); not on `nested` */
+  count?: number;
+  /** `incrementing` only: the plain, randomizable input port it steps */
+  field?: string;
+  /** `nested` only: the sibling sequences to start, in order (repeats allowed) */
+  steps?: string[];
+}
+
+export type SequenceField = "kind" | "count" | "field" | "steps";
+
+/**
+ * Why `name` cannot be a library sequence of this configuration, or null.
+ *
+ * A library sequence becomes `class <name>` in `<name>.svh`, in the package every
+ * other generated class lives in. quick-uvm 1.3.0 refuses only a duplicate INSIDE
+ * the agent and the agent's own default (`<agent>_seq`); the rest it accepts and
+ * then writes one file twice (probed: two agents with a sequence `smoke`, a
+ * sequence named like a test, like another agent's default sequence, like a
+ * virtual sequence — exit 0 each time, `smoke.svh` included twice or the test's
+ * file overwritten). So the namespace is checked here, before the edit.
+ * `except` = the sequence being renamed / re-validated, as `{agent, name}`.
+ */
+export function sequenceNameBlocker(
+  text: string,
+  name: string,
+  except?: { agent: string; name: string }
+): string | null {
+  if (!SV_IDENT_RE.test(name)) {
+    return `"${name}" is not a SystemVerilog identifier`;
+  }
+  if (SV_KEYWORDS.has(name)) {
+    return `"${name}" is a SystemVerilog keyword`;
+  }
+  let cfg: QuvmConfig;
+  try {
+    cfg = (parse(text).toJS() as QuvmConfig | null) ?? {};
+  } catch {
+    return null; // an unreadable file: the edit itself will say so
+  }
+  const agents = Array.isArray(cfg.agents) ? cfg.agents.filter((a) => a && typeof a === "object") : [];
+  for (const a of agents) {
+    const an = a.name ?? "";
+    for (const s of sequencesOf(a)) {
+      if (s.name === name && !(except && except.agent === an && except.name === name)) {
+        return `agent "${an}" already has a sequence "${name}" — every sequence is a class of its own, whatever agent runs it`;
+      }
+    }
+    if (!an) {
+      continue;
+    }
+    if (name === `${an}_seq`) {
+      return `"${name}" is the default sequence QuickUVM generates for agent "${an}"`;
+    }
+    const generated = [
+      "agent", "cfg", "cov", "driver", "monitor", "sequencer", "responder_seq", "pkg",
+    ].map((sfx) => `${an}_${sfx}`);
+    if (generated.includes(name) || name === a.sequence_item || name === a.interface) {
+      return `"${name}" is a class QuickUVM generates for agent "${an}"`;
+    }
+  }
+  const tests = Array.isArray(cfg.tests) ? cfg.tests : undefined;
+  const testNames = tests ? tests.map((t) => t?.name) : ["test1"]; // absent = the default test1
+  if (testNames.includes(name)) {
+    return `"${name}" is a test — the test and the sequence would be the same class`;
+  }
+  if ((Array.isArray(cfg.virtual_sequences) ? cfg.virtual_sequences : []).some((v) => v?.name === name)) {
+    return `"${name}" is a virtual sequence`;
+  }
+  if ((cfg.analysis?.scoreboards ?? []).some((s) => s?.name === name)) {
+    return `"${name}" is a scoreboard`;
+  }
+  const dut = cfg.dut?.name;
+  if (dut) {
+    const generated = [
+      "", "_env", "_env_cfg", "_scoreboard", "_predictor", "_comparator", "_reference_model",
+      "_base_test", "_base_vseq", "_vseq", "_virtual_sequencer", "_tb_pkg", "_reg_test",
+    ].map((sfx) => `${dut}${sfx}`);
+    if (generated.includes(name)) {
+      return `"${name}" is generated by QuickUVM for the DUT "${dut}"`;
+    }
+  }
+  return null;
+}
+
+/** throws the reason a sequence of this shape would be refused by QuickUVM */
+function checkSequenceShape(agent: QuvmAgent, spec: SequenceSpec): void {
+  const who = `sequence "${spec.name}"`;
+  if (!(SEQUENCE_KINDS as readonly string[]).includes(spec.kind)) {
+    throw new Error(`${who}: unknown kind "${spec.kind}"`);
+  }
+  if (spec.count !== undefined && (!Number.isInteger(spec.count) || spec.count < 1)) {
+    throw new Error(`${who}: the item count must be an integer >= 1`);
+  }
+  if (spec.kind === "incrementing") {
+    if (!spec.field) {
+      throw new Error(`${who}: an incrementing sequence needs the field it steps`);
+    }
+    if (!incrementableFields(agent).includes(spec.field)) {
+      throw new Error(
+        `${who}: "${spec.field}" cannot be stepped — an incrementing sequence needs a plain, randomizable input port with no enum and no constraint`
+      );
+    }
+  } else if (spec.field) {
+    throw new Error(`${who}: a field applies to an incrementing sequence only`);
+  }
+  if (spec.kind === "nested") {
+    const steps = spec.steps ?? [];
+    if (steps.length === 0) {
+      throw new Error(`${who}: a nested sequence needs at least one step`);
+    }
+    const allowed = nestableSteps(agent, spec.name);
+    for (const st of steps) {
+      if (st === spec.name) {
+        throw new Error(`${who}: a nested sequence cannot list itself as a step`);
+      }
+      if (!allowed.includes(st)) {
+        throw new Error(
+          `${who}: step "${st}" is not a plain sequence of this agent (a step is a declared, non-nested sequence)`
+        );
+      }
+    }
+    if (spec.count !== undefined) {
+      throw new Error(`${who}: a nested sequence has no item count — set it on its steps`);
+    }
+  } else if (spec.steps && spec.steps.length) {
+    throw new Error(`${who}: steps apply to a nested sequence only`);
+  }
+}
+
+/** the entry as it is written: `- { name: s, kind: nested, steps: [ a, b ] }`,
+ *  the defaults (`kind: random`, `count: 100`) left out */
+function sequenceNode(doc: Document, spec: SequenceSpec): YAMLMap {
+  const node = doc.createNode({
+    name: spec.name,
+    ...(spec.kind !== SEQUENCE_DEFAULT_KIND ? { kind: spec.kind } : {}),
+    ...(spec.count !== undefined && spec.count !== SEQUENCE_DEFAULT_COUNT
+      ? { count: spec.count }
+      : {}),
+    ...(spec.kind === "incrementing" ? { field: spec.field } : {}),
+    ...(spec.kind === "nested" ? { steps: spec.steps } : {}),
+  }) as YAMLMap;
+  node.flow = true;
+  return node;
+}
+
+/** the agent's mapping and its plain value, or throw */
+function agentNode(doc: Document, agent: string): { map: YAMLMap; js: QuvmAgent } {
+  const agents = doc.getIn(["agents"]);
+  const js = (agentsOf(doc) ?? []).find((a) => a.name === agent);
+  if (isSeq(agents) && js) {
+    for (const item of agents.items) {
+      if (isMap(item) && item.get("name") === agent) {
+        return { map: item, js };
+      }
+    }
+  }
+  throw new Error(`agent "${agent}" does not exist in the configuration`);
+}
+
+/**
+ * Adds a sequence to an agent's library (`agents[].sequences`). Each entry
+ * generates `<name>.svh`; a test runs one through `tests[].sequence`
+ * (`setTestSequence`), a virtual sequence through a step. Throws on a name the
+ * generated namespace already holds (`sequenceNameBlocker`), on a shape QuickUVM
+ * refuses (`checkSequenceShape`) and on a VIP reference (its entry carries
+ * `name` + `from_vip` only).
+ */
+export function addAgentSequence(text: string, agent: string, spec: SequenceSpec): string {
+  const doc = parse(text);
+  const { map, js } = agentNode(doc, agent);
+  if (js.from_vip !== undefined) {
+    throw new Error(
+      `agent "${agent}" is a VIP reference (from_vip): its sequences are the VIP's — add them in the VIP's configuration`
+    );
+  }
+  const blocker = sequenceNameBlocker(text, spec.name);
+  if (blocker) {
+    throw new Error(blocker);
+  }
+  checkSequenceShape(js, spec);
+  const node = sequenceNode(doc, spec);
+  const existing = map.get("sequences", true);
+  if (isSeq(existing)) {
+    existing.add(node);
+  } else {
+    const seq = doc.createNode([]) as YAMLSeq;
+    seq.add(node);
+    map.set("sequences", seq);
+  }
+  return doc.toString(TO_STRING);
+}
+
+/** what removing a library sequence takes with it (the confirmation's detail) */
+export interface SequenceCascade {
+  /** nested siblings that lose a step and keep others */
+  nestedEdited: string[];
+  /** nested siblings left without a step: removed too */
+  nestedRemoved: string[];
+  /** tests whose `sequence:` selected a removed sequence: back to the default */
+  tests: string[];
+  /** virtual sequences that lose a step and keep others */
+  vseqsEdited: string[];
+  /** virtual sequences left without a step: removed too */
+  vseqsRemoved: string[];
+  /** tests whose `vseq:` named a removed virtual sequence: back to the default */
+  vseqTests: string[];
+}
+
+function removeSequenceIn(doc: Document, agent: string, name: string): SequenceCascade | null {
+  const cascade: SequenceCascade = {
+    nestedEdited: [], nestedRemoved: [], tests: [], vseqsEdited: [], vseqsRemoved: [], vseqTests: [],
+  };
+  let map: YAMLMap;
+  try {
+    map = agentNode(doc, agent).map;
+  } catch {
+    return null;
+  }
+  const seqs = map.get("sequences", true);
+  if (!isSeq(seqs)) {
+    return null;
+  }
+  const idx = seqs.items.findIndex((s) => isMap(s) && s.get("name") === name);
+  if (idx < 0) {
+    return null;
+  }
+  seqs.delete(idx);
+  // every sequence that goes: the one asked for, then the nested ones it empties
+  const gone = new Set<string>([name]);
+  for (let i = seqs.items.length - 1; i >= 0; i--) {
+    const s = seqs.items[i];
+    if (!isMap(s)) {
+      continue;
+    }
+    const steps = s.get("steps", true);
+    if (!isSeq(steps)) {
+      continue;
+    }
+    const before = steps.items.length;
+    for (let j = steps.items.length - 1; j >= 0; j--) {
+      const v = steps.items[j];
+      if ((isScalar(v) ? v.value : v) === name) {
+        steps.delete(j);
+      }
+    }
+    if (steps.items.length === before) {
+      continue;
+    }
+    const sname = String(s.get("name") ?? "");
+    if (steps.items.length === 0) {
+      seqs.delete(i); // a nested sequence without a step is refused by QuickUVM
+      gone.add(sname);
+      cascade.nestedRemoved.unshift(sname);
+    } else {
+      cascade.nestedEdited.unshift(sname);
+    }
+  }
+  if (seqs.items.length === 0) {
+    map.delete("sequences"); // absent == empty, byte-identical generation
+  }
+  // virtual sequences: the steps that start a removed sequence on this agent
+  const removedVseqs = new Set<string>();
+  const vseqs = doc.getIn(["virtual_sequences"]);
+  if (isSeq(vseqs)) {
+    for (let i = vseqs.items.length - 1; i >= 0; i--) {
+      const vs = vseqs.items[i];
+      const body = isMap(vs) ? vs.get("body", true) : undefined;
+      if (!isMap(vs) || !isSeq(body)) {
+        continue;
+      }
+      const before = body.items.length;
+      for (let j = body.items.length - 1; j >= 0; j--) {
+        const st = body.items[j];
+        if (isMap(st) && st.get("agent") === agent && gone.has(String(st.get("sequence")))) {
+          body.delete(j);
+        }
+      }
+      if (body.items.length === before) {
+        continue;
+      }
+      const vname = String(vs.get("name") ?? "");
+      if (body.items.length === 0) {
+        vseqs.delete(i);
+        removedVseqs.add(vname);
+        cascade.vseqsRemoved.unshift(vname);
+      } else {
+        cascade.vseqsEdited.unshift(vname);
+      }
+    }
+    pruneEmptySeq(doc, ["virtual_sequences"]);
+  }
+  // tests: a selector of a removed sequence, a `vseq:` of a removed virtual sequence
+  const tests = doc.getIn(["tests"]);
+  if (isSeq(tests)) {
+    for (const t of tests.items) {
+      if (!isMap(t)) {
+        continue;
+      }
+      const tname = String(t.get("name") ?? "");
+      const sel = t.get("sequence", true);
+      if (isMap(sel) && sel.get("agent") === agent && gone.has(String(sel.get("name")))) {
+        t.delete("sequence");
+        cascade.tests.push(tname);
+      }
+      if (removedVseqs.has(String(t.get("vseq")))) {
+        t.delete("vseq");
+        cascade.vseqTests.push(tname);
+      }
+    }
+  }
+  return cascade;
+}
+
+/** what `removeAgentSequence` would take with the sequence; null = no such sequence */
+export function sequenceCascade(text: string, agent: string, name: string): SequenceCascade | null {
+  return removeSequenceIn(parse(text), agent, name);
+}
+
+/**
+ * Removes a library sequence and what cannot stay without it: the steps of
+ * nested siblings that start it (a nested sequence left without a step goes
+ * too), the virtual-sequence steps that start it on this agent (an emptied
+ * virtual sequence goes too) and the test selectors that named any of them —
+ * such a test runs the agent's default sequence again. Each is a QuickUVM wall
+ * at generate. A missing sequence returns the ORIGINAL text.
+ */
+export function removeAgentSequence(text: string, agent: string, name: string): string {
+  const doc = parse(text);
+  return removeSequenceIn(doc, agent, name) === null ? text : doc.toString(TO_STRING);
+}
+
+/**
+ * Edits one field of a library sequence. The cascades are QuickUVM's own
+ * couplings: `field` exists only on `incrementing`, `steps` only on `nested`, a
+ * nested sequence has no `count` (a test's `count` override of it goes too),
+ * and a sequence other nested sequences start cannot become nested itself.
+ * `extra` carries what the new kind requires (`field` for incrementing, `steps`
+ * for nested). A value that changes nothing returns the ORIGINAL text.
+ */
+export function setAgentSequenceField(
+  text: string,
+  agent: string,
+  name: string,
+  field: SequenceField,
+  value: string | number | string[] | undefined,
+  extra: { field?: string; steps?: string[] } = {}
+): string {
+  const doc = parse(text);
+  const { map, js } = agentNode(doc, agent);
+  const seqs = map.get("sequences", true);
+  const node = isSeq(seqs)
+    ? seqs.items.find((s): s is YAMLMap => isMap(s) && s.get("name") === name)
+    : undefined;
+  const cur = sequencesOf(js).find((s) => s.name === name);
+  if (!node || !cur) {
+    throw new Error(`sequence "${name}" does not exist on agent "${agent}"`);
+  }
+  const curKind = (cur.kind ?? SEQUENCE_DEFAULT_KIND) as SequenceKind;
+  const next: SequenceSpec = {
+    name,
+    kind: curKind,
+    count: curKind === "nested" ? undefined : cur.count,
+    field: curKind === "incrementing" ? cur.field : undefined,
+    steps: curKind === "nested" && Array.isArray(cur.steps) ? cur.steps.map(String) : undefined,
+  };
+  switch (field) {
+    case "kind": {
+      const kind = (value === undefined || value === "" ? SEQUENCE_DEFAULT_KIND : value) as SequenceKind;
+      next.kind = kind;
+      next.field = kind === "incrementing" ? (extra.field ?? next.field) : undefined;
+      next.steps = kind === "nested" ? (extra.steps ?? next.steps) : undefined;
+      if (kind === "nested") {
+        next.count = undefined;
+        const users = sequencesOf(js)
+          .filter((s) => s.name !== name && Array.isArray(s.steps) && s.steps.includes(name))
+          .map((s) => s.name);
+        if (users.length) {
+          throw new Error(
+            `sequence "${name}" is a step of ${users.join(", ")} — a step cannot be a nested sequence itself`
+          );
+        }
+      }
+      break;
+    }
+    case "count":
+      if (curKind === "nested") {
+        throw new Error(`sequence "${name}" is nested: it has no item count — set it on its steps`);
+      }
+      next.count = value === undefined || value === "" ? undefined : Number(value);
+      break;
+    case "field":
+      next.field = value === undefined || value === "" ? undefined : String(value);
+      break;
+    case "steps":
+      next.steps = Array.isArray(value) ? value : [];
+      break;
+  }
+  checkSequenceShape(js, next);
+  const fresh = sequenceNode(doc, next);
+  const authored = ["kind", "count", "field", "steps"] as const;
+  const want = fresh.toJS(doc) as Record<string, unknown>;
+  const have = node.toJS(doc) as Record<string, unknown>;
+  if (authored.every((k) => JSON.stringify(want[k]) === JSON.stringify(have[k]))) {
+    return text; // nothing to change: no phantom edit
+  }
+  // in place, key by key: a comment on the entry and the keys this editor does
+  // not author stay where they are
+  for (const key of authored) {
+    const v = fresh.get(key, true);
+    if (v === undefined) {
+      node.delete(key);
+    } else {
+      node.set(key, v);
+    }
+  }
+  if (next.kind === "nested") {
+    // a test's `count` override of a sequence that is nested now is refused
+    const tests = doc.getIn(["tests"]);
+    if (isSeq(tests)) {
+      for (const t of tests.items) {
+        const sel = isMap(t) ? t.get("sequence", true) : undefined;
+        if (isMap(sel) && sel.get("agent") === agent && sel.get("name") === name) {
+          sel.delete("count");
+        }
+      }
+    }
+  }
+  return doc.toString(TO_STRING);
+}
+
+/** a test's selection of ONE library sequence (QuickUVM's `tests[].sequence`) */
+export interface TestSequenceSel {
+  agent: string;
+  name: string;
+  /** overrides the sequence's item count for this test (>= 1; not on `nested`) */
+  count?: number;
+}
+
+/**
+ * Sets (or, with `undefined`, removes) the library sequence a test runs instead
+ * of the agent's default. `sequence` and `vseq` are exclusive in QuickUVM, so
+ * selecting a sequence drops the test's `vseq`. Throws when the selector would
+ * be refused at generate (`testSequenceBlocker`, an undeclared sequence, a
+ * `count` on a nested one). A selection that changes nothing returns the
+ * ORIGINAL text.
+ */
+export function setTestSequence(
+  text: string,
+  test: string,
+  sel: TestSequenceSel | undefined
+): string {
+  const doc = parse(text);
+  const tests = doc.getIn(["tests"]);
+  const node = isSeq(tests)
+    ? tests.items.find((t): t is YAMLMap => isMap(t) && t.get("name") === test)
+    : undefined;
+  if (!node) {
+    throw new Error(`test "${test}" does not exist in the configuration`);
+  }
+  if (sel === undefined) {
+    if (node.get("sequence", true) === undefined) {
+      return text;
+    }
+    node.delete("sequence");
+    return doc.toString(TO_STRING);
+  }
+  const agent = (agentsOf(doc) ?? []).find((a) => a.name === sel.agent);
+  const why = testSequenceBlocker(agent);
+  if (why) {
+    throw new Error(`test "${test}" cannot run a sequence of agent "${sel.agent}": ${why}`);
+  }
+  const seq = sequencesOf(agent).find((s) => s.name === sel.name);
+  if (!seq && agent?.from_vip === undefined) {
+    throw new Error(`"${sel.name}" is not a sequence of agent "${sel.agent}"`);
+  }
+  if (sel.count !== undefined) {
+    if (!Number.isInteger(sel.count) || sel.count < 1) {
+      throw new Error(`test "${test}": the item count must be an integer >= 1`);
+    }
+    if (seq && (seq.kind ?? SEQUENCE_DEFAULT_KIND) === "nested") {
+      throw new Error(
+        `sequence "${sel.name}" is nested: it has no item count to override — set it on its steps`
+      );
+    }
+  }
+  const want = { agent: sel.agent, name: sel.name, ...(sel.count !== undefined ? { count: sel.count } : {}) };
+  const have = node.get("sequence", true);
+  if (
+    isMap(have) &&
+    node.get("vseq", true) === undefined &&
+    JSON.stringify(have.toJS(doc)) === JSON.stringify(want)
+  ) {
+    return text;
+  }
+  const fresh = doc.createNode(want) as YAMLMap;
+  fresh.flow = true;
+  node.delete("vseq"); // QuickUVM: "set either 'sequence' or 'vseq', not both"
+  node.set("sequence", fresh);
+  return doc.toString(TO_STRING);
+}
+
 // -------------------------------------- bench-level config (docs/07 line 3, P2)
 
 export interface RegisterModelSpec {
@@ -1619,6 +2190,7 @@ export function setProjectField(
   return doc.toString(TO_STRING);
 }
 
+/** `sequence` (the library sequence a test runs) has its own op, `setTestSequence` */
 export type TestField = "num_items" | "seeds" | "vseq";
 
 const TEST_DEFAULTS: Record<TestField, string | number> = {
@@ -1700,6 +2272,10 @@ export function setTestField(
           item.delete(field);
         } else {
           item.set(field, value);
+          if (field === "vseq") {
+            // QuickUVM: "set either 'sequence' (single-agent) or 'vseq', not both"
+            item.delete("sequence");
+          }
         }
         return doc.toString(TO_STRING);
       }
@@ -2669,6 +3245,19 @@ export type ScoreboardField =
  *  stays canonical, exactly like the omissions in `addScoreboard`. It does not force
  *  flow: the entry's existing style (flow or a hand-written block) stays. */
 export function setScoreboardField(
+  text: string,
+  name: string,
+  field: ScoreboardField,
+  value: string | number | undefined
+): string {
+  const out = setScoreboardFieldRaw(text, name, field, value);
+  if (out !== text) {
+    assertCPredictors(parse(out)); // the C predictor's walls, on the RESULT
+  }
+  return out;
+}
+
+function setScoreboardFieldRaw(
   text: string,
   name: string,
   field: ScoreboardField,

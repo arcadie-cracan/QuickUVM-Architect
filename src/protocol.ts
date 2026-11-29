@@ -81,6 +81,10 @@ export type ActionKind =
   | "editAgentPort"
   | "addVipAgent"
   | "editSubenvNamespace"
+  // D28: the agent's sequence library — `{op: add | remove | set, agent, name?,
+  // field?, value?}`; `editTest` also takes the fields `sequence`
+  // (`<agent>.<sequence>` or "") and `sequence.count`
+  | "editSequence"
   | "addTest"
   | "removeTest"
   | "editTest"

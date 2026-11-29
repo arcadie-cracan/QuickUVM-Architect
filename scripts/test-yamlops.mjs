@@ -1839,6 +1839,266 @@ test("addCoverage: an agent already covered returns the ORIGINAL text (the no-op
   assert.notEqual(ops.addCoverage(hand, "other"), hand, "a new agent is still added");
 });
 
+// ------------------------------------------- the sequence library (QuickUVM S2)
+
+/** a bench with two agents: `a` (a plain, an enum and a constrained input) and `b` */
+function seqBench() {
+  let t = ops.setDut(ops.newConfigText("s"), DUT);
+  t = ops.createAgent(t, {
+    name: "a",
+    inputs: [{ name: "x", width: 4 }, { name: "f", width: 2 }, { name: "c", width: 4 }],
+    outputs: [{ name: "y", width: 4 }],
+  });
+  t = ops.setAgentPortField(t, "a", "f", "enum", { P: 0, Q: 1 });
+  t = ops.setAgentPortField(t, "a", "c", "constraint", "c < 5");
+  return ops.createAgent(t, { name: "b", inputs: [{ name: "bx", width: 4 }], outputs: [] });
+}
+const seqsOf = (text, agent) => ops.parseQuvm(text).agents.find((a) => a.name === agent).sequences;
+
+test("addAgentSequence: flow entries, the defaults left out, one list per agent", () => {
+  let t = seqBench();
+  t = ops.addAgentSequence(t, "a", { name: "one", kind: "random", count: 1 });
+  t = ops.addAgentSequence(t, "a", { name: "many", kind: "random", count: 100 });
+  t = ops.addAgentSequence(t, "a", { name: "walk", kind: "incrementing", field: "x" });
+  t = ops.addAgentSequence(t, "a", { name: "box", kind: "nested", steps: ["one", "many", "one"] });
+  assert.deepEqual(seqsOf(t, "a"), [
+    { name: "one", count: 1 },
+    { name: "many" },
+    { name: "walk", kind: "incrementing", field: "x" },
+    { name: "box", kind: "nested", steps: ["one", "many", "one"] },
+  ]);
+  assert.match(t, /^ {6}- \{ name: one, count: 1 \}$/m, `not a one-line flow entry:\n${t}`);
+  assert.match(t, /^ {6}- \{ name: box, kind: nested, steps: \[ one, many, one \] \}$/m);
+  assert.equal(seqsOf(t, "b"), undefined, "the other agent got a library");
+  assert.throws(() => ops.addAgentSequence(t, "nope", { name: "z", kind: "random" }), /does not exist/);
+});
+
+test("addAgentSequence: the shapes QuickUVM refuses are refused first", () => {
+  const t = ops.addAgentSequence(seqBench(), "a", { name: "one", kind: "random" });
+  const add = (spec) => () => ops.addAgentSequence(t, "a", spec);
+  assert.throws(add({ name: "s", kind: "random", count: 0 }), />= 1/);
+  assert.throws(add({ name: "s", kind: "incrementing" }), /needs the field/);
+  assert.throws(add({ name: "s", kind: "incrementing", field: "f" }), /cannot be stepped/); // enum
+  assert.throws(add({ name: "s", kind: "incrementing", field: "c" }), /cannot be stepped/); // constrained
+  assert.throws(add({ name: "s", kind: "incrementing", field: "y" }), /cannot be stepped/); // sampled
+  assert.throws(add({ name: "s", kind: "random", field: "x" }), /incrementing sequence only/);
+  assert.throws(add({ name: "s", kind: "nested" }), /at least one step/);
+  assert.throws(add({ name: "s", kind: "nested", steps: ["s"] }), /itself/);
+  assert.throws(add({ name: "s", kind: "nested", steps: ["nope"] }), /not a plain sequence/);
+  assert.throws(add({ name: "s", kind: "nested", steps: ["one"], count: 3 }), /no item count/);
+  assert.throws(add({ name: "s", kind: "random", steps: ["one"] }), /nested sequence only/);
+  assert.throws(add({ name: "s", kind: "sideways" }), /unknown kind/);
+  // a nested sequence is not a step of another one (no cycles)
+  const nested = ops.addAgentSequence(t, "a", { name: "n", kind: "nested", steps: ["one"] });
+  assert.throws(
+    () => ops.addAgentSequence(nested, "a", { name: "m", kind: "nested", steps: ["n"] }),
+    /not a plain sequence/
+  );
+  assert.deepEqual(ops.incrementableFields(ops.parseQuvm(t).agents[0]), ["x"]);
+  assert.deepEqual(ops.nestableSteps(ops.parseQuvm(nested).agents[0], "n"), ["one"]);
+});
+
+test("sequenceNameBlocker: the generated namespace, across agents (quick-uvm exits 0 on these)", () => {
+  let t = ops.addAgentSequence(seqBench(), "a", { name: "smoke", kind: "random" });
+  t = ops.addTest(t, "nightly");
+  t = ops.addVirtualSequence(t, { name: "both", mode: "parallel",
+    steps: [{ agent: "a", sequence: "a_seq" }, { agent: "b", sequence: "b_seq" }] });
+  t = ops.addScoreboard(t, { name: "chk", source: "a" });
+  const no = (name, re) => assert.match(ops.sequenceNameBlocker(t, name) ?? "(accepted)", re, name);
+  no("smoke", /agent "a" already has/); // the same name on ANOTHER agent is one file written twice
+  assert.throws(() => ops.addAgentSequence(t, "b", { name: "smoke", kind: "random" }), /already has/);
+  no("a_seq", /default sequence/);
+  no("b_seq", /default sequence/);
+  no("b_driver", /generates for agent "b"/);
+  no("a_seq_item", /generates for agent "a"/);
+  no("a_if", /generates for agent "a"/);
+  no("nightly", /is a test/);
+  no("s_test", /is a test/);
+  no("both", /virtual sequence/);
+  no("chk", /scoreboard/);
+  no("soc_top_env", /for the DUT/);
+  no("soc_top", /for the DUT/);
+  no("begin", /keyword/);
+  no("2fast", /not a SystemVerilog identifier/);
+  assert.equal(ops.sequenceNameBlocker(t, "burst"), null);
+  // with no `tests:` key QuickUVM generates `test1`
+  const bare = ops.removeTest(ops.removeTest(t, "nightly"), "s_test");
+  assert.equal(ops.parseQuvm(bare).tests, undefined);
+  assert.match(ops.sequenceNameBlocker(bare, "test1"), /is a test/);
+  // a VIP reference has no library of its own
+  const vip = ops.addVipAgent(t, "io", "../vip/io.qvip");
+  assert.throws(() => ops.addAgentSequence(vip, "io", { name: "z", kind: "random" }), /VIP reference/);
+});
+
+test("setAgentSequenceField: kind / count / field / steps with their cascades; a no-op is the ORIGINAL text", () => {
+  let t = ops.addAgentSequence(seqBench(), "a", { name: "one", kind: "random", count: 3 });
+  t = ops.addAgentSequence(t, "a", { name: "two", kind: "directed" });
+  const get = (text, name) => seqsOf(text, "a").find((s) => s.name === name);
+  // no-ops
+  assert.equal(ops.setAgentSequenceField(t, "a", "one", "count", 3), t);
+  assert.equal(ops.setAgentSequenceField(t, "a", "one", "kind", "random"), t);
+  assert.equal(ops.setAgentSequenceField(t, "a", "one", "kind", ""), t, "empty = the default kind");
+  // count: the default deletes the key
+  assert.deepEqual(get(ops.setAgentSequenceField(t, "a", "one", "count", 100), "one"), { name: "one" });
+  assert.deepEqual(get(ops.setAgentSequenceField(t, "a", "one", "count", ""), "one"), { name: "one" });
+  assert.throws(() => ops.setAgentSequenceField(t, "a", "one", "count", 0), />= 1/);
+  assert.throws(() => ops.setAgentSequenceField(t, "a", "one", "count", 1.5), />= 1/);
+  // -> incrementing needs its field; leaving it drops the field
+  assert.throws(() => ops.setAgentSequenceField(t, "a", "one", "kind", "incrementing"), /needs the field/);
+  let inc = ops.setAgentSequenceField(t, "a", "one", "kind", "incrementing", { field: "x" });
+  assert.deepEqual(get(inc, "one"), { name: "one", kind: "incrementing", count: 3, field: "x" });
+  assert.throws(() => ops.setAgentSequenceField(inc, "a", "one", "field", "f"), /cannot be stepped/);
+  inc = ops.setAgentSequenceField(inc, "a", "one", "kind", "directed");
+  assert.deepEqual(get(inc, "one"), { name: "one", kind: "directed", count: 3 });
+  // -> nested needs steps, loses its count; leaving it drops the steps
+  assert.throws(() => ops.setAgentSequenceField(t, "a", "two", "kind", "nested"), /at least one step/);
+  const nest = ops.setAgentSequenceField(t, "a", "two", "kind", "nested", { steps: ["one", "one"] });
+  assert.deepEqual(get(nest, "two"), { name: "two", kind: "nested", steps: ["one", "one"] });
+  assert.throws(() => ops.setAgentSequenceField(nest, "a", "two", "count", 5), /no item count/);
+  assert.throws(() => ops.setAgentSequenceField(nest, "a", "two", "steps", []), /at least one step/);
+  assert.throws(() => ops.setAgentSequenceField(nest, "a", "two", "steps", ["two"]), /itself/);
+  // a STEP of a nested sequence cannot become nested
+  assert.throws(
+    () => ops.setAgentSequenceField(nest, "a", "one", "kind", "nested", { steps: ["two"] }),
+    /is a step of two/
+  );
+  assert.deepEqual(
+    get(ops.setAgentSequenceField(nest, "a", "two", "kind", "error"), "two"),
+    { name: "two", kind: "error" }
+  );
+  assert.throws(() => ops.setAgentSequenceField(t, "a", "nope", "count", 5), /does not exist/);
+  // a test's count override goes when the sequence it selects becomes nested
+  let sel = ops.addTest(t, "t1");
+  sel = ops.setTestSequence(sel, "t1", { agent: "a", name: "two", count: 7 });
+  sel = ops.setAgentSequenceField(sel, "a", "two", "kind", "nested", { steps: ["one"] });
+  assert.deepEqual(ops.parseQuvm(sel).tests.find((x) => x.name === "t1").sequence, { agent: "a", name: "two" });
+  // a hand-written comment and an unknown key on the entry survive an edit
+  const hand = t.replace("- { name: one, count: 3 }", "- { name: one, count: 3, mine: 1 } # keep");
+  assert.notEqual(hand, t);
+  const edited = ops.setAgentSequenceField(hand, "a", "one", "count", 9);
+  assert.match(edited, /- \{ name: one, count: 9, mine: 1 \} # keep/, edited);
+});
+
+test("removeAgentSequence: the cascade (nested steps, vseq steps, test selectors); missing = ORIGINAL text", () => {
+  let t = ops.addAgentSequence(seqBench(), "a", { name: "one", kind: "random" });
+  t = ops.addAgentSequence(t, "a", { name: "two", kind: "random" });
+  t = ops.addAgentSequence(t, "a", { name: "only_one", kind: "nested", steps: ["one", "one"] });
+  t = ops.addAgentSequence(t, "a", { name: "mixed", kind: "nested", steps: ["one", "two", "one"] });
+  t = ops.addAgentSequence(t, "b", { name: "bseq", kind: "random" });
+  t = ops.addVirtualSequence(t, { name: "v_one", mode: "sequential", steps: [{ agent: "a", sequence: "one" }] });
+  t = ops.addVirtualSequence(t, { name: "v_nested", mode: "sequential", steps: [{ agent: "a", sequence: "only_one" }] });
+  t = ops.addVirtualSequence(t, { name: "v_mixed", mode: "parallel",
+    steps: [{ agent: "a", sequence: "one" }, { agent: "b", sequence: "bseq" }] });
+  for (const [name, f] of [
+    ["t_one", (x) => ops.setTestSequence(x, "t_one", { agent: "a", name: "one", count: 4 })],
+    ["t_nested", (x) => ops.setTestSequence(x, "t_nested", { agent: "a", name: "only_one" })],
+    ["t_two", (x) => ops.setTestSequence(x, "t_two", { agent: "a", name: "two" })],
+    ["t_vseq", (x) => ops.setTestField(x, "t_vseq", "vseq", "v_one")],
+    ["t_vmixed", (x) => ops.setTestField(x, "t_vmixed", "vseq", "v_mixed")],
+  ]) {
+    t = f(ops.addTest(t, name));
+  }
+  assert.equal(ops.removeAgentSequence(t, "a", "nope"), t);
+  assert.equal(ops.removeAgentSequence(t, "nope", "one"), t);
+  assert.equal(ops.sequenceCascade(t, "a", "nope"), null);
+  assert.deepEqual(ops.sequenceCascade(t, "a", "one"), {
+    nestedEdited: ["mixed"],
+    nestedRemoved: ["only_one"],
+    tests: ["t_one", "t_nested"],
+    vseqsEdited: ["v_mixed"],
+    vseqsRemoved: ["v_one", "v_nested"],
+    vseqTests: ["t_vseq"],
+  });
+  const out = ops.parseQuvm(ops.removeAgentSequence(t, "a", "one"));
+  assert.deepEqual(out.agents[0].sequences, [{ name: "two" }, { name: "mixed", kind: "nested", steps: ["two"] }]);
+  assert.deepEqual(out.virtual_sequences, [
+    { name: "v_mixed", mode: "parallel", body: [{ agent: "b", sequence: "bseq" }] },
+  ]);
+  const byName = Object.fromEntries(out.tests.map((x) => [x.name, x]));
+  assert.equal(byName.t_one.sequence, undefined);
+  assert.equal(byName.t_nested.sequence, undefined);
+  assert.deepEqual(byName.t_two.sequence, { agent: "a", name: "two" });
+  assert.equal(byName.t_vseq.vseq, undefined);
+  assert.equal(byName.t_vmixed.vseq, "v_mixed");
+  // the last sequence takes the `sequences` key with it (absent == empty for the generator)
+  const last = ops.removeAgentSequence(t, "b", "bseq");
+  assert.equal("sequences" in ops.parseQuvm(last).agents[1], false);
+  assert.equal(ops.parseQuvm(last).virtual_sequences.find((v) => v.name === "v_mixed").body.length, 1);
+});
+
+test("setTestSequence: exclusive with vseq, the walls of the selector, the no-op invariant", () => {
+  let t = ops.addAgentSequence(seqBench(), "a", { name: "one", kind: "random" });
+  t = ops.addAgentSequence(t, "a", { name: "box", kind: "nested", steps: ["one"] });
+  t = ops.addVirtualSequence(t, { name: "v", mode: "sequential", steps: [{ agent: "a", sequence: "one" }] });
+  t = ops.addTest(t, "t1");
+  const test1 = (text) => ops.parseQuvm(text).tests.find((x) => x.name === "t1");
+  const sel = ops.setTestSequence(t, "t1", { agent: "a", name: "one" });
+  assert.match(sel, /- \{ name: t1, sequence: \{ agent: a, name: one \} \}/, sel);
+  assert.equal(ops.setTestSequence(sel, "t1", { agent: "a", name: "one" }), sel, "a no-op re-serialised");
+  assert.deepEqual(test1(ops.setTestSequence(sel, "t1", { agent: "a", name: "one", count: 9 })).sequence,
+    { agent: "a", name: "one", count: 9 });
+  // sequence <-> vseq: QuickUVM refuses both on one test
+  const v = ops.setTestField(sel, "t1", "vseq", "v");
+  assert.deepEqual(test1(v), { name: "t1", vseq: "v" });
+  assert.deepEqual(test1(ops.setTestSequence(v, "t1", { agent: "a", name: "box" })),
+    { name: "t1", sequence: { agent: "a", name: "box" } });
+  // removal
+  assert.deepEqual(test1(ops.setTestSequence(sel, "t1", undefined)), { name: "t1" });
+  assert.equal(ops.setTestSequence(t, "t1", undefined), t);
+  // the walls
+  assert.throws(() => ops.setTestSequence(t, "nope", { agent: "a", name: "one" }), /does not exist/);
+  assert.throws(() => ops.setTestSequence(t, "t1", { agent: "zz", name: "one" }), /does not exist/);
+  assert.throws(() => ops.setTestSequence(t, "t1", { agent: "a", name: "zz" }), /not a sequence of agent/);
+  assert.throws(() => ops.setTestSequence(t, "t1", { agent: "a", name: "box", count: 2 }), /no item count/);
+  assert.throws(() => ops.setTestSequence(t, "t1", { agent: "a", name: "one", count: 0 }), />= 1/);
+  const passive = ops.setAgentActive(t, "a", false);
+  assert.throws(() => ops.setTestSequence(passive, "t1", { agent: "a", name: "one" }), /passive agent/);
+  const replicated = ops.setAgentField(t, "a", "replicas", 2);
+  assert.throws(() => ops.setTestSequence(replicated, "t1", { agent: "a", name: "one" }), /replicated/);
+  const responder = ops.setAgentField(t, "a", "mode", "responder");
+  assert.throws(() => ops.setTestSequence(responder, "t1", { agent: "a", name: "one" }), /responder/);
+});
+
+test("removeAgent / renameAgent: a test's sequence selector follows the agent", () => {
+  let t = ops.addAgentSequence(seqBench(), "a", { name: "one", kind: "random" });
+  t = ops.setTestSequence(ops.addTest(t, "t1"), "t1", { agent: "a", name: "one" });
+  const renamed = ops.parseQuvm(ops.renameAgent(t, "a", "front"));
+  assert.deepEqual(renamed.tests.find((x) => x.name === "t1").sequence, { agent: "front", name: "one" });
+  const removed = ops.parseQuvm(ops.removeAgent(t, "a"));
+  assert.deepEqual(removed.tests.find((x) => x.name === "t1"), { name: "t1" });
+});
+
+test("C predictor: legal on the bench's only single-stream scoreboard — every other edit is refused first", () => {
+  let t = ops.setDut(ops.newConfigText("s"), DUT);
+  t = ops.createAgent(t, { name: "a", inputs: [{ name: "x", width: 4 }], outputs: [{ name: "y", width: 4 }] });
+  t = ops.createAgent(t, { name: "b", inputs: [{ name: "bx", width: 4 }], outputs: [{ name: "by", width: 4 }] });
+  const one = ops.addScoreboard(t, { name: "sb1", source: "a" });
+  const blocker = (text, name) => ops.cPredictorBlocker(ops.parseQuvm(text), name);
+  assert.equal(blocker(one, "sb1"), null);
+  assert.equal(blocker(one, "nope"), null, "an unknown scoreboard has nothing to refuse");
+  const c = ops.setScoreboardField(one, "sb1", "reference_model.language", "c");
+  assert.deepEqual(ops.parseQuvm(c).analysis.scoreboards[0].reference_model, { language: "c" });
+  // a second scoreboard next to a C one, a monitor or a window on it
+  assert.throws(() => ops.addScoreboard(c, { name: "sb2", source: "b" }), /predicts in C.*only scoreboard/);
+  assert.throws(() => ops.setScoreboardField(c, "sb1", "monitor", "b"), /two-stream/);
+  assert.throws(() => ops.setScoreboardField(c, "sb1", "window.boundary", "y"), /windowed/);
+  // ... and back to SystemVerilog frees all three
+  const sv = ops.setScoreboardField(c, "sb1", "reference_model.language", "sv");
+  assert.equal(ops.parseQuvm(sv).analysis.scoreboards[0].reference_model, undefined);
+  const two = ops.addScoreboard(sv, { name: "sb2", source: "b" });
+  // with two scoreboards the language cannot be set on either
+  assert.match(blocker(two, "sb1"), /only scoreboard/);
+  assert.throws(() => ops.setScoreboardField(two, "sb2", "reference_model.language", "c"), /only scoreboard/);
+  // the other shapes QuickUVM refuses
+  assert.match(blocker(ops.setScoreboardField(one, "sb1", "monitor", "b"), "sb1"), /two-stream/);
+  assert.match(blocker(ops.setAgentField(one, "b", "replicas", 2), "sb1"), /replicated/);
+  const wide = ops.setAgentPortWidth(one, "a", "x", 65);
+  assert.match(blocker(wide, "sb1"), /at most 64 bits/);
+  assert.equal(blocker(ops.setAgentPortWidth(one, "a", "x", 64), "sb1"), null);
+  // an edit that is not about the predictor still works next to a legal C one
+  assert.equal(ops.parseQuvm(ops.setScoreboardField(c, "sb1", "max_latency", 5)).analysis.scoreboards[0].max_latency, 5);
+});
+
 if (failures) {
   console.error(`\n${failures} tests failed`);
   process.exit(1);
