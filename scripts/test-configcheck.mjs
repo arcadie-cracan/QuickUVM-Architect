@@ -729,4 +729,86 @@ ${tail}`;
   assert.doesNotThrow(() => check(two("", "enum: { IDLE: 0,"), MODEL));
 });
 
+// ---- the sole scoreboard on an agent that is not the first (QuickUVM#137)
+test("sb-source-not-first: the only single-stream scoreboard on another agent than the first", () => {
+  const bench = (sbs, extra = "") => `dut: { name: soc_top, clock: clk, reset: '' }
+${extra}agents:
+  - name: a
+    interface: a_if
+    sequence_item: a_item
+    ports: { inputs: [ { name: din, width: 8 } ] }
+  - name: b
+    interface: b_if
+    sequence_item: b_item
+    ports: { outputs: [ { name: dout, width: 16 } ] }
+analysis:
+  scoreboards:
+${sbs.map((s) => `    - ${s}`).join("\n")}
+`;
+  const only = (r) => r.findings.filter((f) => f.kind === "sb-source-not-first");
+  const bad = check(bench(["{ name: sb1, source: b }"]), MODEL);
+  const [f] = only(bad);
+  assert.equal(only(bad).length, 1);
+  assert.equal(f.severity, "error");
+  assert.deepEqual(f.params, { sb: "sb1", named: 1, agent: "b", first: "a", node: "sb1" });
+  // the quick fix needs the agent to move: it is in the code
+  assert.equal(f.code, "quickuvm.sb-source-not-first:b");
+  // on the `source` value, where the user reads the name
+  assert.equal(bad.text.slice(...f.span), "b");
+  // an unnamed entry is drawn as `sbd`
+  const [u] = only(check(bench(["{ source: b }"]), MODEL));
+  assert.deepEqual(u.params, { sb: "sbd", named: 0, agent: "b", first: "a", node: "sbd" });
+  // not this shape
+  for (const [why, sbs, extra] of [
+    ["on the first agent", ["{ name: sb1, source: a }"]],
+    ["two scoreboards", ["{ name: sb1, source: b }", "{ name: sb2, source: a }"]],
+    ["two-stream", ["{ name: sb1, source: b, monitor: a }"]],
+    ["a source that names nobody (sb-unknown-agent)", ["{ name: sb1, source: nobody }"]],
+    ["a VIP", ["{ name: sb1, source: b }"], "kind: vip\n"],
+  ]) {
+    assert.deepEqual(only(check(bench(sbs, extra ?? ""), MODEL)), [], why);
+  }
+  // a merge key: the entry read here may not be the one generated
+  const merged = bench(["{ name: sb1, source: b }"], "x: &p { active: false }\n").replace(
+    "  - name: b\n", "  - <<: *p\n    name: b\n");
+  assert.deepEqual(only(check(merged, MODEL)), []);
+  // junk, with and without a syntax error: no throw
+  for (const junk of [
+    bench(["5"]), bench([""]), bench(["{ source: }"]), bench(["{ name: sb1, source: b"]),
+    "agents: 5\nanalysis:\n  scoreboards:\n    - { source: b }\n",
+    // a `source` that is not a string (it threw in the cross-block test, and
+    // took every finding of the file with it)
+    bench(["{ source: 7 }"]), bench(["{ source: [ b ] }"]), bench(["{ source: { b: 1 } }"]),
+    bench(["{ name: sb1, source: a, monitor: 7 }"]),
+  ]) {
+    assert.doesNotThrow(() => check(junk, MODEL), junk);
+  }
+  // the first agent is the first ENTRY: with a null in front the generator
+  // refuses the file, and the finding does not read around it
+  const nullFirst = bench(["{ name: sb1, source: b }"]).replace("agents:\n", "agents:\n  -\n");
+  assert.deepEqual(only(check(nullFirst, MODEL)), []);
+  // where quick-uvm would refuse the MOVED bench (a parameterized first agent)
+  // the repair is not offered: no code for the quick fix, `blocked` for the texts
+  const params = bench(["{ name: sb1, source: b }"]).replace(
+    "  - name: a\n", "  - name: a\n    parameters: [ { name: W, default: 8 } ]\n");
+  const [blocked] = only(check(params, MODEL));
+  assert.equal(blocked.params.blocked, 1);
+  assert.equal(blocked.code, undefined);
+  assert.equal(blocked.severity, "error");
+  // a VIP agent as the first one: reported (its item is another package's)
+  const vipFirst = `dut: { name: soc_top, clock: clk, reset: '' }
+layout: packaged
+agents:
+  - { name: io, from_vip: vip/io.qvip }
+  - name: b
+    interface: b_if
+    sequence_item: b_item
+    ports: { outputs: [ { name: dout, width: 16 } ] }
+analysis:
+  scoreboards:
+    - { name: sb1, source: b }
+`;
+  assert.deepEqual(only(check(vipFirst, MODEL)).map((x) => [x.params.agent, x.params.first]), [["b", "io"]]);
+});
+
 console.log(`\ntest-configcheck: ${passed} tests passed.`);

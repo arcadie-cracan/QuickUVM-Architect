@@ -335,4 +335,42 @@ test("enum-clash: on the later port's pin and on both agents' boxes, no one-clic
   assert.ok(statusIdsTb(decos, new Set(["agent:a", "agent:b", "env"])).has("agent:a"));
 });
 
+test("sb-source-not-first: on the scoreboard's box, with the move as its repair", () => {
+  const decos = decosFromFindings([
+    F("sb-source-not-first", "error", { sb: "sb1", named: 1, agent: "b", first: "a", node: "sb1" }),
+  ]);
+  assert.deepEqual(decos.map((d) => [d.scope, d.name, d.key]), [["scoreboard", "sb1", "sb1"]]);
+  assert.match(decos[0].message, /first agent \("a"\)/);
+  assert.match(decos[0].message, /generate and not elaborate/);
+  // the text beside the fix names BOTH ways out, as the Problems message does
+  assert.match(decos[0].message, /make "b" the first agent, or add a scoreboard on "a" as well/);
+  // where the move would be refused there is no fix, and the text says why
+  const blocked = decosFromFindings([
+    F("sb-source-not-first", "error", { sb: "sb1", named: 1, agent: "b", first: "a", node: "sb1", blocked: 1 }),
+  ]);
+  assert.deepEqual(blocked[0].fixes, []);
+  assert.match(blocked[0].message, /add a scoreboard on "a" as well \("b" cannot be moved first: "a" is parameterized\)/);
+  assert.doesNotMatch(blocked[0].message, /make "b" the first agent/);
+  assert.deepEqual(decos[0].fixes, [
+    { label: 'Make "b" the first agent', action: "makeAgentFirst", args: { agent: "b" } },
+  ]);
+  // at the Env level: the scoreboard's own box
+  const env = statusIdsTb(decos, new Set(["agent:a", "agent:b", "sb:sb1"]));
+  assert.equal(env.get("sb:sb1").severity, "error");
+  assert.equal(env.get("sb:sb1").fixes.length, 1);
+  // at the root the box is not drawn: Env carries it, named, with the repair
+  const root = statusIdsTb(decos, new Set(["dut", "env"]));
+  assert.match(root.get("env").messages[0], /^sb1: /);
+  assert.equal(root.get("env").fixes.length, 1);
+  // the tree: the scoreboard's row and Env above it
+  const tree = statusIdsTree(decos);
+  assert.ok(tree.has("sb:sb1") && tree.has("env"));
+  // an entry the diagram does not draw (no key) lands on Env, never on a box
+  const undrawn = decosFromFindings([
+    F("sb-source-not-first", "error", { sb: "sbd", named: 0, agent: "b", first: "a" }),
+  ]);
+  assert.equal(undrawn[0].key, undefined);
+  assert.deepEqual([...statusIdsTb(undrawn, new Set(["sb:sbd", "env"])).keys()], ["env"]);
+});
+
 console.log(`\ntest-status: ${passed} tests passed.`);

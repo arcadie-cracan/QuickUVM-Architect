@@ -207,6 +207,30 @@ export function decosFromFindings(
         }
         break;
       }
+      case "sb-source-not-first": {
+        // on the scoreboard's box (at the root it bubbles onto Env): the repair
+        // is the Problems quick-fix's — the source agent moved first — and is
+        // not offered where quick-uvm would refuse the moved bench (`blocked`)
+        const sb = String(f.params.sb ?? "sbd");
+        const key = typeof f.params.node === "string" ? f.params.node : undefined;
+        out.push({
+          scope: "scoreboard",
+          name: sb,
+          ...(key ? { key } : {}),
+          severity: f.severity,
+          message: text(
+            `the bench's only scoreboard reads agent "${agent}", but quick-uvm generates a single-stream scoreboard for the transactions of the first agent ("${String(f.params.first)}") — the bench would generate and not elaborate${
+              f.params.blocked
+                ? `; add a scoreboard on "${String(f.params.first)}" as well ("${agent}" cannot be moved first: "${String(f.params.first)}" is parameterized)`
+                : `; make "${agent}" the first agent, or add a scoreboard on "${String(f.params.first)}" as well`
+            }`
+          ),
+          fixes: f.params.blocked
+            ? []
+            : [{ label: `Make "${agent}" the first agent`, action: "makeAgentFirst", args: { agent } }],
+        });
+        break;
+      }
       case "constraint-semicolon": {
         // on the agent's box, and on the DUT pin when it is a port's own
         // constraint; ONE repair for the file (the Problems quick-fix's)
