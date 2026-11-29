@@ -1712,7 +1712,15 @@ designs — do not reintroduce the name collision.
   `cGuarded`; scenario 18 holds each wall against the generator and prints
   another line the day one of them falls. `setAgentField` and
   `setAgentPortWidth` return the ORIGINAL text for a value the key already
-  has (`textOrOriginal`; they re-serialised a hand-formatted file). Switching the language
+  has (`textOrOriginal`; they re-serialised a hand-formatted file). In the
+  panel a refusal is SILENT by construction — the host writes nothing, so no
+  `config/full` comes — and the Width and Replicas fields went on showing the
+  refused number: they are `hostCheckedCount` inputs now, which show the
+  YAML's value again the moment the edit is sent (the Kind select's rule,
+  item 7) and never send unparsable text or a value below 1 (the Replicas
+  field sent "" for a typo, which DELETED the key). Any new field the host
+  may refuse needs the same: a control that keeps what was typed is a claim
+  about the YAML. Switching the language
   over an ALREADY GENERATED bench is refused by quick-uvm itself (the old
   `…_reference_model.svh` has a `prediction_logic` section the bridge has no
   place for; the extension passes no `--allow-drop`): part 1 says to delete

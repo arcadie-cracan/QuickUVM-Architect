@@ -230,6 +230,13 @@ confirmation) adds its messages here as well, at implementation time.
   the repair included. A user type or an enum on a field, a wide field on any
   other agent, a VIP agent and `kind: selftest` are not walls (quick-uvm
   generates them next to a C predictor) and are not refused.
+  A refusal sends nothing back to the webview (no `config/full` follows an
+  edit that wrote nothing), so the two number fields the host can refuse —
+  a port's **Width** and the agent's **Replicas** — show the YAML's value
+  again as soon as the edit is sent, and the re-render that follows a written
+  edit shows the new one (`hostCheckedCount` in
+  `src/webview/inspector-view.ts`; the rule of the sequence editor's Kind
+  select). Text the browser cannot parse and a value below 1 are not sent.
 - **Context menu in the RTL views** (from the quick-wins validation, Jul 2026):
   a right-click offers the target's actions — on a **child block** in the
   schematic: "Open schematic" (only if it has a schematic), "Go to source" (the

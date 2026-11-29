@@ -1181,6 +1181,40 @@ function tbSelect(
 }
 
 /**
+ * A whole-number field (>= 1) whose edit the HOST may refuse: a wall of the
+ * generator's that this panel does not check (a field over 64 bits or `replicas`
+ * under a C predictor, `replicas` next to a second agent). A refusal sends
+ * nothing back — no `config/full` follows it — so a field that kept what was
+ * typed went on showing a value the YAML does not have. It shows the YAML's
+ * value again as soon as the edit is sent; the re-render that follows a WRITTEN
+ * edit shows the new one (the rule of the sequence editor's Kind select).
+ *
+ * Text the browser cannot parse reads as "" and a value below 1 is refused by
+ * QuickUVM: neither is sent. `emptyResets`: an emptied field means "back to the
+ * default" and is sent as ""; where the host has no such edit it is not sent.
+ */
+function hostCheckedCount(
+  shown: string,
+  send: (value: string) => void,
+  emptyResets: boolean
+): HTMLInputElement {
+  const input = h("input", "prop");
+  input.type = "number";
+  input.min = "1";
+  input.value = shown;
+  input.addEventListener("change", () => {
+    const typed = input.value;
+    const sendable =
+      !input.validity.badInput && (typed === "" ? emptyResets : /^[1-9]\d*$/.test(typed));
+    input.value = shown;
+    if (sendable && typed !== shown) {
+      send(typed);
+    }
+  });
+  return input;
+}
+
+/**
  * The subenv property editor (docs/07 line 3, P5): per-instance class NAMESPACING.
  *
  * The default (`namespace` absent) is AUTO, and it is the interesting one: QuickUVM
@@ -1272,11 +1306,12 @@ function tbAgentPorts(agent: QuvmAgent): void {
       cur = info;
       switch (id) {
         case "width": {
-          const wIn = h("input", "prop");
-          wIn.type = "number";
-          wIn.min = "1";
-          wIn.value = p.width != null ? String(p.width) : "";
-          wIn.addEventListener("change", () => send("width", wIn.value));
+          // (an emptied width is no edit on the host: the key goes at 1, by ⟲)
+          const wIn = hostCheckedCount(
+            p.width != null ? String(p.width) : "",
+            (v) => send("width", v),
+            false
+          );
           ctx.root.append(prow("Width", wIn));
           break;
         }
@@ -1762,11 +1797,11 @@ function tbAgentEditor(agent: QuvmAgent): void {
         break;
       }
       case "replicas": {
-        const repIn = h("input", "prop");
-        repIn.type = "number";
-        repIn.min = "1";
-        repIn.value = agent.replicas != null ? String(agent.replicas) : "";
-        repIn.addEventListener("change", () => send("replicas", repIn.value));
+        const repIn = hostCheckedCount(
+          agent.replicas != null ? String(agent.replicas) : "",
+          (v) => send("replicas", v),
+          true
+        );
         ctx.root.append(prow("Replicas", repIn));
         if ((agent.replicas ?? 1) > 1) {
           ctx.root.append(
