@@ -736,10 +736,68 @@ test("setAgentPortField: a constraint is written without its closing semicolon",
   assert.equal("constraint" in ops.parseQuvm(ops.setAgentPortField(plain, "cmd", "op", "constraint", ";")).agents[0].ports.inputs[0], false);
   assert.equal(ops.setAgentPortField(base, "cmd", "op", "constraint", " ; "), base);
   assert.equal(ops.setAgentPortField(base, "cmd", "op", "constraint", undefined), base);
+  // (the whole-file repair is stripConstraintSemicolons, below)
   // a constraint the file already holds WITH a semicolon is repaired by retyping it
   const old = plain.replace("constraint: op != 0", "constraint: op != 0;");
   assert.equal(constraintOf(old), "op != 0;");
   assert.equal(constraintOf(ops.setAgentPortField(old, "cmd", "op", "constraint", "op != 0;")), "op != 0");
+});
+
+test("stripConstraintSemicolons: every closing semicolon in one edit, the rest of the file untouched", () => {
+  const file = `# a hand-written bench
+dut: { name: soc_top, reset: '' }
+agents:
+  - name: a
+    interface: a_if
+    sequence_item: a_item
+    constraints:
+      - "x != 0;"   # the list's first rule
+      - x < 9
+      - ';'
+    ports:
+      inputs:
+        - { name: x, width: 4, constraint: 'x != 3; ' }   # a port's rule
+        - { name: y, width: 4, constraint: "y != 1; y != 2" }
+        - { name: z, width: 4, constraint: ';' }
+      outputs: [ { name: q, width: 4, randomize: false } ]
+  - name: b
+    interface: b_if
+    sequence_item: b_item
+    constraints: [ ' ; ' ]
+    ports:
+      inputs: [ { name: w, width: 4 } ]
+`;
+  const fixed = ops.stripConstraintSemicolons(file);
+  const cfg = ops.parseQuvm(fixed);
+  assert.deepEqual(cfg.agents[0].constraints, ["x != 0", "x < 9"], "the list: stripped, the empty entry gone");
+  assert.deepEqual(
+    cfg.agents[0].ports.inputs.map((p) => p.constraint),
+    ["x != 3", "y != 1; y != 2", undefined],
+    "the ports: stripped at the END only, a constraint that was only a semicolon goes"
+  );
+  assert.equal("constraints" in cfg.agents[1], false, "a list this edit emptied goes");
+  // the text around it is the user's: comments, quote style, flow style
+  // (the library sets the spacing before a comment itself, on any edit)
+  for (const kept of [/^# a hand-written bench$/m, /- "x != 0"\s+# the list's first rule/, /constraint: 'x != 3' \}\s+# a port's rule/, /"y != 1; y != 2"/]) {
+    assert.match(fixed, kept);
+  }
+  // nothing left to strip: the ORIGINAL text, and no finding-shaped residue
+  assert.equal(ops.stripConstraintSemicolons(fixed), fixed);
+  assert.equal(/;\s*['"]?\s*(#.*)?$/m.test(fixed.replace(/y != 1; y != 2/, "")), false, fixed);
+  // a file with no constraint, no agents, or a shape being typed: unchanged, no throw
+  for (const t of ["", "agents:\n", "agents: 5\n", "agents:\n  - \n", "agents:\n  - name: a\n    constraints: 5\n    ports: 3\n"]) {
+    assert.equal(ops.stripConstraintSemicolons(t), t, JSON.stringify(t));
+  }
+  // an aliased constraint is repaired at its anchor, for every user of it
+  const aliased = `agents:
+  - name: a
+    ports:
+      inputs:
+        - { name: x, constraint: &c 'x != 0;' }
+        - { name: y, constraint: *c }
+`;
+  const al = ops.parseQuvm(ops.stripConstraintSemicolons(aliased));
+  assert.deepEqual(al.agents[0].ports.inputs.map((p) => p.constraint), ["x != 0", "x != 0"]);
 });
 
 test("clock domains: mapping <-> list, add/edit/remove, cascade onto the agents", () => {

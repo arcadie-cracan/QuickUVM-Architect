@@ -2264,6 +2264,9 @@ endpackage
     );
     const byHand = taster.final.replace(`constraint: ${candy.FLAVOR_RULE}`, `constraint: ${candy.FLAVOR_RULE};`);
     assert.notEqual(byHand, taster.final, "the hand-written semicolon was not applied");
+    // the repair of the `constraint-semicolon` finding brings the tutorial's text back
+    assert.equal(ops.stripConstraintSemicolons(byHand), taster.final,
+      "the repair of a hand-written semicolon must give back the bench the gestures write");
     const semi = refused(byHand);
     if (semi.status !== 0) {
       console.log("  ok    candy: a constraint that ends with ; is REFUSED by the generator (fixed upstream); the mutation writes it without");

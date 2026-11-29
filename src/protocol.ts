@@ -85,6 +85,9 @@ export type ActionKind =
   // field?, value?}`; `editTest` also takes the fields `sequence`
   // (`<agent>.<sequence>` or "") and `sequence.count`
   | "editSequence"
+  // the repair of the `constraint-semicolon` finding: no arguments — every
+  // closing `;` of the file's constraints goes in one edit
+  | "fixConstraints"
   | "addTest"
   | "removeTest"
   | "editTest"

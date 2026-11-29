@@ -6,18 +6,21 @@
 // `subenvs` + `agents` is LEGAL now (boundary agents, H2) — the old
 // hard "hybrid" diagnostic was REMOVED; do not reintroduce it.
 
-import { Document, isMap, isSeq } from "yaml";
+import { Document, isMap, isScalar, isSeq, visit } from "yaml";
 import type { ProjectModel } from "./model";
 import { coveredAgent } from "./coverage";
 import { isCrossBlockSb, scoreboardNodeIds } from "./quickuvm";
 import type { QuvmConfig } from "./quickuvm";
-import { sequenceIssues } from "./sequences";
+import { no, sequenceIssues } from "./sequences";
 
 /** the prefix of the diagnostic code that carries the width quick-fix */
 export const WIDTH_CODE = "quickuvm.width";
 /** the prefix of the diagnostic code that carries the reset quick-fix
  *  (`quickuvm.reset-undriven:<repair>:<port>`, repair = external | clear) */
 export const RESET_CODE = "quickuvm.reset-undriven";
+/** the diagnostic code that carries the constraint quick-fix (no parameters:
+ *  the repair strips every closing semicolon of the file in one edit) */
+export const CONSTRAINT_CODE = "quickuvm.constraint-semicolon";
 
 export type FindingKind =
   /** dut.name does not exist in the current model — {module} */
@@ -54,7 +57,15 @@ export type FindingKind =
    *  entry whose stepped field / nested step is no longer legal. The editor's
    *  own gestures do not write these; a gesture elsewhere can (an agent made
    *  passive, a stepped field given an enum). A YAML-internal rule. */
-  | "sequence-unusable";
+  | "sequence-unusable"
+  /** a constraint that ends with `;` — {agent, port} for a port's `constraint:`,
+   *  {agent, index} for an entry of the agent's `constraints:` list. quick-uvm
+   *  appends the semicolon when it renders the item's constraint block, so the
+   *  file's own makes `;;`: the configuration validates, `generate` exits 0 and
+   *  the item does not compile (probed on quick-uvm 1.3.0, Xcelium `*E,ILLPRI`;
+   *  QuickUVM#131). Only what the generator RENDERS is reported
+   *  (`constraintSemicolons`). Carries `code`. A YAML-internal rule. */
+  | "constraint-semicolon";
 
 export interface Finding {
   kind: FindingKind;
@@ -70,6 +81,59 @@ export interface CheckResult {
   findings: Finding[];
   /** the agent ports that disappeared from the model (graceful invalidation) */
   orphans: string[];
+}
+
+/** one constraint whose closing `;` quick-uvm would double */
+export interface ConstraintSemicolon {
+  agent: string;
+  agentIndex: number;
+  /** a port's `constraint:` — the port and its index in `ports.inputs` */
+  port?: string;
+  portIndex?: number;
+  /** an entry of the agent's `constraints:` list */
+  index?: number;
+}
+
+/**
+ * The constraints of `cfg` that end with `;` AND that quick-uvm renders — each
+ * probed on 1.3.0:
+ *   - every string entry of an agent's `constraints:` list (rendered for an
+ *     active and a passive agent alike);
+ *   - the `constraint:` of a port in `ports.inputs` that is randomized. With
+ *     `randomize: false` (or a YAML 1.1 `no`) the generator REFUSES the
+ *     configuration for that reason, and it refuses a constraint on an output;
+ *     a constraint on an inout is accepted and rendered nowhere. None of those
+ *     is this finding: its message says what the generated class contains.
+ * Trailing white space counts (`x != 0; ` is rendered `x != 0; ;`). Defensive:
+ * it runs on every edit of a half-typed file.
+ */
+export function constraintSemicolons(cfg: QuvmConfig): ConstraintSemicolon[] {
+  const ends = (v: unknown): boolean => typeof v === "string" && /;\s*$/.test(v);
+  const out: ConstraintSemicolon[] = [];
+  const agents: unknown[] = Array.isArray(cfg?.agents) ? cfg.agents : [];
+  agents.forEach((raw, agentIndex) => {
+    if (!raw || typeof raw !== "object") {
+      return;
+    }
+    const a = raw as { name?: unknown; constraints?: unknown; ports?: { inputs?: unknown } | null };
+    const agent = typeof a.name === "string" ? a.name : "";
+    const inputs: unknown[] = Array.isArray(a.ports?.inputs) ? (a.ports?.inputs as unknown[]) : [];
+    inputs.forEach((p, portIndex) => {
+      if (!p || typeof p !== "object") {
+        return;
+      }
+      const port = p as { name?: unknown; constraint?: unknown; randomize?: unknown };
+      if (ends(port.constraint) && !no(port.randomize)) {
+        out.push({ agent, agentIndex, port: typeof port.name === "string" ? port.name : "", portIndex });
+      }
+    });
+    (Array.isArray(a.constraints) ? a.constraints : []).forEach((c: unknown, index: number) => {
+      if (ends(c)) {
+        out.push({ agent, agentIndex, index });
+      }
+    });
+  });
+  return out;
 }
 
 /** The span of a yaml node ([start, valEnd] from range), or null. */
@@ -119,17 +183,21 @@ export function checkConfig(
   const modelPorts = new Map((def?.ports ?? []).map((p) => [p.name, p.width]));
   const claimedBy = new Map<string, string>();
   const agentsNode = ydoc.getIn(["agents"]);
-  const agents = cfg.agents ?? [];
+  // (a file being typed: `agents: 5`, a bare `-` entry, `inputs: 5`, a null
+  // port — the host calls this on every edit, and a throw here stops the
+  // diagnostics of the whole file)
+  const agents = Array.isArray(cfg.agents) ? cfg.agents : [];
 
   agents.forEach((agent, ai) => {
-    const agentName = agent.name;
+    const agentName = agent?.name;
     if (!agentName) {
       return;
     }
     for (const side of ["inputs", "outputs"] as const) {
-      const list = agent.ports?.[side] ?? [];
+      const ports = agent.ports?.[side];
+      const list = Array.isArray(ports) ? ports : [];
       list.forEach((p, pi) => {
-        if (!p.name) {
+        if (!p?.name) {
           return;
         }
         const span = spanOf(getPortNode(agentsNode, ai, side, pi));
@@ -192,7 +260,7 @@ export function checkConfig(
   // broken input stub and an error badge, with the repair one click away. The
   // cross-block endpoints (`<subenv>.<agent>`) live in other files — not checked.
   const agentNames = new Set(
-    agents.map((a) => a.name).filter((n): n is string => Boolean(n))
+    agents.map((a) => a?.name).filter((n): n is string => Boolean(n))
   );
   const subenvNames = new Set(
     (cfg.subenvs ?? []).map((s) => s.name).filter((n): n is string => Boolean(n))
@@ -250,7 +318,20 @@ export function checkConfig(
   // empty here. Judging such a file would raise errors on a configuration
   // that generates — it is not judged (the whole extension reads merge keys
   // this way; a finding with a repair must not be built on that).
-  const usesMerge = /(^|\n)\s*(-\s+)?<<\s*:/.test(ydoc.toString());
+  // Read from the NODES — a key `<<`, in a block or a flow mapping. The first
+  // cut tested `ydoc.toString()`, which THROWS on a document with a syntax
+  // error ("Document with errors cannot be stringified"): the host calls this
+  // on every edit, so a half-typed file stopped the diagnostics altogether.
+  let usesMerge = false;
+  visit(ydoc, {
+    Pair(_key, pair) {
+      if (isScalar(pair.key) && pair.key.value === "<<") {
+        usesMerge = true;
+        return visit.BREAK;
+      }
+      return undefined;
+    },
+  });
   for (const issue of usesMerge ? [] : sequenceIssues(cfg)) {
     const ai = agentIndex(issue.agent);
     const node =
@@ -275,6 +356,25 @@ export function checkConfig(
         why: issue.why,
         ...(issue.detail !== undefined ? { detail: issue.detail } : {}),
       },
+    });
+  }
+  // a constraint with its own closing `;` — rendered `;;` (QuickUVM#131). Not
+  // judged through a merge key either: the port may not be the one read here.
+  for (const c of usesMerge ? [] : constraintSemicolons(cfg)) {
+    const node =
+      c.port !== undefined
+        ? (ydoc.getIn(["agents", c.agentIndex, "ports", "inputs", c.portIndex, "constraint"], true) ??
+          ydoc.getIn(["agents", c.agentIndex, "ports", "inputs", c.portIndex], true))
+        : ydoc.getIn(["agents", c.agentIndex, "constraints", c.index], true);
+    findings.push({
+      kind: "constraint-semicolon",
+      span: spanOf(node) ?? spanOf(ydoc.getIn(["agents", c.agentIndex], true)),
+      severity: "error",
+      params: {
+        agent: c.agent,
+        ...(c.port !== undefined ? { port: c.port } : { index: c.index ?? 0 }),
+      },
+      code: CONSTRAINT_CODE,
     });
   }
   const undriven = undrivenReset(cfg);

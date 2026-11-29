@@ -185,6 +185,27 @@ export function decosFromFindings(
         );
         break;
       }
+      case "constraint-semicolon": {
+        // on the agent's box, and on the DUT pin when it is a port's own
+        // constraint; ONE repair for the file (the Problems quick-fix's)
+        const msg = text(
+          f.params.port !== undefined
+            ? `the constraint of port "${port}" ends with ";" — quick-uvm adds the semicolon itself, and the generated class would have ";;" and would not compile`
+            : `a constraint of agent "${agent}" ends with ";" — quick-uvm adds the semicolon itself, and the generated class would have ";;" and would not compile`
+        );
+        const fixes: StatusFix[] = [
+          { label: 'Remove the closing ";" from the constraints', action: "fixConstraints", args: {} },
+        ];
+        if (f.params.port !== undefined && port) {
+          out.push({ scope: "port", port, severity: f.severity, message: msg, fixes });
+        }
+        out.push(
+          agent
+            ? { scope: "agent", agent, severity: f.severity, message: msg, fixes }
+            : { scope: "env", severity: f.severity, message: msg, fixes }
+        );
+        break;
+      }
       case "reset-undriven": {
         // the DUT's reset pin (RTL) and the Env box (TB root: the bench as a whole
         // does not elaborate) — the repair is the SAME gesture as the inspector's

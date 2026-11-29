@@ -289,4 +289,24 @@ test("sequence-unusable: on the agent's box, a test's selector with its repair; 
   assert.ok(statusIdsTb(decos, new Set(["agent:cmd", "env"])).has("agent:cmd"));
 });
 
+// --- a constraint that ends with `;` (QuickUVM#131): the pin and the agent's box
+test("constraint-semicolon: on the port and the agent's box, one repair for the file", () => {
+  const decos = decosFromFindings([
+    F("constraint-semicolon", "error", { agent: "cmd", port: "op" }),
+    F("constraint-semicolon", "error", { agent: "cmd", index: 1 }),
+  ]);
+  assert.deepEqual(decos.map((d) => [d.scope, d.port, d.agent]), [
+    ["port", "op", undefined], ["agent", undefined, "cmd"], ["agent", undefined, "cmd"],
+  ]);
+  assert.match(decos[0].message, /the constraint of port "op" ends with ";"/);
+  assert.match(decos[2].message, /a constraint of agent "cmd" ends with ";"/);
+  for (const d of decos) {
+    assert.equal(d.severity, "error");
+    assert.deepEqual(d.fixes, [
+      { label: 'Remove the closing ";" from the constraints', action: "fixConstraints", args: {} },
+    ]);
+  }
+  assert.ok(statusIdsTb(decos, new Set(["agent:cmd", "env"])).has("agent:cmd"));
+});
+
 console.log(`\ntest-status: ${passed} tests passed.`);

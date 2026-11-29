@@ -511,6 +511,9 @@ export function activate(context: vscode.ExtensionContext): void {
             typeof args.mode === "string" ? args.mode : ""
           );
           break;
+        case "fixConstraints":
+          void actions.fixConstraints();
+          break;
         case "editSequence":
           void actions.editSequence(
             typeof args.op === "string" ? args.op : "",
@@ -1472,6 +1475,12 @@ export function activate(context: vscode.ExtensionContext): void {
           : actions.editReset("set", { name: port, field: "external", value: "true" }));
       }
     ),
+
+    // the YAML quick-fix of the `constraint-semicolon` finding: the same gesture
+    // as the diagram's badge fix. Internal, like the two above.
+    vscode.commands.registerCommand("quickuvm.fixConstraintSemicolons", () => {
+      void actions.fixConstraints();
+    }),
 
     // docs/08 R20 — the code view follows the selection (HDL Coder's Code view):
     // a setting, so it is a choice, not a surprise; the palette row toggles it.

@@ -3668,6 +3668,24 @@ export class Actions {
     await this.config.apply((t) => ops.setAgentPortWidth(t, agent, port, width));
   }
 
+  /**
+   * The repair of the `constraint-semicolon` finding — the badge's fix on the
+   * diagram and the Problems quick-fix are this one gesture: every closing `;`
+   * of the file's constraints goes in one edit (quick-uvm adds its own, and two
+   * do not compile).
+   */
+  async fixConstraints(cfg: TbEditTarget = this.config): Promise<void> {
+    try {
+      if (await cfg.apply((t) => ops.stripConstraintSemicolons(t))) {
+        this.log.appendLine("[actions] fixConstraints: closing semicolons removed");
+      }
+    } catch (e) {
+      void vscode.window.showWarningMessage(
+        vscode.l10n.t("QuickUVM Architect: {0}", (e as Error).message)
+      );
+    }
+  }
+
   // ------------------------------------------------------------ intern
 
   /** The agent actions require a DUT that is set and matches the current view. */

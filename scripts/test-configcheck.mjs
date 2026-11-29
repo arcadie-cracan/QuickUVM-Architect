@@ -545,4 +545,77 @@ virtual_sequences:
   assert.equal(steps.slice(...f[0].span), "{ agent: a, sequence: nope }");
 });
 
+// ---- a constraint with its own closing semicolon (QuickUVM#131)
+test("constraint-semicolon: what quick-uvm renders is reported, what it refuses or ignores is not", () => {
+  const cfg = (inputs, extra = "") => `dut: { name: soc_top, reset: '' }
+agents:
+  - name: a
+    interface: a_if
+    sequence_item: a_item
+${extra}    ports:
+      inputs: [ ${inputs} ]
+      outputs: [ { name: dout, width: 16, randomize: false } ]
+`;
+  const only = (r) => r.findings.filter((f) => f.kind === "constraint-semicolon");
+  // legal files first: no semicolon, a semicolon INSIDE, a block that ends with a brace
+  for (const legal of [
+    cfg("{ name: din, width: 8, constraint: 'din != 0' }"),
+    cfg("{ name: din, width: 8, constraint: 'din != 0; din != 3' }"),
+    cfg("{ name: din, width: 8, constraint: 'if (din > 2) { din != 5; }' }"),
+    cfg("{ name: din, width: 8 }", "    constraints: [ 'din != 0', 'din < 200' ]\n"),
+    cfg("{ name: din, width: 8 }"),
+  ]) {
+    assert.deepEqual(only(check(legal, MODEL)), [], legal);
+  }
+  // a port's own constraint: an error on the scalar, with the quick-fix code
+  const port = check(cfg("{ name: din, width: 8, constraint: 'din != 0;' }"), MODEL);
+  const [pf] = only(port);
+  assert.deepEqual(pf.params, { agent: "a", port: "din" });
+  assert.equal(pf.severity, "error");
+  assert.equal(pf.code, "quickuvm.constraint-semicolon");
+  assert.equal(port.text.slice(...pf.span), "'din != 0;'", "the span is the constraint itself");
+  // trailing white space counts: quick-uvm renders `din != 0; ;`
+  assert.equal(only(check(cfg("{ name: din, width: 8, constraint: 'din != 0; ' }"), MODEL)).length, 1);
+  // the agent's list: one finding per entry that ends with one, on the entry
+  const list = check(cfg("{ name: din, width: 8 }", "    constraints: [ 'din != 0;', 'din < 200', 'din != 7;' ]\n"), MODEL);
+  assert.deepEqual(only(list).map((f) => f.params), [{ agent: "a", index: 0 }, { agent: "a", index: 2 }]);
+  assert.deepEqual(only(list).map((f) => list.text.slice(...f.span)), ["'din != 0;'", "'din != 7;'"]);
+  // a passive agent's item is generated too
+  assert.equal(only(check(cfg("{ name: din, width: 8, constraint: 'din != 0;' }", "    active: false\n"), MODEL)).length, 1);
+  // NOT this finding — probed on quick-uvm 1.3.0: a non-randomized input with a
+  // constraint and a constraint on an output are REFUSED for that reason; a
+  // constraint on an inout is accepted and rendered nowhere
+  assert.deepEqual(only(check(cfg("{ name: din, width: 8, randomize: false, constraint: 'din != 0;' }"), MODEL)), []);
+  assert.deepEqual(only(check(cfg("{ name: din, width: 8, randomize: no, constraint: 'din != 0;' }"), MODEL)), []);
+  const elsewhere = cfg("{ name: din, width: 8 }")
+    .replace("{ name: dout, width: 16, randomize: false }", "{ name: dout, width: 16, randomize: false, constraint: 'dout != 0;' }")
+    .replace("      outputs:", "      inouts: [ { name: io, constraint: 'io != 0;' } ]\n      outputs:");
+  assert.notEqual(elsewhere, cfg("{ name: din, width: 8 }"));
+  assert.deepEqual(only(check(elsewhere, MODEL)), []);
+  // a merge key is resolved by the generator and not here: the file is not judged
+  const merged = cfg("{ <<: *p, name: din, constraint: 'din != 0;' }").replace("agents:", "x: &p { width: 8 }\nagents:");
+  assert.deepEqual(only(check(merged, MODEL)), []);
+  const mergedBlock = `x: &p { width: 8 }\n${cfg("{ name: din, constraint: 'din != 0;' }")}`.replace(
+    "    interface: a_if\n", "    <<: *p\n    interface: a_if\n");
+  assert.ok(mergedBlock.includes("<<: *p"));
+  assert.deepEqual(only(check(mergedBlock, MODEL)), []);
+  // a shift in a constraint is not a merge key
+  assert.equal(only(check(cfg("{ name: din, width: 8, constraint: 'din << 1 != 0;' }"), MODEL)).length, 1);
+  // a file being typed never throws
+  for (const junk of [
+    cfg("{ name: din, constraint: 5 }"),
+    cfg("{ name: din, constraint: }"),
+    cfg("{ name: din }", "    constraints: 'din != 0;'\n"),
+    cfg("{ name: din }", "    constraints: [ 5, ~, { a: 1 } ]\n"),
+    // a SYNTAX error: the host still calls checkConfig on what could be read
+    // (the merge-key test once stringified the document, which throws on one)
+    cfg("{ name: din }", "    constraints: [ 5, , { a: 1 } ]\n"),
+    cfg("{ name: din, constraint: 'din != 0;"),
+    cfg("5, ~"),
+  ]) {
+    assert.doesNotThrow(() => check(junk, MODEL), junk);
+    assert.deepEqual(only(check(junk, MODEL)), [], junk);
+  }
+});
+
 console.log(`\ntest-configcheck: ${passed} tests passed.`);

@@ -3656,6 +3656,77 @@ export function unignorePorts(text: string, ports: string[]): string {
   return doc.toString(TO_STRING);
 }
 
+/**
+ * Removes the closing `;` of every constraint in the file — each port's
+ * `constraint:` and each entry of an agent's `constraints:` list — in ONE
+ * edit: the repair of the `constraint-semicolon` finding (src/configcheck.ts).
+ * quick-uvm appends the semicolon itself, so the file's own is never needed,
+ * rendered or not; the scalar keeps its style (quotes, comments, anchors), an
+ * alias is repaired at its anchor. A constraint that was nothing but a
+ * semicolon goes: the key of a port, the entry of a list (quick-uvm refuses
+ * an empty entry), and a list THIS edit emptied. Nothing to strip returns the
+ * ORIGINAL text.
+ */
+export function stripConstraintSemicolons(text: string): string {
+  const doc = parse(text);
+  const deref = (n: unknown): unknown => (isAlias(n) ? n.resolve(doc) : n);
+  const stripped = (n: unknown): string | null => {
+    const s = deref(n);
+    if (!isScalar(s) || typeof s.value !== "string" || !/;\s*$/.test(s.value)) {
+      return null;
+    }
+    const body = constraintBody(s.value);
+    s.value = body;
+    return body;
+  };
+  let changed = false;
+  const agents = deref(doc.get("agents", true));
+  for (const rawAgent of isSeq(agents) ? agents.items : []) {
+    const agent = deref(rawAgent);
+    if (!isMap(agent)) {
+      continue;
+    }
+    const ports = deref(agent.get("ports", true));
+    for (const side of isMap(ports) ? ["inputs", "outputs", "inouts"] : []) {
+      const list = deref((ports as YAMLMap).get(side, true));
+      for (const rawPort of isSeq(list) ? list.items : []) {
+        const port = deref(rawPort);
+        if (!isMap(port)) {
+          continue;
+        }
+        const body = stripped(port.get("constraint", true));
+        if (body === null) {
+          continue;
+        }
+        changed = true;
+        if (body === "") {
+          port.delete("constraint");
+        }
+      }
+    }
+    const list = deref(agent.get("constraints", true));
+    if (!isSeq(list)) {
+      continue;
+    }
+    let emptied = false;
+    for (let i = list.items.length - 1; i >= 0; i--) {
+      const body = stripped(list.items[i]);
+      if (body === null) {
+        continue;
+      }
+      changed = true;
+      if (body === "") {
+        list.items.splice(i, 1);
+        emptied = true;
+      }
+    }
+    if (emptied && list.items.length === 0) {
+      agent.delete("constraints");
+    }
+  }
+  return changed ? doc.toString(TO_STRING) : text;
+}
+
 /** Updates the width of an agent port (the quick-fix from docs/03). */
 export function setAgentPortWidth(
   text: string,

@@ -50,7 +50,7 @@ export function sequencesOf(agent: unknown): SeqJs[] {
 function yes(v: unknown): boolean {
   return v === true || (typeof v === "string" && /^(y|yes|on|true)$/i.test(v));
 }
-function no(v: unknown): boolean {
+export function no(v: unknown): boolean {
   return v === false || (typeof v === "string" && /^(n|no|off|false)$/i.test(v));
 }
 /** set to something: not absent, null, "", an empty list or an empty mapping */

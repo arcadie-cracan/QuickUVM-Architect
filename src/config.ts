@@ -7,7 +7,7 @@
 import * as path from "path";
 import * as vscode from "vscode";
 import { parseDocument } from "yaml";
-import { checkConfig, Finding, RESET_CODE, WIDTH_CODE } from "./configcheck";
+import { checkConfig, CONSTRAINT_CODE, Finding, RESET_CODE, WIDTH_CODE } from "./configcheck";
 import { ProjectModel } from "./model";
 import { OverlayConfig, StatusDeco } from "./protocol";
 import { decosFromFindings, statusIdsTree, type ElementStatus } from "./status";
@@ -552,6 +552,17 @@ export class ConfigFixProvider implements vscode.CodeActionProvider {
         actions.push(fix);
         continue;
       }
+      if (code === CONSTRAINT_CODE) {
+        const fix = new vscode.CodeAction(
+          vscode.l10n.t('Remove the closing ";" from the constraints'),
+          vscode.CodeActionKind.QuickFix
+        );
+        fix.diagnostics = [d];
+        fix.isPreferred = true;
+        fix.command = { command: "quickuvm.fixConstraintSemicolons", title: fix.title };
+        actions.push(fix);
+        continue;
+      }
       if (!code.startsWith(`${WIDTH_CODE}:`)) {
         continue;
       }
@@ -682,6 +693,17 @@ function findingMessage(f: Finding): string {
               reason
             );
     }
+    case "constraint-semicolon":
+      return p.port !== undefined
+        ? vscode.l10n.t(
+            'The constraint of port "{0}" (agent "{1}") ends with ";": quick-uvm adds the semicolon itself, so the generated class would have ";;" and would not compile. Remove it (quick fix).',
+            String(p.port),
+            String(p.agent)
+          )
+        : vscode.l10n.t(
+            'A constraint of agent "{0}" ends with ";": quick-uvm adds the semicolon itself, so the generated class would have ";;" and would not compile. Remove it (quick fix).',
+            String(p.agent)
+          );
     case "reset-undriven":
       if (p.repair === "clear") {
         return p.why === "reset-port"

@@ -1736,7 +1736,20 @@ designs — do not reintroduce the name collision.
   `setAgentPortField` therefore writes a constraint WITHOUT its closing `;`
   (`constraintBody` in `src/quickuvm.ts`, shared with the panel's field, which
   shows what is written; the same rule retyped returns the ORIGINAL text), and
-  a hand-written one is not reported —, `num_items` on the first test
+  a hand-written one is the `constraint-semicolon` ERROR (`constraintSemicolons`
+  in `src/configcheck.ts`, `test:configcheck`) with ONE repair for the file —
+  the action `fixConstraints` / `stripConstraintSemicolons`, the badge's fix
+  and the Problems quick-fix alike. Only what the generator RENDERS is
+  reported (probed): a randomized input's `constraint:` and the entries of
+  the agent's `constraints:` list — a constraint on a non-randomized input or
+  an output is refused by quick-uvm for that reason, on an inout it is
+  rendered nowhere. Writing that finding's test found two older throws in
+  `checkConfig`, which the host calls on EVERY edit with nothing around it:
+  the merge-key test stringified the document, and `Document.toString()`
+  throws on one with a syntax error (the diagnostics of a half-typed file
+  stopped — it is read from the nodes now, `visit`); and a bare `-` under
+  `agents:` / `inputs:` was dereferenced. A new check there gets a junk list
+  WITH a syntax error in it —, `num_items` on the first test
   only, the `<agent>_sequence` word in a message, the register read path,
   the refused language switch, the stub written back over the real DUT).
   `docs/upstream-quickuvm-candy-findings.md` says how far each was taken

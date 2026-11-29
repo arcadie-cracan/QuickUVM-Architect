@@ -295,5 +295,8 @@
   "a nested sequence needs at least one step": "o secvență imbricată are nevoie de cel puțin un pas",
   "Test \"{0}\" runs sequence \"{1}\" of agent \"{2}\": {3} — quick-uvm refuses it": "Testul „{0}\" rulează secvența „{1}\" a agentului „{2}\": {3} — quick-uvm o refuză",
   "Virtual sequence \"{0}\" starts \"{1}\" on agent \"{2}\": {3} — quick-uvm refuses it": "Secvența virtuală „{0}\" pornește „{1}\" pe agentul „{2}\": {3} — quick-uvm o refuză",
-  "Sequence \"{0}\" of agent \"{1}\": {2} — quick-uvm refuses it": "Secvența „{0}\" a agentului „{1}\": {2} — quick-uvm o refuză"
+  "Sequence \"{0}\" of agent \"{1}\": {2} — quick-uvm refuses it": "Secvența „{0}\" a agentului „{1}\": {2} — quick-uvm o refuză",
+  "Remove the closing \";\" from the constraints": "Elimină „;” de la sfârșitul constrângerilor",
+  "The constraint of port \"{0}\" (agent \"{1}\") ends with \";\": quick-uvm adds the semicolon itself, so the generated class would have \";;\" and would not compile. Remove it (quick fix).": "Constrângerea portului „{0}” (agentul „{1}”) se termină cu „;”: quick-uvm adaugă singur punctul și virgula, deci clasa generată ar avea „;;” și nu s-ar compila. Elimină-l (quick fix).",
+  "A constraint of agent \"{0}\" ends with \";\": quick-uvm adds the semicolon itself, so the generated class would have \";;\" and would not compile. Remove it (quick fix).": "O constrângere a agentului „{0}” se termină cu „;”: quick-uvm adaugă singur punctul și virgula, deci clasa generată ar avea „;;” și nu s-ar compila. Elimină-l (quick fix)."
 }

@@ -250,7 +250,7 @@ Missing manifest (CLI): `Error: Invalid config: agent 'io': VIP manifest not fou
 | `type` | str \| null | null | user SV type name |
 | `packed_dims` | list[int] \| null | null | |
 | `struct` | list \| null | null | inline struct members `{name, width: 1, packed_dims, struct, enum}` (recursive) |
-| `constraint` | str \| null | null | per-port constraint expression, without the closing `;` (the same `;;` as `constraints`; Architect's port editor strips it) |
+| `constraint` | str \| null | null | per-port constraint expression, without the closing `;` (the same `;;` as `constraints`; Architect's port editor strips it, and reports one written by hand — `constraint-semicolon`) |
 
 #### 1.5.2 The sequence library and a test's selector (probed on 1.3.0, Nov 2026) {#sequence-library}
 
