@@ -453,7 +453,12 @@ export class ConfigService implements vscode.Disposable {
       if (enumClashes(this.current).some((c) => c.agentIndex !== c.otherAgentIndex)) {
         composedChild = await this.referencedByAnotherConfig(doc.uri);
       }
-      res = checkConfig(ydoc, this.current, this.model, { composedChild });
+      res = checkConfig(ydoc, this.current, this.model, {
+        composedChild,
+        // quick-uvm runs on this machine: names that differ only by letter
+        // case are one generated file where the file system ignores case
+        caseInsensitiveFs: process.platform === "win32" || process.platform === "darwin",
+      });
     } catch (e) {
       // the checks are defensive and tested on junk shapes; if one still throws
       // on a file being typed, the YAML errors above must reach Problems and
@@ -785,6 +790,30 @@ function findingMessage(f: Finding): string {
         String(p.otherAgent)
       );
     case "agent-name-shared":
+      if (p.field === "name") {
+        return vscode.l10n.t(
+          'Agents "{0}" and "{1}" have names that differ only by letter case: where the file system ignores case (Windows, macOS) quick-uvm writes one set of files for both, and the bench would generate and not compile. Rename one of them.',
+          String(p.otherAgent),
+          String(p.agent)
+        );
+      }
+      if (p.caseOnly) {
+        return p.field === "interface"
+          ? vscode.l10n.t(
+              'Agents "{0}" and "{1}" name the interface "{2}" and "{3}", which differ only by letter case: where the file system ignores case (Windows, macOS) quick-uvm writes one file for both, and the bench would generate and not compile. Name them apart.',
+              String(p.otherAgent),
+              String(p.agent),
+              String(p.otherName),
+              String(p.name)
+            )
+          : vscode.l10n.t(
+              'Agents "{0}" and "{1}" name the sequence item "{2}" and "{3}", which differ only by letter case: where the file system ignores case (Windows, macOS) quick-uvm writes one file for both, and the bench would generate and not compile. Name them apart.',
+              String(p.otherAgent),
+              String(p.agent),
+              String(p.otherName),
+              String(p.name)
+            );
+      }
       if (p.field === "interface") {
         return p.blocked
           ? vscode.l10n.t(
@@ -794,10 +823,11 @@ function findingMessage(f: Finding): string {
               String(p.name)
             )
           : vscode.l10n.t(
-              'Agents "{0}" and "{1}" both name the interface "{2}": quick-uvm writes one file, {2}.sv, the second agent\'s over the first\'s — the bench would generate and not compile. Give "{1}" a name of its own (quick fix), or name them apart in the YAML.',
+              'Agents "{0}" and "{1}" both name the interface "{2}": quick-uvm writes one file, {2}.sv, the second agent\'s over the first\'s — the bench would generate and not compile. Give "{3}" a name of its own (quick fix), or name them apart in the YAML.',
               String(p.otherAgent),
               String(p.agent),
-              String(p.name)
+              String(p.name),
+              String(p.repair)
             );
       }
       return p.blocked
@@ -808,10 +838,11 @@ function findingMessage(f: Finding): string {
             String(p.name)
           )
         : vscode.l10n.t(
-            'Agents "{0}" and "{1}" both name the sequence item "{2}": quick-uvm writes one file, {2}.svh, the second agent\'s over the first\'s — the bench would generate and not compile. Give "{1}" a name of its own (quick fix), or name them apart in the YAML.',
+            'Agents "{0}" and "{1}" both name the sequence item "{2}": quick-uvm writes one file, {2}.svh, the second agent\'s over the first\'s — the bench would generate and not compile. Give "{3}" a name of its own (quick fix), or name them apart in the YAML.',
             String(p.otherAgent),
             String(p.agent),
-            String(p.name)
+            String(p.name),
+            String(p.repair)
           );
     case "sb-source-not-first":
       if (p.blocked) {

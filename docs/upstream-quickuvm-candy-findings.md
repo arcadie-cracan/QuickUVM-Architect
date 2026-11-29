@@ -89,7 +89,7 @@ predictor's guard, and filed as
 |---|---|---|---|---|
 | [#137](https://github.com/arcadie-cracan/QuickUVM/issues/137) | a bench's ONLY scoreboard, single-stream, with `source` on an agent that is not the first: its classes are typed with the first agent's item, the environment connects the source agent | 0 | compiled: `*E,TYCMPAT` at elaboration on twelve shapes (flat, packaged, a selftest, three agents, a passive or responder first agent, with coverage, unnamed, an agent-driven reset, in C, a VIP agent as the first one or as the source) and `*E,NOTCLM` on a windowed one; a two-stream scoreboard in either order, two scoreboards, and the same bench with the source agent first all elaborate | the `sb-source-not-first` error on the scoreboard, with the repair `makeAgentFirst` (the source agent moves to the front of `agents`, after a question where a test would change agent with it); the gestures still write the shape, since it is a step on the way to a scoreboard per agent |
 
-| [#138](https://github.com/arcadie-cracan/QuickUVM/issues/138) | two agents that name the same `interface` or the same `sequence_item` (an agent entry copied by hand): one file per name, the second agent's written over the first's — "1 updated" and a `.bak.0` in an empty output folder | 0 | compiled: the item shared `*E,DUPIDN` (flat) and `*E,NOTCLM` (packaged), the interface shared `*E,DUPIDN` in both, an item named like another agent's `<agent>_driver` `*E,DUPIDN`; an item named like another agent's INTERFACE, an interface named like another's item or `<agent>_cfg`, an item named like the DUT all elaborate (two files). Four more shapes are refused by accident, by the pragma guard | the `agent-name-shared` error on both agents, with the repair `giveAgentOwnNames`; `createAgent` and `renameAgent` refuse a conventional name another agent has |
+| [#138](https://github.com/arcadie-cracan/QuickUVM/issues/138) | two agents that name the same `interface` or the same `sequence_item` (an agent entry copied by hand): one file per name, the second agent's written over the first's — "1 updated" and a `.bak.0` in an empty output folder | 0 | compiled: the item shared `*E,DUPIDN` (flat) and `*E,NOTCLM` (packaged), the interface shared `*E,DUPIDN` in both, an item named like another agent's `<agent>_driver` `*E,DUPIDN`; an item named like another agent's INTERFACE, an interface named like another's item or `<agent>_cfg`, an item named like the DUT all elaborate (two files). Four more shapes are refused by accident, by the pragma guard | the `agent-name-shared` error on the later agent's key and on both agents' boxes, with the repair `giveAgentOwnNames`; `createAgent` and `renameAgent` refuse a conventional name another agent has; names that differ by letter case only (one file on Windows and macOS — generated here: `Bus_if.sv` holding `interface bus_if`) are the same finding, an error where the file system ignores case |
 
 #137: the cause is one line of `files_to_generate`: the single-stream branch takes
 `cfg.agents[0]` where the two-stream branch looks `source` up by name. The
@@ -97,7 +97,20 @@ predictor's guard, and filed as
 reason, which is why `cPredictorBlocker` looks at `agents[0]`.
 
 #138 is the family of #129 (one file for two definitions): a check over the
-set of generated file names would close both. A generator fact the repair of
+set of generated file names — compared without letter case — would close
+both. Two shapes of it are out of this side's reach and are in the issue's
+thread: a local agent that names a VIP agent's interface (the name is in the
+manifest; tb_top then declares one instance twice, with no file written
+twice to give it away), and names that differ only by case on a
+case-insensitive file system.
+
+Seen while the repair was reviewed, and NOT filed yet: tb_top's DUT
+instance is the marked section `dut_connections`, which regeneration keeps
+verbatim. A bench generated with one agent and generated again after a
+second agent is added keeps the old instance — the new agent's ports are
+not connected to the DUT, exit 0, `12 created, 8 updated`; a fresh folder
+connects them. Every "add something, generate again" flow of the
+extension passes through it. A generator fact the repair of
 #137 had to learn (not a gap, but nowhere in the YAML): once a virtual sequence is
 declared there is no auto virtual sequence, and every test with neither
 `vseq:` nor `sequence:` runs the default sequence of the FIRST agent that

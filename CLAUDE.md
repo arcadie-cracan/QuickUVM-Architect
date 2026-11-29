@@ -1893,28 +1893,85 @@ designs — do not reintroduce the name collision.
   within the run: exit 0, "1 updated" and a `.bak.0` in an EMPTY output
   folder, and a bench that does not compile (the item: `*E,DUPIDN` flat,
   `*E,NOTCLM` packaged; the interface: `*E,DUPIDN` on `<iface>_inst` in
-  tb_top). The way in is an agent entry copied by hand with only its `name`
-  changed — the gestures write `<agent>_if` / `<agent>_seq_item`. The rule
-  is `sharedAgentNames` (`src/quickuvm.ts`), the finding
-  `agent-name-shared` (an ERROR on the later agent's key, on both boxes),
-  the repair `giveAgentOwnNames` (the agent gets `createAgent`'s names for
-  what it SHARES, nothing else; `blocked` and no fix where those are taken
-  — by another agent, or by a library sequence, #129's clash). The same
+  tb_top). The way in is an agent entry copied by hand, its name and
+  ports changed, the two names forgotten (with the ports left alike the
+  generator refuses the file for the ports) — the gestures write
+  `<agent>_if` / `<agent>_seq_item`. The rule is `sharedAgentNames`
+  (`src/quickuvm.ts`), the finding `agent-name-shared` (on the later
+  agent's key, on both boxes), the repair `giveAgentOwnNames` (the agent
+  gets `createAgent`'s names for what it SHARES, nothing else). The same
   rule is a WALL where a gesture writes those names: `createAgent`, and a
   `renameAgent` that carries the conventional names (one that keeps a
   hand-written name writes nothing new and is not asked). What the probes
   decided: the clash is per FILE, so per kind — an item named like another
   agent's INTERFACE (`.svh` next to `.sv`), an interface named like
   another's item, an item named like the DUT all elaborate and are NOT
-  reported. Not
-  read, on purpose: an item named like another agent's component class
-  (`<agent>_driver` — one file again, compiled; nobody types it by
-  accident) and the four shapes the generator refuses by accident (the
-  pragma guard trips on the second write: "Refusing to overwrite to avoid
-  losing hand-written code" in an empty folder). No simulator in the
-  suites: `test:e2e` scenario 20 reads the `.bak.0` of a fresh run. Not
-  exercised in a VS Code window; this commit has had no adversarial
-  review.
+  reported. Not read, on purpose: an item named like another agent's
+  component class (`<agent>_driver` — one file again, compiled; nobody
+  types it by accident) and the shapes the generator refuses by accident
+  (the pragma guard trips on the second write: "Refusing to overwrite to
+  avoid losing hand-written code" in an empty folder). No simulator in
+  the suites: `test:e2e` scenario 20 reads the `.bak.0` of a fresh run.
+  From the adversarial review of the first cut (three reviewers; each
+  reproduced, then locked by a test that fails without the fix): (1) **a
+  FILE name is compared without letter case.** On Windows and macOS
+  `Bus_if.sv` written after `bus_if.sv` IS that file — generated here: one
+  file holding `interface bus_if`, a tb_top that instantiates `Bus_if`,
+  defined nowhere; two agents `Tx` / `tx` lose nine files. The rule, the
+  blocker and the walls compare with `sameFileName`; the finding is
+  `caseOnly`, an ERROR where the host's file system ignores case
+  (`checkConfig`'s `caseInsensitiveFs`, from `process.platform`) and a
+  warning elsewhere, since the same YAML is legal on Linux; the walls
+  refuse everywhere (a configuration travels). Any rule about generated
+  FILES is a rule about file names, not identifiers. (2) **The repair is
+  offered on the agent that CAN be renamed** (`repair` in the finding):
+  with the copy written ABOVE the original the later agent already has
+  the conventional names, the first cut found it blocked and offered
+  nothing, while the same mutation on the earlier agent repaired the
+  file. (3) **"Must not
+  move the clash" has to be true of every namespace the new name lands
+  in**: `ownNamesBlocker` read other agents and library sequences only,
+  and the repair wrote `b_if` next to a probe `b_if` (the generator's own
+  refusal) or `b_seq_item` next to a test / virtual sequence of that name
+  (the pragma guard's). It reads the DUT and the probes for the interface,
+  tests / virtual sequences / every library for the item — not the whole
+  list of generated names (`sequenceNameBlocker` has more). (4) **YAML
+  anchors, again** (the `makeAgentFirst` lesson, missed here): a name
+  shared through `interface: *bus` made the repair a silent no-op (`get`
+  returns the Alias node; the host says nothing on an unchanged text), and
+  an anchored value was renamed IN PLACE, renaming every agent that
+  aliases it and moving the clash under a message that said it was
+  fixed. An alias is replaced by the agent's own scalar; an anchored
+  value is replaced too; and the RESULT decides — its data must be the
+  input's with that agent's keys changed, or the repair is refused. Every
+  mutation that sets a scalar on a hand-written file needs that check.
+  (5) Silent where the generator refuses the file first: agents of one
+  name (the first cut reported around them and "repaired" the wrong
+  entry), replicas / instances beside another agent, a name YAML 1.1
+  reads as a boolean. And on a composition top two boundary agents with
+  the SAME ports and one item compile (each package includes the one,
+  identical file): left alone. (6) The message after the repair said the
+  old files "stay in the output folder" — they do not just stay: at the
+  next generation over an existing folder the files of the shared name
+  are written again as the OTHER agent's and keep the code typed into
+  their marked sections (written for this agent), the renamed agent's
+  files are new and empty, and **tb_top's DUT instance is the marked
+  section `dut_connections`, which regeneration keeps verbatim**. That
+  last one is the generator's, and larger than this finding: a bench
+  generated with one agent and generated again after a second is added
+  does NOT connect the new agent's ports to the DUT (exit 0; reproduced,
+  not filed, not guarded — see
+  `docs/upstream-quickuvm-candy-findings.md`). "Generates" after an edit
+  is a claim about a FRESH folder. Known and left: a VIP agent's names
+  are in its manifest, so a local agent that takes a VIP agent's
+  interface name generates two definitions that nothing here sees (and no
+  file is written twice to give it away); a merge key (`<<: *base` — the
+  copied entry in its YAML-native form) silences the finding, as it
+  silences the extension; the fix is offered on a file with a syntax
+  error elsewhere and then fails with the library's sentence; the
+  proposal strip records a refused row as dismissed (read in
+  `applyProposalItems`, any refusal, not run). Not exercised in a VS Code
+  window.
 
 ## Current phase
 

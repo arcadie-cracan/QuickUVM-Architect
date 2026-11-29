@@ -208,22 +208,31 @@ export function decosFromFindings(
         break;
       }
       case "agent-name-shared": {
-        // on both agents' boxes; the repair renames the LATER agent's shared
-        // names and is not offered where its own names are taken (`blocked`)
+        // on both agents' boxes; the repair renames the shared names of the
+        // agent in `repair` (the later one, or the earlier where the later's own
+        // names are taken) and is not offered where neither can be (`blocked`)
         const other = String(f.params.otherAgent ?? "");
-        const what = f.params.field === "interface" ? "interface" : "sequence item";
+        const what =
+          f.params.field === "interface" ? "interface" : f.params.field === "name" ? "name" : "sequence item";
+        const repair = typeof f.params.repair === "string" ? f.params.repair : "";
         const msg = text(
-          `agents "${other}" and "${agent}" both name the ${what} "${String(f.params.name)}" — quick-uvm writes one file for the two, and the bench would generate and not compile`
+          f.params.field === "name"
+            ? `agents "${other}" and "${agent}" have names that differ only by letter case — where the file system ignores case (Windows, macOS) quick-uvm writes one set of files for both`
+            : f.params.caseOnly
+              ? `agents "${other}" and "${agent}" name the ${what} "${String(f.params.otherName)}" and "${String(f.params.name)}", which differ only by letter case — where the file system ignores case (Windows, macOS) quick-uvm writes one file for both`
+              : `agents "${other}" and "${agent}" both name the ${what} "${String(f.params.name)}" — quick-uvm writes one file for the two, and the bench would generate and not compile${
+                  repair ? "" : "; name them apart in the YAML (the names a new agent would get are taken too)"
+                }`
         );
-        const fixes: StatusFix[] = f.params.blocked
-          ? []
-          : [
+        const fixes: StatusFix[] = repair
+          ? [
               {
-                label: `Give "${agent}" an interface and a sequence item of its own`,
+                label: `Give "${repair}" an interface and a sequence item of its own`,
                 action: "giveAgentOwnNames",
-                args: { agent },
+                args: { agent: repair },
               },
-            ];
+            ]
+          : [];
         for (const box of [...new Set([agent, other].filter(Boolean))]) {
           out.push({ scope: "agent", agent: box, severity: f.severity, message: msg, fixes });
         }

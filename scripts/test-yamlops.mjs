@@ -1158,6 +1158,13 @@ test("makeAgentFirst: the C predictor's walls are asked again (the bridge marsha
 });
 
 // ---- two agents that name one interface / one sequence item (QuickUVM#138)
+/** agents from `name: interface / item` triples, ports distinct per agent */
+const agentsOf3 = (...rows) =>
+  "dut: { name: cbox, clock: clk, reset: rst_n }\nagents:\n" +
+  rows
+    .map(([name, iface, item, extra = ""]) =>
+      `  - name: ${name}\n    interface: ${iface}\n    sequence_item: ${item}\n    ports: { inputs: [ { name: ${name}x } ] }\n${extra}`)
+    .join("");
 const SHARED = [
   "dut: { name: cbox, clock: clk, reset: rst_n }",
   "agents:",
@@ -1172,31 +1179,46 @@ const SHARED = [
   "",
 ].join("\n");
 const shared = (text) => ops.sharedAgentNames(ops.parseQuvm(text));
+const sharedKeys = (text) => shared(text).map((s) => `${s.agent}.${s.field}=${s.name}~${s.otherAgent}`);
 
 test("sharedAgentNames: the later agent, per name, against the first that has it", () => {
   assert.deepEqual(shared(SHARED), [
-    { agent: "b", agentIndex: 1, field: "interface", name: "bus_if", otherAgent: "a" },
-    { agent: "b", agentIndex: 1, field: "sequence_item", name: "bus_item", otherAgent: "a" },
+    { agent: "b", agentIndex: 1, field: "interface", name: "bus_if", otherAgent: "a", otherName: "bus_if", caseOnly: false },
+    { agent: "b", agentIndex: 1, field: "sequence_item", name: "bus_item", otherAgent: "a", otherName: "bus_item", caseOnly: false },
   ]);
   // one name shared, the other not
-  assert.deepEqual(shared(SHARED.replace("    sequence_item: bus_item\n    ports: { inputs: [ { name: bx", "    sequence_item: b_item\n    ports: { inputs: [ { name: bx")).map((s) => s.field), ["interface"]);
+  assert.deepEqual(sharedKeys(agentsOf3(["a", "bus_if", "a_item"], ["b", "bus_if", "b_item"])), ["b.interface=bus_if~a"]);
   // three agents: each later one against the FIRST
-  const three = `${SHARED}  - name: c\n    interface: bus_if\n    sequence_item: c_item\n`;
-  assert.deepEqual(shared(three).filter((s) => s.field === "interface").map((s) => [s.agent, s.agentIndex, s.otherAgent]),
-    [["b", 1, "a"], ["c", 2, "a"]]);
+  assert.deepEqual(shared(agentsOf3(["a", "bus_if", "a_item"], ["b", "bus_if", "b_item"], ["c", "bus_if", "c_item"]))
+    .map((s) => [s.agent, s.agentIndex, s.otherAgent]), [["b", 1, "a"], ["c", 2, "a"]]);
   // what the gestures write never shares
   assert.deepEqual(shared(TWO_AGENTS), []);
 });
 
-test("sharedAgentNames: read per kind, and silent where the file cannot tell", () => {
-  // an item named like another agent's INTERFACE is two files (.svh, .sv): compiled, not reported
-  assert.deepEqual(shared(SHARED.replace("    sequence_item: bus_item\n    ports: { inputs: [ { name: bx", "    sequence_item: bus_if2\n    ports: { inputs: [ { name: bx")
-    .replace("    interface: bus_if\n    sequence_item: bus_if2", "    interface: bus_item\n    sequence_item: bus_if2")), []);
+test("sharedAgentNames: read per kind — a class and an interface of one name are two files", () => {
+  // a's ITEM named like b's INTERFACE, and b's interface named like a's item: compiled, not reported
+  assert.deepEqual(shared(agentsOf3(["a", "a_if", "b_if"], ["b", "b_if", "b_item"])), []);
+  assert.deepEqual(shared(agentsOf3(["a", "a_if", "a_item"], ["b", "a_item", "b_item"])), []);
+  // an agent whose interface is its OWN item's name
+  assert.deepEqual(shared(agentsOf3(["a", "x", "x"], ["b", "b_if", "b_item"])), []);
+});
+
+test("sharedAgentNames: silent where the generator refuses the file, or the file cannot tell", () => {
+  // agents of ONE name ("Agent names must be unique"): nothing at all, whatever else they share
+  assert.deepEqual(shared(agentsOf3(["a", "x_if", "a_item"], ["a", "x_if", "b_item"])), []);
+  assert.deepEqual(shared(agentsOf3(["y", "bar_if", "y_item"], ["x", "foo_if", "x_item"], ["y", "foo_if", "z_item"])), []);
+  // a replicated or multi-instance agent beside another agent
+  assert.deepEqual(shared(agentsOf3(["a", "bus_if", "a_item", "    replicas: 2\n"], ["b", "bus_if", "b_item"])), []);
+  assert.deepEqual(shared(agentsOf3(["a", "bus_if", "a_item"], ["b", "bus_if", "b_item", "    instances: [ { name: b0 } ]\n"])), []);
+  assert.deepEqual(sharedKeys(agentsOf3(["a", "bus_if", "a_item", "    replicas: 1\n"], ["b", "bus_if", "b_item"])), ["b.interface=bus_if~a"]);
+  // a name YAML 1.1 reads as a boolean is not a string to the generator
+  assert.deepEqual(shared(agentsOf3(["a", "on", "yes"], ["b", "on", "yes"])), []);
+  // empty names, a nameless agent
+  assert.deepEqual(shared(agentsOf3(["a", '""', '""'], ["b", '""', '""'])), []);
+  assert.deepEqual(shared(agentsOf3(['""', "bus_if", "bus_item"], ["b", "bus_if", "bus_item"])), []);
   // a VIP reference has no names of its own here (one that carries any is a
   // file the generator refuses: a reference entry carries only name + from_vip)
   assert.deepEqual(shared("agents:\n  - { name: a, interface: x_if, sequence_item: x_item }\n  - { name: io, from_vip: v.qvip, interface: x_if }\n"), []);
-  // agents of ONE name are the generator's own refusal, not this finding's
-  assert.deepEqual(shared("agents:\n  - { name: a, interface: x_if }\n  - { name: a, interface: x_if }\n"), []);
   // the index is the entry's, a null in front included (the span is taken by it)
   assert.deepEqual(shared("agents:\n  -\n  - { name: a, interface: x_if }\n  - { name: b, interface: x_if }\n").map((s) => s.agentIndex), [2]);
   // junk never throws
@@ -1206,6 +1228,43 @@ test("sharedAgentNames: read per kind, and silent where the file cannot tell", (
   }
 });
 
+test("sharedAgentNames: names that differ by letter case only are one file on Windows and macOS", () => {
+  assert.deepEqual(shared(agentsOf3(["a", "Bus_if", "Pkt_item"], ["b", "bus_if", "b_item"])), [
+    { agent: "b", agentIndex: 1, field: "interface", name: "bus_if", otherAgent: "a", otherName: "Bus_if", caseOnly: true },
+  ]);
+  assert.deepEqual(shared(agentsOf3(["a", "a_if", "Pkt_item"], ["b", "b_if", "pkt_item"])).map((s) => [s.field, s.caseOnly]), [["sequence_item", true]]);
+  // ... whichever of the two has the capital
+  assert.deepEqual(shared(agentsOf3(["a", "bus_if", "a_item"], ["b", "Bus_If", "b_item"])).map((s) => [s.name, s.otherName, s.caseOnly]),
+    [["Bus_If", "bus_if", true]]);
+  assert.deepEqual(shared(agentsOf3(["a", "a_if", "pkt_item"], ["b", "b_if", "PKT_ITEM"])).map((s) => [s.name, s.otherName]), [["PKT_ITEM", "pkt_item"]]);
+  // the AGENTS' names themselves: every file of one is the other's
+  assert.deepEqual(shared(TWO_AGENTS.replace("- name: b\n", "- name: A\n")).filter((s) => s.field === "name"), [
+    { agent: "A", agentIndex: 1, field: "name", name: "A", otherAgent: "a", otherName: "a", caseOnly: true },
+  ]);
+});
+
+test("sharedAgentNames: a composition's boundary agents with the SAME ports and one item are left alone", () => {
+  const same = (subenvs, portB, iface = "tb_if") => `${subenvs}agents:
+  - name: ta
+    interface: ta_if
+    sequence_item: t_item
+    ports: { inputs: [ { name: z, width: 8 } ] }
+  - name: tb
+    interface: ${iface}
+    sequence_item: t_item
+    ports: { inputs: [ { name: ${portB}, width: 8 } ] }
+`;
+  const subenvs = "subenvs:\n  - { name: p1, config: p.yaml }\n  - { name: c1, config: c.yaml }\n";
+  // each package includes the one, identical file: compiled
+  assert.deepEqual(shared(same(subenvs, "z")), []);
+  // different ports: one file for two different classes
+  assert.deepEqual(sharedKeys(same(subenvs, "w")), ["tb.sequence_item=t_item~ta"]);
+  // not a composition: reported (there the generator refuses the equal ports anyway)
+  assert.deepEqual(sharedKeys(same("", "z")), ["tb.sequence_item=t_item~ta"]);
+  // the interface shared is two instances of one name in tb_top, composition or not
+  assert.deepEqual(sharedKeys(same(subenvs, "z", "ta_if")), ["tb.interface=ta_if~ta"]);
+});
+
 test("giveAgentOwnNames: only the shared names change, to createAgent's", () => {
   const out = ops.giveAgentOwnNames(SHARED, "b");
   const [a, b] = ops.parseQuvm(out).agents;
@@ -1213,33 +1272,84 @@ test("giveAgentOwnNames: only the shared names change, to createAgent's", () => 
   assert.deepEqual([b.interface, b.sequence_item], ["b_if", "b_seq_item"]);
   assert.deepEqual(shared(out), []);
   assert.match(out, /interface: bus_if +# the bus/);
-  // the EARLIER agent can be the one that changes: the fix names the agent
+  // the EARLIER agent can be the one that changes (the finding offers it where the later cannot)
   const first = ops.parseQuvm(ops.giveAgentOwnNames(SHARED, "a")).agents;
   assert.deepEqual([first[0].interface, first[1].interface], ["a_if", "bus_if"]);
+  // ... and its trailing comment stays on the line
+  assert.match(ops.giveAgentOwnNames(SHARED, "a"), /interface: a_if +# the bus/);
   // a hand-written name that is the agent's alone stays
-  const oneShared = SHARED.replace("    sequence_item: bus_item\n    ports: { inputs: [ { name: bx", "    sequence_item: my_b_item\n    ports: { inputs: [ { name: bx");
-  const kept = ops.parseQuvm(ops.giveAgentOwnNames(oneShared, "b")).agents[1];
+  const kept = ops.parseQuvm(ops.giveAgentOwnNames(agentsOf3(["a", "bus_if", "a_item"], ["b", "bus_if", "my_b_item"]), "b")).agents[1];
   assert.deepEqual([kept.interface, kept.sequence_item], ["b_if", "my_b_item"]);
   // nothing shared: the ORIGINAL text; a missing agent throws
   assert.equal(ops.giveAgentOwnNames(TWO_AGENTS, "b"), TWO_AGENTS);
   const odd = "agents:\n  - name:   a\n    interface: a_if\n";
   assert.equal(ops.giveAgentOwnNames(odd, "a"), odd);
   assert.throws(() => ops.giveAgentOwnNames(SHARED, "nobody"), /does not exist/);
+  // names that differ by case only are shared too: the repair writes its own
+  const cased = ops.parseQuvm(ops.giveAgentOwnNames(agentsOf3(["a", "Bus_if", "a_item"], ["b", "bus_if", "b_item"]), "b")).agents[1];
+  assert.equal(cased.interface, "b_if");
 });
 
-test("giveAgentOwnNames: refused where the name it would write is taken too", () => {
-  // `b_if` is a THIRD agent's interface: the repair would only move the clash
-  const taken = `${SHARED}  - name: c\n    interface: b_if\n    sequence_item: c_item\n`;
-  assert.match(ops.ownNamesBlocker(ops.parseQuvm(taken), "b"), /"b_if" is already the interface of agent "c"/);
-  assert.throws(() => ops.giveAgentOwnNames(taken, "b"), /cannot be given names of its own.*"b_if" is already the interface of agent "c"/);
-  // ... while `a` can still be the one that changes
-  assert.equal(ops.ownNamesBlocker(ops.parseQuvm(taken), "a"), null);
-  // `b_seq_item` is a library sequence: one .svh for two classes (QuickUVM#129)
-  const seq = SHARED.replace("    ports: { inputs: [ { name: ax } ] }\n", "    ports: { inputs: [ { name: ax } ] }\n    sequences: [ { name: b_seq_item, kind: directed } ]\n");
-  assert.match(ops.ownNamesBlocker(ops.parseQuvm(seq), "b"), /"b_seq_item" is already a sequence of agent "a"/);
-  assert.throws(() => ops.giveAgentOwnNames(seq, "b"), /already a sequence/);
+test("ownNamesBlocker: the name the repair would write must be free in its file namespace", () => {
+  const blocker = (text, agent = "b") => ops.ownNamesBlocker(ops.parseQuvm(text), agent);
+  // another agent's interface / ITEM — each kind against its own
+  const ifaceTaken = agentsOf3(["a", "bus_if", "a_item"], ["b", "bus_if", "b_item"], ["c", "b_if", "c_item"]);
+  assert.match(blocker(ifaceTaken), /"b_if" is already the interface of agent "c"/);
+  assert.throws(() => ops.giveAgentOwnNames(ifaceTaken, "b"), /cannot be given names of its own.*"b_if" is already the interface of agent "c"/);
+  assert.equal(blocker(ifaceTaken, "a"), null, "the other agent can still be the one that changes");
+  const itemTaken = agentsOf3(["a", "a_if", "bus_item"], ["b", "b_if", "bus_item"], ["c", "c_if", "b_seq_item"]);
+  assert.match(blocker(itemTaken), /"b_seq_item" is already the sequence item of agent "c"/);
+  // per kind: c's INTERFACE named b_seq_item is another file and blocks nothing
+  assert.equal(blocker(agentsOf3(["a", "a_if", "bus_item"], ["b", "b_if", "bus_item"], ["c", "b_seq_item", "c_item"])), null);
+  // only what the agent SHARES is judged: its item is its own, so a taken `b_seq_item` is nobody's problem
+  assert.equal(blocker(agentsOf3(["a", "bus_if", "a_item"], ["b", "bus_if", "my_item"], ["c", "c_if", "b_seq_item"])), null);
+  // letter case apart
+  assert.match(blocker(agentsOf3(["a", "bus_if", "a_item"], ["b", "bus_if", "b_item"], ["c", "B_If", "c_item"])), /"B_If" is already the interface of agent "c"/);
+  // a library sequence blocks the ITEM (one .svh for two classes, QuickUVM#129) — in any agent's library, its own included
+  const lib = (owner) => agentsOf3(["a", "a_if", "bus_item", owner === "a" ? "    sequences: [ { name: b_seq_item, kind: directed } ]\n" : ""],
+    ["b", "b_if", "bus_item", owner === "b" ? "    sequences: [ { name: b_seq_item, kind: directed } ]\n" : ""]);
+  assert.match(blocker(lib("a")), /"b_seq_item" is already a sequence of agent "a"/);
+  assert.match(blocker(lib("b")), /"b_seq_item" is already a sequence of agent "b"/);
+  assert.throws(() => ops.giveAgentOwnNames(lib("a"), "b"), /already a sequence/);
+  // ... and not the interface (a sequence `b_if` is a .svh, the interface a .sv)
+  assert.equal(blocker(agentsOf3(["a", "bus_if", "a_item", "    sequences: [ { name: b_if, kind: directed } ]\n"], ["b", "bus_if", "b_item"])), null);
+  // the other names that land in those files: a test, a virtual sequence (the item); a probe, the DUT (the interface)
+  const sharedItem = agentsOf3(["a", "a_if", "bus_item"], ["b", "b_if", "bus_item"]);
+  const sharedIface = agentsOf3(["a", "bus_if", "a_item"], ["b", "bus_if", "b_item"]);
+  assert.match(blocker(`${sharedItem}tests:\n  - { name: b_seq_item }\n`), /"b_seq_item" is already a test/);
+  assert.match(blocker(`${sharedItem}virtual_sequences:\n  - { name: b_seq_item, body: [] }\n`), /already a virtual sequence/);
+  assert.match(blocker(`${sharedIface}probes:\n  - { name: b_if, path: u.x, width: 1 }\n`), /"b_if" is already a probe/);
+  assert.match(blocker(sharedIface.replace("name: cbox", "name: b_if")), /"b_if" is the DUT's name/);
+  // ... each against its own kind only
+  assert.equal(blocker(`${sharedIface}tests:\n  - { name: b_if }\n`), null);
+  assert.equal(blocker(`${sharedItem}probes:\n  - { name: b_seq_item, path: u.x, width: 1 }\n`), null);
   // an agent that shares nothing has no blocker, whatever its names
-  assert.equal(ops.ownNamesBlocker(ops.parseQuvm(TWO_AGENTS), "b"), null);
+  assert.equal(blocker(TWO_AGENTS), null);
+  assert.equal(blocker(SHARED, "nobody"), null);
+});
+
+test("giveAgentOwnNames: names shared THROUGH a YAML anchor", () => {
+  const anchors = /shared through YAML anchors/;
+  // b takes a's names through aliases: b gets scalars of its own, a keeps its anchors
+  const alias = "agents:\n  - name: a\n    interface: &bus bus_if\n    sequence_item: &it bus_item\n  - name: b\n    interface: *bus\n    sequence_item: *it\n";
+  assert.deepEqual(sharedKeys(alias), ["b.interface=bus_if~a", "b.sequence_item=bus_item~a"]);
+  const out = ops.giveAgentOwnNames(alias, "b");
+  assert.notEqual(out, alias, "a click that does nothing was the first cut");
+  assert.deepEqual(ops.parseQuvm(out).agents.map((a) => [a.interface, a.sequence_item]), [["bus_if", "bus_item"], ["b_if", "b_seq_item"]]);
+  assert.match(out, /interface: &bus bus_if/);
+  // the anchor is on the agent being repaired and a THIRD agent aliases it:
+  // renaming in place renamed c too and moved the clash — refused instead
+  const anchored = "agents:\n  - name: a\n    interface: bus_if\n  - name: b\n    interface: &bus bus_if\n  - name: c\n    interface: *bus\n";
+  assert.throws(() => ops.giveAgentOwnNames(anchored, "b"), anchors);
+  // ... while c, which only aliases, can be given its own
+  assert.deepEqual(ops.parseQuvm(ops.giveAgentOwnNames(anchored, "c")).agents.map((a) => a.interface), ["bus_if", "bus_if", "c_if"]);
+  // an anchor nobody aliases is no obstacle
+  const lonely = "agents:\n  - name: a\n    interface: bus_if\n  - name: b\n    interface: &bus bus_if\n";
+  assert.deepEqual(ops.parseQuvm(ops.giveAgentOwnNames(lonely, "b")).agents.map((a) => a.interface), ["bus_if", "b_if"]);
+  // the agent ENTRY is an alias of a mapping kept elsewhere: editing it would edit that too
+  const entry = "defs:\n  e: &e { name: b, interface: bus_if }\nagents:\n  - { name: a, interface: bus_if }\n  - *e\n";
+  assert.deepEqual(sharedKeys(entry), ["b.interface=bus_if~a"]);
+  assert.throws(() => ops.giveAgentOwnNames(entry, "b"), anchors);
 });
 
 test("createAgent / renameAgent: refuse the conventional names another agent already has", () => {
@@ -1249,6 +1359,11 @@ test("createAgent / renameAgent: refuse the conventional names another agent alr
   assert.throws(() => ops.createAgent(hand, spec), /agent "x" already names the interface "a_if"/);
   assert.throws(() => ops.createAgent(hand.replace("a_if", "x_if").replace("x_item", "a_seq_item"), spec),
     /agent "x" already names the sequence item "a_seq_item"/);
+  // letter case apart, with the spelling that is in the file
+  assert.throws(() => ops.createAgent(hand.replace("a_if", "A_If"), spec),
+    /agent "x" already names the interface "A_If".*"a_if": the same file where letter case is ignored/);
+  // per kind: x's ITEM named a_if is another file
+  assert.equal(ops.parseQuvm(ops.createAgent(hand.replace("interface: a_if", "interface: x_if").replace("x_item", "a_if"), spec)).agents.length, 2);
   // free names: written
   assert.equal(ops.parseQuvm(ops.createAgent(hand, { ...spec, name: "c" })).agents.length, 2);
   // a rename CARRIES the conventional names: refused when the new ones are taken
@@ -1259,8 +1374,18 @@ test("createAgent / renameAgent: refuse the conventional names another agent alr
   assert.notEqual(own, two);
   const renamed = ops.parseQuvm(ops.renameAgent(own, "c", "a")).agents[1];
   assert.deepEqual([renamed.name, renamed.interface, renamed.sequence_item], ["a", "my_if", "a_seq_item"]);
-  // a rename onto the agent's OWN old names is not a clash with itself
-  assert.equal(ops.parseQuvm(ops.renameAgent(two, "c", "d")).agents[1].interface, "d_if");
+  // a file that ALREADY shares names stays editable: a new agent, a rename of either
+  assert.equal(ops.parseQuvm(ops.createAgent(SHARED, { ...spec, name: "c" })).agents.length, 3);
+  assert.equal(ops.parseQuvm(ops.renameAgent(SHARED, "b", "d")).agents[1].name, "d");
+});
+
+test("createAgent / renameAgent: an agent name that differs from another's by letter case only", () => {
+  const spec = { name: "A", inputs: [{ name: "zx", width: 4 }], outputs: [] };
+  assert.throws(() => ops.createAgent(TWO_AGENTS, spec), /agent "a" exists, and "A" differs from it only by letter case/);
+  assert.throws(() => ops.renameAgent(TWO_AGENTS, "b", "A"), /agent "a" exists, and "A" differs from it only by letter case/);
+  // an agent may change the case of its OWN name
+  const up = ops.parseQuvm(ops.renameAgent(TWO_AGENTS, "b", "B")).agents[1];
+  assert.deepEqual([up.name, up.interface, up.sequence_item], ["B", "B_if", "B_seq_item"]);
 });
 
 test("stripConstraintSemicolons: every closing semicolon in one edit, the rest of the file untouched", () => {

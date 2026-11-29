@@ -2683,6 +2683,9 @@ endpackage
         `${label}: ${file} was not written twice — the gap may be closed another way:\n${r.files.join(" ")}`);
       met.push(`${label}: exit 0, ${file} written twice`);
     } else {
+      // a refusal counts as the fix only if it is ABOUT the shared name
+      assert.match(r.out, new RegExp(file.replace(/\.svh?$/, "")),
+        `${label}: refused for another reason:\n${r.out.slice(-500)}`);
       met.push(`${label}: REFUSED by the generator (fixed upstream)`);
     }
     // the repair: names of its own, a file each, no backup, nothing reported
@@ -2702,7 +2705,37 @@ endpackage
   assert.throws(() => ops.createAgent(taken, { name: "c", inputs: [{ name: "cx", width: 2 }], outputs: [] }),
     /agent "b" already names the interface "c_if"/);
   assert.throws(() => ops.renameAgent(taken, "a", "c"), /agent "b" already names the interface "c_if"/);
-  console.log(`  ok    two agents that name ${met.join("; ")} (QuickUVM#138) — agent-name-shared reports both, giveAgentOwnNames repairs them, createAgent / renameAgent refuse a taken name; an item named like another agent's interface is two files and is left alone`);
+  console.log(`  ok    two agents that name ${met.join("; ")} (QuickUVM#138) — sharedAgentNames reports both, giveAgentOwnNames repairs them, createAgent / renameAgent refuse a taken name; an item named like another agent's interface is two files and is left alone`);
+
+  // the repair must not trade one clash for another: with a probe named
+  // `b_if` the name it would write is refused by the generator itself, so
+  // `ownNamesBlocker` refuses first (and the finding then offers no fix)
+  const probed = `${hand("interface: b_if", "interface: a_if")}probes:\n  - { name: b_if, path: u.x, width: 1 }\n`;
+  assert.match(ops.ownNamesBlocker(ops.parseQuvm(probed), "b"), /already a probe/);
+  assert.throws(() => ops.giveAgentOwnNames(probed, "b"), /already a probe/);
+  const written = gen(`${two}probes:\n  - { name: b_if, path: u.x, width: 1 }\n`);
+  if (written.status !== 0) {
+    assert.match(written.out, /probe 'b_if' collides/, written.out.slice(-400));
+    console.log("  ok    giveAgentOwnNames refuses the name a probe has (the generator refuses that bench: \"probe 'b_if' collides with agent 'b' interface\")");
+  } else {
+    console.log("  ok    quick-uvm now GENERATES an interface named like a probe (changed upstream) — that line of ownNamesBlocker refuses for nothing");
+  }
+
+  // letter case: names that differ only by it are ONE file where the file
+  // system ignores case — this machine, when it is Windows or macOS
+  const cased = hand("interface: b_if", "interface: A_if");
+  assert.deepEqual(ops.sharedAgentNames(ops.parseQuvm(cased)).map((x) => [x.field, x.name, x.otherName, x.caseOnly]),
+    [["interface", "A_if", "a_if", true]]);
+  const cr2 = gen(cased);
+  assert.equal(cr2.status, 0, `names that differ by case should generate:\n${cr2.out.slice(-400)}`);
+  const twice = cr2.files.some((f) => /^a_if\.sv\.bak/i.test(f));
+  if (process.platform === "win32" || process.platform === "darwin") {
+    assert.ok(twice, `on ${process.platform} A_if.sv and a_if.sv should be one file, written twice:\n${cr2.files.join(" ")}`);
+    console.log(`  ok    interfaces a_if and A_if are ONE file on ${process.platform} (written twice, exit 0): the case-only finding is an error here`);
+  } else {
+    assert.ok(!twice, "on a case-sensitive file system the two are two files");
+    console.log(`  ok    interfaces a_if and A_if are two files on ${process.platform}: the case-only finding is a warning here`);
+  }
 }
 
 console.log("the end-to-end flow (yamlops -> quick-uvm generate) is green");
