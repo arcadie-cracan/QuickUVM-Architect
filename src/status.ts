@@ -207,6 +207,28 @@ export function decosFromFindings(
         }
         break;
       }
+      case "agent-name-shared": {
+        // on both agents' boxes; the repair renames the LATER agent's shared
+        // names and is not offered where its own names are taken (`blocked`)
+        const other = String(f.params.otherAgent ?? "");
+        const what = f.params.field === "interface" ? "interface" : "sequence item";
+        const msg = text(
+          `agents "${other}" and "${agent}" both name the ${what} "${String(f.params.name)}" — quick-uvm writes one file for the two, and the bench would generate and not compile`
+        );
+        const fixes: StatusFix[] = f.params.blocked
+          ? []
+          : [
+              {
+                label: `Give "${agent}" an interface and a sequence item of its own`,
+                action: "giveAgentOwnNames",
+                args: { agent },
+              },
+            ];
+        for (const box of [...new Set([agent, other].filter(Boolean))]) {
+          out.push({ scope: "agent", agent: box, severity: f.severity, message: msg, fixes });
+        }
+        break;
+      }
       case "sb-source-not-first": {
         // on the scoreboard's box (at the root it bubbles onto Env): the repair
         // is the Problems quick-fix's — the source agent moved first — and is

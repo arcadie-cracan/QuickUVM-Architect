@@ -552,6 +552,9 @@ export class QuvmConfigEditor implements vscode.CustomTextEditorProvider {
       case "makeAgentFirst":
         void this.actions.makeAgentFirst(s("agent"), target);
         break;
+      case "giveAgentOwnNames":
+        void this.actions.giveAgentOwnNames(s("agent"), target);
+        break;
       case "editSequence":
         void this.actions.editSequence(
           s("op"),

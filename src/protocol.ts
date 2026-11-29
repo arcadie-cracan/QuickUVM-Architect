@@ -92,6 +92,9 @@ export type ActionKind =
   // front of `agents` (the first agent is the one a sole single-stream
   // scoreboard is generated for)
   | "makeAgentFirst"
+  // the repair of the `agent-name-shared` finding: {agent} gets `<agent>_if` /
+  // `<agent>_seq_item` for the interface / sequence item it shares with another
+  | "giveAgentOwnNames"
   | "addTest"
   | "removeTest"
   | "editTest"

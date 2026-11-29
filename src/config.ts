@@ -8,6 +8,7 @@ import * as path from "path";
 import * as vscode from "vscode";
 import { parseDocument } from "yaml";
 import {
+  AGENT_NAMES_CODE,
   checkConfig,
   CONSTRAINT_CODE,
   Finding,
@@ -558,7 +559,8 @@ export class ConfigService implements vscode.Disposable {
 /** The YAML quick-fixes of the findings that carry a `code` (docs/03): "update
  *  the width to N" on WIDTH_CODE, "let the testbench top drive the reset" on
  *  RESET_CODE, the constraints' closing semicolons on CONSTRAINT_CODE, the
- *  source agent moved first on SB_FIRST_CODE. The diagram offers the same
+ *  source agent moved first on SB_FIRST_CODE, an agent's own names on
+ *  AGENT_NAMES_CODE. The diagram offers the same
  *  repairs through `StatusDeco.fixes`. */
 export class ConfigFixProvider implements vscode.CodeActionProvider {
   static readonly metadata: vscode.CodeActionProviderMetadata = {
@@ -606,6 +608,18 @@ export class ConfigFixProvider implements vscode.CodeActionProvider {
         fix.diagnostics = [d];
         fix.isPreferred = true;
         fix.command = { command: "quickuvm.fixConstraintSemicolons", title: fix.title };
+        actions.push(fix);
+        continue;
+      }
+      if (code.startsWith(`${AGENT_NAMES_CODE}:`)) {
+        const agent = code.slice(AGENT_NAMES_CODE.length + 1);
+        const fix = new vscode.CodeAction(
+          vscode.l10n.t('Give "{0}" an interface and a sequence item of its own', agent),
+          vscode.CodeActionKind.QuickFix
+        );
+        fix.diagnostics = [d];
+        fix.isPreferred = true;
+        fix.command = { command: "quickuvm.giveAgentOwnNames", title: fix.title, arguments: [agent] };
         actions.push(fix);
         continue;
       }
@@ -770,6 +784,35 @@ function findingMessage(f: Finding): string {
         String(p.otherPort),
         String(p.otherAgent)
       );
+    case "agent-name-shared":
+      if (p.field === "interface") {
+        return p.blocked
+          ? vscode.l10n.t(
+              'Agents "{0}" and "{1}" both name the interface "{2}": quick-uvm writes one file, {2}.sv, the second agent\'s over the first\'s — the bench would generate and not compile. Name them apart in the YAML.',
+              String(p.otherAgent),
+              String(p.agent),
+              String(p.name)
+            )
+          : vscode.l10n.t(
+              'Agents "{0}" and "{1}" both name the interface "{2}": quick-uvm writes one file, {2}.sv, the second agent\'s over the first\'s — the bench would generate and not compile. Give "{1}" a name of its own (quick fix), or name them apart in the YAML.',
+              String(p.otherAgent),
+              String(p.agent),
+              String(p.name)
+            );
+      }
+      return p.blocked
+        ? vscode.l10n.t(
+            'Agents "{0}" and "{1}" both name the sequence item "{2}": quick-uvm writes one file, {2}.svh, the second agent\'s over the first\'s — the bench would generate and not compile. Name them apart in the YAML.',
+            String(p.otherAgent),
+            String(p.agent),
+            String(p.name)
+          )
+        : vscode.l10n.t(
+            'Agents "{0}" and "{1}" both name the sequence item "{2}": quick-uvm writes one file, {2}.svh, the second agent\'s over the first\'s — the bench would generate and not compile. Give "{1}" a name of its own (quick fix), or name them apart in the YAML.',
+            String(p.otherAgent),
+            String(p.agent),
+            String(p.name)
+          );
     case "sb-source-not-first":
       if (p.blocked) {
         return vscode.l10n.t(

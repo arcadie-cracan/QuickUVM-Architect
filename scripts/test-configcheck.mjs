@@ -811,4 +811,47 @@ analysis:
   assert.deepEqual(only(check(vipFirst, MODEL)).map((x) => [x.params.agent, x.params.first]), [["b", "io"]]);
 });
 
+// ---- two agents that name one interface / one sequence item (QuickUVM#138)
+test("agent-name-shared: on the later agent's own key, with the repair in the code", () => {
+  const text = `dut: { name: soc_top, clock: clk, reset: '' }
+agents:
+  - name: a
+    interface: bus_if
+    sequence_item: bus_item
+    ports: { inputs: [ { name: din, width: 8 } ] }
+  - name: b
+    interface: bus_if
+    sequence_item: bus_item
+    ports: { outputs: [ { name: dout, width: 16 } ] }
+`;
+  const only = (r) => r.findings.filter((f) => f.kind === "agent-name-shared");
+  const r = check(text, MODEL);
+  assert.deepEqual(only(r).map((f) => [f.severity, f.params, f.code]), [
+    ["error", { agent: "b", field: "interface", name: "bus_if", otherAgent: "a" }, "quickuvm.agent-name-shared:b"],
+    ["error", { agent: "b", field: "sequence_item", name: "bus_item", otherAgent: "a" }, "quickuvm.agent-name-shared:b"],
+  ]);
+  // each on the LATER agent's value of that key
+  const [iface, item] = only(r);
+  assert.equal(text.slice(...iface.span), "bus_if");
+  assert.equal(text.slice(...item.span), "bus_item");
+  assert.ok(iface.span[0] > text.indexOf("- name: b"));
+  // where the agent's own names are taken too there is no repair to offer
+  const taken = `${text}  - name: c\n    interface: b_if\n    sequence_item: c_item\n`;
+  const blocked = only(check(taken, MODEL)).filter((f) => f.params.agent === "b");
+  assert.deepEqual(blocked.map((f) => [f.params.blocked, f.code]), [[1, undefined], [1, undefined]]);
+  // distinct names, a merge key, junk: nothing, and no throw
+  assert.deepEqual(only(check(text.replace("interface: bus_if\n    sequence_item: bus_item\n    ports: { outputs", "interface: b_if\n    sequence_item: b_item\n    ports: { outputs"), MODEL)), []);
+  assert.deepEqual(only(check(`x: &p { active: false }\n${text}`.replace("  - name: b\n", "  - <<: *p\n    name: b\n"), MODEL)), []);
+  for (const junk of [
+    text.replace("interface: bus_if\n    sequence_item: bus_item\n    ports: { outputs", "interface: 7\n    sequence_item: [ x ]\n    ports: { outputs"),
+    text.replace("  - name: b\n", "  -\n  - name: b\n"), `${text}  - name: c\n    interface: { x: 1`,
+  ]) {
+    assert.doesNotThrow(() => check(junk, MODEL), junk);
+  }
+  // with a null entry in between the span is still the right agent's
+  const gap = check(text.replace("  - name: b\n", "  -\n  - name: b\n"), MODEL);
+  assert.equal(gap.text.slice(...only(gap)[0].span), "bus_if");
+  assert.ok(only(gap)[0].span[0] > gap.text.indexOf("- name: b"));
+});
+
 console.log(`\ntest-configcheck: ${passed} tests passed.`);

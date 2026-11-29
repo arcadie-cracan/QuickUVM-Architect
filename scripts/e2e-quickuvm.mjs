@@ -2637,4 +2637,72 @@ endpackage
   }
 }
 
+// --- scenario 20 (Nov 2026): TWO AGENTS THAT NAME ONE INTERFACE / SEQUENCE ITEM
+// (QuickUVM#138). quick-uvm 1.3.0 writes one file per name — the second agent's
+// over the first's — and exits 0; the bench does not compile (Xcelium:
+// *E,DUPIDN / *E,NOTCLM, by hand). No compiler runs here: the leg reads the
+// tell a fresh output folder shows, a `.bak.0` of a file written twice in ONE
+// run. The `agent-name-shared` finding rests on it; its repair
+// (`giveAgentOwnNames`) and the walls of `createAgent` / `renameAgent` on the
+// other half: with names of its own the bench has both files and no backup.
+{
+  const dut = { module: "cbox", clock: "clk", reset: "rst_n", resetActiveLow: true, combinational: false };
+  let two = ops.setDut(ops.newConfigText("cbox"), dut);
+  two = ops.createAgent(two, { name: "a", inputs: [{ name: "ax", width: 4 }], outputs: [{ name: "ay", width: 4 }] });
+  two = ops.createAgent(two, { name: "b", inputs: [{ name: "bx", width: 12 }], outputs: [{ name: "by", width: 12 }] });
+  const gen = (text) => {
+    const d = mkdtempSync(join(tmpdir(), "quickuvm-e2e-names-"));
+    writeFileSync(join(d, "b.quickuvm.yaml"), text);
+    const r = quickUvm(["generate", "-c", join(d, "b.quickuvm.yaml"), "-o", join(d, "tb")], d);
+    const files = r.status === 0 ? listFiles(join(d, "tb")).map((f) => basename(f)) : [];
+    return { status: r.status, out: (r.stdout ?? "") + (r.stderr ?? ""), files };
+  };
+  const hand = (from, to) => {
+    const out = two.replace(from, to);
+    assert.notEqual(out, two, `${from} was not found in the bench`);
+    return out;
+  };
+  const shared = (text) => ops.sharedAgentNames(ops.parseQuvm(text)).map((x) => `${x.agent}.${x.field}=${x.name}`);
+  // the control: what the gestures write has a file per agent and no backup
+  const control = gen(two);
+  assert.equal(control.status, 0, control.out.slice(-400));
+  assert.deepEqual(control.files.filter((f) => f.includes(".bak")), []);
+  assert.deepEqual(shared(two), []);
+
+  const met = [];
+  for (const [label, text, file, finding] of [
+    ["one sequence item", hand("sequence_item: b_seq_item", "sequence_item: a_seq_item"), "a_seq_item.svh", "b.sequence_item=a_seq_item"],
+    ["one interface", hand("interface: b_if", "interface: a_if"), "a_if.sv", "b.interface=a_if"],
+  ]) {
+    assert.deepEqual(shared(text), [finding], label);
+    const r = gen(text);
+    if (r.status === 0) {
+      // one file for the two definitions, its first version kept as a backup
+      assert.ok(r.files.includes(file), `${label}: no ${file}`);
+      assert.ok(r.files.some((f) => f.startsWith(`${file}.bak`)),
+        `${label}: ${file} was not written twice — the gap may be closed another way:\n${r.files.join(" ")}`);
+      met.push(`${label}: exit 0, ${file} written twice`);
+    } else {
+      met.push(`${label}: REFUSED by the generator (fixed upstream)`);
+    }
+    // the repair: names of its own, a file each, no backup, nothing reported
+    const repaired = ops.giveAgentOwnNames(text, "b");
+    assert.deepEqual(shared(repaired), [], label);
+    assert.equal(repaired, two, `${label}: the repair gives back what createAgent wrote`);
+  }
+  // read per KIND: an item named like the other agent's interface is two files
+  const cross = hand("sequence_item: a_seq_item", "sequence_item: b_if");
+  assert.deepEqual(shared(cross), []);
+  const cr = gen(cross);
+  assert.equal(cr.status, 0, `an item named like another agent's interface should generate:\n${cr.out.slice(-400)}`);
+  assert.deepEqual(cr.files.filter((f) => f.includes(".bak")), [], "a class and an interface of one name are two files");
+  assert.ok(cr.files.includes("b_if.svh") && cr.files.includes("b_if.sv"));
+  // the walls: a new agent, a renamed one, cannot take names another agent has by hand
+  const taken = hand("interface: b_if", "interface: c_if");
+  assert.throws(() => ops.createAgent(taken, { name: "c", inputs: [{ name: "cx", width: 2 }], outputs: [] }),
+    /agent "b" already names the interface "c_if"/);
+  assert.throws(() => ops.renameAgent(taken, "a", "c"), /agent "b" already names the interface "c_if"/);
+  console.log(`  ok    two agents that name ${met.join("; ")} (QuickUVM#138) — agent-name-shared reports both, giveAgentOwnNames repairs them, createAgent / renameAgent refuse a taken name; an item named like another agent's interface is two files and is left alone`);
+}
+
 console.log("the end-to-end flow (yamlops -> quick-uvm generate) is green");
