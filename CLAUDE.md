@@ -1770,7 +1770,13 @@ designs — do not reintroduce the name collision.
   <file>:<section> -->`, shows the section WHOLE (its two marker lines
   included) and must fit a section of a generated file of its bench
   (`applySeam`) — an untagged ```yaml / ```systemverilog / ```c block fails
-  the suite. `npm run sim:candy -- <dir>` builds each bench ready to simulate
+  the suite. Scenario 18 reads the parts with CRLF normalised: the listing
+  tags are matched across a line end, a fresh Windows checkout has the
+  documents CRLF (`core.autocrlf`), and read raw `taggedListings` found NO
+  listing there ("no listing tagged final") — green only in the
+  copy the documents were written in, where they were LF. A gate that reads
+  a text file of the repository is tried on a fresh checkout before it is
+  called green. `npm run sim:candy -- <dir>` builds each bench ready to simulate
   from those fragments (real RTL over the stub, `tb/simulate.sh`); the
   simulation is done by hand and RECORDED in `docs/tutorial-candy-lovers.md`
   ("What was simulated": Xcelium 25.09, 29 Nov 2026, nine runs, all passing) —
@@ -1823,6 +1829,91 @@ designs — do not reintroduce the name collision.
   (generated / compiled / simulated) and what changes here when one is
   fixed; the Architect-side walls stay, as the reset's and the resolve
   fence's did.
+
+- **A bench's only single-stream scoreboard follows the FIRST agent, not its
+  `source`** (QuickUVM#137, found 29 Nov 2026 while a shape another session
+  had listed as "generates, not compiled" was compiled). quick-uvm 1.3.0
+  types the classes of a sole single-stream scoreboard with `agents[0]`'s
+  item (one line of `files_to_generate`; the two-stream and multi-scoreboard
+  paths look `source` up) and the environment connects the agent `source`
+  names: exit 0, `*E,TYCMPAT` at elaboration — on every shape tried (flat,
+  packaged, a selftest, three agents, a passive or responder first agent,
+  with coverage, unnamed, an agent-driven reset, in C, a VIP agent on
+  either side; `*E,NOTCLM` on a windowed one). The rule is
+  `soleScoreboardOffFirst` (`src/quickuvm.ts`, pure), the finding
+  `sb-source-not-first` (an ERROR on the scoreboard's box and on the
+  `source` value), the repair `makeAgentFirst` (`src/yamlops.ts`; action
+  and command of the same name). Decisions that are not obvious: (1) it is
+  a FINDING, not a wall — "Add scoreboard" on the second agent is also the
+  first step towards a scoreboard per agent, which is typed correctly; a
+  refusal would have forced an order on the user. (2) The repair moves the
+  agent; it does not touch the scoreboard (retargeting it would change
+  what is checked). (3) In the `yaml` library a comment between `agents:`
+  and the first entry is the LIST's `commentBefore`, not the entry's: a
+  plain splice left "# the command stream" heading the agent that moved
+  in. `makeAgentFirst` hands it to the entry it was written above first —
+  any future reorder of a sequence needs the same. A comment on the
+  `agents:` LINE is read into that same field: only the source text tells
+  the two apart (`keyLineComment`). (4) `test:e2e` scenario 19 holds the
+  facts against the generator by reading the generated types (no
+  simulator there) and prints another line when one changes. From the
+  adversarial review of the first cut (three reviewers; each item
+  reproduced, then locked): (5) **the first agent is the generator's
+  PRIMARY agent, and "move it first" is not a neutral edit**
+  (`agentFirstEffects`, `src/quickuvm.ts`). A WALL: only the first agent
+  of a flat bench may be parameterized — the first cut wrote a bench the
+  generator refuses (the mutation throws now, and the finding carries
+  `blocked`: no fix, the text names the second scoreboard alone). A SILENT
+  change of behaviour: once a virtual sequence is declared (or
+  `auto_virtual_sequences: false`, or fewer than two agents that send)
+  there is no auto virtual sequence, and a test with neither `vseq:` nor
+  `sequence:` runs the default sequence of the FIRST agent that sends
+  stimulus — so the repair moved every such test to another agent, on a
+  bench made with Architect's own gestures, with nothing in the YAML diff
+  to say so. A default sequence cannot be pinned (`sequence:` takes library
+  entries only), so the HOST asks first, naming the tests, through R19's
+  `confirmMutation`; also asked: a responder-only bench that would wait on
+  another clock, a sequential auto virtual sequence. The message after the
+  move says that code in the predictor's marked sections survives the next
+  generation as it was written (a C stub written for the other agent's
+  fields does not compile). A gesture that reorders a list the generator
+  reads by POSITION is probed for everything that position decides —
+  grep the generator for `agents[0]`, `primary`, `[1:]` first. (6) The
+  rule's first cut was silent on a VIP agent ("its item is in another
+  file") — but that is exactly why the types can never agree; compiled
+  both ways round, reported now. And it spoke where the generator REFUSES
+  the file, with a message about a bench that "generates": a `monitor`
+  that is there at all, even `""` (the generator tests `is not None`, the
+  rule tested truthiness), replicas / instances beside a second agent, a
+  parameterized agent that is not the first — silent there now. The first
+  agent is the first ENTRY (a null in front is a file the generator
+  refuses, not a list to read around; `checkConfig`'s shaped copy and the
+  raw rule disagreed, and the test that claimed to cover it tested
+  something else). (7) YAML anchors: an entry that takes a value from an
+  earlier entry (`ports: *p`) cannot move in front of its anchor (the
+  library throws its own sentence), and a RE-USED anchor name silently
+  points an alias at another value. `makeAgentFirst` refuses both with one
+  message, by one check: the data of the result must be the data of the
+  input, the order of `agents` apart. (8) `cPredictorViolations` skipped
+  an UNNAMED scoreboard (`&& sb.name`), so none of the C predictor's walls
+  was ever asked for one — the move wrote a 65-bit bridge. An unnamed
+  entry is a scoreboard (`sbd`); it is judged now, for every guarded
+  mutation. (9) `isCrossBlockSb` called `.split` on a `source` that is a
+  number (`source: 7` while typing): `checkConfig` threw and every finding
+  of the file went with it — a new check meets junk through the OLD
+  helpers it calls too; a junk list for a new finding includes non-string
+  endpoints. (10) When #137 is fixed the finding becomes a FALSE error
+  with a repair that reorders agents for nothing — unlike the reset's and
+  the resolve fence's walls it is not harmless afterwards, and nothing
+  fails by itself: limit it to the generators before the fix, do not drop
+  it (`docs/upstream-quickuvm-candy-findings.md`). Known and left: any
+  mutation re-serialises the whole document (flow spacing, CRLF), so the
+  "minimal edit" of a one-click repair on a hand-formatted file is larger
+  than a move; a file with a YAML error elsewhere offers the fix and the
+  mutation then fails with the library's sentence, as every mutation
+  does; a merge key anywhere in the file silences the finding. Not
+  exercised in a VS Code window: the badge's fix, the Problems quick fix,
+  the question and the message.
 
 ## Current phase
 

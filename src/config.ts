@@ -7,7 +7,14 @@
 import * as path from "path";
 import * as vscode from "vscode";
 import { parseDocument } from "yaml";
-import { checkConfig, CONSTRAINT_CODE, Finding, RESET_CODE, WIDTH_CODE } from "./configcheck";
+import {
+  checkConfig,
+  CONSTRAINT_CODE,
+  Finding,
+  RESET_CODE,
+  SB_FIRST_CODE,
+  WIDTH_CODE,
+} from "./configcheck";
 import { ProjectModel } from "./model";
 import { OverlayConfig, StatusDeco } from "./protocol";
 import { decosFromFindings, statusIdsTree, type ElementStatus } from "./status";
@@ -550,7 +557,9 @@ export class ConfigService implements vscode.Disposable {
 
 /** The YAML quick-fixes of the findings that carry a `code` (docs/03): "update
  *  the width to N" on WIDTH_CODE, "let the testbench top drive the reset" on
- *  RESET_CODE. The diagram offers the same repairs through `StatusDeco.fixes`. */
+ *  RESET_CODE, the constraints' closing semicolons on CONSTRAINT_CODE, the
+ *  source agent moved first on SB_FIRST_CODE. The diagram offers the same
+ *  repairs through `StatusDeco.fixes`. */
 export class ConfigFixProvider implements vscode.CodeActionProvider {
   static readonly metadata: vscode.CodeActionProviderMetadata = {
     providedCodeActionKinds: [vscode.CodeActionKind.QuickFix],
@@ -597,6 +606,18 @@ export class ConfigFixProvider implements vscode.CodeActionProvider {
         fix.diagnostics = [d];
         fix.isPreferred = true;
         fix.command = { command: "quickuvm.fixConstraintSemicolons", title: fix.title };
+        actions.push(fix);
+        continue;
+      }
+      if (code.startsWith(`${SB_FIRST_CODE}:`)) {
+        const agent = code.slice(SB_FIRST_CODE.length + 1);
+        const fix = new vscode.CodeAction(
+          vscode.l10n.t('Make "{0}" the first agent', agent),
+          vscode.CodeActionKind.QuickFix
+        );
+        fix.diagnostics = [d];
+        fix.isPreferred = true;
+        fix.command = { command: "quickuvm.makeAgentFirst", title: fix.title, arguments: [agent] };
         actions.push(fix);
         continue;
       }
@@ -748,6 +769,21 @@ function findingMessage(f: Finding): string {
         String(p.values),
         String(p.otherPort),
         String(p.otherAgent)
+      );
+    case "sb-source-not-first":
+      if (p.blocked) {
+        return vscode.l10n.t(
+          'Scoreboard "{0}" is the only scoreboard of the bench and reads agent "{1}", but quick-uvm generates a single-stream scoreboard for the transactions of the first agent ("{2}") and connects it to "{1}": the bench would generate and not elaborate. Add a scoreboard on "{2}" as well — with two, each is generated for its own agent. ("{1}" cannot be moved first: "{2}" is parameterized, and quick-uvm allows parameters on the first agent only.)',
+          String(p.sb),
+          String(p.agent),
+          String(p.first)
+        );
+      }
+      return vscode.l10n.t(
+        'Scoreboard "{0}" is the only scoreboard of the bench and reads agent "{1}", but quick-uvm generates a single-stream scoreboard for the transactions of the first agent ("{2}") and connects it to "{1}": the bench would generate and not elaborate. Make "{1}" the first agent (quick fix), or add a scoreboard on "{2}" as well — with two, each is generated for its own agent.',
+        String(p.sb),
+        String(p.agent),
+        String(p.first)
       );
     case "constraint-semicolon":
       return p.port !== undefined

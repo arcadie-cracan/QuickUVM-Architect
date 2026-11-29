@@ -4,11 +4,28 @@
 // import `vscode`: the host (config.ts) applies the result as a WorkspaceEdit,
 // and the tests run it directly in Node (scripts/test-yamlops.mjs).
 
-import { Document, isAlias, isMap, isScalar, isSeq, parseDocument, Scalar, YAMLMap, YAMLSeq } from "yaml";
+import {
+  Document,
+  isAlias,
+  isMap,
+  isNode,
+  isScalar,
+  isSeq,
+  parseDocument,
+  Scalar,
+  YAMLMap,
+  YAMLSeq,
+} from "yaml";
 import { SV_IDENT_RE, SV_KEYWORDS } from "./heuristics";
-import { cPredictorBlocker, constraintBody, doubledSemicolon, enumClashes } from "./quickuvm";
+import {
+  agentFirstEffects,
+  cPredictorBlocker,
+  constraintBody,
+  doubledSemicolon,
+  enumClashes,
+} from "./quickuvm";
 // the rule is quickuvm.ts's (the panel uses it too); re-exported for the host and the tests
-export { cPredictorBlocker } from "./quickuvm";
+export { agentFirstEffects, cPredictorBlocker, soleScoreboardOffFirst } from "./quickuvm";
 import type { QuvmAgent, QuvmConfig } from "./quickuvm";
 import {
   SEQUENCE_DEFAULT_COUNT,
@@ -646,6 +663,131 @@ export function setAgentActive(
   throw new Error(`agent "${agentName}" does not exist in the configuration`);
 }
 
+/**
+ * Moves an agent to the FRONT of `agents`: the first agent is the bench's
+ * primary one, and QuickUVM generates a sole single-stream scoreboard for ITS
+ * transactions whatever the scoreboard's `source` says (QuickUVM#137) — the
+ * repair of the `sb-source-not-first` finding. The entry moves whole, with its
+ * comments; nothing else in the file names an agent by position.
+ *
+ * More than the scoreboard follows the first agent (`agentFirstEffects`,
+ * src/quickuvm.ts). Two of those are WALLS and are refused here, since a
+ * mutation is the last place that can: a parameterized agent left behind
+ * another (quick-uvm allows parameters on the first agent only) and a C
+ * predictor whose bridge would marshal a field over 64 bits
+ * (`assertCPredictors`). The others change what a test does and are the
+ * HOST's to ask about before it calls this (`Actions.makeAgentFirst`).
+ *
+ * Comments: a comment line between `agents:` and the first entry is the
+ * LIST's to the parser, not the entry's — it is handed to the entry it was
+ * written above before another entry moves in, or it would head the wrong
+ * agent. A comment on the `agents:` line itself is read into the same field
+ * and stays with the list.
+ *
+ * Anchors: an entry that takes a value from an EARLIER entry through an alias
+ * (`ports: *p`) cannot move in front of its anchor, and a re-used anchor name
+ * would silently point an alias at another value. Neither is written: the
+ * data of the result must be the data of the input, the order of `agents`
+ * apart, or the move is refused.
+ *
+ * An agent already first returns the ORIGINAL text; a missing one throws.
+ */
+export function makeAgentFirst(text: string, name: string): string {
+  const doc = parse(text);
+  const agents = doc.getIn(["agents"]);
+  const shared = new Error(
+    `"${name}" cannot be moved by this gesture: the agents of this file share values through YAML anchors (&name / *name), and the move would put an alias before its anchor or point it at another value — move the entry by hand`
+  );
+  // (an entry may itself be an alias, `- *b`: it is that agent to every reader,
+  // and it moves like one — the check on the result decides)
+  const at = isSeq(agents)
+    ? agents.items.findIndex((item) => {
+        const node = isAlias(item) ? item.resolve(doc) : item;
+        return isMap(node) && node.get("name") === name;
+      })
+    : -1;
+  if (!isSeq(agents) || at < 0) {
+    throw new Error(`agent "${name}" does not exist in the configuration`);
+  }
+  if (at === 0) {
+    return text;
+  }
+  const blocker = agentFirstEffects(parseQuvm(text), name).blocker;
+  if (blocker) {
+    throw new Error(`"${name}" cannot be made the first agent: ${blocker}`);
+  }
+  const wasFirst = agents.items[0];
+  const [entry] = agents.items.splice(at, 1);
+  if (isNode(wasFirst) && isNode(entry)) {
+    if (agents.commentBefore) {
+      const lines = agents.commentBefore.split("\n");
+      const onKeyLine = keyLineComment(doc, text, "agents") ? lines.shift() : undefined;
+      while (lines.length && !lines[0].trim()) {
+        lines.shift();
+      }
+      if (lines.length) {
+        wasFirst.commentBefore = wasFirst.commentBefore
+          ? `${lines.join("\n")}\n${wasFirst.commentBefore}`
+          : lines.join("\n");
+      }
+      agents.commentBefore = onKeyLine;
+    }
+    // the blank line that set the entry apart goes to the one that follows it now
+    const gap = entry.spaceBefore;
+    entry.spaceBefore = wasFirst.spaceBefore;
+    wasFirst.spaceBefore = gap;
+  }
+  agents.items.unshift(entry);
+  let out: string;
+  try {
+    out = doc.toString(TO_STRING);
+  } catch (e) {
+    if (/alias|anchor/i.test(String((e as Error).message))) {
+      throw shared;
+    }
+    throw e;
+  }
+  // the data of the result is the data of the input, the order of `agents` apart
+  const data = (t: string): { rest: string; agents: string[] } | null => {
+    try {
+      const js = (parse(t).toJS() ?? {}) as Record<string, unknown>;
+      const list = Array.isArray(js.agents) ? js.agents : [];
+      return {
+        rest: JSON.stringify({ ...js, agents: null }),
+        agents: list.map((a) => JSON.stringify(a)),
+      };
+    } catch {
+      return null;
+    }
+  };
+  const before = data(text);
+  const after = data(out);
+  const moved = before && [before.agents[at], ...before.agents.filter((_, i) => i !== at)];
+  if (
+    !before ||
+    !after ||
+    before.rest !== after.rest ||
+    JSON.stringify(moved) !== JSON.stringify(after.agents)
+  ) {
+    throw shared;
+  }
+  assertCPredictors(parse(text), parse(out));
+  return out;
+}
+
+/** Does the line of the top-level key `key` carry a comment (`agents:   # why`)?
+ *  The parser folds it into the value's `commentBefore`, with any comment line
+ *  written above the first entry — only the source text tells them apart. */
+function keyLineComment(doc: Document, text: string, key: string): boolean {
+  const top = doc.contents;
+  if (!isMap(top)) {
+    return false;
+  }
+  const pair = top.items.find((p) => isScalar(p.key) && p.key.value === key);
+  const range = pair && isScalar(pair.key) ? pair.key.range : undefined;
+  return Boolean(range) && /^[ \t]*:[ \t]*#/.test(text.slice(range![1]));
+}
+
 /** Deletes a connection (by the from/to pair) from `connections`. Idempotent. */
 export function removeConnection(text: string, from: string, to: string): string {
   const doc = parse(text);
@@ -742,10 +884,13 @@ function cPredictorViolations(doc: Document): [string, string][] {
   const out: [string, string][] = [];
   const list = cfg.analysis?.scoreboards;
   for (const sb of Array.isArray(list) ? list : []) {
-    if (sb && typeof sb === "object" && sb.reference_model?.language === "c" && sb.name) {
-      const why = cPredictorBlocker(cfg, sb.name);
+    if (sb && typeof sb === "object" && sb.reference_model?.language === "c") {
+      // an unnamed entry is a scoreboard too (generated as `sbd`): the blocker
+      // looks it up by the name it does not have
+      const named = typeof sb.name === "string" && sb.name ? sb.name : undefined;
+      const why = cPredictorBlocker(cfg, named as string);
       if (why) {
-        out.push([sb.name, why]);
+        out.push([named ?? "sbd", why]);
       }
     }
   }

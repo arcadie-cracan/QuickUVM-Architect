@@ -6,6 +6,7 @@
 // (Pydantic), the extension only prevents model<->YAML divergences (docs/03).
 
 import type { CoverageModel } from "./coverage";
+import { no, yes } from "./sequences";
 
 export interface QuvmPort {
   name?: string;
@@ -505,6 +506,197 @@ function agentPortList(agent: QuvmAgent | undefined): QuvmPort[] {
   return [p?.inputs, p?.outputs, p?.inouts].flatMap((l) => (Array.isArray(l) ? l : []));
 }
 
+/** what `soleScoreboardOffFirst` found: the entry, its source and the first agent */
+export interface OffFirstScoreboard {
+  /** the index of the entry in `analysis.scoreboards` (always 0: it is the only one) */
+  index: number;
+  /** the entry's `name`, or undefined for an unnamed one (generated as `sbd`) */
+  name: string | undefined;
+  /** the agent the scoreboard reads */
+  source: string;
+  /** the bench's first agent, whose transaction the scoreboard is generated for */
+  first: string;
+}
+
+const hasParameters = (a: QuvmAgent | undefined): boolean => {
+  const p = (a as { parameters?: unknown } | undefined)?.parameters;
+  return Array.isArray(p) && p.length > 0;
+};
+
+/**
+ * The bench's ONLY scoreboard, single-stream, reading an agent that is not the
+ * FIRST one — or null. QuickUVM types the classes of a sole single-stream
+ * scoreboard (predictor, scoreboard, comparator, a windowed reference model,
+ * the C bridge) with `agents[0]`'s sequence item whatever `source` says, while
+ * the environment connects the agent `source` names: `generate` exits 0 and
+ * the bench does not elaborate (QuickUVM#137; probed on quick-uvm 1.3.0 and
+ * elaborated with Xcelium on thirteen shapes — flat and packaged, a selftest,
+ * three agents, a passive or responder first agent, with coverage, unnamed,
+ * an agent-driven reset, windowed, in C, a VIP agent as the first one or as
+ * the source). What is NOT this shape, compiled the same way: a two-stream
+ * scoreboard in either order, two scoreboards (each is typed with its own
+ * source), and the same bench with the source agent first.
+ *
+ * Silent where the generator REFUSES the file, so that the message ("would
+ * generate and not elaborate") is never said about a bench that does not
+ * generate — each refusal read on 1.3.0: a `monitor` that is there at all,
+ * even `""` (the generator tests `is not None`: two-stream, or refused for
+ * the value); a replicated or multi-instance agent next to a second agent; a
+ * parameterized agent that is not the first (its own message says to reorder);
+ * a composition (a single-stream scoreboard is refused there); `kind: vip`; a
+ * `source` that names no agent (`sb-unknown-agent` says that). And silent for
+ * two agents that name the same `sequence_item`: the types agree (that bench
+ * writes one item file for two agents — another problem).
+ *
+ * A VIP agent is NOT a reason for silence (the first cut had it): its item
+ * comes from the VIP's package and the local agent's from its own, so the two
+ * can never be one type — compiled, both ways round.
+ */
+export function soleScoreboardOffFirst(config: QuvmConfig): OffFirstScoreboard | null {
+  const list = config.analysis?.scoreboards;
+  if (!Array.isArray(list) || list.length !== 1) {
+    return null;
+  }
+  const sb = list[0];
+  if (!sb || typeof sb !== "object" || (sb.monitor !== undefined && sb.monitor !== null)) {
+    return null;
+  }
+  if (typeof sb.source !== "string" || !sb.source) {
+    return null;
+  }
+  if ((Array.isArray(config.subenvs) ? config.subenvs : []).length || config.kind === "vip") {
+    return null;
+  }
+  // the generator's first agent is the first ENTRY: a null or nameless one is a
+  // file it refuses, not a list to read around
+  const all: unknown[] = Array.isArray(config.agents) ? config.agents : [];
+  const first = all[0] as QuvmAgent | null | undefined;
+  if (!first || typeof first !== "object" || typeof first.name !== "string" || !first.name) {
+    return null;
+  }
+  const agents = all.filter((a): a is QuvmAgent => Boolean(a) && typeof a === "object");
+  const source = agents.find((a) => a.name === sb.source);
+  if (!source || source === first || first.name === sb.source) {
+    return null;
+  }
+  if (
+    agents.some((a) => Number(a.replicas ?? 1) > 1 || (Array.isArray(a.instances) && a.instances.length > 0)) ||
+    hasParameters(source)
+  ) {
+    return null;
+  }
+  if (first.sequence_item !== undefined && first.sequence_item === source.sequence_item) {
+    return null;
+  }
+  return {
+    index: 0,
+    name: typeof sb.name === "string" && sb.name ? sb.name : undefined,
+    source: sb.source,
+    first: first.name,
+  };
+}
+
+/** what moving an agent to the front of `agents` changes besides the order */
+export interface AgentFirstEffects {
+  /** why quick-uvm would refuse the bench after the move, or null */
+  blocker: string | null;
+  /** the tests that run a default sequence and would start it on another agent
+   *  (`tests` is empty when the file declares no test: the generator's own) */
+  retargeted: { tests: string[]; from: string; to: string } | null;
+  /** a responder-only bench whose tests would wait on another clock */
+  waitClock: { from: string; to: string } | null;
+  /** the auto virtual sequence is sequential: it follows the agents' order */
+  vseqOrder: boolean;
+  /** a VIP agent's `active` / `mode` are in its own file: `retargeted` may be
+   *  incomplete */
+  unsure: boolean;
+}
+
+/**
+ * The first agent is QuickUVM's PRIMARY one, and more than the scoreboard
+ * follows it — each of these read in the generator (1.3.0) and held against
+ * it by `test:e2e` scenario 19:
+ *
+ * - a WALL: only the first agent of a flat bench may be parameterized
+ *   (`models.py`: the DUT stub and tb_top thread agents[0]'s parameters), so
+ *   moving another agent in front of a parameterized one is refused;
+ * - a test with neither `vseq:` nor `sequence:` runs the DEFAULT sequence of
+ *   the first agent that sends stimulus (active, and not a responder unless
+ *   proactive) whenever there is no auto virtual sequence — and there is none
+ *   once the file declares a virtual sequence, sets `auto_virtual_sequences:
+ *   false` or has fewer than two such agents. Such a test changes agent with
+ *   the order, and nothing in the YAML diff says so;
+ * - a responder-only bench waits on the first agent's clock;
+ * - a SEQUENTIAL auto virtual sequence runs the agents in their order.
+ *
+ * (The interface a top-driven reset reaches the DUT through changes too, with
+ * no effect: every interface takes the same net. An agent-driven reset stays
+ * with its agent.) `name` already first, or missing: nothing.
+ */
+export function agentFirstEffects(config: QuvmConfig, name: string): AgentFirstEffects {
+  const none: AgentFirstEffects = {
+    blocker: null,
+    retargeted: null,
+    waitClock: null,
+    vseqOrder: false,
+    unsure: false,
+  };
+  const agents = (Array.isArray(config.agents) ? config.agents : []).filter(
+    (a) => a && typeof a === "object"
+  );
+  const at = agents.findIndex((a) => a.name === name);
+  if (at <= 0) {
+    return none;
+  }
+  const first = agents[0];
+  const moved = agents[at];
+  if (hasParameters(first)) {
+    return {
+      ...none,
+      blocker: `agent "${first.name ?? ""}" is parameterized, and quick-uvm lets only the FIRST agent of a flat bench carry parameters`,
+    };
+  }
+  const sends = (list: QuvmAgent[]): QuvmAgent[] =>
+    list.filter(
+      (a) => !no(a.active) && (a.mode !== "responder" || yes((a as { proactive?: unknown }).proactive))
+    );
+  const out: AgentFirstEffects = {
+    ...none,
+    unsure: agents.some((a) => (a as { from_vip?: unknown }).from_vip !== undefined),
+  };
+  const stimulus = sends(agents);
+  if (!stimulus.length && agents.some((a) => !no(a.active))) {
+    // responder-only: each test waits N periods of the first agent's clock
+    const clocks = Array.isArray(config.clock) ? config.clock : [];
+    const fallback = (clocks[0] as { name?: string } | undefined)?.name;
+    const clockOf = (a: QuvmAgent): string | undefined => a.clock ?? fallback;
+    if (clocks.length > 1 && clockOf(first) !== clockOf(moved)) {
+      out.waitClock = { from: first.name ?? "", to: name };
+    }
+    return out;
+  }
+  const declaresVseq = Array.isArray(config.virtual_sequences) && config.virtual_sequences.length > 0;
+  if (!declaresVseq && !no(config.auto_virtual_sequences) && stimulus.length >= 2) {
+    // the auto virtual sequence starts every stimulus agent: no test changes agent
+    out.vseqOrder = config.auto_vseq_mode === "sequential";
+    return out;
+  }
+  const primary = (list: QuvmAgent[]): string => (sends(list)[0] ?? list[0]).name ?? "";
+  const from = primary(agents);
+  const to = primary([moved, ...agents.filter((_, i) => i !== at)]);
+  if (from !== to) {
+    const declared = Array.isArray(config.tests) ? config.tests.filter((t) => t && typeof t === "object") : [];
+    const tests = declared
+      .filter((t) => !t.vseq && !t.sequence)
+      .map((t) => (typeof t.name === "string" ? t.name : ""))
+      .filter(Boolean);
+    if (!declared.length || tests.length) {
+      out.retargeted = { tests, from, to };
+    }
+  }
+  return out;
+}
+
 /** A cross-block scoreboard = an `analysis.scoreboards` entry with endpoints
  *  qualified `<subenv>.<agent>` (quick-uvm >= 1.0.0 — the top-level
  *  `subenv_scoreboards` key NO longer exists; 1.0 rejects it with a teaching error). */
@@ -513,7 +705,8 @@ export function isCrossBlockSb(
   subenvNames: ReadonlySet<string>
 ): boolean {
   const dotted = (s: string | undefined): boolean => {
-    if (!s) return false;
+    // (a hand-typed `source: 7` is a number here: no throw on a file being typed)
+    if (typeof s !== "string" || !s) return false;
     const first = s.split(".")[0];
     return subenvNames.has(first) && first.length < s.length - 1;
   };

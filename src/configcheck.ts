@@ -9,7 +9,14 @@
 import { Document, isMap, isScalar, isSeq, visit } from "yaml";
 import type { ProjectModel } from "./model";
 import { coveredAgent } from "./coverage";
-import { doubledSemicolon, enumClashes, isCrossBlockSb, scoreboardNodeIds } from "./quickuvm";
+import {
+  agentFirstEffects,
+  doubledSemicolon,
+  enumClashes,
+  isCrossBlockSb,
+  scoreboardNodeIds,
+  soleScoreboardOffFirst,
+} from "./quickuvm";
 import type { QuvmConfig } from "./quickuvm";
 import { no, sequenceIssues } from "./sequences";
 
@@ -21,6 +28,9 @@ export const RESET_CODE = "quickuvm.reset-undriven";
 /** the diagnostic code that carries the constraint quick-fix (no parameters:
  *  the repair strips every closing semicolon of the file in one edit) */
 export const CONSTRAINT_CODE = "quickuvm.constraint-semicolon";
+/** the prefix of the diagnostic code that carries the scoreboard quick-fix
+ *  (`quickuvm.sb-source-not-first:<agent>`: the agent to move first) */
+export const SB_FIRST_CODE = "quickuvm.sb-source-not-first";
 
 export type FindingKind =
   /** dut.name does not exist in the current model — {module} */
@@ -58,6 +68,15 @@ export type FindingKind =
    *  own gestures do not write these; a gesture elsewhere can (an agent made
    *  passive, a stepped field given an enum). A YAML-internal rule. */
   | "sequence-unusable"
+  /** the bench's only scoreboard, single-stream, reads an agent that is not the
+   *  first — {sb, node?, named, agent, first, blocked?}. quick-uvm generates that
+   *  scoreboard for the FIRST agent's transactions and connects the agent
+   *  `source` names: exit 0, does not elaborate (QuickUVM#137). The repair moves
+   *  the source agent first (`makeAgentFirst`) and travels in `code`; where the
+   *  move itself would be refused (`blocked: 1` — a parameterized first agent)
+   *  there is no `code` and the message names the other way out. A
+   *  YAML-internal rule. */
+  | "sb-source-not-first"
   /** a constraint that ends with `;` — {agent, port} for a port's `constraint:`,
    *  {agent, index} for an entry of the agent's `constraints:` list. quick-uvm
    *  appends the semicolon when it renders the item's constraint block, so the
@@ -421,6 +440,29 @@ export function checkConfig(
         why: issue.why,
         ...(issue.detail !== undefined ? { detail: issue.detail } : {}),
       },
+    });
+  }
+  // the only scoreboard, single-stream, on an agent that is not the first: typed
+  // with the first agent's item, connected to its source (QuickUVM#137)
+  const offFirst = usesMerge ? null : soleScoreboardOffFirst(cfg);
+  if (offFirst) {
+    const entry = ydoc.getIn(["analysis", "scoreboards", offFirst.index], true);
+    const drawn = scoreboardNodeIds(cfg)[offFirst.index];
+    // the repair is offered only where the move is one quick-uvm accepts
+    const blocked = agentFirstEffects(cfg, offFirst.source).blocker !== null;
+    findings.push({
+      kind: "sb-source-not-first",
+      span: spanOf(isMap(entry) ? entry.get("source", true) : undefined) ?? spanOf(entry),
+      severity: "error",
+      params: {
+        sb: offFirst.name ?? "sbd",
+        named: offFirst.name ? 1 : 0,
+        agent: offFirst.source,
+        first: offFirst.first,
+        ...(drawn ? { node: drawn.id.slice("sb:".length) } : {}),
+        ...(blocked ? { blocked: 1 } : {}),
+      },
+      ...(blocked ? {} : { code: `${SB_FIRST_CODE}:${offFirst.source}` }),
     });
   }
   // a constraint with its own closing `;` — rendered `;;` (QuickUVM#131). Not

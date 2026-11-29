@@ -88,6 +88,10 @@ export type ActionKind =
   // the repair of the `constraint-semicolon` finding: no arguments — every
   // closing `;` of the file's constraints goes in one edit
   | "fixConstraints"
+  // the repair of the `sb-source-not-first` finding: {agent} moves to the
+  // front of `agents` (the first agent is the one a sole single-stream
+  // scoreboard is generated for)
+  | "makeAgentFirst"
   | "addTest"
   | "removeTest"
   | "editTest"
