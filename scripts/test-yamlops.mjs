@@ -3152,6 +3152,107 @@ test("composition: only what the edit introduces is refused, and the host can as
   assert.equal(ops.compositionRefusal("agents: [\n"), null);
 });
 
+test("composition: a gesture that adds such a thing to a bench that already is a composition is refused", () => {
+  const bench = benchWithAgents();
+  const composed = ops.createSubenvs(bench, COMP_SUBS);
+  const refused = (fn, re) => assert.throws(() => fn(composed), re);
+  const NO = /no composition \(subenvs\) on a bench with /;
+
+  // coverage — by the plain gesture, by the one that keeps what was inferred, by "materialise"
+  refused((t) => ops.addCoverage(t, "cmd"), /coverage on cmd \(/);
+  const kept = { scoreboards: [{ name: "sbd", source: "cmd" }], coverage: ["cmd"] };
+  refused((t) => ops.addCoverageKeeping(t, "rsp", kept), NO);
+  refused((t) => ops.addScoreboardKeeping(t, { name: "x", source: "cmd", monitor: "rsp" }, kept), NO);
+  refused((t) => ops.materializeAnalysis(t, kept), NO);
+  // a scoreboard: single-stream is refused, two-stream and cross-block are what a composition has
+  refused((t) => ops.addScoreboard(t, { name: "sb1", source: "cmd" }), /single-stream scoreboard "sb1"/);
+  refused((t) => ops.addScoreboard(t, { name: "sb1", source: "cmd", monitor: "rsp", match: "out_of_order", matchKey: "x" }),
+    /scoreboard "sb1" with match: out_of_order, match_key/);
+  const two = ops.addScoreboard(composed, { name: "sb1", source: "cmd", monitor: "rsp" });
+  assert.deepEqual(ops.parseQuvm(two).analysis.scoreboards, [{ name: "sb1", source: "cmd", monitor: "rsp" }]);
+  assert.equal(
+    ops.parseQuvm(ops.addScoreboard(two, { name: "x", source: "p1.prod_agent", monitor: "c1.cons_agent" })).analysis.scoreboards.length,
+    2
+  );
+  // ... and its options, one edit each
+  assert.throws(() => ops.setScoreboardField(two, "sb1", "monitor", ""), /single-stream scoreboard "sb1"/);
+  assert.throws(() => ops.setScoreboardField(two, "sb1", "match", "out_of_order"), /scoreboard "sb1" with match: out_of_order/);
+  assert.throws(() => ops.setScoreboardField(two, "sb1", "max_latency", 4), /scoreboard "sb1" with max_latency/);
+  assert.throws(() => ops.setScoreboardField(two, "sb1", "reference_model.language", "c"), /scoreboard "sb1" with a C predictor/);
+  assert.throws(() => ops.setScoreboardField(two, "sb1", "window.boundary", "x"), /scoreboard "sb1"/);
+  // the values a composition's scoreboard may have are written, the no-op is the original text
+  assert.equal(ops.setScoreboardField(two, "sb1", "match", "in_order"), two);
+  assert.equal(ops.parseQuvm(ops.setScoreboardField(two, "sb1", "monitor", "c1.cons_agent")).analysis.scoreboards[0].monitor, "c1.cons_agent");
+
+  // the rest of the bench
+  refused((t) => ops.addProbe(t, { name: "pr", path: "u.x", width: 4 }), /the probe "pr"/);
+  refused((t) => ops.addRegress(t), /a `regress:` block/);
+  refused((t) => ops.addRegisterModel(t, { package: "ral_pkg", block: "blk", bus_agent: "cmd" }), /a register model/);
+  refused((t) => ops.addClockDomain(t, "clk2"), /a `clock:` list/);
+  refused((t) => ops.setAgentField(t, "rsp", "mode", "responder"), /the responder agent "rsp"/);
+  refused((t) => ops.setAgentField(t, "cmd", "replicas", 2), /the replicated agent "cmd"/);
+  refused((t) => ops.setBenchField(t, "kind", "vip"), /`kind: vip`/);
+  assert.equal(ops.parseQuvm(ops.setBenchField(composed, "kind", "selftest")).kind, "selftest");
+  // a reset list: on a top that kept its reset port by hand (a combinational top may)
+  const withReset = byHand(composed, 'reset: ""', "reset: rst_n");
+  assert.throws(() => ops.addResetDomain(withReset, "rst2_n"), /a `reset:` list/);
+  assert.throws(() => ops.resetAsList(withReset), /a `reset:` list/);
+  assert.equal(ops.resetAsList(composed), composed, "no reset port: nothing to list");
+
+  // on a bench that is NOT a composition every one of these is written
+  for (const edit of [
+    (t) => ops.addCoverage(t, "cmd"),
+    (t) => ops.addScoreboard(t, { name: "sb1", source: "cmd" }),
+    (t) => ops.materializeAnalysis(t, kept),
+    (t) => ops.addProbe(t, { name: "pr", path: "u.x", width: 4 }),
+    (t) => ops.addRegress(t),
+    (t) => ops.addClockDomain(t, "clk2"),
+    (t) => ops.addResetDomain(t, "rst2_n"),
+    (t) => ops.setAgentField(t, "cmd", "replicas", 2),
+  ]) {
+    assert.notEqual(edit(bench), bench);
+  }
+});
+
+test("composition: a top that already has such things is edited and repaired one step at a time", () => {
+  // written by hand (or by the gestures before these walls): coverage on both
+  // agents, a single-stream scoreboard with three options, a probe
+  const broken =
+    `${ops.createSubenvs(benchWithAgents(), COMP_SUBS)}` +
+    "analysis:\n  coverage: [cmd, rsp]\n  scoreboards:\n" +
+    "    - { name: sb1, source: cmd, match: out_of_order, match_key: x, max_latency: 4 }\n" +
+    "probes:\n  - { name: pr, path: u.x }\n";
+  const said = (text) => ops.compositionBlockers(ops.parseQuvm(text)).join(" | ");
+  assert.match(said(broken), /coverage on cmd, rsp.*single-stream scoreboard "sb1".*with match: out_of_order, match_key, max_latency.*the probe "pr"/);
+
+  // each step takes ONE thing away and changes the phrase of what is left — the
+  // rest was there before, so no step is refused for it
+  let t = ops.setScoreboardField(broken, "sb1", "max_latency", "");
+  assert.match(said(t), /with match: out_of_order, match_key \(/);
+  t = ops.setScoreboardField(t, "sb1", "monitor", "rsp");
+  assert.doesNotMatch(said(t), /single-stream/);
+  t = ops.setScoreboardField(t, "sb1", "match", "in_order"); // takes match_key with it
+  assert.doesNotMatch(said(t), /scoreboard "sb1"/);
+  t = ops.removeCoverage(t, "rsp");
+  assert.match(said(t), /coverage on cmd \(/);
+  // what is already there is not "introduced" by an edit of it ...
+  assert.equal(ops.addCoverage(t, "cmd"), t);
+  assert.notEqual(ops.upgradeCoverage(t, "cmd", "x"), t);
+  assert.equal(ops.parseQuvm(ops.renameAgent(t, "cmd", "req")).analysis.coverage[0], "req");
+  // ... but one MORE of the same kind is
+  assert.throws(() => ops.addCoverage(t, "rsp"), /coverage on rsp \(/);
+  assert.throws(() => ops.addProbe(t, { name: "qr", path: "u.y" }), /the probe "qr" \(/);
+  t = ops.removeProbe(ops.removeCoverage(t, "cmd"), "pr");
+  assert.deepEqual(ops.compositionBlockers(ops.parseQuvm(t)), []);
+  assert.deepEqual(ops.parseQuvm(t).analysis.scoreboards, [{ name: "sb1", source: "cmd", monitor: "rsp" }]);
+
+  // one violation per element: the keys tell them apart, the phrases group them
+  const vs = ops.compositionViolations(ops.parseQuvm(broken));
+  assert.deepEqual(vs.map((v) => v.kind), ["coverage", "coverage", "single-stream", "option", "option", "option", "probe"]);
+  assert.equal(new Set(vs.map((v) => v.key)).size, vs.length);
+  assert.equal(ops.describeComposition(vs).length, 4);
+});
+
 if (failures) {
   console.error(`\n${failures} tests failed`);
   process.exit(1);

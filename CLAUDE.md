@@ -379,19 +379,36 @@ designs — do not reintroduce the name collision.
   bench has it), a single-stream scoreboard, one with `match: out_of_order` /
   `match_key` / `max_latency` / a window / a C predictor, a probe, `regress`,
   a register model, a `clock:` / `reset:` list, a responder, replicated or
-  parameterized agent, `kind: vip`, each probed — is `compositionBlockers`
-  (`src/quickuvm.ts`): `createSubenvs` refuses to MAKE a composition of such
-  a bench and names ALL of it in one message (`compGuarded`, the C guard's
-  rule — only what the edit introduces: one more block on a hand-written
-  composition that has such a thing is written), and the host asks first
-  (`compositionRefusal`), before the block list is shown and before a block
-  config is created. Nothing is removed for the user (the user's decision:
-  refuse and name, no cascade). Scenario 20 of `test:e2e` asks the generator
-  for each wall and keeps the old clocked shape as a mutation proof. NOT
-  guarded: the other direction — coverage, a single-stream scoreboard, a clock
-  domain ADDED to a bench that already is a composition (`addCoverage`,
-  `addScoreboard`, `addClockDomain`, …; only `proposeProbe` refuses) — and
-  fewer than two subenvs. **Nesting
+  parameterized agent, `kind: vip`, each probed — is `compositionViolations`
+  (`src/quickuvm.ts`; `compositionBlockers` are its phrases): `createSubenvs`
+  refuses to MAKE a composition of such a bench and names ALL of it in one
+  message, and the host asks first (`compositionRefusal`), before the block
+  list is shown and before a block config is created. Nothing is removed for
+  the user (the user's decision: refuse and name, no cascade). **The wall has
+  two sides**: the mutations that can ADD such a thing to a bench that already
+  is a composition return through the same `compGuarded` — `addCoverage` and
+  `addScoreboard` (their keeping folds and `materializeAnalysis` with them),
+  `setScoreboardField`, `addProbe`, `addRegress`, `addRegisterModel`,
+  `addClockDomain`, `addResetDomain`, `resetAsList`, `setAgentField` (`mode`,
+  `replicas`), `setBenchField` (`kind`). A new mutation that writes `analysis`,
+  `probes`, a domain list or an agent's mode returns through it too.
+  "Only what the edit introduces" is judged PER VIOLATION
+  (`CompositionViolation.key`: one per covered agent, per scoreboard option,
+  per probe), never on the phrases: the phrases group ("coverage on cmd,
+  rsp"), so on a hand-written composition a repair in steps — one covered
+  agent removed, one option of a scoreboard reset — changed the phrase of
+  what was LEFT and would read as a new violation (`test:yamlops` holds it:
+  judged by phrase, the repair test fails). The removals and the renames are not guarded: they
+  introduce nothing, and a rename changes a key. A test that has to WRITE a
+  refused shape to ask the generator about it goes around the walls
+  (`aroundComposition` in `scripts/e2e-quickuvm.mjs` hides the `subenvs:` key
+  while the mutation runs) — never by weakening the mutation. Scenario 20 of
+  `test:e2e` asks the generator for each wall, from both sides, and keeps the
+  old clocked shape as a mutation proof. Still open: the panel OFFERS these
+  gestures on a composition (nothing is disabled with the reason — the
+  refusal is an error message after the click), fewer than two subenvs is
+  written, and a bench in implicit mode loses its inferred scoreboard and
+  collector when composed, unannounced. **Nesting
   WORKS**: a subenv whose config is itself a subsystem is accepted
   (composition on several levels is valid, but every level requires ≥2). A
   corollary for "Compose into parent bench" (`composeIntoParent` → the pure

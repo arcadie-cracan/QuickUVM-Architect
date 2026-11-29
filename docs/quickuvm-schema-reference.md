@@ -643,8 +643,10 @@ generated trees on this commit.
    makes the top a shell, agents or not.
    **What the top of a composition cannot have** — each probed on 1.3.0 (a
    combinational top with two boundary agents and two blocks, then the one
-   change); Architect holds them in `compositionBlockers` (`src/quickuvm.ts`)
-   and refuses to MAKE a composition of such a bench (`test:e2e` scenario 20):
+   change); Architect holds them in `compositionViolations`
+   (`src/quickuvm.ts`) and refuses both to MAKE a composition of such a bench
+   and to ADD one of them to a bench that already is a composition
+   (`test:e2e` scenario 20):
    `analysis.coverage`, bare or rich (``a `subenvs` top does not wire
    `analysis.coverage` (this slice) — coverage belongs on the child blocks.``;
    a rich entry: `a `subenvs` top must not set register_model/coverage_models`);

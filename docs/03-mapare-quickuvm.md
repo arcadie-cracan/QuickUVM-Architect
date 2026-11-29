@@ -177,11 +177,23 @@ Implementation (Jul 2026, the `createSubenv` action):
   responder, replicated or parameterized agent, `kind: vip`. Nothing is
   removed for the user (decided Nov 2026: refuse and name, not a cascade):
   coverage and probes belong to the blocks' configurations, a scoreboard is
-  given a monitor first. Only a bench that BECOMES a composition is judged —
-  one more block on a composition that already has such a thing (written by
-  hand) is written. The other direction is NOT guarded: coverage, a
-  single-stream scoreboard or a clock domain added to a bench that already is
-  a composition is written, and refused by the generator;
+  given a monitor first;
+- the same walls hold from the other side: a gesture that would ADD one of
+  those things to a bench that already is a composition is refused with the
+  same message, and writes nothing — "Coverage collector", a single-stream
+  scoreboard, a scoreboard's monitor taken away or `match: out_of_order` /
+  `max_latency` / a window / a C predictor set on it, "Create probe", the
+  regression and register-model sections, a second clock or reset domain, an
+  agent made a responder or replicated, `kind: vip` (the mutations return
+  through `compGuarded` in `src/yamlops.ts`; the list is in docs/05). A
+  two-stream scoreboard — between boundary agents, to a block's agent, or
+  cross-block — is what a composition has, and is written;
+- only what an edit INTRODUCES is refused, judged per violation
+  (`CompositionViolation.key` — one per covered agent, per scoreboard option,
+  per probe): a composition that already has such a thing (written by hand, or
+  by a gesture before these walls) takes one more block, and is repaired one
+  step at a time — taking one covered agent or one scoreboard option away
+  changes the phrase of what is left, which is not a new violation;
 - the block configs that are created do not disturb the active config:
   discovery is stable (the active file stays active as long as it exists), and
   the initial choice among several files excludes those referenced as

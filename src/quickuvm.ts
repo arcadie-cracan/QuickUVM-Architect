@@ -512,84 +512,195 @@ export function cPredictorBlocker(config: QuvmConfig, name: string): string | nu
  * is refused as well and is left to the user (the blocks are added one by one).
  */
 export function compositionBlockers(config: QuvmConfig): string[] {
-  const out: string[] = [];
+  return describeComposition(compositionViolations(config));
+}
+
+/**
+ * One thing a composition's top cannot have. `key` identifies it, and it is
+ * by key that an edit is judged to INTRODUCE a violation: one per covered
+ * agent, per scoreboard option, per probe. Judged on the phrases of
+ * `compositionBlockers` instead, a repair in steps was refused — on a
+ * hand-written composition with coverage on two agents, removing one changes
+ * the phrase ("coverage on cmd, rsp" -> "coverage on cmd"), which read as new.
+ */
+export interface CompositionViolation {
+  key: string;
+  kind:
+    | "vip"
+    | "clock-list"
+    | "reset-list"
+    | "responder"
+    | "replicated"
+    | "parameterized"
+    | "coverage"
+    | "single-stream"
+    | "option"
+    | "probe"
+    | "regress"
+    | "register-model";
+  /** the agent, scoreboard or probe; "" where the violation is the bench's */
+  name: string;
+  /** `option`: which one (`match: out_of_order`, `max_latency`, …) */
+  option?: string;
+}
+
+/** `compositionBlockers`, one entry per violation (see `CompositionViolation`) */
+export function compositionViolations(config: QuvmConfig): CompositionViolation[] {
+  const out: CompositionViolation[] = [];
+  const add = (kind: CompositionViolation["kind"], name = "", option?: string): void => {
+    out.push({
+      key: [kind, name, option === undefined ? "" : option.split(":")[0]].join("\0"),
+      kind,
+      name,
+      ...(option === undefined ? {} : { option }),
+    });
+  };
   const objects = <T>(v: unknown): T[] =>
     Array.isArray(v) ? (v.filter((x) => x !== null && typeof x === "object") as T[]) : [];
-  const quoted = (names: string[]): string => names.map((n) => `"${n}"`).join(", ");
 
   if (config.kind === "vip") {
-    out.push("`kind: vip` (a VIP is agent packages only: it has no blocks to compose)");
+    add("vip");
   }
   if (Array.isArray(config.clock)) {
-    out.push("a `clock:` list (each composed block carries its own clock)");
+    add("clock-list");
   }
   if (Array.isArray(config.reset)) {
-    out.push("a `reset:` list (each composed block carries its own reset)");
+    add("reset-list");
   }
   for (const a of objects<QuvmAgent>(config.agents)) {
     const name = a.name ?? "";
     if (a.mode === "responder") {
-      out.push(`the responder agent "${name}" (a responder belongs to a block's configuration)`);
+      add("responder", name);
     }
     if (typeof a.replicas === "number" && a.replicas > 1) {
-      out.push(`the replicated agent "${name}" (no replicas on a composition's top)`);
+      add("replicated", name);
     }
     const parameters = (a as { parameters?: unknown }).parameters;
     if (
       (Array.isArray(parameters) && parameters.length > 0) ||
       (Array.isArray(a.instances) && a.instances.length > 0)
     ) {
-      out.push(`the parameterized agent "${name}" (no parameters on a composition's top)`);
+      add("parameterized", name);
     }
   }
   const analysis: QuvmAnalysis | null | undefined = config.analysis;
-  const covered = (Array.isArray(analysis?.coverage) ? (analysis.coverage as unknown[]) : [])
-    .map((c) =>
+  for (const c of Array.isArray(analysis?.coverage) ? (analysis.coverage as unknown[]) : []) {
+    const agent =
       typeof c === "string"
         ? c
         : c !== null && typeof c === "object"
           ? String((c as { agent?: unknown }).agent ?? "")
-          : ""
-    )
-    .filter((n) => n !== "");
-  if (covered.length) {
-    out.push(
-      `coverage on ${covered.join(", ")} (a composition's top wires no collector: coverage belongs to the blocks)`
-    );
+          : "";
+    if (agent !== "") {
+      add("coverage", agent);
+    }
   }
   for (const sb of objects<QuvmScoreboard>(analysis?.scoreboards)) {
     const name = sb.name ?? "sbd";
     if (!sb.monitor) {
-      out.push(
-        `the single-stream scoreboard "${name}" (a composition's scoreboard compares two streams: give it a monitor)`
-      );
+      add("single-stream", name);
     }
-    const extras = [
+    for (const option of [
       sb.match && sb.match !== "in_order" ? `match: ${sb.match}` : "",
       sb.match_key ? "match_key" : "",
       sb.max_latency ? "max_latency" : "",
       sb.window ? "a window" : "",
       sb.reference_model?.language === "c" ? "a C predictor" : "",
-    ].filter((x) => x !== "");
-    if (extras.length) {
-      out.push(
-        `scoreboard "${name}" with ${extras.join(", ")} (a composition's scoreboard is in-order and predicts in SystemVerilog)`
-      );
+    ]) {
+      if (option !== "") {
+        add("option", name, option);
+      }
     }
   }
-  const probes = objects<QuvmProbe>(config.probes)
-    .map((p) => p.name ?? "")
-    .filter((n) => n !== "");
-  if (probes.length) {
-    out.push(
-      `the probe${probes.length > 1 ? "s" : ""} ${quoted(probes)} (a probe's path is relative to one DUT, and a composition has one per block: probe the block's own configuration)`
-    );
+  for (const p of objects<QuvmProbe>(config.probes)) {
+    if (p.name) {
+      add("probe", p.name);
+    }
   }
   if (config.regress !== undefined && config.regress !== null) {
-    out.push("a `regress:` block (QuickUVM generates no regression for a composition)");
+    add("regress");
   }
   if (config.register_model !== undefined && config.register_model !== null) {
-    out.push("a register model (it belongs to a block's configuration)");
+    add("register-model");
+  }
+  return out;
+}
+
+/** the violations as phrases, each naming its element and saying why — what
+ *  belongs together is said together (the covered agents, a scoreboard's
+ *  options, the probes) */
+export function describeComposition(violations: CompositionViolation[]): string[] {
+  const out: string[] = [];
+  const done = new Set<string>();
+  const quoted = (names: string[]): string => names.map((n) => `"${n}"`).join(", ");
+  for (const v of violations) {
+    switch (v.kind) {
+      case "vip":
+        out.push("`kind: vip` (a VIP is agent packages only: it has no blocks to compose)");
+        break;
+      case "clock-list":
+        out.push("a `clock:` list (each composed block carries its own clock)");
+        break;
+      case "reset-list":
+        out.push("a `reset:` list (each composed block carries its own reset)");
+        break;
+      case "responder":
+        out.push(`the responder agent "${v.name}" (a responder belongs to a block's configuration)`);
+        break;
+      case "replicated":
+        out.push(`the replicated agent "${v.name}" (no replicas on a composition's top)`);
+        break;
+      case "parameterized":
+        out.push(`the parameterized agent "${v.name}" (no parameters on a composition's top)`);
+        break;
+      case "coverage": {
+        if (done.has("coverage")) {
+          break;
+        }
+        done.add("coverage");
+        const agents = violations.filter((x) => x.kind === "coverage").map((x) => x.name);
+        out.push(
+          `coverage on ${agents.join(", ")} (a composition's top wires no collector: coverage belongs to the blocks)`
+        );
+        break;
+      }
+      case "single-stream":
+        out.push(
+          `the single-stream scoreboard "${v.name}" (a composition's scoreboard compares two streams: give it a monitor)`
+        );
+        break;
+      case "option": {
+        const group = `option\0${v.name}`;
+        if (done.has(group)) {
+          break;
+        }
+        done.add(group);
+        const options = violations
+          .filter((x) => x.kind === "option" && x.name === v.name)
+          .map((x) => x.option ?? "");
+        out.push(
+          `scoreboard "${v.name}" with ${options.join(", ")} (a composition's scoreboard is in-order and predicts in SystemVerilog)`
+        );
+        break;
+      }
+      case "probe": {
+        if (done.has("probe")) {
+          break;
+        }
+        done.add("probe");
+        const probes = violations.filter((x) => x.kind === "probe").map((x) => x.name);
+        out.push(
+          `the probe${probes.length > 1 ? "s" : ""} ${quoted(probes)} (a probe's path is relative to one DUT, and a composition has one per block: probe the block's own configuration)`
+        );
+        break;
+      }
+      case "regress":
+        out.push("a `regress:` block (QuickUVM generates no regression for a composition)");
+        break;
+      case "register-model":
+        out.push("a register model (it belongs to a block's configuration)");
+        break;
+    }
   }
   return out;
 }

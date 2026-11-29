@@ -1031,7 +1031,18 @@ confirmation) adds its messages here as well, at implementation time.
    regression, a register model, clock / reset lists, a responder, replicated
    or parameterized agent — docs/03) is refused with all of it named, before
    the list is shown; a top with a clock becomes a combinational shell, its
-   agents kept as boundary agents, and the success message says so.
+   agents kept as boundary agents, and the success message says so. On a
+   bench that already is a composition the gestures that would add one of
+   those things are refused the same way, by the mutation, with the reason in
+   the error message and nothing written: `addCoverage` (and the keeping /
+   materialise variants), `addScoreboard` single-stream or with a match key,
+   `setScoreboardField` (the monitor taken away, `match: out_of_order`,
+   `max_latency`, a window, a C predictor), `addProbe`, `addRegress`,
+   `addRegisterModel`, `addClockDomain`, `addResetDomain` / `resetAsList`,
+   `setAgentField` (`mode: responder`, `replicas`), `setBenchField`
+   (`kind: vip`). The panel still OFFERS these on a composition (the buttons
+   and rows are not disabled with the reason); the matrix editor's cells and
+   the palette rows end in the same refusal.
 5. **The coverage indicator** (permanent in the inspector): "N/M ports mapped",
    with the list of the unmapped ports as a checklist; the states per port:
    agent X / clock-reset / explicitly ignored / unmapped.

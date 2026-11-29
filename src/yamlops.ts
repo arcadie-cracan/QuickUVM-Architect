@@ -19,9 +19,10 @@ import {
 import { SV_IDENT_RE, SV_KEYWORDS } from "./heuristics";
 import {
   agentFirstEffects,
-  compositionBlockers,
+  compositionViolations,
   cPredictorBlocker,
   constraintBody,
+  describeComposition,
   doubledSemicolon,
   enumClashes,
 } from "./quickuvm";
@@ -29,10 +30,12 @@ import {
 export {
   agentFirstEffects,
   compositionBlockers,
+  compositionViolations,
   cPredictorBlocker,
+  describeComposition,
   soleScoreboardOffFirst,
 } from "./quickuvm";
-import type { QuvmAgent, QuvmConfig } from "./quickuvm";
+import type { CompositionViolation, QuvmAgent, QuvmConfig } from "./quickuvm";
 import {
   SEQUENCE_DEFAULT_COUNT,
   SEQUENCE_DEFAULT_KIND,
@@ -879,7 +882,7 @@ export function addScoreboard(text: string, spec: ScoreboardSpec): string {
     doc.setIn(["analysis", "scoreboards"], seq);
   }
   assertCPredictors(parse(text), doc);
-  return doc.toString(TO_STRING);
+  return compGuarded(text, doc.toString(TO_STRING));
 }
 
 /** the C predictors of a document that sit where QuickUVM refuses them, as
@@ -960,34 +963,42 @@ function configOf(doc: Document): QuvmConfig {
   }
 }
 
-/** what stands in the way of a composition on `cfg`, when it IS one (it has
- *  subenvs) — `compositionBlockers`, or nothing for a bench without blocks */
-function composedBlockers(cfg: QuvmConfig): string[] {
-  return Array.isArray(cfg.subenvs) && cfg.subenvs.length > 0 ? compositionBlockers(cfg) : [];
+/** the violations of a composition's top on `cfg`, when it IS one (it has
+ *  subenvs) — or nothing for a bench without blocks */
+function composedViolations(cfg: QuvmConfig): CompositionViolation[] {
+  return Array.isArray(cfg.subenvs) && cfg.subenvs.length > 0 ? compositionViolations(cfg) : [];
 }
 
-function compositionMessage(reasons: string[]): string {
-  return `QuickUVM generates no composition (subenvs) on a bench with ${reasons.join("; ")}`;
+function compositionMessage(violations: CompositionViolation[]): string {
+  return `QuickUVM generates no composition (subenvs) on a bench with ${describeComposition(violations).join("; ")}`;
 }
 
 /**
  * The result of an edit, once it is known to put nothing on the top of a
- * composition that QuickUVM refuses there (`compositionBlockers`, each probed
- * on quick-uvm 1.3.0 and held against the generator by scenario 20 of
- * `test:e2e`). Same rule as the C predictor's guard: only what THIS edit
- * introduces stops it — a composition that already has a blocker (written by
- * hand, or by an older version of the gesture) takes one more block.
+ * composition that QuickUVM refuses there (`compositionViolations`, each
+ * probed on quick-uvm 1.3.0 and held against the generator by scenario 20 of
+ * `test:e2e`). Both ways into it pass through here: the edit that MAKES the
+ * bench a composition (`createSubenvs`), and the edit that adds such a thing
+ * to a bench that already is one — coverage, a single-stream scoreboard or an
+ * option on one, a probe, a regression, a register model, a clock or reset
+ * list, a responder or replicated agent, `kind: vip`.
+ *
+ * Same rule as the C predictor's guard: only what THIS edit introduces stops
+ * it, judged per violation (`CompositionViolation.key`) — a composition that
+ * already has one (written by hand, or by an older version of a gesture) can
+ * still be edited, and repaired one step at a time.
  */
 function compGuarded(text: string, out: string): string {
-  if (out === text) {
+  // the cheap way out: every analysis, agent and bench edit passes through here
+  if (out === text || !out.includes("subenvs")) {
     return out;
   }
-  const after = composedBlockers(configOf(parse(out)));
+  const after = composedViolations(configOf(parse(out)));
   if (after.length === 0) {
     return out;
   }
-  const had = new Set(composedBlockers(configOf(parse(text))));
-  const fresh = after.filter((r) => !had.has(r));
+  const had = new Set(composedViolations(configOf(parse(text))).map((v) => v.key));
+  const fresh = after.filter((v) => !had.has(v.key));
   if (fresh.length) {
     throw new Error(compositionMessage(fresh));
   }
@@ -1005,8 +1016,8 @@ export function compositionRefusal(text: string): string | null {
   if (Array.isArray(cfg.subenvs) && cfg.subenvs.length > 0) {
     return null;
   }
-  const reasons = compositionBlockers(cfg);
-  return reasons.length ? compositionMessage(reasons) : null;
+  const violations = compositionViolations(cfg);
+  return violations.length ? compositionMessage(violations) : null;
 }
 
 /**
@@ -1045,12 +1056,12 @@ export function addCoverage(text: string, agent: string): string {
     }
     existing.add(agent);
     existing.flow = true;
-    return doc.toString(TO_STRING);
+    return compGuarded(text, doc.toString(TO_STRING));
   }
   const seq = doc.createNode([agent]) as YAMLSeq;
   seq.flow = true;
   doc.setIn(["analysis", "coverage"], seq);
-  return doc.toString(TO_STRING);
+  return compGuarded(text, doc.toString(TO_STRING));
 }
 
 /** what a gesture declares next to its own first `analysis:` entry: the
@@ -1176,7 +1187,7 @@ export function materializeAnalysis(text: string, spec: MaterializeSpec): string
     analysis.flow = true; // `analysis: {}`
   }
   doc.setIn(["analysis"], analysis);
-  return doc.toString(TO_STRING);
+  return compGuarded(text, doc.toString(TO_STRING));
 }
 
 export interface VseqSpec {
@@ -1738,7 +1749,7 @@ export function setAgentField(
         }
       }
       // `replicas` is one of the C predictor's walls
-      return cGuarded(text, textOrOriginal(text, doc));
+      return cGuarded(text, compGuarded(text, textOrOriginal(text, doc)));
     }
   }
   throw new Error(`agent "${name}" does not exist in the configuration`);
@@ -2391,7 +2402,7 @@ export function addRegisterModel(text: string, spec: RegisterModelSpec): string 
     block: spec.block,
     bus_agent: spec.bus_agent,
   }));
-  return doc.toString(TO_STRING);
+  return compGuarded(text, doc.toString(TO_STRING));
 }
 
 /** Deletes the whole `register_model:` block (leaves RAL mode). Idempotent. */
@@ -2462,7 +2473,7 @@ export function addRegress(text: string): string {
   }
   // written empty: every field has a default, so the block carries no noise
   doc.setIn(["regress"], doc.createNode({}));
-  return doc.toString(TO_STRING);
+  return compGuarded(text, doc.toString(TO_STRING));
 }
 
 /**
@@ -2553,7 +2564,7 @@ export function setBenchField(
       }
     }
   }
-  return doc.toString(TO_STRING);
+  return compGuarded(text, doc.toString(TO_STRING));
 }
 
 export type ProjectField = "name" | "author" | "year" | "uvm_version" | "version";
@@ -3003,7 +3014,7 @@ export function addClockDomain(text: string, name: string): string {
     const node = doc.createNode({ name }) as YAMLMap;
     node.flow = true;
     clock.add(node);
-    return doc.toString(TO_STRING);
+    return compGuarded(text, doc.toString(TO_STRING));
   }
   // mapping (or absent) -> a two-domain list: the existing single clock + the new one
   const first: Record<string, unknown> = { name: singleClockName(doc) };
@@ -3023,7 +3034,7 @@ export function addClockDomain(text: string, name: string): string {
     (item as YAMLMap).flow = true;
   }
   doc.setIn(["clock"], seq);
-  return doc.toString(TO_STRING);
+  return compGuarded(text, doc.toString(TO_STRING));
 }
 
 /**
@@ -3172,7 +3183,7 @@ export function addResetDomain(text: string, name: string): string {
     const node = doc.createNode({ name }) as YAMLMap;
     node.flow = true;
     reset.add(node);
-    return doc.toString(TO_STRING);
+    return compGuarded(text, doc.toString(TO_STRING));
   }
   const dutReset = doc.getIn(["dut", "reset"]);
   const firstName =
@@ -3196,7 +3207,7 @@ export function addResetDomain(text: string, name: string): string {
   doc.setIn(["reset"], seq);
   // `dut.reset` now selects a DOMAIN; it already reads `firstName`, so the binding
   // survives the mode switch unchanged
-  return doc.toString(TO_STRING);
+  return compGuarded(text, doc.toString(TO_STRING));
 }
 
 /**
@@ -3231,7 +3242,7 @@ export function resetAsList(text: string): string {
   const seq = doc.createNode([first]) as YAMLSeq;
   (seq.items[0] as YAMLMap).flow = true;
   doc.setIn(["reset"], seq);
-  return doc.toString(TO_STRING);
+  return compGuarded(text, doc.toString(TO_STRING));
 }
 
 /**
@@ -3731,9 +3742,11 @@ export function setScoreboardField(
   field: ScoreboardField,
   value: string | number | undefined
 ): string {
-  const out = setScoreboardFieldRaw(text, name, field, value);
+  // a composition's own walls first (a monitor taken away, an option set), then
+  // the C predictor's — both on the RESULT
+  const out = compGuarded(text, setScoreboardFieldRaw(text, name, field, value));
   if (out !== text) {
-    assertCPredictors(parse(text), parse(out)); // the C predictor's walls, on the RESULT
+    assertCPredictors(parse(text), parse(out));
   }
   return out;
 }
@@ -3890,7 +3903,7 @@ export function addProbe(text: string, spec: ProbeSpec): string {
   if (!isSeq(existing)) {
     doc.setIn(["probes"], seq);
   }
-  return doc.toString(TO_STRING);
+  return compGuarded(text, doc.toString(TO_STRING));
 }
 
 /** Deletes a probe by name from `probes`. Idempotent (no-op = original text). */
