@@ -240,6 +240,19 @@ export interface QuvmRegress {
 }
 
 /**
+ * A constraint as the YAML holds it: the expression WITHOUT its closing `;`.
+ * QuickUVM appends the semicolon when it renders the item's constraint block,
+ * so `ax != 0;` in the file becomes `ax != 0;;` in the generated class — the
+ * configuration validates, `generate` exits 0 and the item does not compile
+ * (probed on quick-uvm 1.3.0, Xcelium `*E,ILLPRI`; QuickUVM#131). Only the
+ * END is touched: a semicolon between two expressions (`a < 5; b > 2`) is the
+ * user's and stays. Returns "" for a text that holds nothing else.
+ */
+export function constraintBody(text: string): string {
+  return text.replace(/[\s;]+$/, "").replace(/^\s+/, "");
+}
+
+/**
  * Why the scoreboard `name` cannot have its prediction in C (`reference_model:
  * {language: c}`), or null. QuickUVM generates the DPI-C bridge on ONE shape only
  * — the bench's single, single-stream, unwindowed scoreboard, with plain agents —

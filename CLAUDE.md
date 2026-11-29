@@ -1732,8 +1732,11 @@ designs — do not reintroduce the name collision.
   it from `getState`), which is how a figure shows a section the user opened.
   **The generator gaps the series met are reported upstream** (29 Nov 2026,
   QuickUVM#129 … #136: the sequence namespace, the shared enum value names,
-  `;;` from a constraint that ends with `;` — the per-port key included,
-  and the port editor writes what is typed —, `num_items` on the first test
+  `;;` from a constraint that ends with `;` — the per-port key included;
+  `setAgentPortField` therefore writes a constraint WITHOUT its closing `;`
+  (`constraintBody` in `src/quickuvm.ts`, shared with the panel's field, which
+  shows what is written; the same rule retyped returns the ORIGINAL text), and
+  a hand-written one is not reported —, `num_items` on the first test
   only, the `<agent>_sequence` word in a message, the register read path,
   the refused language switch, the stub written back over the real DUT).
   `docs/upstream-quickuvm-candy-findings.md` says how far each was taken

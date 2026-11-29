@@ -210,7 +210,7 @@ Two entry shapes in one list — **declared** (full config) or **reference**
 | `ports` | `{inputs:[], outputs:[], inouts:[]}` | all `[]` | see §1.5.1 |
 | `sequences` | list | `[]` | `{name (req), kind: random|incrementing|directed|reset|error|nested = random, count: 100, field, steps[]}` |
 | `fields` | list | `[]` | extra non-port item fields: `{name (req), element_width: 8, kind: dynamic|queue, randomize: true, min_size: 0, max_size: 64, bound_size: true}` |
-| `constraints` | list[str] | `[]` | verbatim SV constraint bodies |
+| `constraints` | list[str] | `[]` | verbatim SV constraint bodies, each WITHOUT its closing `;` — the generator appends one, and `x != 0;` is rendered `x != 0;;` (exit 0, does not compile; QuickUVM#131) |
 | `emit_when` | str \| null | null | monitor gating expression |
 | `parameters` | list | `[]` | `{name (req), type: int, default (req int)}` |
 | `instances` | list | `[]` | per-instance param overrides `{name (req), values: {param: int}}`; requires `parameters` (`agent 'ch': `instances` requires `parameters` — each instance overrides the agent's parameter values.`) |
@@ -250,7 +250,7 @@ Missing manifest (CLI): `Error: Invalid config: agent 'io': VIP manifest not fou
 | `type` | str \| null | null | user SV type name |
 | `packed_dims` | list[int] \| null | null | |
 | `struct` | list \| null | null | inline struct members `{name, width: 1, packed_dims, struct, enum}` (recursive) |
-| `constraint` | str \| null | null | per-port constraint expression |
+| `constraint` | str \| null | null | per-port constraint expression, without the closing `;` (the same `;;` as `constraints`; Architect's port editor strips it) |
 
 #### 1.5.2 The sequence library and a test's selector (probed on 1.3.0, Nov 2026) {#sequence-library}
 

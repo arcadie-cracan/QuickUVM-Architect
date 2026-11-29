@@ -6,7 +6,7 @@
 
 import { Document, isAlias, isMap, isScalar, isSeq, parseDocument, YAMLMap, YAMLSeq } from "yaml";
 import { SV_IDENT_RE, SV_KEYWORDS } from "./heuristics";
-import { cPredictorBlocker } from "./quickuvm";
+import { cPredictorBlocker, constraintBody } from "./quickuvm";
 // the rule is quickuvm.ts's (the panel uses it too); re-exported for the host and the tests
 export { cPredictorBlocker } from "./quickuvm";
 import type { QuvmAgent, QuvmConfig } from "./quickuvm";
@@ -2553,6 +2553,12 @@ function findPort(
  *   - `enum` / `type` / `packed_dims` / `struct` are EXCLUSIVE type specifiers, so
  *     setting one clears the others the editor authors (enum/type). packed_dims and
  *     struct are hand-written and are refused rather than silently dropped.
+ *
+ * A `constraint` is written WITHOUT its closing `;` (`constraintBody`): the
+ * generator adds one, and a second is a bench that generates and does not
+ * compile. A value that is the one the port already has is no edit at all — the
+ * ORIGINAL text comes back, so retyping the same rule with a semicolon does not
+ * re-serialise a hand-formatted file.
  */
 export function setAgentPortField(
   text: string,
@@ -2561,6 +2567,9 @@ export function setAgentPortField(
   field: PortField,
   value: string | boolean | Record<string, number> | undefined
 ): string {
+  if (field === "constraint" && typeof value === "string") {
+    value = constraintBody(value);
+  }
   const doc = parse(text);
   const found = findPort(doc, agent, port);
   if (!found) {
@@ -2621,6 +2630,9 @@ export function setAgentPortField(
       }
     }
     return doc.toString(TO_STRING);
+  }
+  if (field === "constraint" && (empty ? !p.has("constraint") : p.get("constraint") === value)) {
+    return text;
   }
   // randomize defaults to true; constraint has no default
   if (empty || (field === "randomize" && value === true)) {

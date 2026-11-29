@@ -18,7 +18,7 @@ None is fixed in a released quick-uvm at the time of writing.*
 |---|---|---|---|---|
 | [#129](https://github.com/arcadie-cracan/QuickUVM/issues/129) | a library sequence named like another generated class (a sequence of another agent, a test, another agent's `<agent>_seq`, a virtual sequence; an agent whose classes take a sequence's name; a test `reg_test` next to a register model) — one file written for two classes | 0 | compiled: a bench with the first three clashes at once fails (`*E,SVNOTY` on the test's file, included among the sequences); the others generated only | the gestures refuse these names (`sequenceNameBlocker`, `agentNameVsSequences`, `addTest`, `addVirtualSequence`); a hand-written clash is NOT reported |
 | [#130](https://github.com/arcadie-cracan/QuickUVM/issues/130) | two agents whose `enum` ports share a value name — both `typedef enum` land in one package | 0 | compiled: `*E,DUPIDN` on each shared name. One agent with two such ports: generated only | nothing checks it; part 2 of the series uses plain numbers and says why |
-| [#131](https://github.com/arcadie-cracan/QuickUVM/issues/131) | a constraint that ends with `;` is rendered as `;;` — the agent's `constraints:` list and the per-port `constraint:` alike | 0 | compiled for the list (`*E,ILLPRI`); generated only for the per-port key | nothing: the port editor's Constraint field writes what is typed. The series' rules are written without the semicolon |
+| [#131](https://github.com/arcadie-cracan/QuickUVM/issues/131) | a constraint that ends with `;` is rendered as `;;` — the agent's `constraints:` list and the per-port `constraint:` alike | 0 | compiled for the list (`*E,ILLPRI`); generated only for the per-port key | the port editor's Constraint field writes the rule WITHOUT its closing `;` (`constraintBody`, in the mutation `setAgentPortField`; `test:yamlops`, and a leg of `test:e2e` scenario 18 that asks the generator). A semicolon written by hand, and the agent-level `constraints:` list — which has no editor — are NOT reported |
 | [#132](https://github.com/arcadie-cracan/QuickUVM/issues/132) | `tests[].num_items` has an effect on the FIRST test only — `<agent>_seq` is rendered once, with the first test's count | 0 | generated (the count read in `<agent>_seq.svh`, with the two tests in both orders) | the Tests section's Items row does not say it (noted in `CLAUDE.md`, not yet in the panel) |
 | [#133](https://github.com/arcadie-cracan/QuickUVM/issues/133) | the refusal of a virtual-sequence step names the agent's default sequence `<agent>_sequence`; it is `<agent>_seq` | 1 | generated (the message, and the same file accepted with `<agent>_seq`) | "Add virtual sequence" offers the default by its real name; `renameAgent` carries it |
 | [#134](https://github.com/arcadie-cracan/QuickUVM/issues/134) | with `register_model:`, the generated driver never copies the DUT's outputs into the item, so a front-door `read` returns the request's own value (0) | 0 | simulated: three reads return 0 and the data-path scoreboard passes; with the driver's section filled in they return 2, 1, 1 | part 3 gives the driver's `drive_item_additional` section, locked as a seam by `test:e2e` scenario 18 |
@@ -83,8 +83,9 @@ Each issue carries its own. They are all cuts of one bench — a clocked DUT
 - **#130** — if the fix is a refusal, a finding of the same shape belongs in
   `checkConfig`; if the names become scoped, part 2's box about enumerations
   goes, and the part could use the enumerations of part 1.
-- **#131** — nothing, unless Architect strips the semicolon itself first (an
-  open follow-up: `setAgentPortField("constraint")` writes the text as typed).
+- **#131** — nothing has to change: the mutation's strip is right on any
+  generator. Scenario 18's line says which one it met ("renders ;;",
+  "rendered with ONE semicolon" or "REFUSED").
 - **#132** — the Tests section's Items row could then be trusted for every
   test; until then it wants a note on every test but the first.
 - **#134** — if the generator starts to write the read path, part 3's seam

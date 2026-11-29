@@ -41,7 +41,7 @@ import type {
   QuvmPort,
   QuvmScoreboard,
 } from "../quickuvm";
-import { cPredictorBlocker, scoreboardNodeIds } from "../quickuvm";
+import { cPredictorBlocker, constraintBody, scoreboardNodeIds } from "../quickuvm";
 import type { Instance } from "../model";
 import type { SchematicScene } from "./scene";
 import { canCollapse, type TbScene } from "./tbscene";
@@ -1292,7 +1292,14 @@ function tbAgentPorts(agent: QuvmAgent): void {
           const cIn = h("input", "prop");
           cIn.value = rich.constraint ?? "";
           cIn.placeholder = "e.g. op inside {[0:2]}";
-          cIn.addEventListener("change", () => send("constraint", cIn.value));
+          cIn.title =
+            "A constraint expression on this field, without the closing semicolon — the generator adds it.";
+          cIn.addEventListener("change", () => {
+            // the field shows what is written: a typed `;` at the end would be a
+            // second one in the generated class (QuickUVM#131)
+            cIn.value = constraintBody(cIn.value);
+            send("constraint", cIn.value);
+          });
           ctx.root.append(prow("Constraint", cIn));
           break;
         }

@@ -702,6 +702,46 @@ test("setAgentPortField: enum/type are EXCLUSIVE; randomize/constraint", () => {
   assert.equal(ops.parseQuvm(text).agents[0].ports.inputs[0].constraint, "op inside {[0:2]}");
 });
 
+test("setAgentPortField: a constraint is written without its closing semicolon", () => {
+  // quick-uvm appends the `;` itself: `op != 0;` in the YAML is `op != 0;;` in the
+  // generated item, which generates (exit 0) and does not compile (QuickUVM#131)
+  const base = ops.createAgent(ops.setDut(ops.newConfigText("s"), DUT), {
+    name: "cmd",
+    inputs: [{ name: "op", width: 2 }],
+    outputs: [],
+  });
+  const constraintOf = (t) => ops.parseQuvm(t).agents[0].ports.inputs[0].constraint;
+  const plain = ops.setAgentPortField(base, "cmd", "op", "constraint", "op != 0");
+  assert.equal(constraintOf(plain), "op != 0");
+  for (const typed of ["op != 0;", "op != 0 ;", "  op != 0;;  ", "op != 0; ;"]) {
+    assert.equal(
+      ops.setAgentPortField(base, "cmd", "op", "constraint", typed),
+      plain,
+      `${JSON.stringify(typed)} must write what "op != 0" writes`
+    );
+  }
+  // only the END is stripped: a semicolon between two expressions is the user's
+  assert.equal(
+    constraintOf(ops.setAgentPortField(base, "cmd", "op", "constraint", "op != 0; op != 3;")),
+    "op != 0; op != 3"
+  );
+  // the same rule typed again, with or without the semicolon, is no edit: the
+  // ORIGINAL text comes back, hand formatting included
+  const hand = plain.replace("constraint: op != 0", "constraint:   'op != 0'");
+  assert.notEqual(hand, plain, "the hand-formatted fixture was not applied");
+  assert.equal(constraintOf(hand), "op != 0");
+  assert.equal(ops.setAgentPortField(hand, "cmd", "op", "constraint", "op != 0;"), hand);
+  assert.equal(ops.setAgentPortField(hand, "cmd", "op", "constraint", "op != 0"), hand);
+  // a semicolon alone is nothing: it removes the key, and on a port without one it is no edit
+  assert.equal("constraint" in ops.parseQuvm(ops.setAgentPortField(plain, "cmd", "op", "constraint", ";")).agents[0].ports.inputs[0], false);
+  assert.equal(ops.setAgentPortField(base, "cmd", "op", "constraint", " ; "), base);
+  assert.equal(ops.setAgentPortField(base, "cmd", "op", "constraint", undefined), base);
+  // a constraint the file already holds WITH a semicolon is repaired by retyping it
+  const old = plain.replace("constraint: op != 0", "constraint: op != 0;");
+  assert.equal(constraintOf(old), "op != 0;");
+  assert.equal(constraintOf(ops.setAgentPortField(old, "cmd", "op", "constraint", "op != 0;")), "op != 0");
+});
+
 test("clock domains: mapping <-> list, add/edit/remove, cascade onto the agents", () => {
   let text = ops.setDut(ops.newConfigText("s"), DUT);
   // newConfigText writes clock: {period, unit} (a MAPPING)

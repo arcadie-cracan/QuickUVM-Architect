@@ -2253,6 +2253,27 @@ endpackage
   } else {
     console.log("  ok    candy: one sequence name on two agents is REFUSED by the generator (fixed upstream); the mutation refuses it too");
   }
+  // (a2) a constraint typed WITH its closing `;`: the generator appends one, so the
+  //      file's own makes `;;` — exit 0, an item that does not compile (QuickUVM#131).
+  //      The mutation writes the rule without it: typed either way, the same text.
+  {
+    assert.equal(
+      ops.setAgentPortField(taster.final, "jb", "flavor", "constraint", `${candy.FLAVOR_RULE};`),
+      taster.final,
+      "the flavor rule typed with a semicolon must be the rule the bench already has"
+    );
+    const byHand = taster.final.replace(`constraint: ${candy.FLAVOR_RULE}`, `constraint: ${candy.FLAVOR_RULE};`);
+    assert.notEqual(byHand, taster.final, "the hand-written semicolon was not applied");
+    const semi = refused(byHand);
+    if (semi.status !== 0) {
+      console.log("  ok    candy: a constraint that ends with ; is REFUSED by the generator (fixed upstream); the mutation writes it without");
+    } else if (code(semi.dir, "jb_seq_item.svh").includes(`${candy.FLAVOR_RULE};;`)) {
+      console.log("  ok    candy: a constraint that ends with ; — the generator exits 0 and renders ;; (it does not compile); the mutation writes it without");
+    } else {
+      assert.ok(code(semi.dir, "jb_seq_item.svh").includes(`${candy.FLAVOR_RULE};`), "the flavor rule is not in the generated item");
+      console.log("  ok    candy: a constraint that ends with ; is rendered with ONE semicolon by the generator (fixed upstream); the mutation writes it without");
+    }
+  }
   // (b) the rules the editor's lists are built from: each is a refusal of the generator
   const wall = (label, text, re) => {
     const r = refused(text);
