@@ -78,7 +78,7 @@ Each issue carries its own. They are all cuts of one bench — a clocked DUT
   1 updated, 22 unchanged`, the stub back in place, the copy in
   `one.sv.bak.0`.
 
-## Found afterwards: #137
+## Found afterwards: #137 and #138
 
 Not met by the series (its benches put the first scoreboard on the first
 agent); found on 29 Nov 2026 while a shape was being compiled for the C
@@ -89,15 +89,16 @@ predictor's guard, and filed as
 |---|---|---|---|---|
 | [#137](https://github.com/arcadie-cracan/QuickUVM/issues/137) | a bench's ONLY scoreboard, single-stream, with `source` on an agent that is not the first: its classes are typed with the first agent's item, the environment connects the source agent | 0 | compiled: `*E,TYCMPAT` at elaboration on twelve shapes (flat, packaged, a selftest, three agents, a passive or responder first agent, with coverage, unnamed, an agent-driven reset, in C, a VIP agent as the first one or as the source) and `*E,NOTCLM` on a windowed one; a two-stream scoreboard in either order, two scoreboards, and the same bench with the source agent first all elaborate | the `sb-source-not-first` error on the scoreboard, with the repair `makeAgentFirst` (the source agent moves to the front of `agents`, after a question where a test would change agent with it); the gestures still write the shape, since it is a step on the way to a scoreboard per agent |
 
-The cause is one line of `files_to_generate`: the single-stream branch takes
+| [#138](https://github.com/arcadie-cracan/QuickUVM/issues/138) | two agents that name the same `interface` or the same `sequence_item` (an agent entry copied by hand): one file per name, the second agent's written over the first's — "1 updated" and a `.bak.0` in an empty output folder | 0 | compiled: the item shared `*E,DUPIDN` (flat) and `*E,NOTCLM` (packaged), the interface shared `*E,DUPIDN` in both, an item named like another agent's `<agent>_driver` `*E,DUPIDN`; an item named like another agent's INTERFACE, an interface named like another's item or `<agent>_cfg`, an item named like the DUT all elaborate (two files). Four more shapes are refused by accident, by the pragma guard | the `agent-name-shared` error on both agents, with the repair `giveAgentOwnNames`; `createAgent` and `renameAgent` refuse a conventional name another agent has |
+
+#137: the cause is one line of `files_to_generate`: the single-stream branch takes
 `cfg.agents[0]` where the two-stream branch looks `source` up by name. The
 64-bit check of a C predictor reads the first agent's fields for the same
 reason, which is why `cPredictorBlocker` looks at `agents[0]`.
 
-Seen in passing and not filed: two agents that name the same
-`sequence_item` are accepted, and the item's file is included twice
-(`*E,DUPIDN`) — the family of #129. And a generator fact the repair had to
-learn (not a gap, but nowhere in the YAML): once a virtual sequence is
+#138 is the family of #129 (one file for two definitions): a check over the
+set of generated file names would close both. A generator fact the repair of
+#137 had to learn (not a gap, but nowhere in the YAML): once a virtual sequence is
 declared there is no auto virtual sequence, and every test with neither
 `vseq:` nor `sequence:` runs the default sequence of the FIRST agent that
 sends stimulus only — the other agents are not driven by that test.
@@ -153,6 +154,12 @@ sends stimulus only — the other agents are not driven by that test.
   follows it, version for version. The scenario's other lines hold the
   facts the repair rests on (the parameter wall, what a plain test runs)
   and say so when one changes.
+
+- **#138** — if the fix is a refusal, nothing changes here: the finding and
+  the walls say the same thing earlier and stay (harmless on a generator
+  that refuses the file). `test:e2e` scenario 20 reads the tell — the file
+  written twice in one run — and its line changes to "REFUSED by the
+  generator (fixed upstream)".
 
 ## Looked at and not filed
 

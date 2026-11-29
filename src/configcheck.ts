@@ -14,7 +14,9 @@ import {
   doubledSemicolon,
   enumClashes,
   isCrossBlockSb,
+  ownNamesBlocker,
   scoreboardNodeIds,
+  sharedAgentNames,
   soleScoreboardOffFirst,
 } from "./quickuvm";
 import type { QuvmConfig } from "./quickuvm";
@@ -31,6 +33,9 @@ export const CONSTRAINT_CODE = "quickuvm.constraint-semicolon";
 /** the prefix of the diagnostic code that carries the scoreboard quick-fix
  *  (`quickuvm.sb-source-not-first:<agent>`: the agent to move first) */
 export const SB_FIRST_CODE = "quickuvm.sb-source-not-first";
+/** the prefix of the diagnostic code that carries the shared-name quick-fix
+ *  (`quickuvm.agent-name-shared:<agent>`: the agent to give its own names) */
+export const AGENT_NAMES_CODE = "quickuvm.agent-name-shared";
 
 export type FindingKind =
   /** dut.name does not exist in the current model — {module} */
@@ -77,6 +82,13 @@ export type FindingKind =
    *  there is no `code` and the message names the other way out. A
    *  YAML-internal rule. */
   | "sb-source-not-first"
+  /** two agents name one `interface` or one `sequence_item` — {agent, field,
+   *  name, otherAgent, blocked?}, on the LATER agent. quick-uvm writes one file
+   *  per name, the second agent's over the first's: exit 0, does not compile
+   *  (QuickUVM#138). The repair gives the later agent `createAgent`'s names
+   *  (`giveAgentOwnNames`) and travels in `code`; where those are taken too
+   *  (`blocked: 1`) there is no `code`. A YAML-internal rule. */
+  | "agent-name-shared"
   /** a constraint that ends with `;` — {agent, port} for a port's `constraint:`,
    *  {agent, index} for an entry of the agent's `constraints:` list. quick-uvm
    *  appends the semicolon when it renders the item's constraint block, so the
@@ -463,6 +475,26 @@ export function checkConfig(
         ...(blocked ? { blocked: 1 } : {}),
       },
       ...(blocked ? {} : { code: `${SB_FIRST_CODE}:${offFirst.source}` }),
+    });
+  }
+  // two agents that name one interface / one sequence item: one file for the
+  // two definitions (QuickUVM#138)
+  for (const s of usesMerge ? [] : sharedAgentNames(cfg)) {
+    const node =
+      ydoc.getIn(["agents", s.agentIndex, s.field], true) ?? ydoc.getIn(["agents", s.agentIndex], true);
+    const blocked = ownNamesBlocker(cfg, s.agent) !== null;
+    findings.push({
+      kind: "agent-name-shared",
+      span: spanOf(node),
+      severity: "error",
+      params: {
+        agent: s.agent,
+        field: s.field,
+        name: s.name,
+        otherAgent: s.otherAgent,
+        ...(blocked ? { blocked: 1 } : {}),
+      },
+      ...(blocked ? {} : { code: `${AGENT_NAMES_CODE}:${s.agent}` }),
     });
   }
   // a constraint with its own closing `;` — rendered `;;` (QuickUVM#131). Not

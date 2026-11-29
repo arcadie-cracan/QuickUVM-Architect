@@ -373,4 +373,30 @@ test("sb-source-not-first: on the scoreboard's box, with the move as its repair"
   assert.deepEqual([...statusIdsTb(undrawn, new Set(["sb:sbd", "env"])).keys()], ["env"]);
 });
 
+test("agent-name-shared: on both agents' boxes, one repair however many names are shared", () => {
+  const decos = decosFromFindings([
+    F("agent-name-shared", "error", { agent: "b", field: "interface", name: "bus_if", otherAgent: "a" }),
+    F("agent-name-shared", "error", { agent: "b", field: "sequence_item", name: "bus_item", otherAgent: "a" }),
+  ]);
+  assert.deepEqual(decos.map((d) => [d.scope, d.agent]), [["agent", "b"], ["agent", "a"], ["agent", "b"], ["agent", "a"]]);
+  assert.match(decos[0].message, /agents "a" and "b" both name the interface "bus_if"/);
+  assert.match(decos[2].message, /both name the sequence item "bus_item"/);
+  const fix = { label: 'Give "b" an interface and a sequence item of its own', action: "giveAgentOwnNames", args: { agent: "b" } };
+  assert.deepEqual(decos[0].fixes, [fix]);
+  // two findings, two messages, ONE fix on each box
+  const env = statusIdsTb(decos, new Set(["agent:a", "agent:b"]));
+  for (const id of ["agent:a", "agent:b"]) {
+    assert.equal(env.get(id).severity, "error");
+    assert.equal(env.get(id).messages.length, 2);
+    assert.deepEqual(env.get(id).fixes, [fix]);
+  }
+  // at the root the agents are not drawn: Env carries it
+  assert.ok(statusIdsTb(decos, new Set(["dut", "env"])).has("env"));
+  // blocked: the text, no fix
+  const blocked = decosFromFindings([
+    F("agent-name-shared", "error", { agent: "b", field: "interface", name: "bus_if", otherAgent: "a", blocked: 1 }),
+  ]);
+  assert.deepEqual(blocked.map((d) => d.fixes), [[], []]);
+});
+
 console.log(`\ntest-status: ${passed} tests passed.`);
