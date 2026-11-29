@@ -1688,9 +1688,9 @@ designs — do not reintroduce the name collision.
   dismissed strip comes back when its set changes (after the first agent) —
   part 2 says both and selects by hand. (11) A click on a LEAF module's name
   in the hierarchy opens its inside view (ports as flags, "ports only"), not
-  the symbol — the symbol of the top is the "top module" root (the tutorials
-  click that; the sentence about leaves "falling back to the symbol" further
-  down in this file is older than that view). From the SECOND review (of the first one's fixes, and of part 3): (12) the
+  the symbol — the symbol of the top is the "top module" root (all the
+  tutorials click that, the yapp one included since Nov 2026: its step 1
+  said "click `yapp_buffer`" under figures of the symbol). From the SECOND review (of the first one's fixes, and of part 3): (12) the
   generator loads the file with a YAML 1.1 parser and tests TRUTHINESS, this
   extension parses YAML 1.2 — `proactive: yes` is a hybrid to quick-uvm and
   the string "yes" here, `enum:` with no value is "no enum" there and `null`
@@ -1921,8 +1921,12 @@ selected in the hierarchy. The Design Hierarchy tree has a **synthetic "top
 module" root** (`src/tree.ts`, `InstanceNode.inst` optional, `contextValue`
 `top-root` vs `instance`) immediately above the top: a click on "top module" →
 the **symbol** of the top (`openSymbolView`, mode `symbol`); a click on any
-named node → its internal **schematic** (`openSchematicView`; the leaves fall
-back gracefully to the symbol in the webview). A "Set top module" button on
+named node → its internal **schematic** (`openSchematicView`). A LEAF has no
+interconnect: the webview draws it from the inside — its ports as boundary
+flags around an empty interior, the header saying "ports only"
+(`buildLeafScene`, `leafInside` in `renderHeader`). It does NOT fall back to
+the symbol, as it first did: the symbol is the module from outside, and only
+the "top module" root shows it. A "Set top module" button on
 the root (inline `$(gear)` + context menu + a link in the welcome view).
 `nav/drill` carries `mode` so that the host can tell the top's symbol (reveal
 on the synthetic root) from its schematic (reveal on the instance's node):
