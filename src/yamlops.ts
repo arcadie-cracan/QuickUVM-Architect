@@ -828,7 +828,7 @@ function compositionMessage(reasons: string[]): string {
 /**
  * The result of an edit, once it is known to put nothing on the top of a
  * composition that QuickUVM refuses there (`compositionBlockers`, each probed
- * on quick-uvm 1.3.0 and held against the generator by scenario 19 of
+ * on quick-uvm 1.3.0 and held against the generator by scenario 20 of
  * `test:e2e`). Same rule as the C predictor's guard: only what THIS edit
  * introduces stops it — a composition that already has a blocker (written by
  * hand, or by an older version of the gesture) takes one more block.

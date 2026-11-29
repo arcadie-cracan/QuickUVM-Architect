@@ -386,7 +386,7 @@ designs — do not reintroduce the name collision.
   composition that has such a thing is written), and the host asks first
   (`compositionRefusal`), before the block list is shown and before a block
   config is created. Nothing is removed for the user (the user's decision:
-  refuse and name, no cascade). Scenario 19 of `test:e2e` asks the generator
+  refuse and name, no cascade). Scenario 20 of `test:e2e` asks the generator
   for each wall and keeps the old clocked shape as a mutation proof. NOT
   guarded: the other direction — coverage, a single-stream scoreboard, a clock
   domain ADDED to a bench that already is a composition (`addCoverage`,

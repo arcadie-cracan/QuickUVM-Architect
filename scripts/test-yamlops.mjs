@@ -2723,7 +2723,7 @@ test("C predictor: what quick-uvm generates is not refused — type, enum, a VIP
 // ------------------------------------------------ the top of a composition
 // "Create subenv" on a bench that is more than an empty shell. Each wall below
 // is a refusal of quick-uvm 1.3.0 (`compositionBlockers`, src/quickuvm.ts);
-// scenario 19 of `test:e2e` asks the generator for each of them.
+// scenario 20 of `test:e2e` asks the generator for each of them.
 
 const COMP_SUBS = [
   { name: "p1", config: "producer.quickuvm.yaml", params: {} },

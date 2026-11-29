@@ -607,7 +607,7 @@ function generate(name, yamlText, expectFiles, extraFiles = {}) {
 
   // H1 (the reason for proposeProbe's refusal): quick-uvm REFUSES probes+subenvs
   // (composed first: `createSubenvs` itself refuses a top that has a probe —
-  // scenario 19)
+  // scenario 20)
   let h1 = ops.setDut(ops.newConfigText("soc_top"), soc);
   h1 = ops.createSubenvs(h1, [
     { name: "u_add", config: "adder.quickuvm.yaml", params: {} },
@@ -2492,7 +2492,7 @@ endpackage
     const compose = (t) => ops.addConnections(ops.createSubenvs(t, subs), [{ from: "p1.dout", to: "c1.din" }]);
     cLegal("the bench before it is composed: a boundary agent, its scoreboard in C", toC(leafSb), blocks);
     // (the composition's own wall answers: a single-stream scoreboard, in C or
-    // not, is not composed — scenario 19; the shape is written around it)
+    // not, is not composed — scenario 20; the shape is written around it)
     cWall("subenvs under a C scoreboard",
       () => ops.createSubenvs(toC(leafSb), subs),
       inC(ops.addScoreboard(compose(shell), { name: "sb1", source: "topcmd" })), /composition scoreboard/, blocks,
@@ -2603,7 +2603,7 @@ endpackage
   }
 }
 
-// --- scenario 19 (Nov 2026): "CREATE SUBENV" ON A BENCH THAT IS MORE THAN A SHELL.
+// --- scenario 20 (Nov 2026): "CREATE SUBENV" ON A BENCH THAT IS MORE THAN A SHELL.
 // The composition scenarios above start from an empty top. The gesture is also
 // offered on an ordinary bench — a clocked DUT, agents, a scoreboard, coverage —
 // and there quick-uvm 1.3.0 has two kinds of answer, both probed:
