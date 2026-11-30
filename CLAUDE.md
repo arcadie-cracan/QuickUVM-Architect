@@ -435,7 +435,8 @@ designs — do not reintroduce the name collision.
   `reset_generator_…` section of the generated top (simulated: ends at 1065
   ns, kept across regeneration), or a top without agents. When the generator
   declares the net the finding is a FALSE error — limit it, as #137's
-  (`docs/upstream-quickuvm-composition-findings.md`, not filed yet). A claim
+  (QuickUVM#140; `docs/upstream-quickuvm-composition-findings.md`, whose
+  other items are not filed). A claim
   about the generator is as wide as what was fed to it: vary the BLOCKS, not
   only the top. (b) **Accepted is not rendered.** The first cut listed virtual
   sequences as "accepted … each generates"; a composition's test always runs

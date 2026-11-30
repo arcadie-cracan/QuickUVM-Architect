@@ -652,7 +652,7 @@ generated trees on this commit.
    "take the shell's pacing clock" — true with a combinational block, and the
    only case that had been generated. Architect reports it
    (`boundary-clock-undriven`); the note for the generator is
-   `docs/upstream-quickuvm-composition-findings.md`.
+   `docs/upstream-quickuvm-composition-findings.md` (QuickUVM#140).
    **What the top of a composition cannot have** — each probed on 1.3.0 (a
    combinational top with two boundary agents and two blocks, then the one
    change); Architect holds them in `compositionViolations`

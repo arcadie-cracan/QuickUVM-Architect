@@ -180,7 +180,7 @@ Implementation (Jul 2026, the `createSubenv` action):
   gesture's closing message) and names the two ways out: a `clk` declared by
   hand in a marked section of the generated top, or a top without agents.
   `docs/upstream-quickuvm-composition-findings.md` has the run and the note
-  for the generator;
+  for the generator (QuickUVM#140);
 - what QuickUVM refuses on a composition's top is refused by the gesture
   BEFORE the block list is shown and before any block config is created, all
   of it named in one message (`compositionBlockers` in `src/quickuvm.ts`, held

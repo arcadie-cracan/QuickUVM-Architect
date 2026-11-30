@@ -2,8 +2,10 @@
 
 *Written from QuickUVM Architect's side; observed on quick-uvm 1.3.0, 30 Nov
 2026, by the adversarial review of Architect's "Create subenv" on a bench that
-has agents of its own (QuickUVM-Architect#90). **Not filed upstream yet.** Each
-item says how far it was taken: generated, compiled, simulated.*
+has agents of its own (QuickUVM-Architect#90). Item 1 was filed upstream on 30
+Nov 2026 as [arcadie-cracan/QuickUVM#140](https://github.com/arcadie-cracan/QuickUVM/issues/140);
+**items 2 to 4 are not filed.** Each item says how far it was taken: generated,
+compiled, simulated.*
 
 A *hybrid composition* is a bench with `subenvs` (two or more blocks) **and**
 agents of its own at the top (boundary agents, H2). Its top is a combinational
@@ -12,7 +14,7 @@ shell (`dut: {combinational: true, reset: ''}`); a clocked top is refused
 
 ## 1. The boundary agents get no clock when every block is clocked
 
-**Simulated** (Xcelium 25.09-s002).
+**Simulated** (Xcelium 25.09-s002). Filed as QuickUVM#140.
 
 `templates/subenv_top.sv.j2` instantiates every boundary agent's interface on
 `clk`:

@@ -888,8 +888,8 @@ export function describeComposition(violations: CompositionViolation[]): string[
  * are in files this does not have), may bring the shared clock.
  *
  * When the generator declares the net, this becomes a false error: it is to be
- * limited to the generators before the fix, not dropped (docs/upstream-
- * quickuvm-composition-findings.md).
+ * limited to the generators before the fix, not dropped (QuickUVM#140;
+ * docs/upstream-quickuvm-composition-findings.md).
  */
 export function boundaryClockUndriven(
   config: QuvmConfig | null | undefined,
