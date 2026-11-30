@@ -2910,101 +2910,218 @@ endpackage
 // rendered one — and a body rendered for the PREVIOUS configuration differs
 // exactly as a hand edit does: one agent, generate, a second agent, generate
 // again, and tb_top still instantiates the DUT without the new agent's ports
-// (exit 0). The generator that writes `quickuvm_sections.json`
-// (arcadie-cracan/QuickUVM#139) refreshes such a body itself. For the ones
-// before it the host compares the output folder with a fresh generation
-// (`src/sections-service.ts`); this leg holds what that comparison rests on —
-// what is kept, that `judgeSections` names exactly that and nothing the user
-// wrote, and that the warning's advice (empty the section, generate again)
-// gives the bench a fresh folder gets.
+// (exit 0). Where the new configuration has no such section, the same body is
+// "hand edits with no home" and the generation is refused. The generator that
+// writes `quickuvm_sections.json` (arcadie-cracan/QuickUVM#139) refreshes such
+// a body itself. For the ones before it the host runs `checkSections`
+// (`src/sections-check.ts`) after each generation; this leg runs that very
+// function with the real generator — relative `-o tb` in place, an absolute
+// temporary folder for the fresh run, as the host does — and holds:
+//   - what is kept, and that exactly that is named a FACT;
+//   - that the user's code is never named, and is put to the user only when
+//     what is generated under it has changed;
+//   - that a bench changed out of the extension's sight is asked about;
+//   - that after a refusal the bodies quick-uvm generated itself are named;
+//   - that the advice (empty the section, generate again) gives the bench a
+//     fresh folder gets.
 {
-  await esbuild.build({
-    entryPoints: ["src/sections.ts"],
-    outfile: join(outDir, "sections.mjs"),
-    bundle: true,
-    format: "esm",
-    platform: "node",
-    logLevel: "silent",
-  });
-  const sec = await import(pathToFileURL(join(outDir, "sections.mjs")));
+  const build = async (entry, name) => {
+    await esbuild.build({
+      entryPoints: [entry],
+      outfile: join(outDir, name),
+      bundle: true,
+      format: "esm",
+      platform: "node",
+      logLevel: "silent",
+    });
+    return import(pathToFileURL(join(outDir, name)));
+  };
+  const sec = await build("src/sections.ts", "sections.mjs");
+  const chk = await build("src/sections-check.ts", "sections-check.mjs");
   const dut = { module: "cbox", clock: "clk", reset: "rst_n", resetActiveLow: true, combinational: false };
-  let one = ops.setDut(ops.newConfigText("cbox"), dut);
-  one = ops.createAgent(one, { name: "a", inputs: [{ name: "ax", width: 4 }], outputs: [{ name: "ay", width: 4 }] });
-  const two = ops.createAgent(one, { name: "b", inputs: [{ name: "bx", width: 12 }], outputs: [{ name: "by", width: 12 }] });
+  const agent = (text, n, w) =>
+    ops.createAgent(text, { name: n, inputs: [{ name: `${n}x`, width: w }], outputs: [{ name: `${n}y`, width: w }] });
+  const one = agent(ops.setDut(ops.newConfigText("cbox"), dut), "a", 4);
+  const two = agent(one, "b", 12);
+  const three = agent(two, "c", 3);
+  const four = agent(three, "d", 5);
 
-  const d = mkdtempSync(join(tmpdir(), "quickuvm-e2e-sections-"));
-  const gen = (text, out) => {
-    writeFileSync(join(d, "b.quickuvm.yaml"), text);
-    const r = quickUvm(["generate", "-c", join(d, "b.quickuvm.yaml"), "-o", join(d, out)], d);
-    assert.equal(r.status, 0, `${out}:\n${((r.stdout ?? "") + (r.stderr ?? "")).slice(-600)}`);
+  /** one workspace: the configuration, `tb` beside it, and what the host keeps */
+  const workspace = () => {
+    const ws = mkdtempSync(join(tmpdir(), "quickuvm-e2e-sections-"));
+    const cfg = join(ws, "b.quickuvm.yaml");
+    const tb = join(ws, "tb");
+    const host = { memory: undefined, writesRecord: undefined };
+    const run = (out) => {
+      const r = quickUvm(["generate", "-c", cfg, "-o", out], ws);
+      return { status: r.status, out: (r.stdout ?? "") + (r.stderr ?? "") };
+    };
+    return {
+      ws,
+      tb,
+      host,
+      /** `quick-uvm generate` in place, as the host runs it (a relative -o) */
+      generate(text) {
+        writeFileSync(cfg, text);
+        return run("tb");
+      },
+      /** the host's check after a generation */
+      async check(opts) {
+        const r = await chk.checkSections({
+          outAbs: tb,
+          memory: host.memory,
+          writesRecord: host.writesRecord,
+          generateFresh: async (dir) => {
+            const f = run(dir);
+            return { ok: f.status === 0, detail: f.out.slice(-300) };
+          },
+          ...opts,
+        });
+        host.memory = r.memory;
+        if (r.writesRecord !== undefined) {
+          host.writesRecord = r.writesRecord;
+        }
+        return r;
+      },
+      /** a fresh generation of the configuration on disk, kept for comparing */
+      fresh(name) {
+        const r = run(join(ws, name));
+        assert.equal(r.status, 0, r.out.slice(-600));
+        return join(ws, name);
+      },
+      read: (file) => readFileSync(join(tb, file), "utf8").replace(/\r\n/g, "\n"),
+      body: (file, section) => sec.sectionBodies(readFileSync(join(tb, file), "utf8")).get(section),
+      setBody(file, section, body) {
+        const p = join(tb, file);
+        const text = readFileSync(p, "utf8");
+        const re = new RegExp(`(pragma quickuvm custom ${section} begin\\r?\\n)[\\s\\S]*?([ \\t]*(?://|#) pragma quickuvm custom ${section} end)`);
+        assert.match(text, re, `no section ${section} in ${file}`);
+        writeFileSync(p, text.replace(re, (_m, begin, end) => `${begin}${body}${end}`));
+      },
+    };
   };
-  const rels = (out) => listFiles(join(d, out)).map((p) => p.slice(join(d, out).length + 1).replace(/\\/g, "/"));
-  const pairs = (fresh) => sec.sectionPairs(rels(fresh).map((file) => ({
-    file,
-    disk: existsSync(join(d, "tb", file)) ? readFileSync(join(d, "tb", file), "utf8") : null,
-    fresh: readFileSync(join(d, fresh, file), "utf8"),
-  })));
   const names = (refs) => refs.map((r) => `${r.file}:${r.section}`).sort();
-  const setBody = (file, section, body) => {
-    const p = join(d, "tb", file);
-    const text = readFileSync(p, "utf8");
-    const re = new RegExp(`(pragma quickuvm custom ${section} begin\\r?\\n)[\\s\\S]*?([ \\t]*(?://|#) pragma quickuvm custom ${section} end)`);
-    assert.match(text, re, `no section ${section} in ${file}`);
-    writeFileSync(p, text.replace(re, (_m, begin, end) => `${begin}${body}${end}`));
-  };
+  const rels = (dir) => listFiles(dir).map((p) => p.slice(dir.length + 1).replace(/\\/g, "/"));
+  const lf = (p) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
+  /** the files of `tb` that are not what the fresh folder has */
+  const unlike = (w, fresh) =>
+    rels(fresh).filter((f) => f !== sec.SECTIONS_RECORD && lf(join(fresh, f)) !== lf(join(w.tb, f))).sort();
+  const PREDICTOR = "cbox_reference_model.svh:prediction_logic";
+  const INSTANCE = "tb_top.sv:dut_connections";
+  const STUB = "cbox.sv:dut_logic";
 
-  // 1. a fresh folder is in step with itself: this is what the host remembers
-  gen(one, "tb");
-  const seeded = sec.judgeSections(pairs("tb"), undefined, true);
-  assert.deepEqual([seeded.stale, seeded.unknown], [[], []]);
-  const generated = pairs("tb").filter((p) => sec.fingerprint(p.fresh) !== "");
-  assert.ok(generated.some((p) => p.file === "tb_top.sv" && p.section === "dut_connections"),
-    `tb_top's DUT instance is no longer a generated section body:\n${names(generated).join(" ")}`);
+  // 1. one agent into an empty folder; the user writes the predictor and a hook
+  const w = workspace();
+  assert.equal(w.generate(one).status, 0);
+  const first = await w.check({ existed: false });
+  w.setBody("cbox_reference_model.svh", "prediction_logic", "  extr.ay = extr.ax;\n");
+  w.setBody("a_driver.svh", "initialize_additional", "    // my reset values\n");
 
-  // 2. the user writes the predictor and fills a hook; then a second agent
-  setBody("cbox_reference_model.svh", "prediction_logic", "  extr.ay = extr.ax;\n");
-  setBody("a_driver.svh", "initialize_additional", "    // my reset values\n");
-  gen(two, "tb");
-  gen(two, "fresh");
-  const mine = ["a_driver.svh:initialize_additional", "cbox_reference_model.svh:prediction_logic"];
-  const differ = names(pairs("fresh").filter((p) => sec.fingerprint(p.disk) !== sec.fingerprint(p.fresh)));
-  const verdict = sec.judgeSections(pairs("fresh"), seeded.memory, true);
-  const record = existsSync(join(d, "tb", sec.SECTIONS_RECORD));
-  if (record) {
-    // the fixed generator: nothing is left behind, and the host stands down
-    assert.deepEqual(differ, mine, "with its own record the generator should refresh every untouched body");
-    assert.deepEqual([verdict.stale, verdict.unknown], [[], []]);
-    console.log(`  ok    this quick-uvm keeps ${sec.SECTIONS_RECORD} and refreshes an untouched generated body itself (QuickUVM#139): after a second agent only the user's two sections differ from a fresh generation — the host's check stands down`);
+  // 2. a second agent, generated over the bench
+  assert.equal(w.generate(two).status, 0);
+  const second = await w.check({ existed: true });
+  if (first.kind === "stood-down") {
+    // the fixed generator: it keeps its own record, and nothing is left behind
+    assert.equal(second.kind, "stood-down", "a generator that wrote its record into an empty folder should stand the check down");
+    assert.equal(w.host.writesRecord, true);
+    assert.ok(existsSync(join(w.tb, sec.SECTIONS_RECORD)));
+    assert.match(w.read("tb_top.sv"), /\.bx\(/, "the fixed generator should connect the new agent itself");
+    assert.deepEqual(unlike(w, w.fresh("fresh")), ["a_driver.svh", "cbox_reference_model.svh"],
+      "apart from the user's two files the bench should be the one a fresh folder gets");
+    console.log(`  ok    this quick-uvm keeps ${sec.SECTIONS_RECORD} and refreshes an untouched generated body itself (QuickUVM#139): after a second agent tb_top connects it and only the user's two files differ from a fresh generation — checkSections stands down`);
   } else {
-    const left = differ.filter((n) => !mine.includes(n));
-    assert.ok(left.includes("tb_top.sv:dut_connections"),
-      `a second agent no longer leaves tb_top's DUT instance behind, and no ${sec.SECTIONS_RECORD} was written — how does this generator refresh it?\n${differ.join(" ")}`);
+    assert.equal(first.kind, "judged");
+    assert.deepEqual([first.stale, first.review], [[], []]);
+    assert.equal(w.host.writesRecord, false);
+    assert.doesNotMatch(w.read("tb_top.sv"), /\.bx\(/,
+      `a second agent is now connected in place, and no ${sec.SECTIONS_RECORD} was written — how does this generator refresh it?`);
     // exactly the bodies left behind are named; what the user wrote is not
-    assert.deepEqual(names(verdict.stale), left);
-    assert.deepEqual(verdict.unknown, []);
-    // without a memory nobody can tell: the left-behind bodies AND the edited
-    // generated one are asked about, once; code in an empty hook never is
-    const blind = sec.judgeSections(pairs("fresh"), undefined, true);
+    assert.deepEqual(names(second.stale), [STUB, INSTANCE]);
+    assert.ok(names(second.review).every((n) => n === PREDICTOR), names(second.review).join(" "));
+    // the same bench, nothing remembered (another machine): asked, never stated
+    const blind = await chk.checkSections({
+      outAbs: w.tb, existed: true, memory: undefined, writesRecord: false,
+      generateFresh: async (dir) => ({ ok: quickUvm(["generate", "-c", join(w.ws, "b.quickuvm.yaml"), "-o", dir], w.ws).status === 0 }),
+    });
     assert.deepEqual(blind.stale, []);
-    assert.deepEqual(names(blind.unknown), [...left, "cbox_reference_model.svh:prediction_logic"].sort());
-    assert.deepEqual(sec.judgeSections(pairs("fresh"), blind.memory, true).unknown, []);
+    assert.deepEqual(names(blind.review), [PREDICTOR, STUB, INSTANCE].sort());
 
-    // 3. the warning's advice: empty each such section, generate again
-    for (const s of verdict.stale) {
-      setBody(s.file, s.section, "");
+    // 3. the advice: empty each such section, generate again
+    for (const s of second.stale) {
+      w.setBody(s.file, s.section, "");
     }
-    gen(two, "tb");
-    const after = sec.judgeSections(pairs("fresh"), verdict.memory, true);
-    assert.deepEqual([after.stale, after.unknown], [[], []]);
-    assert.deepEqual(names(pairs("fresh").filter((p) => sec.fingerprint(p.disk) !== sec.fingerprint(p.fresh))), mine,
-      "emptied sections should take the body a fresh generation writes");
-    const lf = (p) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
-    assert.deepEqual(
-      rels("fresh").filter((f) => lf(join(d, "fresh", f)) !== lf(join(d, "tb", f))).sort(),
-      ["a_driver.svh", "cbox_reference_model.svh"],
-      "apart from the user's two files the bench should be the one a fresh folder gets"
-    );
-    console.log(`  ok    a second agent, generated over the first bench: quick-uvm keeps ${left.join(", ")} as generated for ONE agent (exit 0, no ${sec.SECTIONS_RECORD}) — judgeSections names exactly those, not the user's predictor or hook; emptied and generated again, the bench is the one a fresh folder gets`);
+    assert.equal(w.generate(two).status, 0);
+    const third = await w.check({ existed: true });
+    assert.deepEqual([third.stale, third.review], [[], []]);
+    assert.match(w.read("tb_top.sv"), /\.bx\(/);
+    assert.deepEqual(unlike(w, w.fresh("fresh2")), ["a_driver.svh", "cbox_reference_model.svh"],
+      "apart from the user's two files the bench should be the one a fresh folder gets");
+    console.log(`  ok    a second agent, generated over the first bench: quick-uvm keeps ${names(second.stale).join(", ")} as generated for ONE agent (exit 0, no ${sec.SECTIONS_RECORD}) — checkSections names exactly those as left behind, not the user's predictor or hook; emptied and generated again, tb_top connects the agent and, the user's two files apart, the bench is the one a fresh folder gets`);
+
+    // 4. a body the user TOUCHED: one comment line in the DUT instance, then a
+    // third agent. It is not "the user's, nothing to say" — the instance lacks
+    // the new ports. Put to the user once; the untouched stub stays a fact.
+    w.setBody("tb_top.sv", "dut_connections", `${w.body("tb_top.sv", "dut_connections").replace(/[ \t]*$/, "")}  // my note\n`);
+    assert.equal(w.generate(two).status, 0);
+    assert.deepEqual(names((await w.check({ existed: true })).review), [], "an edit under which nothing changed is the user's");
+    assert.equal(w.generate(three).status, 0);
+    const touched = await w.check({ existed: true });
+    assert.doesNotMatch(w.read("tb_top.sv"), /\.cx\(/);
+    assert.deepEqual(names(touched.stale), [STUB]);
+    assert.ok(names(touched.review).includes(INSTANCE), names(touched.review).join(" "));
+    assert.equal(w.generate(three).status, 0);
+    const again = await w.check({ existed: true });
+    assert.deepEqual([names(again.stale), names(again.review)], [[STUB], []], "asked once per generated content");
+    console.log(`  ok    one comment line typed into ${INSTANCE}, then a third agent: quick-uvm keeps the instance without the new ports — checkSections puts it to the user (once; not again at the next generation) and still names the untouched ${STUB} as left behind`);
+
+    // 5. out of sight: the bench is brought in step by a generation the host
+    // does not see (a terminal), then a fourth agent is generated from the
+    // extension. What is remembered describes an older bench: asked, not silent.
+    w.setBody("tb_top.sv", "dut_connections", "");
+    w.setBody("cbox.sv", "dut_logic", "");
+    assert.equal(w.generate(three).status, 0);
+    assert.match(w.read("tb_top.sv"), /\.cx\(/);
+    assert.equal(w.generate(four).status, 0);
+    const unseen = await w.check({ existed: true });
+    assert.doesNotMatch(w.read("tb_top.sv"), /\.dx\(/);
+    assert.deepEqual(names(unseen.stale), []);
+    for (const n of [STUB, INSTANCE]) {
+      assert.ok(names(unseen.review).includes(n), `${n} changed out of sight and is not what the configuration generates: ${names(unseen.review).join(" ")}`);
+    }
+    console.log(`  ok    a bench regenerated out of the extension's sight (three agents, from a terminal), then a fourth agent: the kept ${INSTANCE} and ${STUB} are not what was remembered — checkSections asks about them instead of taking them for the user's edits`);
+
+    // 6. a REFUSAL. A second clock domain changes which sections tb_top has:
+    // quick-uvm calls the generated reset generator "hand edits" with no home.
+    // The host knows it is not: after each refusal it names the bodies
+    // quick-uvm generated itself; emptied, the generation goes through.
+    const r = workspace();
+    assert.equal(r.generate(two).status, 0);
+    await r.check({ existed: false });
+    const clocks = ops.addClockDomain(two, "clk2");
+    let run = r.generate(clocks);
+    if (run.status === 0) {
+      console.log("  ok    quick-uvm now GENERATES a second clock domain over an existing single-clock bench (changed upstream) — the refusal path of checkSections is no longer reached this way");
+    } else {
+      const told = [];
+      for (let round = 0; run.status !== 0; round++) {
+        assert.ok(round < 4, `still refused after emptying what was named:\n${run.out.slice(-600)}`);
+        assert.ok(sec.refusalAboutSections(run.out), `refused for a reason that is not about a marked section:\n${run.out.slice(-600)}`);
+        const refused = await r.check({ existed: true, refused: true });
+        assert.equal(refused.kind, "judged", refused.why);
+        assert.ok(refused.stale.length > 0, `refused, and no body the generator wrote itself is named:\n${run.out.slice(-600)}`);
+        assert.deepEqual(refused.review, []);
+        told.push(names(refused.stale).join(", "));
+        for (const s of refused.stale) {
+          r.setBody(s.file, s.section, "");
+        }
+        run = r.generate(clocks);
+      }
+      assert.match(told[0], /tb_top\.sv:reset_generator/, "the section quick-uvm said had no home should be among the first named");
+      const after = await r.check({ existed: true });
+      assert.deepEqual([after.stale, after.review], [[], []]);
+      assert.deepEqual(unlike(r, r.fresh("fresh")), [], "after the refusals the bench should be the one a fresh folder gets");
+      console.log(`  ok    a second clock domain over an untouched bench is REFUSED by quick-uvm ("hand edits ... no home", exit 1): checkSections names what quick-uvm generated itself (${told.join(" | then ")}); emptied, it generates, and the bench is the one a fresh folder gets`);
+    }
   }
 }
 

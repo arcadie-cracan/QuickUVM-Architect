@@ -8,6 +8,7 @@ import * as path from "path";
 import * as vscode from "vscode";
 import { ConfigService } from "./config";
 import { GenerateStatus } from "./protocol";
+import { refusalAboutSections } from "./sections";
 import type { StaleSections } from "./sections-service";
 
 export class Generator {
@@ -86,6 +87,8 @@ export class Generator {
     // asked BEFORE the run: a bench generated over an existing one may keep
     // bodies generated for an earlier configuration
     const existed = this.sections?.hadBench(abs) ?? false;
+    // saved above: this is the text quick-uvm reads
+    const configText = doc.getText();
 
     const command = cfg.get<string>("quickUvm", "quick-uvm");
     this.log.appendLine(`[generate] ${command} ${args.join(" ")}`);
@@ -118,9 +121,9 @@ export class Generator {
     this.setStatus(r.code === 0, r.code, detail);
 
     if (r.code === 0) {
-      // not awaited: the comparison with a fresh generation must not hold
-      // back the answer ("generated in …" waits for the user's click)
-      void this.sections?.check({ configPath: uri.fsPath, outAbs: abs, cwd, existed });
+      // returns at once: the comparison with a fresh generation runs after
+      // the answer below is on screen
+      this.sections?.check({ configPath: uri.fsPath, configText, outAbs: abs, cwd, existed });
       const pick = await vscode.window.showInformationMessage(
         vscode.l10n.t("QuickUVM Architect: testbench generated in {0}.", abs),
         vscode.l10n.t("Show Files")
@@ -132,6 +135,18 @@ export class Generator {
         );
       }
     } else {
+      if (existed && refusalAboutSections(r.err)) {
+        // refused over a marked section of the existing bench: the code
+        // quick-uvm takes for "hand edits" may be a body it generated
+        this.sections?.check({
+          configPath: uri.fsPath,
+          configText,
+          outAbs: abs,
+          cwd,
+          existed,
+          refused: true,
+        });
+      }
       void vscode.window.showErrorMessage(
         vscode.l10n.t(
           "QuickUVM Architect: quick-uvm failed (code {0}) — details in the Problems panel and in the QuickUVM Architect output channel.",
@@ -171,6 +186,7 @@ export class Generator {
     ];
     const abs = path.isAbsolute(outDir) ? outDir : path.join(cwd, outDir);
     const existed = this.sections?.hadBench(abs) ?? false;
+    const configText = doc.getText();
     this.log.appendLine(`[generate-item] ${label}: ${files.length} file(s)`);
     const r = await invokeQuickUvm(args, cwd, cfg);
     if (r.enoent) {
@@ -191,8 +207,9 @@ export class Generator {
     const detail = this.publishDiagnostics(uri, r.code, r.err);
     this.setStatus(r.code === 0, r.code, detail);
     if (r.code === 0) {
-      void this.sections?.check({
+      this.sections?.check({
         configPath: uri.fsPath,
+        configText,
         outAbs: abs,
         cwd,
         existed,
@@ -202,6 +219,17 @@ export class Generator {
         vscode.l10n.t("QuickUVM Architect: generated {0}.", label)
       );
     } else {
+      if (existed && refusalAboutSections(r.err)) {
+        this.sections?.check({
+          configPath: uri.fsPath,
+          configText,
+          outAbs: abs,
+          cwd,
+          existed,
+          only: files,
+          refused: true,
+        });
+      }
       void vscode.window.showErrorMessage(
         vscode.l10n.t(
           "QuickUVM Architect: quick-uvm failed (code {0}) — see the Problems panel.",
@@ -247,15 +275,37 @@ export class Generator {
 function run(
   cmd: string,
   args: string[],
-  cwd: string
+  cwd: string,
+  stop?: AbortSignal
 ): Promise<{ code: number; out: string; err: string; enoent: boolean }> {
   return new Promise((resolve) => {
+    if (stop?.aborted) {
+      resolve({ code: -1, out: "", err: "", enoent: false });
+      return;
+    }
     // PYTHONUTF8: quick-uvm writes Unicode arrows; the Windows console is cp1252
     const p = spawn(cmd, args, {
       cwd,
       shell: false,
       env: { ...process.env, PYTHONUTF8: "1" },
     });
+    // Stopping: on Windows `quick-uvm.exe` is a launcher with Python as its
+    // child, and killing the launcher leaves the child writing — the whole
+    // tree is taken down.
+    stop?.addEventListener(
+      "abort",
+      () => {
+        if (process.platform === "win32" && p.pid !== undefined) {
+          spawn("taskkill", ["/pid", String(p.pid), "/T", "/F"], { stdio: "ignore" }).on(
+            "error",
+            () => p.kill()
+          );
+        } else {
+          p.kill();
+        }
+      },
+      { once: true }
+    );
     let out = "";
     let err = "";
     p.stdout.on("data", (d: Buffer) => (out += d.toString("utf8")));
@@ -273,18 +323,19 @@ function run(
  * Run `quick-uvm <args>` from `cwd`, with the same ENOENT fallback the generate
  * flow uses (the configured `quickuvm.quickUvm` binary, else the installed module
  * through `quickuvm.python`). Shared by the generate flow and the generation-state
- * service (`quick-uvm manifest`).
+ * service (`quick-uvm manifest`). `stop` ends the process (and its children).
  */
 export async function invokeQuickUvm(
   args: string[],
   cwd: string,
-  cfg: vscode.WorkspaceConfiguration
+  cfg: vscode.WorkspaceConfiguration,
+  stop?: AbortSignal
 ): Promise<{ code: number; out: string; err: string; enoent: boolean }> {
   const command = cfg.get<string>("quickUvm", "quick-uvm");
-  const r = await run(command, args, cwd);
+  const r = await run(command, args, cwd, stop);
   if (!r.enoent) {
     return r;
   }
   const python = cfg.get<string>("python", "python");
-  return run(python, ["-c", "from quick_uvm.cli import main; main()", ...args], cwd);
+  return run(python, ["-c", "from quick_uvm.cli import main; main()", ...args], cwd, stop);
 }
