@@ -13,6 +13,37 @@ agent) and [#143](https://github.com/arcadie-cracan/QuickUVM/issues/143) (the
 are not filed.** Each item says how far it was taken: generated, compiled,
 simulated.*
 
+## Status — a fix is open, not released
+
+[arcadie-cracan/QuickUVM#144](https://github.com/arcadie-cracan/QuickUVM/pull/144)
+(open on 30 Nov 2026; not merged, in no release) fixes items 1 and 2 by DOING
+what the configuration says rather than refusing it: the top declares and
+drives `clk` whenever it has boundary agents; a declared virtual sequence gets
+its file; a test starts its own `vseq:` / `sequence:`; the two
+automatic-sequence settings are read; a `from_vip` boundary agent is
+referenced; `sim:` generates its files. Everything below describes 1.3.0.
+
+What Architect has to do once that is in a release — **nothing of it is done**:
+
+- `boundary-clock-undriven` becomes a false error. It has to be limited to the
+  generators before the fix (scenario 21 of `npm run test:e2e` already prints
+  "fixed upstream" against that branch).
+- The walls of `IGNORED_ON_COMPOSITION` (a virtual sequence, a test's own
+  sequence, the automatic-sequence settings, a VIP agent) refuse what then
+  works; the same limit. The panel's disabled choices follow them.
+- New refusals of the generator that Architect does not know: a declared
+  virtual sequence named like another generated file of the composition; a
+  top whose `clock:` unit differs from its clocked blocks'; a `from_vip` agent
+  whose VIP interface takes a reset, on a composition's top; a stale local
+  copy of a VIP agent in the output folder (at `generate`).
+- `resolve` on a composition reports what each test `starts`, and the top
+  sequence's `mode`; `parseResolved` ignores both.
+
+One gap that the fix does not close, and that decides how useful a hybrid
+composition over clocked blocks is: the boundary agents have **no reset** and
+drive from the first clock edge, while the clocked blocks are held in theirs
+— [arcadie-cracan/QuickUVM#145](https://github.com/arcadie-cracan/QuickUVM/issues/145).
+
 A *hybrid composition* is a bench with `subenvs` (two or more blocks) **and**
 agents of its own at the top (boundary agents, H2). Its top is a combinational
 shell (`dut: {combinational: true, reset: ''}`); a clocked top is refused

@@ -3231,9 +3231,14 @@ endpackage
       return top === undefined || /\bfork\b/.test(readFileSync(top, "utf8"));
     });
   // a VIP agent: referenced on a bench (`-F` to the VIP's filelist, no local
-  // copy), generated again in the bench on a composition
+  // copy), generated again in the bench on a composition. The VIP has NO reset:
+  // one generated with a reset has `interface io_if (input clk, input rst_n)`,
+  // which a composition's top — a shell without a reset — cannot connect, and
+  // which the generator refuses there once it references the VIP for real
+  // (QuickUVM#144; the boundary agents' missing reset is QuickUVM#145).
   {
-    let vip = ops.setDut(ops.newConfigText("iovip"), { module: "iovip", clock: "clk", reset: "rst_n", resetActiveLow: true, combinational: false });
+    let vip = ops.setDut(ops.newConfigText("iovip"), { module: "iovip", clock: "clk", reset: null, resetActiveLow: true, combinational: false });
+    assert.equal(ops.parseQuvm(vip).dut.reset, "");
     vip = ops.createAgent(vip, { name: "io", inputs: [{ name: "din", width: 8 }], outputs: [{ name: "dout", width: 8 }] });
     vip = ops.setBenchField(ops.setBenchField(vip, "layout", "packaged"), "kind", "vip");
     for (const tname of ops.parseQuvm(vip).tests.map((x) => x.name)) {
