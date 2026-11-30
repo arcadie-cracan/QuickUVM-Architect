@@ -435,15 +435,15 @@ designs — do not reintroduce the name collision.
   `reset_generator_…` section of the generated top (simulated: ends at 1065
   ns, kept across regeneration), or a top without agents. When the generator
   declares the net the finding is a FALSE error — limit it, as #137's
-  (QuickUVM#140; `docs/upstream-quickuvm-composition-findings.md`, whose
-  other items are not filed). A claim
+  (QuickUVM#140; `docs/upstream-quickuvm-composition-findings.md`). A claim
   about the generator is as wide as what was fed to it: vary the BLOCKS, not
   only the top. (b) **Accepted is not rendered.** The first cut listed virtual
   sequences as "accepted … each generates"; a composition's test always runs
   the generated top sequence, so a declared virtual sequence gets no file, a
   test's `vseq:` / `sequence:` is not started, the two automatic-sequence
   settings change nothing, and a `from_vip` agent is generated again in the
-  bench. These are walls too (`IGNORED_ON_COMPOSITION`), said apart from the
+  bench (QuickUVM#126 and #141, #142; a top-level `sim:` block left out is
+  #143). These are walls too (`IGNORED_ON_COMPOSITION`), said apart from the
   refused things in the message, guarded in `addVirtualSequence`,
   `setTestField`, `setTestSequence`, `addVipAgent`, `setBenchField`, and each
   has a CONTROL in scenario 21 (generated on the bench, absent on the

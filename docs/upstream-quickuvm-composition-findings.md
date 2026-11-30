@@ -2,10 +2,16 @@
 
 *Written from QuickUVM Architect's side; observed on quick-uvm 1.3.0, 30 Nov
 2026, by the adversarial review of Architect's "Create subenv" on a bench that
-has agents of its own (QuickUVM-Architect#90). Item 1 was filed upstream on 30
-Nov 2026 as [arcadie-cracan/QuickUVM#140](https://github.com/arcadie-cracan/QuickUVM/issues/140);
-**items 2 to 4 are not filed.** Each item says how far it was taken: generated,
-compiled, simulated.*
+has agents of its own (QuickUVM-Architect#90). Filed upstream on 30 Nov 2026:
+item 1 as [arcadie-cracan/QuickUVM#140](https://github.com/arcadie-cracan/QuickUVM/issues/140),
+item 2 as [#141](https://github.com/arcadie-cracan/QuickUVM/issues/141) (a
+test's `sequence:` / `vseq:` and the automatic-sequence settings),
+[#142](https://github.com/arcadie-cracan/QuickUVM/issues/142) (the `from_vip`
+agent) and [#143](https://github.com/arcadie-cracan/QuickUVM/issues/143) (the
+`sim:` block) — the declared virtual sequence itself was already there, as
+[#126](https://github.com/arcadie-cracan/QuickUVM/issues/126). **Items 3 and 4
+are not filed.** Each item says how far it was taken: generated, compiled,
+simulated.*
 
 A *hybrid composition* is a bench with `subenvs` (two or more blocks) **and**
 agents of its own at the top (boundary agents, H2). Its top is a combinational
@@ -81,8 +87,9 @@ net.
 
 ## 2. What a composition's top accepts and leaves out
 
-**Generated; read in the output.** None of these is refused, none is
-mentioned by `generate`:
+**Generated; read in the output.** Filed as QuickUVM#126 (the virtual
+sequence, 28 Nov), #141, #142 and #143, each with the configurations that
+reproduce it. None of these is refused, none is mentioned by `generate`:
 
 | in the top's configuration | on an ordinary bench | on a composition |
 |---|---|---|
@@ -91,7 +98,7 @@ mentioned by `generate`:
 | `auto_virtual_sequences: false` | the test starts an agent's sequence itself | `<top>_vseq` is generated and started |
 | `auto_vseq_mode: sequential` | the automatic sequence runs its steps in order | `fork … join`, as always |
 | a `from_vip` boundary agent | referenced: `-F ../vip/<agent>_pkg.f`, no local copy | eleven `<agent>_*` files generated in the bench, `-f <agent>_pkg.f` — hand-written sections of the VIP are not what runs |
-| a top-level `sim:` block | `compile.f`, `sim_xcelium.sh` | neither file (seen by the reviewer; not locked by a test) |
+| a top-level `sim:` block | `compile.f`, `sim_xcelium.sh` | neither file (generated again for the issue; not locked by a test) |
 
 `quick-uvm resolve` does say `"wired": false` for the declared virtual
 sequence. The cause is one: `subenv_top_test.svh.j2` reads neither `test.vseq`
