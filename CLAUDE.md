@@ -528,10 +528,35 @@ designs — do not reintroduce the name collision.
   check waits for it (`ConfigService.whenReady`) — without that it ran
   unknown, showed a false error for a second, and the version's arrival
   refreshed everything twice; a version that changes later refreshes only
-  once a check has published (`hasPublished`). Still open:
-  a stale local copy of a VIP agent (refused by 1.4.0 at `generate`) is not
-  known to Architect; the generator's file list is the authority on names,
-  and `compositionGeneratedNames` approximates it;
+  once a check has published (`hasPublished`). **What a composition draws and
+  badges follows the generator too** (the gaps found around 1.4.0, each
+  probed on both generators): its virtual sequencer is `<top>_vseq`, which
+  starts every active boundary agent whatever their number (one is enough)
+  next to the declared virtual sequences (drawn from 1.4.0 only — before,
+  they got no file), and is gone on 1.4.0 with `auto_virtual_sequences:
+  false` (`topVseqRuns` / `drawnVseqs` in `src/webview/tbscene.ts`); the ●
+  badge is declared only for an owner the manifest can name
+  (`declaredElements`, `src/genstate.ts`): a composition's own agents and its
+  `<top>_vseq` are `aggregate`, a `from_vip` agent has no file in the bench,
+  and a flat bench's automatic sequence is `vseq:<dut>_vseq` — declared as
+  `vseq:auto`, which no manifest says, each was ● for ever on a saved file.
+  **`replicas` / `instances` need the FLAT env** (QuickUVM#125; 1.4.0
+  refuses, 1.3.0 exits 0 with an env package that includes the single
+  scoreboard's files it never wrote — a rule on every generator, so no
+  version limit): `packagedReplicasGuarded` refuses a NEW replicated agent on
+  `layout: packaged` (not `kind: vip`) from `setAgentField`, `setBenchField`
+  and `addVipAgent`; `layoutBlockers` names it; `replicas-packaged` reports
+  it, and a replicated agent in a block a parent composes (`composedChild`,
+  which the host now also computes for a file with a replicated agent);
+  scenario 23 of `test:e2e`. Still open, by decision: a stale local copy of
+  a VIP agent (refused by 1.4.0 at `generate`, with a message that names the
+  file) is not known to Architect — knowing it means comparing the copy with
+  the VIP's manifest, which the generator does authoritatively at the moment
+  it matters; `resolve`'s `tests[].starts` and `virtual_sequences[].mode` are
+  not read — `resolve` reads the DISK, the diagram and the panel follow the
+  live text (`compositionStimulusNote`, `topVseqRuns` state the same rule as
+  the generator's `subsystem_test_start`). The generator's file list is the
+  authority on names, and `compositionGeneratedNames` approximates it;
   a bench in implicit mode loses its inferred scoreboard and collector when
   composed, unannounced; the blocks' own configurations are not asked before
   the gesture writes (a block with a register model is refused when its
@@ -1892,10 +1917,12 @@ designs — do not reintroduce the name collision.
   field sent "" for a typo, which DELETED the key). Any new field the host
   may refuse needs the same: a control that keeps what was typed is a claim
   about the YAML. Switching the language
-  over an ALREADY GENERATED bench is refused by quick-uvm itself (the old
-  `…_reference_model.svh` has a `prediction_logic` section the bridge has no
-  place for; the extension passes no `--allow-drop`): part 1 says to delete
-  that file first, and scenario 18 holds the refusal. (10) The proposal strip
+  over an ALREADY GENERATED bench is refused by quick-uvm itself when the old
+  `…_reference_model.svh` has hand-written code in its `prediction_logic`
+  section (the bridge has no place for it; the extension passes no
+  `--allow-drop`) — part 1's reader has step 9's rule there, so part 1 says to
+  delete that file first; a section never edited is replaced from quick-uvm
+  1.4.0 on (refused by 1.3.0), and scenario 18 asks both cases. (10) The proposal strip
   groups pins by the name up to the LAST underscore, so `<prefix>_sugar_free`
   is not in the `<prefix>` group ("from 4 pins" on a five-pin stream), and a
   dismissed strip comes back when its set changes (after the first agent) —

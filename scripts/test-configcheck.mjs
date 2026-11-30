@@ -1036,4 +1036,30 @@ ${extra}${agents ? `agents:
   }
 });
 
+test("replicas-packaged: a replicated agent where the env is packaged — this bench's layout, or a parent's composition", () => {
+  const bench = (layout, extra = "") => `dut: { name: d, clock: clk, reset: '' }
+${layout}tests: [ { name: t1 } ]
+agents:
+  - name: cmd
+    interface: cmd_if
+    sequence_item: cmd_item
+${extra}    ports: { inputs: [ { name: x, width: 8 } ] }
+`;
+  const found = (r) => r.findings.filter((f) => f.kind === "replicas-packaged");
+  const packaged = check(bench("layout: packaged\n", "    replicas: 2\n"));
+  assert.deepEqual(found(packaged).map((f) => [f.severity, f.params.agent, f.params.where]), [["error", "cmd", "packaged"]]);
+  assert.equal(packaged.text.slice(...found(packaged)[0].span), "2");
+  assert.deepEqual(found(check(bench("", "    replicas: 2\n"))), [], "flat: legal");
+  assert.deepEqual(found(check(bench("layout: packaged\nkind: vip\n", "    replicas: 2\n"))), [], "a VIP: legal");
+  assert.deepEqual(found(check(bench("layout: packaged\n", "    replicas: 1\n"))), []);
+  // a flat block another bench composes: every composed block is an env package
+  const composed = check(bench("", "    instances: [ { name: c0 }, { name: c1 } ]\n"), undefined, { composedChild: true });
+  assert.deepEqual(found(composed).map((f) => [f.params.agent, f.params.where]), [["cmd", "composed"]]);
+  assert.match(composed.text.slice(...found(composed)[0].span), /c0/);
+  // junk does not throw
+  for (const junk of ["layout: packaged\nagents: 5\n", "layout: packaged\nagents:\n  -\n  - { replicas: 2 }\n"]) {
+    assert.doesNotThrow(() => check(junk, undefined, { composedChild: true }), junk);
+  }
+});
+
 console.log(`\ntest-configcheck: ${passed} tests passed.`);

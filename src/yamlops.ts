@@ -30,6 +30,7 @@ import {
   ignoredOnComposition,
   ownAgentNames,
   ownNamesBlocker,
+  replicasWherePackaged,
   sameFileName,
   type AgentFileName,
 } from "./quickuvm";
@@ -41,6 +42,9 @@ export {
   compositionForbids,
   compositionViolations,
   autoVseqOffBlocker,
+  replicasForbids,
+  replicasWherePackaged,
+  replicatedAgents,
   compositionClockUnitMismatch,
   compositionGeneratedNames,
   compositionIdleTests,
@@ -1151,6 +1155,26 @@ function cGuarded(text: string, out: string): string {
   return out;
 }
 
+/**
+ * The result of an edit, once it puts no NEW replicated agent on a packaged
+ * bench (`replicasWherePackaged`; QuickUVM#125, refused by 1.4.0). Same rule as
+ * the other walls: what was already there (by hand) does not stop an edit, and
+ * the repair — `replicas` back to 1, `layout` back to flat — is never refused.
+ */
+function packagedReplicasGuarded(text: string, out: string): string {
+  if (out === text || !out.includes("replicas")) {
+    return out;
+  }
+  const had = new Set(replicasWherePackaged(configOf(parse(text))));
+  const fresh = replicasWherePackaged(configOf(parse(out))).filter((a) => !had.has(a));
+  if (fresh.length) {
+    throw new Error(
+      `\`replicas\` on agent${fresh.length > 1 ? "s" : ""} ${fresh.map((a) => `"${a}"`).join(", ")} needs the flat layout — the packaged env does not carry the per-replica components (quick-uvm 1.4.0 refuses it; 1.3.0 generated a bench that did not compile)`
+    );
+  }
+  return out;
+}
+
 /** the configuration a document holds, or `{}` when it cannot be read */
 function configOf(doc: Document): QuvmConfig {
   try {
@@ -1980,7 +2004,7 @@ export function setAgentField(
         }
       }
       // `replicas` is one of the C predictor's walls
-      return cGuarded(text, compGuarded(text, textOrOriginal(text, doc)));
+      return packagedReplicasGuarded(text, cGuarded(text, compGuarded(text, textOrOriginal(text, doc))));
     }
   }
   throw new Error(`agent "${name}" does not exist in the configuration`);
@@ -2803,7 +2827,7 @@ export function setBenchField(
       }
     }
   }
-  return compGuarded(text, textOrOriginal(text, doc));
+  return packagedReplicasGuarded(text, compGuarded(text, textOrOriginal(text, doc)));
 }
 
 export type ProjectField = "name" | "author" | "year" | "uvm_version" | "version";
@@ -2969,8 +2993,9 @@ export function addVipAgent(text: string, name: string, manifest: string): strin
   if (!isSeq(existing)) {
     doc.setIn(["agents"], seq);
   }
-  // a composition generates a boundary agent again instead of referencing it
-  return compGuarded(text, doc.toString(TO_STRING));
+  // a composition generates a boundary agent again instead of referencing it;
+  // the packaged layout it sets carries no replicated agent
+  return packagedReplicasGuarded(text, compGuarded(text, doc.toString(TO_STRING)));
 }
 
 /**

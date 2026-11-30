@@ -876,6 +876,41 @@ export function compositionForbids(
   return `not on a composition (a bench with subenvs) — ${COMPOSITION_WHY[kind]}`;
 }
 
+/**
+ * The agents with `replicas` > 1 on a bench whose env is PACKAGED — refused by
+ * quick-uvm 1.4.0 (QuickUVM#125: "`replicas` … is supported on the default
+ * `layout: flat` only"), and a bench 1.3.0 generated broken (the packaged env
+ * package included per-instance files that were not generated, and left the
+ * generated ones included by nothing — exit 0). So on every generator. A
+ * `kind: vip` is not refused (it emits agent packages, no env package). A count
+ * is read the generator's way (`"2"` is 2).
+ */
+export function replicasWherePackaged(config: QuvmConfig | null | undefined): string[] {
+  if (!config || config.layout !== "packaged" || config.kind === "vip") {
+    return [];
+  }
+  return replicatedAgents(config);
+}
+
+/** the agents of a configuration with `replicas` > 1 or with `instances` */
+export function replicatedAgents(config: QuvmConfig | null | undefined): string[] {
+  const count = (v: unknown): number =>
+    typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
+  return mappings<QuvmAgent>(config?.agents)
+    .filter(
+      (a) =>
+        count(a.replicas) > 1 || (Array.isArray(a.instances) && a.instances.length > 0)
+    )
+    .map((a) => (typeof a.name === "string" ? a.name : ""));
+}
+
+/** Why `replicas` > 1 is not offered on this bench, or null (`replicasWherePackaged`) */
+export function replicasForbids(config: QuvmConfig | null | undefined): string | null {
+  return config && config.layout === "packaged" && config.kind !== "vip"
+    ? "not on a packaged bench — the packaged env does not carry the per-replica components: switch the layout to flat first"
+    : null;
+}
+
 /** the entries of a list that are mappings (a half-typed file has others) */
 function mappings<T>(v: unknown): T[] {
   return Array.isArray(v) ? (v.filter((x) => x !== null && typeof x === "object") as T[]) : [];

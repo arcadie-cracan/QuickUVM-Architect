@@ -52,12 +52,26 @@ webviews from `config/full.generator`):
 - On 1.4.0 the panel says that a test naming its own sequence runs only that,
   and offers `<top>_vseq` in the Vseq row.
 
-**Not done:**
+- The verification view draws a composition's virtual sequencer as the
+  generator builds it: `<top>_vseq` for one active boundary agent or more,
+  the declared virtual sequences beside it from 1.4.0, nothing of it on
+  1.4.0 with `auto_virtual_sequences: false`. The ● ("not saved") badge is
+  no longer declared for a composition's own agents, its `<top>_vseq`, a
+  `from_vip` agent or a flat bench's automatic sequence (`vseq:<dut>_vseq`,
+  not `vseq:auto`): the manifest names none of them, on 1.3.0 or 1.4.0.
+- `replicas` on a packaged bench and a replicated block under `subenvs`
+  (#125, refused by 1.4.0; 1.3.0 wrote a packaged env that does not compile)
+  are refused by the mutations / reported (`replicas-packaged`), scenario 23.
+
+**Not done, by decision:**
 
 - A stale local copy of a VIP agent in the output folder (refused by 1.4.0 at
-  `generate`) is not known to Architect.
+  `generate`, naming the file) is not known to Architect: knowing it means
+  comparing the copy with the VIP's manifest, which the generator does
+  authoritatively at the moment it matters.
 - `resolve` on a composition reports what each test `starts`, and the top
-  sequence's `mode`; `parseResolved` ignores both.
+  sequence's `mode`; `parseResolved` ignores both — `resolve` reads the disk,
+  and the diagram and the panel follow the live text with the same rule.
 
 One gap that the fix does not close, and that decides how useful a hybrid
 composition over clocked blocks is: the boundary agents have **no reset** and

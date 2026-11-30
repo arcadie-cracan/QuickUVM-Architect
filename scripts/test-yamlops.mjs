@@ -3907,6 +3907,34 @@ test("vipAgentReset: from the manifest of a 1.4.0 VIP, from the interface of an 
   assert.equal(ops.vipAgentReset("agents: [", "io", null), undefined, "an unreadable manifest");
 });
 
+test("replicas need the flat layout: the wall, both ways in, and the repair (QuickUVM#125)", () => {
+  // quick-uvm 1.4.0: "`replicas` (agent 'cmd') is supported on the default
+  // `layout: flat` only"; 1.3.0 generated a packaged env that did not compile
+  const flat = benchWithAgents();
+  const packaged = ops.setBenchField(flat, "layout", "packaged");
+  assert.throws(() => ops.setAgentField(packaged, "cmd", "replicas", 2), /"cmd" needs the flat layout/);
+  assert.throws(() => ops.setAgentField(packaged, "cmd", "replicas", "2"), /needs the flat layout/, "a count is read as the generator reads it");
+  const replicated = ops.setAgentField(flat, "cmd", "replicas", 2);
+  assert.throws(() => ops.setBenchField(replicated, "layout", "packaged"), /needs the flat layout/);
+  // a VIP emits agent packages, no env package: not refused
+  const vip = ops.setBenchField(ops.setBenchField(flat, "kind", "vip"), "layout", "packaged");
+  assert.equal(ops.parseQuvm(ops.setAgentField(vip, "cmd", "replicas", 2)).agents[0].replicas, 2);
+  // by hand: another edit goes through, and so does each way out
+  const hand = byHand(packaged, "    interface: cmd_if\n", "    interface: cmd_if\n    replicas: 3   # mine\n");
+  assert.equal(ops.parseQuvm(ops.setAgentField(hand, "rsp", "active", false)).agents[1].active, false);
+  assert.equal(ops.parseQuvm(ops.setAgentField(hand, "cmd", "replicas", 4)).agents[0].replicas, 4, "the agent was already replicated");
+  assert.equal(ops.parseQuvm(ops.setAgentField(hand, "cmd", "replicas", 1)).agents[0].replicas, undefined);
+  assert.equal(ops.parseQuvm(ops.setBenchField(hand, "layout", "flat")).layout, undefined);
+  assert.equal(ops.setAgentField(hand, "cmd", "replicas", 3), hand, "the value it has: the original text");
+  assert.throws(() => ops.setAgentField(hand, "rsp", "replicas", 2), /"rsp" needs the flat layout/, "a SECOND agent is new");
+  // the panel's reason, and what the finding reads
+  assert.match(ops.replicasForbids(ops.parseQuvm(packaged)), /switch the layout to flat/);
+  assert.equal(ops.replicasForbids(ops.parseQuvm(flat)), null);
+  assert.equal(ops.replicasForbids(ops.parseQuvm(vip)), null);
+  assert.deepEqual(ops.replicasWherePackaged(ops.parseQuvm(hand)), ["cmd"]);
+  assert.deepEqual(ops.replicatedAgents({ agents: [{ name: "a", replicas: "2" }, { name: "b", instances: [{ name: "b0" }] }, { name: "c", replicas: 1 }, null, 5] }), ["a", "b"]);
+});
+
 if (failures) {
   console.error(`\n${failures} tests failed`);
   process.exit(1);

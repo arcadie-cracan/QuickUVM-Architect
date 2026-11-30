@@ -65,6 +65,18 @@ test("layoutBlockers: agent `instances` (C3) pin the layout to flat", () => {
   assert.match(layoutBlockers(c3, "packaged")[0], /ch/); // names the offending agent
 });
 
+test("layoutBlockers: agent `replicas` pin the layout to flat (QuickUVM#125), not on a VIP", () => {
+  const rep = bench({ agents: [{ name: "ch", replicas: 2 }, { name: "x", replicas: 1 }] });
+  assert.deepEqual(layoutBlockers(rep, "flat"), []);
+  const why = layoutBlockers(rep, "packaged");
+  assert.equal(why.length, 1);
+  assert.match(why[0], /replicas.*flat.*\(ch\)/s);
+  assert.deepEqual(layoutBlockers({ ...rep, kind: "vip" }, "packaged"), []);
+  // `instances` and `replicas` on one agent: one reason, not two
+  const both = bench({ agents: [{ name: "ch", replicas: 2, instances: [{ name: "c0" }] }] });
+  assert.equal(layoutBlockers(both, "packaged").length, 1);
+});
+
 test("layoutBlockers: a `from_vip` agent pins the layout to packaged", () => {
   // consuming an agent by reference means the VIP is an external PACKAGE; flat folds
   // everything into one tb_pkg and has nothing to chain

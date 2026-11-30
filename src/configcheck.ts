@@ -15,6 +15,8 @@ import {
   compositionClockUnitMismatch,
   compositionIdleTests,
   compositionVseqNameClashes,
+  replicasWherePackaged,
+  replicatedAgents,
   doubledSemicolon,
   enumClashes,
   isCrossBlockSb,
@@ -105,6 +107,13 @@ export type FindingKind =
    *  WRITE the first two (`compGuarded`); this reports them where a removal,
    *  a passivation or a hand edit put them (review of #91). No repair. */
   | "composition-refused"
+  /** `replicas` > 1 / `instances` where the env is packaged — {agent, where}:
+   *  `packaged` (this bench's `layout: packaged`) or `composed` (a parent bench
+   *  composes this block: every composed block is an env package, whatever its
+   *  own layout — needs `opts.composedChild`). quick-uvm 1.4.0 refuses both
+   *  (QuickUVM#125); 1.3.0 generated a bench that did not compile. On the agent's
+   *  `replicas` / `instances` key. No repair: the way out is a choice. */
+  | "replicas-packaged"
   /** two agents name one `interface` or one `sequence_item` — {agent, field,
    *  name, otherAgent, repair? | blocked, otherName?, caseOnly?}, on the LATER
    *  agent. quick-uvm writes one file per name, the second agent's over the
@@ -525,6 +534,22 @@ export function checkConfig(
       severity: "error",
       params: { agents: noClock.agents.join(", "), blocks: noClock.blocks.join(", ") },
     });
+  }
+  // replicas / instances where the env is packaged (QuickUVM#125): this bench's
+  // layout, or a parent that composes it
+  if (!usesMerge) {
+    const packaged = new Set(replicasWherePackaged(cfg));
+    const composed = opts.composedChild ? replicatedAgents(cfg) : [];
+    for (const agent of new Set([...packaged, ...composed])) {
+      const at = (cfg.agents ?? []).findIndex((a) => a?.name === agent);
+      const node = ydoc.getIn(["agents", at, "replicas"], true) ?? ydoc.getIn(["agents", at, "instances"], true);
+      findings.push({
+        kind: "replicas-packaged",
+        span: spanOf(node) ?? spanOf(ydoc.getIn(["agents", at, "name"], true)),
+        severity: "error",
+        params: { agent, where: composed.includes(agent) ? "composed" : "packaged" },
+      });
+    }
   }
   // quick-uvm >= 1.4.0 refuses these on a composition's top; the walls of the
   // mutations do not see a removal or a passivation (review of #91)

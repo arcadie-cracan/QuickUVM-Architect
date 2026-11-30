@@ -272,6 +272,15 @@ export function decosFromFindings(
         }
         break;
       }
+      case "replicas-packaged": {
+        const msg = text(
+          f.params.where === "composed"
+            ? `agent "${agent}" is replicated in a block another bench composes — a composition carries one interface per block agent: quick-uvm refuses it`
+            : `agent "${agent}" is replicated on a packaged bench — the packaged env does not carry the per-replica components: quick-uvm refuses it; switch the layout to flat`
+        );
+        out.push({ scope: "agent", agent, severity: f.severity, message: msg, fixes: [] });
+        break;
+      }
       case "composition-refused": {
         // the bench's, not an element's: on the Env box
         const what = String(f.params.what);

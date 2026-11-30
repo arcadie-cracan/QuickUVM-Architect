@@ -17,7 +17,12 @@
 // drawn as much as possible; the authoritative validation stays in ConfigService.
 
 import { coveredAgent } from "../coverage";
-import { compositionForbids, isCrossBlockSb, scoreboardNodeIds } from "../quickuvm";
+import {
+  compositionForbids,
+  generatorAtLeast,
+  isCrossBlockSb,
+  scoreboardNodeIds,
+} from "../quickuvm";
 import type { QuvmAgent, QuvmConfig, QuvmScoreboard } from "../quickuvm";
 import { inferredComponents } from "../resolved";
 import type { ResolvedConfig } from "../resolved";
@@ -300,12 +305,11 @@ function sbWidgets(sb: QuvmScoreboard, id: string, composed: boolean): TbWidget[
 function coordinatedAgents(config: QuvmConfig): Set<string> {
   const agents = (config.agents ?? []).filter((a) => a.name);
   const names = new Set(agents.map((a) => a.name as string));
-  const vseqs = (config.virtual_sequences ?? []).filter((v) => v.name);
+  const vseqs = drawnVseqs(config);
   const active = agents.filter((a) => a.active !== false);
-  const auto =
-    vseqs.length === 0 &&
-    config.auto_virtual_sequences !== false &&
-    active.length >= 2;
+  const auto = isComposed(config)
+    ? active.length > 0 && topVseqRuns(config)
+    : vseqs.length === 0 && config.auto_virtual_sequences !== false && active.length >= 2;
   const out = new Set<string>();
   for (const v of vseqs) {
     for (const step of v.body ?? []) {
@@ -320,6 +324,29 @@ function coordinatedAgents(config: QuvmConfig): Set<string> {
     }
   }
   return out;
+}
+
+const isComposed = (config: QuvmConfig): boolean =>
+  Array.isArray(config.subenvs) && config.subenvs.length > 0;
+
+/**
+ * Whether a composition's tests run its `<top>_vseq` — the sequence that starts
+ * every active boundary agent with the blocks, whatever their number and next to
+ * any declared virtual sequence (the flat rule — two active agents, none
+ * declared — drew no sequencer for one boundary agent, and the declared ones in
+ * its place). From quick-uvm 1.4.0 `auto_virtual_sequences: false` replaces it
+ * with the first boundary agent's own sequence; before, the setting was ignored
+ * on a composition.
+ */
+function topVseqRuns(config: QuvmConfig): boolean {
+  return !generatorAtLeast(1, 4) || config.auto_virtual_sequences !== false;
+}
+
+/** the declared virtual sequences that are generated: on a composition only
+ *  from quick-uvm 1.4.0 (before, they got no file — a wall of the mutations) */
+function drawnVseqs(config: QuvmConfig): NonNullable<QuvmConfig["virtual_sequences"]> {
+  const vseqs = (config.virtual_sequences ?? []).filter((v) => v.name);
+  return isComposed(config) && !generatorAtLeast(1, 4) ? [] : vseqs;
 }
 
 function probeNote(p: NonNullable<QuvmConfig["probes"]>[number]): string | null {
@@ -751,7 +778,14 @@ function levelEnv(
   }
 
   // virtual sequencer
-  const vseqs = (config.virtual_sequences ?? []).filter((v) => v.name);
+  const vseqs = drawnVseqs(config);
+  // a composition's own sequence, when its tests run it (`auto_vseq_mode` is
+  // honoured there from quick-uvm 1.4.0)
+  const topVseq =
+    isComposed(config) && topVseqRuns(config)
+      ? `${config.dut?.name ?? "top"}_vseq` +
+        (config.auto_vseq_mode === "sequential" && generatorAtLeast(1, 4) ? " (sequential)" : "")
+      : null;
   if (coordinated.size) {
     const activeCoord = [...coordinated]
       .filter((a) => agents.find((x) => x.name === a)?.active !== false)
@@ -762,9 +796,11 @@ function levelEnv(
       kind: "tbvsqr",
       label: "virtual sequencer",
       stereotype: "«vsqr»",
-      compartments: vseqs.length
-        ? [{ title: "sequences", items: vseqs.map((v) => v.name as string) }]
-        : [{ items: ["auto virtual sequence"] }],
+      compartments: topVseq
+        ? [{ title: "sequences", items: [topVseq, ...vseqs.map((v) => v.name as string)] }]
+        : vseqs.length
+          ? [{ title: "sequences", items: vseqs.map((v) => v.name as string) }]
+          : [{ items: ["auto virtual sequence"] }],
       ports,
       drill: null,
       tooltip: "virtual sequencer",

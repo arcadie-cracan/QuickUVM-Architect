@@ -456,4 +456,17 @@ test("composition-refused: on the Env box, the generator's reason in words, no r
   assert.match(decos[2].message, /the top's clock is in ns and its clocked blocks' in ps — give the top its clock in ps/);
 });
 
+test("replicas-packaged: on the agent's box, packaged or composed, no repair", () => {
+  const decos = decosFromFindings([
+    F("replicas-packaged", "error", { agent: "cmd", where: "packaged" }),
+    F("replicas-packaged", "error", { agent: "ch", where: "composed" }),
+  ]);
+  assert.deepEqual(decos.map((d) => [d.scope, d.agent, d.severity, d.fixes.length]), [
+    ["agent", "cmd", "error", 0],
+    ["agent", "ch", "error", 0],
+  ]);
+  assert.match(decos[0].message, /packaged bench.*switch the layout to flat/);
+  assert.match(decos[1].message, /a block another bench composes/);
+});
+
 console.log(`\ntest-status: ${passed} tests passed.`);

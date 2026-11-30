@@ -24,7 +24,7 @@ import { overlayOf } from "./overlay";
 import { QuvmConfig } from "./quickuvm";
 import { docParseError, parseQuvm, type QuvmParseError } from "./yamlops";
 import { isComposedChild, newConfigText, topConfigPaths } from "./yamlops";
-import { enumClashes } from "./quickuvm";
+import { enumClashes, replicatedAgents } from "./quickuvm";
 
 // re-export: the width quick-fix code lives in the pure core
 export { WIDTH_CODE } from "./configcheck";
@@ -469,7 +469,11 @@ export class ConfigService implements vscode.Disposable {
     let composedChild = false;
     let res: ReturnType<typeof checkConfig>;
     try {
-      if (enumClashes(this.current).some((c) => c.agentIndex !== c.otherAgentIndex)) {
+      if (
+        enumClashes(this.current).some((c) => c.agentIndex !== c.otherAgentIndex) ||
+        // a replicated agent in a block another bench composes (QuickUVM#125)
+        replicatedAgents(this.current).length > 0
+      ) {
         composedChild = await this.referencedByAnotherConfig(doc.uri);
       }
       res = checkConfig(ydoc, this.current, this.model, {
@@ -888,6 +892,10 @@ function findingMessage(f: Finding): string {
         String(p.agents),
         String(p.blocks)
       );
+    case "replicas-packaged":
+      return p.where === "composed"
+        ? vscode.l10n.t("Agent \"{0}\" has `replicas` / `instances`, and another bench composes this block: a composition carries one interface per block agent, whatever the block's own layout. quick-uvm 1.4.0 refuses the parent; 1.3.0 generated a bench that did not compile. Take the replicas away, or do not compose this block.", String(p.agent))
+        : vscode.l10n.t("Agent \"{0}\" has `replicas` / `instances` on a packaged bench: the packaged env package does not carry the per-replica components. quick-uvm 1.4.0 refuses it; 1.3.0 generated a bench that did not compile. Switch the layout to flat, or take the replicas away.", String(p.agent));
     case "composition-refused": {
       const names = String(p.names ?? "");
       if (p.what === "idle") {

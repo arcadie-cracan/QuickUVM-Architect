@@ -43,6 +43,7 @@ import type {
 } from "../quickuvm";
 import {
   autoVseqOffBlocker,
+  replicasForbids,
   compositionStimulusNote,
   compositionForbids,
   cPredictorBlocker,
@@ -1894,7 +1895,10 @@ function tbAgentEditor(agent: QuvmAgent): void {
         );
         // (a count that is already there keeps its field — to take it back to 1)
         const noReplicas =
-          (agent.replicas ?? 1) > 1 ? null : compositionForbids(ctx.state.config, "replicated");
+          (agent.replicas ?? 1) > 1
+            ? null
+            : (compositionForbids(ctx.state.config, "replicated") ??
+              replicasForbids(ctx.state.config));
         if (noReplicas) {
           repIn.disabled = true;
           repIn.title = noReplicas;
