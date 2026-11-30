@@ -37,9 +37,9 @@ function test(name, fn) {
 }
 
 /** runs checkConfig on a YAML text + a minimal model */
-function check(text, model) {
+function check(text, model, opts) {
   const ydoc = parseDocument(text);
-  return { ...checkConfig(ydoc, ydoc.toJS() ?? {}, model), text };
+  return { ...checkConfig(ydoc, ydoc.toJS() ?? {}, model, opts), text };
 }
 
 const MODEL = {
@@ -430,6 +430,477 @@ test("reset-undriven: silent where the YAML cannot tell, or the generator wires 
   // no dut yet: nothing to say
   assert.equal(undrivenReset({}), null);
   assert.equal(undrivenReset({ dut: {} }), null);
+});
+
+// ---- decision D28: the sequences a gesture elsewhere left unusable
+test("sequence-unusable: a selector, a virtual-sequence step and a library entry QuickUVM would refuse", () => {
+  const base = (agentExtra, tail) => `dut: { name: soc_top, reset: '' }
+agents:
+  - name: a
+    interface: a_if
+    sequence_item: a_item
+${agentExtra}    ports:
+      inputs: [ { name: din, width: 8 }, { name: mode, width: 2, enum: { P: 0, Q: 1 } } ]
+      outputs: [ { name: dout, width: 16, randomize: false } ]
+    sequences:
+      - { name: one }
+      - { name: walk, kind: incrementing, field: din }
+      - { name: box, kind: nested, steps: [ one, one ] }
+${tail}`;
+  const good = base("", `tests:
+  - { name: t1, sequence: { agent: a, name: box } }
+  - { name: t2, sequence: { agent: a, name: one, count: 3 } }
+virtual_sequences:
+  - { name: v, body: [ { agent: a, sequence: walk }, { agent: a, sequence: a_seq } ] }
+`);
+  const only = (r) => r.findings.filter((f) => f.kind === "sequence-unusable").map((f) => f.params);
+  assert.deepEqual(only(check(good, MODEL)), [], "a legal library, selector and step");
+
+  // the agent made passive under a test and a virtual sequence that use it
+  const passive = only(check(good.replace("    interface: a_if\n", "    interface: a_if\n    active: false\n"), MODEL));
+  assert.deepEqual(passive.map((p) => [p.what, p.owner, p.why]), [
+    ["test", "t1", "passive"], ["test", "t2", "passive"], ["vseq", "v", "passive"], ["vseq", "v", "passive"],
+  ]);
+  // a responder (a proactive one is exempt), a replicated agent
+  const resp = base("    mode: responder\n", "tests:\n  - { name: t1, sequence: { agent: a, name: one } }\n");
+  assert.deepEqual(only(check(resp, MODEL)).map((p) => p.why), ["responder"]);
+  assert.deepEqual(only(check(resp.replace("mode: responder", "mode: responder\n    proactive: true"), MODEL)), []);
+  const repl = base("    replicas: 2\n", "tests:\n  - { name: t1, sequence: { agent: a, name: one } }\n");
+  assert.deepEqual(only(check(repl, MODEL)).map((p) => p.why), ["multi-instance"]);
+  // names that are not there; a count on a nested sequence
+  const names = base("", `tests:
+  - { name: t1, sequence: { agent: zz, name: one } }
+  - { name: t2, sequence: { agent: a, name: nope } }
+  - { name: t3, sequence: { agent: a, name: box, count: 2 } }
+virtual_sequences:
+  - { name: v, body: [ { agent: a, sequence: nope } ] }
+`);
+  assert.deepEqual(only(check(names, MODEL)).map((p) => [p.owner, p.why]), [
+    ["t1", "unknown-agent"], ["t2", "unknown-sequence"], ["t3", "count-on-nested"], ["v", "unknown-sequence"],
+  ]);
+  // the library itself: a stepped field that got an enum, a step that is nested or gone
+  const lib = base("", "").replace("field: din", "field: mode").replace("steps: [ one, one ]", "steps: [ one, gone ]");
+  const libIssues = check(lib, MODEL).findings.filter((f) => f.kind === "sequence-unusable");
+  assert.deepEqual(libIssues.map((f) => [f.params.owner, f.params.why, f.params.detail]), [
+    ["walk", "field", "mode"], ["box", "step", "gone"],
+  ]);
+  assert.ok(libIssues.every((f) => f.severity === "error" && f.span), "an error, on the entry");
+  assert.equal(lib.slice(...libIssues[0].span).includes("walk"), true, "the span is the library entry");
+  // a file being typed never throws
+  for (const junk of [
+    // (shapes the parser's own shape check lets through: `sequences` and a
+    // test's `sequence` are not among the lists it reports)
+    "dut: { name: soc_top, reset: '' }\nagents: [ { name: a, sequences: 5 } ]\ntests: [ { name: t, sequence: 5 } ]\n",
+    "dut: { name: soc_top, reset: '' }\nagents:\n  - { name: a, sequences: [ null, x, { kind: nested } ] }\nvirtual_sequences: [ { name: v, body: 7 } ]\n",
+  ]) {
+    assert.doesNotThrow(() => check(junk, undefined), junk);
+  }
+});
+
+test("sequence-unusable (second review): no false error on a configuration that generates", () => {
+  const only = (r) => r.findings.filter((f) => f.kind === "sequence-unusable").map((f) => [f.params.what, f.params.why]);
+  // a YAML merge key: the generator resolves it, this parser does not — not judged
+  const merged = `dut: { name: soc_top, reset: '' }
+agents:
+  - <<: &common { sequences: [ { name: a_burst } ] }
+    name: a
+    interface: a_if
+    sequence_item: a_item
+    ports: { inputs: [ { name: din, width: 8 } ] }
+tests:
+  - { name: t1, sequence: { agent: a, name: a_burst } }
+`;
+  assert.deepEqual(only(check(merged, MODEL)), []);
+  // YAML 1.1 booleans and explicit nulls, read the generator's way
+  const hybrid = `dut: { name: soc_top, reset: '' }
+agents:
+  - name: a
+    interface: a_if
+    sequence_item: a_item
+    mode: responder
+    proactive: yes
+    ports:
+      inputs: [ { name: din, width: 8, enum: , type: null } ]
+    sequences:
+      - { name: one }
+      - { name: walk, kind: incrementing, field: din }
+tests:
+  - { name: t1, sequence: { agent: a, name: one } }
+`;
+  assert.deepEqual(only(check(hybrid, MODEL)), []);
+  // ... and `active: no` IS passive
+  assert.deepEqual(only(check(hybrid.replace("mode: responder\n    proactive: yes", "active: no"), MODEL)), [["test", "passive"]]);
+  // a virtual sequence's finding sits on the STEP, not on the whole entry
+  const steps = `dut: { name: soc_top, reset: '' }
+agents:
+  - { name: a, interface: a_if, sequence_item: a_item, ports: { inputs: [ { name: din, width: 8 } ] } }
+virtual_sequences:
+  - name: v
+    body:
+      - { agent: a, sequence: a_seq }
+      - { agent: a, sequence: nope }
+`;
+  const f = check(steps, MODEL).findings.filter((x) => x.kind === "sequence-unusable");
+  assert.equal(f.length, 1);
+  assert.equal(steps.slice(...f[0].span), "{ agent: a, sequence: nope }");
+});
+
+// ---- a constraint with its own closing semicolon (QuickUVM#131)
+test("constraint-semicolon: what quick-uvm renders is reported, what it refuses or ignores is not", () => {
+  const cfg = (inputs, extra = "") => `dut: { name: soc_top, reset: '' }
+agents:
+  - name: a
+    interface: a_if
+    sequence_item: a_item
+${extra}    ports:
+      inputs: [ ${inputs} ]
+      outputs: [ { name: dout, width: 16, randomize: false } ]
+`;
+  const only = (r) => r.findings.filter((f) => f.kind === "constraint-semicolon");
+  // legal files first: no semicolon, a semicolon INSIDE; and a `;` that the
+  // generator's own does NOT double, because a comment is not code — after a
+  // closing `//` comment the generator's lands inside the comment, so the
+  // user's is the one that ends the statement (review: an ERROR on files that
+  // compile, and a repair that broke them)
+  for (const legal of [
+    cfg("{ name: din, width: 8, constraint: 'din != 0' }"),
+    cfg("{ name: din, width: 8, constraint: 'din != 0; din != 3' }"),
+    cfg("{ name: din, width: 8, constraint: 'din != 0; // was: din != 3;' }"),
+    cfg("{ name: din, width: 8 }", "    constraints:\n      - |\n        din != 0\n        // din != 3;\n"),
+    cfg("{ name: din, width: 8 }", "    constraints: [ 'din != 0 /* a; b; */' ]\n"),
+    // not this finding (the generator's `;` after a `}` is its own matter)
+    cfg("{ name: din, width: 8, constraint: 'if (din > 2) { din != 5; }' }"),
+    cfg("{ name: din, width: 8 }", "    constraints: [ 'din != 0', 'din < 200' ]\n"),
+    cfg("{ name: din, width: 8 }"),
+  ]) {
+    assert.deepEqual(only(check(legal, MODEL)), [], legal);
+  }
+  // a port's own constraint: an error on the scalar, with the quick-fix code
+  const port = check(cfg("{ name: din, width: 8, constraint: 'din != 0;' }"), MODEL);
+  const [pf] = only(port);
+  assert.deepEqual(pf.params, { agent: "a", port: "din" });
+  assert.equal(pf.severity, "error");
+  assert.equal(pf.code, "quickuvm.constraint-semicolon");
+  assert.equal(port.text.slice(...pf.span), "'din != 0;'", "the span is the constraint itself");
+  // the generator's `;` comes AFTER a closing block comment: still doubled
+  assert.equal(only(check(cfg("{ name: din, width: 8, constraint: 'din != 0; /* why */' }"), MODEL)).length, 1);
+  assert.equal(only(check(cfg("{ name: din, width: 8, constraint: 'if (din > 2) { din != 5; };' }"), MODEL)).length, 1);
+  // trailing white space counts: quick-uvm renders `din != 0; ;`
+  assert.equal(only(check(cfg("{ name: din, width: 8, constraint: 'din != 0; ' }"), MODEL)).length, 1);
+  // the agent's list: one finding per entry that ends with one, on the entry
+  const list = check(cfg("{ name: din, width: 8 }", "    constraints: [ 'din != 0;', 'din < 200', 'din != 7;' ]\n"), MODEL);
+  assert.deepEqual(only(list).map((f) => f.params), [{ agent: "a", index: 0 }, { agent: "a", index: 2 }]);
+  assert.deepEqual(only(list).map((f) => list.text.slice(...f.span)), ["'din != 0;'", "'din != 7;'"]);
+  // a passive agent's item is generated too
+  assert.equal(only(check(cfg("{ name: din, width: 8, constraint: 'din != 0;' }", "    active: false\n"), MODEL)).length, 1);
+  // NOT this finding — probed on quick-uvm 1.3.0: a non-randomized input with a
+  // constraint and a constraint on an output are REFUSED for that reason; a
+  // constraint on an inout is accepted and rendered nowhere
+  assert.deepEqual(only(check(cfg("{ name: din, width: 8, randomize: false, constraint: 'din != 0;' }"), MODEL)), []);
+  assert.deepEqual(only(check(cfg("{ name: din, width: 8, randomize: no, constraint: 'din != 0;' }"), MODEL)), []);
+  // … as the generator READS false: pydantic's lax boolean, and `rand_mode`
+  for (const off of ["randomize: 0", "randomize: '0'", "randomize: f", "randomize: 'off'", "rand_mode: false"]) {
+    assert.deepEqual(only(check(cfg(`{ name: din, width: 8, ${off}, constraint: 'din != 0;' }`), MODEL)), [], off);
+  }
+  const elsewhere = cfg("{ name: din, width: 8 }")
+    .replace("{ name: dout, width: 16, randomize: false }", "{ name: dout, width: 16, randomize: false, constraint: 'dout != 0;' }")
+    .replace("      outputs:", "      inouts: [ { name: io, constraint: 'io != 0;' } ]\n      outputs:");
+  assert.notEqual(elsewhere, cfg("{ name: din, width: 8 }"));
+  assert.deepEqual(only(check(elsewhere, MODEL)), []);
+  // a merge key is resolved by the generator and not here: the file is not judged
+  const merged = cfg("{ <<: *p, name: din, constraint: 'din != 0;' }").replace("agents:", "x: &p { width: 8 }\nagents:");
+  assert.deepEqual(only(check(merged, MODEL)), []);
+  const mergedBlock = `x: &p { width: 8 }\n${cfg("{ name: din, constraint: 'din != 0;' }")}`.replace(
+    "    interface: a_if\n", "    <<: *p\n    interface: a_if\n");
+  assert.ok(mergedBlock.includes("<<: *p"));
+  assert.deepEqual(only(check(mergedBlock, MODEL)), []);
+  // a shift in a constraint is not a merge key
+  assert.equal(only(check(cfg("{ name: din, width: 8, constraint: 'din << 1 != 0;' }"), MODEL)).length, 1);
+  // a file being typed never throws
+  for (const junk of [
+    cfg("{ name: din, constraint: 5 }"),
+    cfg("{ name: din, constraint: }"),
+    cfg("{ name: din }", "    constraints: 'din != 0;'\n"),
+    cfg("{ name: din }", "    constraints: [ 5, ~, { a: 1 } ]\n"),
+    // shapes that threw elsewhere in checkConfig (review): every list and mapping it walks
+    cfg("{ name: din }") + "subenvs:\n  -\n",
+    cfg("{ name: din }") + "subenvs: 5\n",
+    cfg("{ name: din }") + "analysis:\n  scoreboards:\n    -\n",
+    cfg("{ name: din }") + "analysis: { scoreboards: 5, coverage: 5 }\n",
+    cfg("{ name: din }") + "analysis: 5\n",
+    "dut: { name: soc_top, unverified_ports: 5 }\nagents: 5\n",
+    "dut: 5\nagents:\n  - 5\n  - { name: a, ports: 5 }\n  - { name: b, ports: { inputs: 5, outputs: [ 5 ] } }\n",
+    "5\n",
+    "- a\n- b\n",
+    // a SYNTAX error: the host still calls checkConfig on what could be read
+    // (the merge-key test once stringified the document, which throws on one)
+    cfg("{ name: din }", "    constraints: [ 5, , { a: 1 } ]\n"),
+    cfg("{ name: din, constraint: 'din != 0;"),
+    cfg("5, ~"),
+  ]) {
+    assert.doesNotThrow(() => check(junk, MODEL), junk);
+    assert.deepEqual(only(check(junk, MODEL)), [], junk);
+  }
+});
+
+// ---- two enumerations of one package that share a value name (QuickUVM#130)
+test("enum-clash: value names meet where the typedefs share a package — flat: the bench, packaged: the agent", () => {
+  const E = "enum: { IDLE: 0, GO: 1 }";
+  const agent = (name, ins, outs, tail = "") => `  - name: ${name}
+    interface: ${name}_if
+    sequence_item: ${name}_item
+    ports:
+      inputs: [ ${ins} ]
+      outputs: [ ${outs} ]
+${tail}`;
+  const bench = (head, ...agents) => `dut: { name: soc_top, reset: '' }\n${head}agents:\n${agents.join("")}`;
+  const only = (r) => r.findings.filter((f) => f.kind === "enum-clash");
+  const two = (head, bEnum = E) => bench(head,
+    agent("a", `{ name: a_op, width: 2, ${E} }`, "{ name: a_q, width: 2, randomize: false }"),
+    agent("b", `{ name: b_op, width: 2, ${bEnum} }`, "{ name: b_q, width: 2, randomize: false }"));
+
+  // legal files first: distinct names; no enum; the same names in two PACKAGED
+  // agents (each has its own package — compiled clean on Xcelium)
+  for (const legal of [
+    two("", "enum: { B_IDLE: 0, B_GO: 1 }"),
+    two("", "enum: { idle: 0, go: 1 }"), // SystemVerilog is case-sensitive
+    two("layout: packaged\n"),
+    two("layout: packaged\nkind: vip\n"),
+    two("layout: packaged\nkind: selftest\n"),
+    bench("", agent("a", "{ name: a_op, width: 2 }", "{ name: a_q, width: 2, randomize: false }")),
+  ]) {
+    assert.deepEqual(only(check(legal, MODEL)), [], legal);
+  }
+  // flat (the default, and spelled out): the later port, naming the earlier one
+  for (const head of ["", "layout: flat\n"]) {
+    const r = check(two(head), MODEL);
+    const [f, ...rest] = only(r);
+    assert.deepEqual(rest, []);
+    assert.deepEqual(f.params, { agent: "b", port: "b_op", otherAgent: "a", otherPort: "a_op", values: "IDLE, GO" });
+    assert.equal(f.severity, "error");
+    assert.equal(r.text.slice(...f.span), "{ IDLE: 0, GO: 1 }", "the span is the later enum");
+    assert.ok(r.text.slice(0, f.span[0]).includes("b_op"), "… of the LATER port");
+  }
+  // only the names both declare are listed
+  assert.deepEqual(only(check(two("", "enum: { B_IDLE: 0, GO: 1, STOP: 2 }"), MODEL)).map((f) => f.params.values), ["GO"]);
+  // an input against an OUTPUT (both get a typedef); an inout gets none
+  const inOut = bench("",
+    agent("a", `{ name: a_op, width: 2, ${E} }`, "{ name: a_q, width: 2, randomize: false }"),
+    agent("b", "{ name: b_op, width: 2 }", `{ name: b_q, width: 2, randomize: false, ${E} }`));
+  assert.deepEqual(only(check(inOut, MODEL)).map((f) => [f.params.port, f.params.otherPort]), [["b_q", "a_op"]]);
+  const inout = bench("",
+    agent("a", `{ name: a_op, width: 2, ${E} }`, "{ name: a_q, width: 2, randomize: false }", `      inouts: [ { name: io, ${E} } ]\n`));
+  assert.deepEqual(only(check(inout, MODEL)), []);
+  // one agent, two ports: one file, so it clashes in EITHER layout. The generator
+  // declares outputs before inputs, so the input is the later one.
+  for (const head of ["", "layout: packaged\n"]) {
+    const one = bench(head, agent("a", `{ name: op, width: 2, ${E} }, { name: mode, width: 2, enum: { IDLE: 0, FAST: 1 } }`,
+      `{ name: q, width: 2, randomize: false, enum: { FAST: 0, SLOW: 1 } }`));
+    assert.deepEqual(only(check(one, MODEL)).map((f) => [f.params.port, f.params.otherPort, f.params.values]), [
+      ["mode", "op", "IDLE"], ["mode", "q", "FAST"],
+    ]);
+  }
+  // three agents: each later port against the FIRST declaration of the name
+  const three = bench("",
+    agent("a", `{ name: a_op, width: 2, ${E} }`, ""),
+    agent("b", `{ name: b_op, width: 2, ${E} }`, ""),
+    agent("c", `{ name: c_op, width: 2, ${E} }`, ""));
+  assert.deepEqual(only(check(three, MODEL)).map((f) => [f.params.port, f.params.otherPort]), [["b_op", "a_op"], ["c_op", "a_op"]]);
+  // a flat `kind: vip` is refused by the generator; read like a packaged one anyway
+  assert.deepEqual(only(check(two("kind: vip\n"), MODEL)), []);
+  // A FLAT BLOCK CONFIG THAT A PARENT COMPOSES (the host knows, `composedChild`):
+  // through the parent each agent has its own package and two agents compile —
+  // a warning that says so, not an error (review; generated). Inside ONE agent
+  // it is the same file either way: still an error.
+  const viaParent = only(check(two(""), MODEL, { composedChild: true }));
+  assert.deepEqual(viaParent.map((f) => [f.severity, f.params.composed, f.params.port]), [["warning", 1, "b_op"]]);
+  const oneAgent = bench("", agent("a", `{ name: op, width: 2, ${E} }, { name: mode, width: 2, ${E} }`, ""));
+  assert.deepEqual(only(check(oneAgent, MODEL, { composedChild: true })).map((f) => [f.severity, f.params.composed]),
+    [["error", undefined]]);
+  // a merge key is not judged; a file being typed never throws
+  assert.deepEqual(only(check(two("x: &p { width: 2 }\n").replace("{ name: b_op,", "{ <<: *p, name: b_op,"), MODEL)), []);
+  for (const junk of [
+    two("", "enum: 5"), two("", "enum: [ IDLE, GO ]"), two("", "enum:"), two("", "enum: { }"),
+  ]) {
+    assert.doesNotThrow(() => check(junk, MODEL), junk);
+    assert.deepEqual(only(check(junk, MODEL)), [], junk);
+  }
+  // a SYNTAX error: no throw (what the parser could still read is judged)
+  assert.doesNotThrow(() => check(two("", "enum: { IDLE: 0,"), MODEL));
+});
+
+// ---- the sole scoreboard on an agent that is not the first (QuickUVM#137)
+test("sb-source-not-first: the only single-stream scoreboard on another agent than the first", () => {
+  const bench = (sbs, extra = "") => `dut: { name: soc_top, clock: clk, reset: '' }
+${extra}agents:
+  - name: a
+    interface: a_if
+    sequence_item: a_item
+    ports: { inputs: [ { name: din, width: 8 } ] }
+  - name: b
+    interface: b_if
+    sequence_item: b_item
+    ports: { outputs: [ { name: dout, width: 16 } ] }
+analysis:
+  scoreboards:
+${sbs.map((s) => `    - ${s}`).join("\n")}
+`;
+  const only = (r) => r.findings.filter((f) => f.kind === "sb-source-not-first");
+  const bad = check(bench(["{ name: sb1, source: b }"]), MODEL);
+  const [f] = only(bad);
+  assert.equal(only(bad).length, 1);
+  assert.equal(f.severity, "error");
+  assert.deepEqual(f.params, { sb: "sb1", named: 1, agent: "b", first: "a", node: "sb1" });
+  // the quick fix needs the agent to move: it is in the code
+  assert.equal(f.code, "quickuvm.sb-source-not-first:b");
+  // on the `source` value, where the user reads the name
+  assert.equal(bad.text.slice(...f.span), "b");
+  // an unnamed entry is drawn as `sbd`
+  const [u] = only(check(bench(["{ source: b }"]), MODEL));
+  assert.deepEqual(u.params, { sb: "sbd", named: 0, agent: "b", first: "a", node: "sbd" });
+  // not this shape
+  for (const [why, sbs, extra] of [
+    ["on the first agent", ["{ name: sb1, source: a }"]],
+    ["two scoreboards", ["{ name: sb1, source: b }", "{ name: sb2, source: a }"]],
+    ["two-stream", ["{ name: sb1, source: b, monitor: a }"]],
+    ["a source that names nobody (sb-unknown-agent)", ["{ name: sb1, source: nobody }"]],
+    ["a VIP", ["{ name: sb1, source: b }"], "kind: vip\n"],
+  ]) {
+    assert.deepEqual(only(check(bench(sbs, extra ?? ""), MODEL)), [], why);
+  }
+  // a merge key: the entry read here may not be the one generated
+  const merged = bench(["{ name: sb1, source: b }"], "x: &p { active: false }\n").replace(
+    "  - name: b\n", "  - <<: *p\n    name: b\n");
+  assert.deepEqual(only(check(merged, MODEL)), []);
+  // junk, with and without a syntax error: no throw
+  for (const junk of [
+    bench(["5"]), bench([""]), bench(["{ source: }"]), bench(["{ name: sb1, source: b"]),
+    "agents: 5\nanalysis:\n  scoreboards:\n    - { source: b }\n",
+    // a `source` that is not a string (it threw in the cross-block test, and
+    // took every finding of the file with it)
+    bench(["{ source: 7 }"]), bench(["{ source: [ b ] }"]), bench(["{ source: { b: 1 } }"]),
+    bench(["{ name: sb1, source: a, monitor: 7 }"]),
+  ]) {
+    assert.doesNotThrow(() => check(junk, MODEL), junk);
+  }
+  // the first agent is the first ENTRY: with a null in front the generator
+  // refuses the file, and the finding does not read around it
+  const nullFirst = bench(["{ name: sb1, source: b }"]).replace("agents:\n", "agents:\n  -\n");
+  assert.deepEqual(only(check(nullFirst, MODEL)), []);
+  // where quick-uvm would refuse the MOVED bench (a parameterized first agent)
+  // the repair is not offered: no code for the quick fix, `blocked` for the texts
+  const params = bench(["{ name: sb1, source: b }"]).replace(
+    "  - name: a\n", "  - name: a\n    parameters: [ { name: W, default: 8 } ]\n");
+  const [blocked] = only(check(params, MODEL));
+  assert.equal(blocked.params.blocked, 1);
+  assert.equal(blocked.code, undefined);
+  assert.equal(blocked.severity, "error");
+  // a VIP agent as the first one: reported (its item is another package's)
+  const vipFirst = `dut: { name: soc_top, clock: clk, reset: '' }
+layout: packaged
+agents:
+  - { name: io, from_vip: vip/io.qvip }
+  - name: b
+    interface: b_if
+    sequence_item: b_item
+    ports: { outputs: [ { name: dout, width: 16 } ] }
+analysis:
+  scoreboards:
+    - { name: sb1, source: b }
+`;
+  assert.deepEqual(only(check(vipFirst, MODEL)).map((x) => [x.params.agent, x.params.first]), [["b", "io"]]);
+});
+
+// ---- two agents that name one interface / one sequence item (QuickUVM#138)
+test("agent-name-shared: on the later agent's own key, with the repair in the code", () => {
+  const text = `dut: { name: soc_top, clock: clk, reset: '' }
+agents:
+  - name: a
+    interface: bus_if
+    sequence_item: bus_item
+    ports: { inputs: [ { name: din, width: 8 } ] }
+  - name: b
+    interface: bus_if
+    sequence_item: bus_item
+    ports: { outputs: [ { name: dout, width: 16 } ] }
+`;
+  const only = (r) => r.findings.filter((f) => f.kind === "agent-name-shared");
+  const r = check(text, MODEL);
+  assert.deepEqual(only(r).map((f) => [f.severity, f.params, f.code]), [
+    ["error", { agent: "b", field: "interface", name: "bus_if", otherAgent: "a", repair: "b" }, "quickuvm.agent-name-shared:b"],
+    ["error", { agent: "b", field: "sequence_item", name: "bus_item", otherAgent: "a", repair: "b" }, "quickuvm.agent-name-shared:b"],
+  ]);
+  // each on the LATER agent's value of that key
+  const [iface, item] = only(r);
+  assert.equal(text.slice(...iface.span), "bus_if");
+  assert.equal(text.slice(...item.span), "bus_item");
+  assert.ok(iface.span[0] > text.indexOf("- name: b"));
+  // distinct names, a merge key, junk: nothing, and no throw
+  assert.deepEqual(only(check(text.replace("interface: bus_if\n    sequence_item: bus_item\n    ports: { outputs", "interface: b_if\n    sequence_item: b_item\n    ports: { outputs"), MODEL)), []);
+  assert.deepEqual(only(check(`x: &p { active: false }\n${text}`.replace("  - name: b\n", "  - <<: *p\n    name: b\n"), MODEL)), []);
+  for (const junk of [
+    text.replace("interface: bus_if\n    sequence_item: bus_item\n    ports: { outputs", "interface: 7\n    sequence_item: [ x ]\n    ports: { outputs"),
+    text.replace("  - name: b\n", "  -\n  - name: b\n"), `${text}  - name: c\n    interface: { x: 1`,
+    `${text}tests: 5\nvirtual_sequences: x\nprobes:\n  -\n`, text.replace("ports: { inputs", "sequences: 5\n    ports: { inputs"),
+  ]) {
+    assert.doesNotThrow(() => check(junk, MODEL), junk);
+  }
+  // with a null entry in between the span is still the right agent's
+  const gap = check(text.replace("  - name: b\n", "  -\n  - name: b\n"), MODEL);
+  assert.equal(gap.text.slice(...only(gap)[0].span), "bus_if");
+  assert.ok(only(gap)[0].span[0] > gap.text.indexOf("- name: b"));
+  // an agent entry that is an alias has no key of its own: the span is the entry
+  const aliased = check("defs:\n  e: &e { name: b, interface: bus_if }\nagents:\n  - { name: a, interface: bus_if }\n  - *e\n", MODEL);
+  assert.equal(only(aliased).length, 1);
+  assert.equal(aliased.text.slice(...only(aliased)[0].span), "*e");
+});
+
+test("agent-name-shared: the repair names the agent that CAN be renamed, or nobody", () => {
+  const bench = (...rows) => `dut: { name: soc_top, clock: clk, reset: '' }\nagents:\n${rows
+    .map(([n, i, s], k) => `  - name: ${n}\n    interface: ${i}\n    sequence_item: ${s}\n    ports: { inputs: [ { name: p${k} } ] }\n`).join("")}`;
+  const only = (text) => check(text, MODEL).findings.filter((f) => f.kind === "agent-name-shared");
+  // an entry copied ABOVE the original: the later agent already has the
+  // conventional names, so it is the EARLIER one that the repair renames
+  const above = only(bench(["b", "a_if", "a_seq_item"], ["a", "a_if", "a_seq_item"]));
+  assert.deepEqual(above.map((f) => [f.params.agent, f.params.otherAgent, f.params.repair, f.params.blocked, f.code]), [
+    ["a", "b", "b", undefined, "quickuvm.agent-name-shared:b"],
+    ["a", "b", "b", undefined, "quickuvm.agent-name-shared:b"],
+  ]);
+  // neither can be: b_if is c's, a_if is d's — no repair, no code
+  const stuck = only(bench(["a", "x_if", "a_item"], ["b", "x_if", "b_item"], ["c", "b_if", "c_item"], ["d", "a_if", "d_item"]));
+  assert.deepEqual(stuck.map((f) => [f.params.agent, f.params.repair, f.params.blocked, f.code]), [["b", undefined, 1, undefined]]);
+  // the later one is stuck, the earlier is not
+  const earlier = only(bench(["a", "x_if", "a_item"], ["b", "x_if", "b_item"], ["c", "b_if", "c_item"]));
+  assert.deepEqual(earlier.map((f) => [f.params.repair, f.code]), [["a", "quickuvm.agent-name-shared:a"]]);
+});
+
+test("agent-name-shared: letter case — an error where the file system ignores it, a warning elsewhere", () => {
+  const text = `dut: { name: soc_top, clock: clk, reset: '' }
+agents:
+  - name: a
+    interface: Bus_if
+    sequence_item: a_item
+    ports: { inputs: [ { name: din, width: 8 } ] }
+  - name: b
+    interface: bus_if
+    sequence_item: b_item
+    ports: { outputs: [ { name: dout, width: 16 } ] }
+`;
+  const only = (r) => r.findings.filter((f) => f.kind === "agent-name-shared");
+  const [here] = only(check(text, MODEL));
+  assert.equal(here.severity, "warning");
+  assert.deepEqual(here.params, { agent: "b", field: "interface", name: "bus_if", otherAgent: "a", otherName: "Bus_if", caseOnly: 1, repair: "b" });
+  assert.equal(here.code, "quickuvm.agent-name-shared:b");
+  const [windows] = only(check(text, MODEL, { caseInsensitiveFs: true }));
+  assert.equal(windows.severity, "error");
+  // an exact share is an error on every platform
+  assert.equal(only(check(text.replace("Bus_if", "bus_if"), MODEL))[0].severity, "error");
+  // the agents' own names: reported on the name, with no repair to offer
+  const names = text.replace("interface: Bus_if", "interface: a_if").replace("interface: bus_if", "interface: b_if").replace("- name: b\n", "- name: A\n");
+  const r = check(names, MODEL, { caseInsensitiveFs: true });
+  const byName = only(r).filter((f) => f.params.field === "name");
+  assert.deepEqual(byName.map((f) => [f.severity, f.params.agent, f.params.otherAgent, f.params.blocked, f.code]), [["error", "A", "a", 1, undefined]]);
+  assert.equal(r.text.slice(...byName[0].span), "A");
 });
 
 console.log(`\ntest-configcheck: ${passed} tests passed.`);

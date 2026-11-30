@@ -29,6 +29,8 @@ const {
 } = await import(pathToFileURL(outFile));
 
 let passed = 0;
+const { designReturn } = await import(pathToFileURL(outFile));
+
 function test(name, fn) {
   fn();
   passed += 1;
@@ -222,6 +224,25 @@ test("docs/08 R6: an overview title fills its box, is capped, and never shrinks"
   assert.deepEqual(titleUpscale({ y: 4, w: 200, h: 14 }, { w: 120, h: 80 }), { scale: 1, dy: 0 });
   // an unmeasurable title (not rendered yet) is left alone too
   assert.deepEqual(titleUpscale({ y: 0, w: 0, h: 0 }, { w: 120, h: 80 }), { scale: 1, dy: 0 });
+});
+
+// --- the "Design" button of the verification view (D24)
+test("designReturn: back to the last design view in the mode it was left in", () => {
+  // a leaf opened by its name is `schematic` (its inside view, "ports only"): the way
+  // back must not turn it into the symbol — it once did, for every view without a
+  // schematic of its own
+  assert.deepEqual(designReturn({ viewId: "yapp_buffer", mode: "schematic" }, "yapp_buffer"),
+    { viewId: "yapp_buffer", mode: "schematic" });
+  assert.deepEqual(designReturn({ viewId: "demo_top.u_soc", mode: "schematic" }, "demo_top"),
+    { viewId: "demo_top.u_soc", mode: "schematic" });
+  assert.deepEqual(designReturn({ viewId: "demo_top", mode: "symbol" }, "demo_top"),
+    { viewId: "demo_top", mode: "symbol" });
+  // nothing remembered (the panel opened on the verification view): the top's symbol
+  assert.deepEqual(designReturn(null, "demo_top"), { viewId: "demo_top", mode: "symbol" });
+  // no model: nowhere to go
+  assert.equal(designReturn(null, undefined), null);
+  // a mode that is not a design mode is never handed back
+  assert.equal(designReturn({ viewId: "x", mode: "tb" }, "t").mode, "symbol");
 });
 
 console.log(`\ntest-navfind: ${passed} tests passed.`);

@@ -109,6 +109,184 @@ confirmation) adds its messages here as well, at implementation time.
   agents) and applies the yamlops mutation (`addScoreboard`/`addCoverage`/
   `addVirtualSequence`) as a `WorkspaceEdit`; the re-sent `config/full`
   re-renders the diagram.
+- **The sequence library** (decision D28, Nov 2026): with an agent selected,
+  the Properties panel has a **Sequences (N)** section — the agent's
+  `sequences:` entries (QuickUVM S2), each with its Kind (random /
+  incrementing / directed / reset / error / nested), its item count, the
+  Field an incrementing sequence steps or the Steps a nested one starts
+  (names separated by commas: order and repeats as typed), a delete button,
+  and **"Add sequence…"**. One action, `editSequence {op, agent, name?,
+  field?, value?}` with `op` = `add` (the host asks the name, the kind, what
+  the kind needs and the count), `remove` (confirmed, the cascade spelled out:
+  nested siblings and virtual sequences that lose a step or go, tests that
+  return to the default sequence) or `set`. The test's row **Sequence**
+  (`editTest` with the fields `sequence` = `<agent>.<sequence>` or "" and
+  `sequence.count`) selects one library sequence instead of the default; it
+  and **Vseq** are exclusive, each clears the other. "Virtual sequence" asks,
+  for an agent that has a library, which sequence it runs. The rules are
+  QuickUVM's validators, kept in the pure `src/sequences.ts` (shared by the
+  panel and the mutations) and `sequenceNameBlocker` (yamlops): what is
+  edited is the LIBRARY, never a body — a directed / reset / error sequence
+  is a skeleton whose body is written in the generated file, and the row says
+  so. The agent's box lists its library in a "sequences" compartment, and at
+  the agent's own level the sequencer lists what can run on it (only when the
+  agent declares a library: a box without one is drawn as before). What a
+  gesture ELSEWHERE leaves unusable — a test's selector or a virtual-sequence
+  step on an agent made passive, a responder or replicated; a stepped field
+  given an enum or a constraint — is the finding `sequence-unusable`
+  (`sequenceIssues` in `src/sequences.ts`): an error in Problems and on the
+  agent's box, with "Run the default sequence" as a test's repair. It is
+  reported, never cascaded.
+- **A test's Items row says what the count does** (Nov 2026; QuickUVM#132):
+  quick-uvm renders an agent's default sequence once, with the FIRST test's
+  `num_items`, and every test and virtual sequence that starts it repeats
+  that — a later test's count is read nowhere. The Tests section therefore
+  puts a note under the row (`testItemsNote` in `src/sequences.ts`, pure):
+  on the first test of several, "the length of each agent's default
+  sequence, whichever test starts it"; on a later test, that the default
+  sequences repeat the first test's count (named; its value is quoted only
+  when it is a plain integer in the file) and that a value here has no
+  effect — with the advice to use a library sequence only where a test can
+  run one with a count of its own — and the row's placeholder is empty
+  there, not `100`. On a responder-only bench every row says the count is
+  how long that test waits, in clock periods (edges of the primary agent's
+  clock, or wall-clock time when the DUT drives it). No note where it
+  cannot be known from the file: a `from_vip` agent, a composition, no
+  agents, a YAML merge key on an agent or a test. `active` / `proactive`
+  are read as the generator reads them (`yes`, `0`, `"f"` …). A note, not a
+  finding: the key is legal and does no harm.
+- **Enumerations that share a value name** (Nov 2026; QuickUVM#130): a port's
+  `enum:` becomes a `typedef enum` in its agent's item file, and an
+  enumeration's names belong to the package — two of them cannot declare
+  the same name. quick-uvm validates it and exits 0; the package does not
+  compile. `enumClashes` (`src/quickuvm.ts`, pure) holds the rule, each shape
+  compiled: the whole bench is one package in the default flat layout
+  (inputs and outputs of every agent), each agent is its own in `layout:
+  packaged`; an inout's enum generates nothing. The port editor's Enum field
+  refuses an edit that INTRODUCES a shared name (a clash the file already has
+  can be repaired one port at a time); a clash written by hand, or made by
+  a change of layout, is the finding `enum-clash`: an error in Problems on
+  the later port's enum, on that pin and on both agents' boxes. No one-click
+  repair — which side is renamed is the user's choice. One context the file
+  does not show: a FLAT block config that another bench composes
+  (`subenvs[].config`) is built through its parent with one package per
+  agent, so two of its agents do not clash there — only in the block's own
+  standalone bench. The host knows (`isComposedChild`): the finding is then a
+  WARNING that says both, and the Enum field writes the edit; inside one
+  agent nothing changes. The field also writes a label that is a YAML 1.1
+  boolean (`ON`, `OFF`, `YES`, `NO`) in quotes — bare, the generator's
+  loader reads a boolean key and refuses the file.
+- **The only scoreboard on an agent that is not the first** (Nov 2026;
+  QuickUVM#137): quick-uvm types a bench's sole single-stream scoreboard
+  with the FIRST agent's sequence item whatever its `source` says, and the
+  environment connects the agent `source` names — exit 0, a bench that does
+  not elaborate (`*E,TYCMPAT`; thirteen shapes elaborated with Xcelium, the
+  list is in `soleScoreboardOffFirst`, `src/quickuvm.ts`). "Add scoreboard"
+  and the scoreboard's Source field write it all the same: it is also the
+  state a bench passes through on its way to a scoreboard per agent, where
+  each is typed with its own source. It is REPORTED — the finding
+  `sb-source-not-first`: an error in Problems on the `source` value and on
+  the scoreboard's box (on Env at the testbench level), whose text names
+  both ways out: the source agent moved first, or a second scoreboard on
+  the first agent. Not reported: a two-stream scoreboard; two or more
+  scoreboards; what the generator REFUSES for another reason, so that
+  "generates and does not elaborate" is never said of a bench that does not
+  generate (a `monitor` that is there at all, even empty; a replicated or
+  multi-instance agent beside a second agent; a parameterized agent that
+  is not the first; a composition; `kind: vip`; a `source` that names
+  nobody — `sb-unknown-agent`'s); two agents that name one
+  `sequence_item`; and, in `checkConfig`, a file with a merge key. A VIP
+  agent on either side IS reported: its item is another package's.
+- **The repair, `makeAgentFirst {agent}`** (`makeAgentFirst` in
+  `src/yamlops.ts`; the badge's fix and the Problems quick-fix, command
+  `quickuvm.makeAgentFirst`, are this one gesture): the source agent's
+  entry moves to the front of `agents`, whole. The first agent is
+  quick-uvm's PRIMARY one, and more than the scoreboard follows it
+  (`agentFirstEffects` in `src/quickuvm.ts`, each read in the generator and
+  held by `test:e2e` scenario 19):
+  - *refused by the mutation* — a parameterized first agent (quick-uvm
+    allows parameters on the first agent only: the finding then carries
+    `blocked`, offers no fix and names the second scoreboard alone), a C
+    predictor whose bridge would marshal a field over 64 bits (an unnamed
+    scoreboard included), and a move that YAML anchors make unsafe (an
+    alias in front of its anchor, a re-used anchor name: the data of the
+    result must be the data of the input, the order apart);
+  - *asked by the host first*, in the confirmation of R19 with the tests
+    named — a test with neither `vseq:` nor `sequence:` runs the default
+    sequence of the first agent that sends stimulus whenever there is no
+    auto virtual sequence (a declared virtual sequence turns it off), so
+    it would change agent; a responder-only bench would wait on another
+    clock; a sequential auto virtual sequence would run in another order;
+    with a VIP agent the host says it cannot tell. Where none applies the
+    move is one click;
+  - *said afterwards* — code already written in the predictor's marked
+    sections is kept by the next generation as it was written.
+  Each agent's leading comment stays with its agent, and a comment on the
+  `agents:` line stays with the list.
+- **Two agents that name one interface or one sequence item** (Nov 2026;
+  QuickUVM#138): quick-uvm writes one file per name (`<interface>.sv`,
+  `<sequence_item>.svh`), the second agent's over the first's — exit 0, and
+  the bench does not compile (compiled with Xcelium in both layouts). The
+  way into it is an agent entry copied by hand, its name and ports
+  changed, the two names below them forgotten; the gestures write
+  `<agent>_if` / `<agent>_seq_item` and never share. The finding
+  `agent-name-shared` (`sharedAgentNames` in `src/quickuvm.ts`): in
+  Problems on the LATER agent's key, and on both agents' boxes; one
+  finding per shared name. Names that differ by LETTER CASE only
+  (`Bus_if`, `bus_if`) are one file where the file system ignores case:
+  the same finding with `caseOnly`, an error on Windows and macOS (where
+  the host runs the generator: `checkConfig`'s `caseInsensitiveFs`) and a
+  warning elsewhere; so are two agents NAMED `Tx` and `tx` (`field:
+  "name"`, no repair).
+  Its repair is the action `giveAgentOwnNames {agent}`
+  (`giveAgentOwnNames` in `src/yamlops.ts`; the badge's fix and the
+  Problems quick-fix, command `quickuvm.giveAgentOwnNames`): that agent
+  gets `createAgent`'s names for what it shares, and only for that — a
+  hand-written name that is its own stays. The agent is the finding's
+  `repair`: the later one, or the EARLIER where the later's conventional
+  names are taken (an entry copied ABOVE the original); where neither can
+  be renamed (`ownNamesBlocker`: the name is another agent's, the DUT's or
+  a probe's for the interface; another agent's, a library sequence's, a
+  test's or a virtual sequence's for the item) the finding carries
+  `blocked` and offers no fix. A name shared THROUGH a YAML anchor is
+  replaced by the agent's own scalar; where other entries use that anchor
+  too the repair is refused (the result's data must be the input's, that
+  agent's keys apart). The message after it says what the next generation
+  over an existing output folder leaves to review. The same rule is a
+  WALL in the gestures that write the conventional names: `createAgent`
+  and a `renameAgent` that carries them refuse a name another agent
+  already has, and an agent name that differs from another's by letter
+  case only. Read per KIND: an item named like another agent's interface
+  is two files and elaborates — not reported; nor are a composition's
+  boundary agents with the same ports and one item. Silent where the
+  generator refuses the file anyway (agents of one name, replicas beside
+  another agent, a name YAML 1.1 reads as a boolean). Not read: a VIP
+  agent's names (they are in its manifest: a local agent that takes one
+  generates two definitions unseen), an item named like another agent's
+  component class (`<agent>_driver`), a file with a merge key.
+- **A constraint that ends with `;`** (Nov 2026; QuickUVM#131): quick-uvm
+  appends the semicolon when it renders the item's constraint block, so the
+  file's own gives `;;` — exit 0, a class that does not compile. The port
+  editor's Constraint field never writes one (`constraintBody`); one written
+  by hand is the finding `constraint-semicolon` (`constraintSemicolons` in
+  `src/configcheck.ts`): an error in Problems on the constraint itself, on
+  the agent's box and, for a port's own constraint, on the DUT pin. Its
+  repair is the action `fixConstraints {}` — no arguments: every closing
+  semicolon of the file's constraints goes in one edit
+  (`stripConstraintSemicolons`), the per-port key and the agent-level
+  `constraints:` list alike. The badge's fix and the Problems quick-fix
+  (command `quickuvm.fixConstraintSemicolons`) are that one gesture. Only
+  what the generator RENDERS is reported: a randomized input's constraint
+  and the list's entries (a constraint on a non-randomized input or on an
+  output is refused by quick-uvm for that reason; on an inout it is rendered
+  nowhere). And only a semicolon the generator's own really DOUBLES
+  (`doubledSemicolon`, judged on the code): after a closing `//` comment the
+  generator's `;` lands inside the comment, so `x != 0; // why` needs its own
+  and is left alone, while `x != 0;` followed by a block comment is reported
+  — each compiled. A stripped body that a YAML 1.1 loader would read as a
+  boolean (`on`) is written in quotes. Not solved on this side: a
+  constraint that ends with `}` (an `if` / `foreach` block) gets the
+  generator's `;` after the brace, which the simulator refuses.
 - **Editing — deletion and properties** (slice 2, Jul 2026):
   `deleteComponent {kind, name}` (kind ∈ scoreboard | coverage | vseq |
   agent | probe) — three paths to the same gesture: the Delete button in the
@@ -828,7 +1006,13 @@ confirmation) adds its messages here as well, at implementation time.
   `tb:` prefix). It is populated from `config/full` (the same signal as the
   overlay). From the TB view,
   the "Design" button in the header returns to the last design view visited
-  (viewId + mode); the local navigation is announced to the host through
+  (viewId + mode, the mode exactly as it was left — `designReturn` in
+  `src/webview/navfind.ts`: a leaf opened by its name comes back as its
+  inside view, not as the symbol). The view is remembered at EVERY entry
+  into the verification view — the header button, a `view/show` from the
+  host (the command, a click in the Verification Hierarchy), the history —
+  and a remembered view that a recompile removed is not returned to (the
+  top's symbol instead); the local navigation is announced to the host through
   `nav/drill` (the panel's title stays in sync). The final packaging remains
   `CustomTextEditorProvider` on `*.quickuvm.yaml` (D22).
 
@@ -883,7 +1067,7 @@ JSON, versioned (`v: 1`), typed in TypeScript in a single shared file
 | `model/stale` | `{errors: n}` | compilation failed: keep the model, show the banner |
 | `layout/full` | `{sidecar}` | the sidecar's content (doc. 04): `{schema_version, views: {<viewId>: {nodes: {<nodeId>: {x?, y?, collapsed?, flipH?, flipV?}}}}, orphans[]}` — sent at `ready` and on the changes not initiated by the webview (an external edit of the file, graceful invalidation, cleaning the orphans); its own gestures get no echo, the webview has already applied them locally. The webview applies the positions as overrides over the computed layout |
 | `overlay/config` | `{dut, configPath, agents[], roles{}, coverage, orphans[]}` | the state derived from the YAML: who the DUT is, the agents' colours, the pins' roles, the coverage |
-| `view/show` | `{viewId, mode?}` | navigate to the requested view (from the tree view / the editor); `mode` is optional (`symbol` \| `schematic`) — absent: the webview keeps the current mode (the symbol by default); `schematic` without a view in the model falls back gracefully to the symbol |
+| `view/show` | `{viewId, mode?}` | navigate to the requested view (from the tree view / the editor); `mode` is optional (`symbol` \| `schematic`) — absent: the webview keeps the current mode (the symbol by default); `schematic` on a LEAF — a module that instantiates nothing, so the model has no view of it — draws the module from the inside: its ports as boundary flags around an empty interior, the header saying "ports only" (it does not fall back to the symbol — the module from OUTSIDE, which the tree shows only on its "top module" root; an explicit "Open symbol" on a selected block, or the "Open Symbol View" command, still shows any instance's) |
 | `select/reveal` | `{ids[]}` | highlight elements (synchronization from the editor) |
 | `proposals/full` | `{viewId, mode, items[]}` | docs/08 R12 — the designer-assistance proposals of the view the host shows (`src/proposals.ts`, pure, `test:proposals`): `items[]` = `{id, kind, label, detail?, action, args}`, every one an existing host action with its arguments filled in. Kinds: `agent-iface` (a DUT interface port without an agent → `createAgentFromIface {port, name}`), `agent-group` (DUT pins sharing a prefix — the name up to its LAST underscore, a trailing direction token `_i/_o/_io/_in/_out/_n/_ni/_no` stripped first, so PULP `src_valid_i` joins `src` while `valid_i`/`valid_o` make no group — two or more, none claimed, no clock/reset/waived/ref/unsized/unpacked port → `createAgentFromPins {pins, name}`; a lone pin is never proposed, and an agent of the prefix's name that claims nothing makes the group ambiguous → no proposal, the SmartDesign rule), `connections` (a subsystem of ≥2 subenvs whose blocks the design wires but the YAML does not, and whose children already have agents — the wire cables agent ports; ambiguous subenv names or a derivation warning = no proposal → `wireConnections`, through the same `deriveConnections`), `materialize` (on an implicit-mode bench — no `analysis:` key — the components quick-uvm infers, one row per ghost of `src/resolved.ts`). Sent by the panel after `view/show`, `model/full`, `overlay/config`, `config/full` and the drill, and by the per-file editor with its `config/full` (ghosts only — it has no model); an empty list clears the strip. The webview shows the strip only while `viewId` matches the view it displays |
 | `card/full` | `{id, yaml, files[], primary, manifest}` | docs/08 R15 — the answer to `card/request`: what a TB element will generate. `yaml` = the element's own entry, verbatim (the R4 map `elementRange` on the document text; null = no entry of its own), `files[]` = `{file, exists}` the element OWNS in the generated bench (the CACHED `quick-uvm manifest`, never a generator run; the aggregates are not listed), `primary` = the absolute path "Open generated code" opens (null = none yet), `manifest` = `ok` / `unavailable` (quick-uvm < 1.1.0, an invalid config — the card says "not resolved" instead of "no files") / `inactive` (the per-file editor's document is not the active config, whose manifest it is). The per-file editor answers from ITS document, with the files only when the document is the active config |
@@ -915,8 +1099,8 @@ JSON, versioned (`v: 1`), typed in TypeScript in a single shared file
 | `ports/reordered` | `{viewId, port, side, order}` | pin override |
 | `edge/override` | `{viewId, edges: {<edgeId>: <route> \| null}}` | docs/04 level 3 (D27): the hand-placed wire routes a gesture changed, as a PATCH by edge id — a route in its file form (`source+16 source-40 target-16`: one token per interior segment, the offset of its line from the pin at that end of the edge) or `null` = back to the automatic router. `viewId` is the layout key (the RTL view, or the TB level `tb:<config>\|<focus>`). A patch, not the view's whole set: a wire drag freezes its whole wire group, so the patch names every edge of the group, but an edge it does not name is untouched — another surface's stale mirror cannot delete a route it never saw. Sent at the end of a wire drag, by "Reset wire route" / "Reset route" / "Wires: reset all hand-placed routes", and by an undo / redo step that changes the routes. The host sanitises it (`setEdgeRoutes`: what is not a route removes the override), does not echo it back to the sender, and posts `layout/full` to every OTHER surface showing the file (the panel, a per-file editor, the sidebar), which draw their wires from their own mirror. "Re-arrange all" needs no message of its own: `relayout/request` clears the view's routes with its positions |
 | `net/render` | `{viewId, net, render: "wire"\|"label"}` | the level 4 override (docs/04): switching a net between wire and label from the inspector (the net is selected by a click on its route or on its label). The webview has already applied it locally; the host persists `nets[net].render` in the sidecar — a choice equal to the model's suggestion deletes the override; no echo |
-| `nav/drill` | `{instancePath, mode?}` | a double-click on an instance in the schematic view: the webview navigates locally (the schematic if the instance has one, otherwise the symbol), the host updates the panel's title, the current view and highlights the instance in the hierarchy; `mode` (D24) tells the top's symbol — a reveal on the synthetic "top module" root — from its schematic — a reveal on the instance's node (the same path, different views) |
-| `action/request` | `{action, args}` | actions that touch the YAML or the sources: `setDut`, `createAgentFromPins`, `createAgentFromIface`, `createSubenv`, `ignorePort`, `unignorePort`, `generate`, `openSource`, `addScoreboard`, `addCoverage`, `addVirtualSequence`, `deleteComponent {kind, name}`, `editScoreboard {name, field, value}`, `createProbe {net}`, `wireConnections {}`, `composeIntoParent {}`, `openSubenvConfig {config}` (opens a subenv's config file — the path from `subenvs[].config`, carried by the drill — with the default editor), `openConfigBeside {}` (docs/08 R4: the "YAML" header button — the configuration as text beside the diagram, focus kept on the diagram; the host opens it, or the per-file editor opens its own document), `addPinsToAgent {agent, pins, viewId}` (docs/08 R10: a wire from a DUT pin dropped on a pin an agent already claims — the dragged pins join that agent through the `addAgentPorts` mutation, with the same port derivation as `createAgentFromPins`), `applyProposals {items: [{kind, args, accept?}]}` (docs/08 R12: the proposals the user CHECKED in the assistance strip, applied in order through the flows above — a preset agent name is used only when it is free, not an SV keyword and not a scoreboard/subenv/probe name, otherwise the input box asks; the `materialize` item carries the ghost ids to KEEP and the host writes `analysis:` from the RESOLVED inferred set through `materializeAnalysis` — the whole set at once, the unchecked members absent, `analysis: {}` when nothing is kept: docs/07's two sharp edges), `renameComponent {kind: agent|scoreboard|subenv, name, newName}` (docs/08 R14: in-place rename, validated on the host — an SV identifier, no keyword, free across agents/scoreboards/subenvs/probes — with the cascade of `renameAgent` / `renameScoreboard` / `renameSubenv`; a composed config gets a warning that the parent's `<subenv>.<agent>` references are not updated), `openGeneratedCode {id, label}` (docs/08 R15: the element's generated code BESIDE the diagram, focus kept — the `quickuvm.openGeneratedCode` flow, which offers to generate it first when it is missing), `addConnection {from, to}` (docs/08 R11: one hand-drawn connection between two composed blocks — checked by `singleConnection`, written through the multi-file wiring plan), `toggleCodeFollow {}` and `traceabilityReport {}` (docs/08 R20: the palette's View rows — the host flips `quickuvm.codeFollowsSelection` and re-posts `ui/config`, or opens the traceability report as a markdown document); `openConfigBeside` also takes an optional `id` (R15: the element's YAML entry is revealed and flashed after opening); `showResults {}`, `refreshResults {}` and `openResultSource {file, line}` (docs/08 R25: the results report, a re-read of the results directory, and the source line of a UVM report — the file is looked up by NAME under the generated bench, never resolved as a path), `newTestbench {viewId}` (docs/08 R24: the "New testbench…" button — the host's template QuickPick for the view's module), `removeConnection {from, to}` (docs/08 R22: one `connections` entry removed — the matrix editor's cell toggled off; only the top configuration changes, the destination block's agents stay passive), `editAgents {names[], field, value}` and `editScoreboards {names[], field, value}` (docs/08 R9: one field on several components — only the fields of `MULTI_FIELDS`, only the names the config still has, one WorkspaceEdit); `openConfigAsText {}` (docs/08 R8: the banner's / empty state's "Open as text" — the per-file editor reopens its own tab with the built-in text editor through `vscode.openWith … "default"`, the panel opens the active configuration as text beside) and `setTop {}` (docs/08 R8: the no-model empty state's "Set top module…", the host's `quickuvm.setTop` input box) — the webview NEVER writes files; it asks the host. `openSource` also takes `peek: true` (hover cross-probing, phase 4): the host only **reveals** the declaration in the ALREADY visible editors, with a transient highlight of the line (~1.2 s) — it opens no tab and does not steal the focus; the `quickuvm.hoverCrossProbe` setting (on by default) turns it off |
+| `nav/drill` | `{instancePath, mode?}` | a double-click on an instance in the schematic view: the webview navigates locally to the instance's schematic (only an instance that has one: a double-click on a leaf opens its source and sends no `nav/drill`), the host updates the panel's title, the current view and highlights the instance in the hierarchy; `mode` (D24) tells the top's symbol — a reveal on the synthetic "top module" root — from its schematic — a reveal on the instance's node (the same path, different views) |
+| `action/request` | `{action, args}` | actions that touch the YAML or the sources: `setDut`, `createAgentFromPins`, `createAgentFromIface`, `createSubenv`, `ignorePort`, `unignorePort`, `generate`, `openSource`, `addScoreboard`, `addCoverage`, `addVirtualSequence`, `deleteComponent {kind, name}`, `editScoreboard {name, field, value}`, `editSequence {op, agent, name?, field?, value?}` (D28), `fixConstraints {}` (the repair of `constraint-semicolon`), `makeAgentFirst {agent}` (the repair of `sb-source-not-first`: the agent moves to the front of `agents`), `giveAgentOwnNames {agent}` (the repair of `agent-name-shared`: the agent's shared interface / sequence item become `<agent>_if` / `<agent>_seq_item`), `createProbe {net}`, `wireConnections {}`, `composeIntoParent {}`, `openSubenvConfig {config}` (opens a subenv's config file — the path from `subenvs[].config`, carried by the drill — with the default editor), `openConfigBeside {}` (docs/08 R4: the "YAML" header button — the configuration as text beside the diagram, focus kept on the diagram; the host opens it, or the per-file editor opens its own document), `addPinsToAgent {agent, pins, viewId}` (docs/08 R10: a wire from a DUT pin dropped on a pin an agent already claims — the dragged pins join that agent through the `addAgentPorts` mutation, with the same port derivation as `createAgentFromPins`), `applyProposals {items: [{kind, args, accept?}]}` (docs/08 R12: the proposals the user CHECKED in the assistance strip, applied in order through the flows above — a preset agent name is used only when it is free, not an SV keyword and not a scoreboard/subenv/probe name, otherwise the input box asks; the `materialize` item carries the ghost ids to KEEP and the host writes `analysis:` from the RESOLVED inferred set through `materializeAnalysis` — the whole set at once, the unchecked members absent, `analysis: {}` when nothing is kept: docs/07's two sharp edges), `renameComponent {kind: agent|scoreboard|subenv, name, newName}` (docs/08 R14: in-place rename, validated on the host — an SV identifier, no keyword, free across agents/scoreboards/subenvs/probes — with the cascade of `renameAgent` / `renameScoreboard` / `renameSubenv`; a composed config gets a warning that the parent's `<subenv>.<agent>` references are not updated), `openGeneratedCode {id, label}` (docs/08 R15: the element's generated code BESIDE the diagram, focus kept — the `quickuvm.openGeneratedCode` flow, which offers to generate it first when it is missing), `addConnection {from, to}` (docs/08 R11: one hand-drawn connection between two composed blocks — checked by `singleConnection`, written through the multi-file wiring plan), `toggleCodeFollow {}` and `traceabilityReport {}` (docs/08 R20: the palette's View rows — the host flips `quickuvm.codeFollowsSelection` and re-posts `ui/config`, or opens the traceability report as a markdown document); `openConfigBeside` also takes an optional `id` (R15: the element's YAML entry is revealed and flashed after opening); `showResults {}`, `refreshResults {}` and `openResultSource {file, line}` (docs/08 R25: the results report, a re-read of the results directory, and the source line of a UVM report — the file is looked up by NAME under the generated bench, never resolved as a path), `newTestbench {viewId}` (docs/08 R24: the "New testbench…" button — the host's template QuickPick for the view's module), `removeConnection {from, to}` (docs/08 R22: one `connections` entry removed — the matrix editor's cell toggled off; only the top configuration changes, the destination block's agents stay passive), `editAgents {names[], field, value}` and `editScoreboards {names[], field, value}` (docs/08 R9: one field on several components — only the fields of `MULTI_FIELDS`, only the names the config still has, one WorkspaceEdit); `openConfigAsText {}` (docs/08 R8: the banner's / empty state's "Open as text" — the per-file editor reopens its own tab with the built-in text editor through `vscode.openWith … "default"`, the panel opens the active configuration as text beside) and `setTop {}` (docs/08 R8: the no-model empty state's "Set top module…", the host's `quickuvm.setTop` input box) — the webview NEVER writes files; it asks the host. `openSource` also takes `peek: true` (hover cross-probing, phase 4): the host only **reveals** the declaration in the ALREADY visible editors, with a transient highlight of the line (~1.2 s) — it opens no tab and does not steal the focus; the `quickuvm.hoverCrossProbe` setting (on by default) turns it off |
 | `card/request` | `{id}` | docs/08 R15 — the hover card (a 450 ms dwell on a TB box, or `I` on the selected one) asks what the element will generate; the webview caches the answer until the next `config/full` or `status/decorations` |
 | `export/result` | `{viewId, svg}` | the SELF-CONTAINED SVG of the current view (phase 4): a clone with the computed styles inlined (the colours of the VSCode theme are copied into the export — the external CSS with `var(--vscode-*)` does not travel), a `viewBox` on the content (without the session camera), the background baked in from the current theme. Emitted on the ⤓ button in the header or as the answer to `export/request`; host: save dialog + writing to disk |
 | `relay/flip` \| `relay/fold` \| `relay/netRender` \| `relay/resetRoute` \| `relay/selectPins` \| `relay/openTb` | `{nodeId, axis}` \| `{foldId}` \| `{net}` \| `{net}` \| `{names[]}` \| `{}` | **the drawing gestures of the sidebar inspector** (Jul 2026). The inspector NO longer sits in the panel: the `#inspector` aside was REMOVED, and the "Properties" view in the sidebar is the only inspector — from there, a flip/fold/net-render has no canvas to act on, so they are sent to the host, which re-sends them to the panel (the same names, the opposite direction). **None of them carries a `viewId`**: the panel applies them to the view it is showing, deliberately — the sidebar must not be able to move a view the user is not looking at. With no panel open they are lost, which is correct: their only effect is what gets drawn |

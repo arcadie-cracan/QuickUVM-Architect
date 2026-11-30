@@ -6,6 +6,7 @@
 // (Pydantic), the extension only prevents model<->YAML divergences (docs/03).
 
 import type { CoverageModel } from "./coverage";
+import { no, yes } from "./sequences";
 
 export interface QuvmPort {
   name?: string;
@@ -19,6 +20,19 @@ export interface QuvmPort {
   packed_dims?: unknown;
   struct?: unknown;
   type?: string;
+}
+
+/** one library sequence of an agent (`agents[].sequences[]`) */
+export interface QuvmSequence {
+  name?: string;
+  /** default `random` */
+  kind?: "random" | "incrementing" | "directed" | "reset" | "error" | "nested";
+  /** the item count, default 100 (not on `nested`) */
+  count?: number;
+  /** `incrementing`: the plain input port it steps */
+  field?: string;
+  /** `nested`: the sibling sequences it starts, in order */
+  steps?: string[];
 }
 
 export interface QuvmAgent {
@@ -55,6 +69,9 @@ export interface QuvmAgent {
   reset_port?: string;
   /** C3 per-instance parameter overrides; they pin the bench to `layout: flat` */
   instances?: { name?: string }[];
+  /** the sequence LIBRARY (QuickUVM S2): each entry generates `<name>.svh` next to
+   *  the default `<agent>_seq`; `nested` starts sibling sequences in order */
+  sequences?: QuvmSequence[];
   /** F2' — this agent is CONSUMED BY REFERENCE from a generated VIP: the entry
    *  carries only `name` + `from_vip`, and the bench must be `layout: packaged` */
   from_vip?: string;
@@ -86,6 +103,9 @@ export interface QuvmTest {
   seeds?: number;
   /** the virtual sequence this test runs (instead of the per-agent default) */
   vseq?: string;
+  /** the ONE library sequence this test runs on an agent's sequencer instead of
+   *  the default `<agent>_seq` (QuickUVM S2); exclusive with `vseq` */
+  sequence?: { agent?: string; name?: string; count?: number };
 }
 
 /** declarative analysis C1/A2: scoreboard with a source stream (+ monitor at A2) */
@@ -220,6 +240,692 @@ export interface QuvmRegress {
   coverage?: boolean;
 }
 
+/** two enumerations that declare the same value name in one package */
+export interface EnumClash {
+  /** the LATER declaration — where a compiler reports the redeclaration */
+  agent: string;
+  agentIndex: number;
+  side: "inputs" | "outputs";
+  port: string;
+  portIndex: number;
+  /** the earlier one */
+  otherAgent: string;
+  otherAgentIndex: number;
+  otherPort: string;
+  /** the value names both declare, in the later map's order */
+  values: string[];
+}
+
+/**
+ * The ports whose `enum:` shares a value name with an enumeration declared
+ * before it IN THE SAME PACKAGE. QuickUVM writes a port's enum as `typedef enum
+ * { NAME = value, … } <port>_e;` at the top of its agent's sequence-item file,
+ * and an enumeration's names belong to the enclosing scope — so two typedefs in
+ * one package cannot share a name. The configuration validates, `generate`
+ * exits 0 and the package does not compile (QuickUVM#130). Each shape below
+ * was generated with quick-uvm 1.3.0 and compiled with Xcelium 25.09:
+ *   - the default flat layout puts EVERY agent's item into one package: two
+ *     agents clash (`*E,DUPIDN`), an input against an output too;
+ *   - one agent with two such ports clashes in either layout (one file);
+ *   - `layout: packaged` gives each agent its own package: two agents with the
+ *     same names elaborate clean — NOT a clash;
+ *   - an `enum` on an inout generates no typedef at all — not read.
+ * A `kind: vip` bench is read like the packaged one (only what is certain in
+ * any layout). `perAgent` forces that reading for a FLAT block config that is
+ * composed as a subenv: built through its parent it gets one package per
+ * agent too (generated; only its own standalone bench is flat) — the first
+ * cut raised the error, and refused the edit, on a bench that compiles. The order is the generator's: agents as listed, outputs before
+ * inputs. NOT read: an enumeration nested in a `struct` (its labels share the
+ * package too — a missed clash, generated), a probe's (class-scoped), and a
+ * label that equals another generated identifier of the package (`b_item`).
+ * Defensive: it runs
+ * on every edit of a half-typed file.
+ */
+export function enumClashes(config: QuvmConfig, opts: { perAgent?: boolean } = {}): EnumClash[] {
+  const out: EnumClash[] = [];
+  const perAgent = opts.perAgent === true || config?.layout === "packaged" || config?.kind === "vip";
+  const agents: unknown[] = Array.isArray(config?.agents) ? config.agents : [];
+  /** value name -> its first declaration in the current package */
+  let seen = new Map<string, { agent: string; agentIndex: number; port: string }>();
+  agents.forEach((raw, agentIndex) => {
+    if (!raw || typeof raw !== "object") {
+      return;
+    }
+    if (perAgent) {
+      seen = new Map();
+    }
+    const a = raw as { name?: unknown; ports?: Record<string, unknown> | null };
+    const agent = typeof a.name === "string" ? a.name : "";
+    for (const side of ["outputs", "inputs"] as const) {
+      const list = a.ports?.[side];
+      (Array.isArray(list) ? list : []).forEach((p: unknown, portIndex: number) => {
+        if (!p || typeof p !== "object") {
+          return;
+        }
+        const { name, enum: map } = p as { name?: unknown; enum?: unknown };
+        if (!map || typeof map !== "object" || Array.isArray(map)) {
+          return;
+        }
+        const port = typeof name === "string" ? name : "";
+        // grouped by the earlier declaration: one clash per pair of ports
+        const shared = new Map<string, EnumClash>();
+        for (const value of Object.keys(map)) {
+          const first = seen.get(value);
+          if (!first) {
+            seen.set(value, { agent, agentIndex, port });
+            continue;
+          }
+          const key = `${first.agentIndex}\0${first.port}`;
+          const clash = shared.get(key) ?? {
+            agent,
+            agentIndex,
+            side,
+            port,
+            portIndex,
+            otherAgent: first.agent,
+            otherAgentIndex: first.agentIndex,
+            otherPort: first.port,
+            values: [],
+          };
+          clash.values.push(value);
+          shared.set(key, clash);
+        }
+        out.push(...shared.values());
+      });
+    }
+  });
+  return out;
+}
+
+/**
+ * A constraint as the YAML holds it: the expression WITHOUT its closing `;`.
+ * QuickUVM appends the semicolon when it renders the item's constraint block,
+ * so `ax != 0;` in the file becomes `ax != 0;;` in the generated class — the
+ * configuration validates, `generate` exits 0 and the item does not compile
+ * (probed on quick-uvm 1.3.0, Xcelium `*E,ILLPRI`; QuickUVM#131). Only the
+ * semicolon that would be DOUBLED goes (`doubledSemicolon`): one between two
+ * expressions (`a < 5; b > 2`) is the user's and stays, and so does the one
+ * before a closing `//` comment. Returns "" for a text that holds nothing else.
+ */
+export function constraintBody(text: string): string {
+  let s = text;
+  for (let at = doubledSemicolon(s); at >= 0; at = doubledSemicolon(s)) {
+    s = s.slice(0, at) + s.slice(at + 1);
+  }
+  const body = s.trim();
+  // White space at the ends is not content — except the newline that ends a
+  // `//` comment line: without it the generator's own `;` lands inside the comment.
+  const swallowed = body !== "" && svBlank(`${body};`)[body.length] !== ";";
+  return swallowed && /\n\s*$/.test(s) ? `${body}\n` : body;
+}
+
+/**
+ * `text` with what is not SystemVerilog CODE blanked, character for character
+ * (so an index means the same in both): `//` comments to the end of their
+ * line, block comments (slash-star … star-slash), the content of string literals.
+ */
+function svBlank(text: string): string {
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    const two = text.slice(i, i + 2);
+    let stop = i + 1;
+    if (two === "//") {
+      const end = text.indexOf("\n", i);
+      stop = end < 0 ? text.length : end;
+      out += " ".repeat(stop - i);
+    } else if (two === "/*") {
+      const end = text.indexOf("*/", i + 2);
+      stop = end < 0 ? text.length : end + 2;
+      out += text.slice(i, stop).replace(/[^\n]/g, " ");
+    } else if (text[i] === '"') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '"' && text[j] !== "\n") {
+        j += text[j] === "\\" ? 2 : 1;
+      }
+      stop = Math.min(text.length, j + 1);
+      out += text.slice(i, stop).replace(/[^"\n]/g, "_");
+    } else {
+      out += text[i];
+    }
+    i = stop;
+  }
+  return out;
+}
+
+/**
+ * The index in `text` of the semicolon that makes an EMPTY statement (`;;`)
+ * once QuickUVM has appended its own `;` to the constraint, or -1.
+ *
+ * Judged on the code, not on the last character: a comment is not code. So
+ * `x != 0; // why` is fine (the generator's `;` lands inside the comment, and
+ * the user's is the one that ends the statement), a block scalar `x != 0` +
+ * newline + `// x != 3;` is fine (the semicolon is a comment's), and
+ * `x != 0;` followed by a block comment is not (the generator's comes after it). The
+ * first cut tested `/;\s*$/` on the raw text: an ERROR on files that compile,
+ * and a repair that moved the generator's `;` into a comment and broke them
+ * (review finding, reproduced with a SystemVerilog front end).
+ */
+export function doubledSemicolon(text: string): number {
+  const code = svBlank(`${text};`);
+  const lastCode = (before: number): number => {
+    let i = before - 1;
+    while (i >= 0 && /\s/.test(code[i])) {
+      i--;
+    }
+    return i;
+  };
+  const last = lastCode(code.length);
+  if (last < 0 || code[last] !== ";") {
+    return -1;
+  }
+  const prev = lastCode(last);
+  if (prev < 0 || code[prev] !== ";") {
+    return -1;
+  }
+  // `last` is the generator's own when it survived (it is past the text);
+  // swallowed by a comment, both are the user's and the later one goes
+  return last < text.length ? last : prev;
+}
+
+/**
+ * Why the scoreboard `name` cannot have its prediction in C (`reference_model:
+ * {language: c}`), or null. QuickUVM generates the DPI-C bridge on ONE shape only
+ * — the bench's single, single-stream, unwindowed scoreboard, with plain agents —
+ * and refuses the language everywhere else, because the other paths write their
+ * `predict()` in SystemVerilog and would ignore it (probed on quick-uvm 1.3.0;
+ * each line below is one of its validation errors). `name` is judged as if it
+ * were the C one, so the panel can ask before the user picks.
+ */
+export function cPredictorBlocker(config: QuvmConfig, name: string): string | null {
+  const list = config.analysis?.scoreboards;
+  const sbs = (Array.isArray(list) ? list : []).filter((s) => s && typeof s === "object");
+  const sb = sbs.find((s) => s.name === name);
+  if (!sb) {
+    return null;
+  }
+  if (sbs.length > 1) {
+    return "a C predictor needs the bench's only scoreboard — with several, QuickUVM writes one SystemVerilog predict() per scoreboard";
+  }
+  if (sb.monitor) {
+    return "a two-stream scoreboard predicts in SystemVerilog (the C bridge handles one transaction type)";
+  }
+  if (sb.window) {
+    return "a windowed scoreboard predicts in SystemVerilog (its accumulate / verdict code is SystemVerilog)";
+  }
+  const agents = (Array.isArray(config.agents) ? config.agents : []).filter(
+    (a) => a && typeof a === "object"
+  );
+  if ((Array.isArray(config.subenvs) ? config.subenvs : []).length) {
+    return "a composition's scoreboards predict in SystemVerilog";
+  }
+  if (agents.some((a) => (a.replicas ?? 1) > 1 || (Array.isArray(a.instances) && a.instances.length))) {
+    return "a bench with a replicated or multi-instance agent predicts in SystemVerilog, per instance";
+  }
+  if (agents.some((a) => Array.isArray((a as { parameters?: unknown }).parameters) && ((a as { parameters: unknown[] }).parameters.length > 0))) {
+    return "a parameterized agent needs a SystemVerilog predictor (the C bridge needs concrete field widths)";
+  }
+  const wide = agentPortList(agents[0]).find((p) => portBits(p) > 64);
+  if (wide) {
+    return `the C bridge passes each field as a scalar of at most 64 bits — "${wide.name ?? ""}" is ${portBits(wide)} bits`;
+  }
+  return null;
+}
+
+/** the number of bits of a port as QuickUVM counts them: packed dimensions
+ *  multiply, the members of an inline struct add up; a width that is not in
+ *  the YAML (a parameter, a user type) counts as its declared `width` */
+function portBits(p: QuvmPort | { width?: number; packed_dims?: unknown; struct?: unknown }): number {
+  const dims = (p as { packed_dims?: unknown }).packed_dims;
+  if (Array.isArray(dims) && dims.length) {
+    return dims.reduce<number>((n, d) => n * (typeof d === "number" && d > 0 ? d : 1), 1);
+  }
+  const members = (p as { struct?: unknown }).struct;
+  if (Array.isArray(members) && members.length) {
+    return members.reduce<number>(
+      (n, m) => n + (m !== null && typeof m === "object" ? portBits(m as { width?: number }) : 0),
+      0
+    );
+  }
+  return typeof p.width === "number" ? p.width : 1;
+}
+
+/** an agent's ports in one list (inputs, outputs, inouts) */
+function agentPortList(agent: QuvmAgent | undefined): QuvmPort[] {
+  const p = agent?.ports;
+  return [p?.inputs, p?.outputs, p?.inouts].flatMap((l) => (Array.isArray(l) ? l : []));
+}
+
+/** what `soleScoreboardOffFirst` found: the entry, its source and the first agent */
+export interface OffFirstScoreboard {
+  /** the index of the entry in `analysis.scoreboards` (always 0: it is the only one) */
+  index: number;
+  /** the entry's `name`, or undefined for an unnamed one (generated as `sbd`) */
+  name: string | undefined;
+  /** the agent the scoreboard reads */
+  source: string;
+  /** the bench's first agent, whose transaction the scoreboard is generated for */
+  first: string;
+}
+
+const hasParameters = (a: QuvmAgent | undefined): boolean => {
+  const p = (a as { parameters?: unknown } | undefined)?.parameters;
+  return Array.isArray(p) && p.length > 0;
+};
+
+/**
+ * The bench's ONLY scoreboard, single-stream, reading an agent that is not the
+ * FIRST one — or null. QuickUVM types the classes of a sole single-stream
+ * scoreboard (predictor, scoreboard, comparator, a windowed reference model,
+ * the C bridge) with `agents[0]`'s sequence item whatever `source` says, while
+ * the environment connects the agent `source` names: `generate` exits 0 and
+ * the bench does not elaborate (QuickUVM#137; probed on quick-uvm 1.3.0 and
+ * elaborated with Xcelium on thirteen shapes — flat and packaged, a selftest,
+ * three agents, a passive or responder first agent, with coverage, unnamed,
+ * an agent-driven reset, windowed, in C, a VIP agent as the first one or as
+ * the source). What is NOT this shape, compiled the same way: a two-stream
+ * scoreboard in either order, two scoreboards (each is typed with its own
+ * source), and the same bench with the source agent first.
+ *
+ * Silent where the generator REFUSES the file, so that the message ("would
+ * generate and not elaborate") is never said about a bench that does not
+ * generate — each refusal read on 1.3.0: a `monitor` that is there at all,
+ * even `""` (the generator tests `is not None`: two-stream, or refused for
+ * the value); a replicated or multi-instance agent next to a second agent; a
+ * parameterized agent that is not the first (its own message says to reorder);
+ * a composition (a single-stream scoreboard is refused there); `kind: vip`; a
+ * `source` that names no agent (`sb-unknown-agent` says that). And silent for
+ * two agents that name the same `sequence_item`: the types agree (that bench
+ * writes one item file for two agents — another problem).
+ *
+ * A VIP agent is NOT a reason for silence (the first cut had it): its item
+ * comes from the VIP's package and the local agent's from its own, so the two
+ * can never be one type — compiled, both ways round.
+ */
+export function soleScoreboardOffFirst(config: QuvmConfig): OffFirstScoreboard | null {
+  const list = config.analysis?.scoreboards;
+  if (!Array.isArray(list) || list.length !== 1) {
+    return null;
+  }
+  const sb = list[0];
+  if (!sb || typeof sb !== "object" || (sb.monitor !== undefined && sb.monitor !== null)) {
+    return null;
+  }
+  if (typeof sb.source !== "string" || !sb.source) {
+    return null;
+  }
+  if ((Array.isArray(config.subenvs) ? config.subenvs : []).length || config.kind === "vip") {
+    return null;
+  }
+  // the generator's first agent is the first ENTRY: a null or nameless one is a
+  // file it refuses, not a list to read around
+  const all: unknown[] = Array.isArray(config.agents) ? config.agents : [];
+  const first = all[0] as QuvmAgent | null | undefined;
+  if (!first || typeof first !== "object" || typeof first.name !== "string" || !first.name) {
+    return null;
+  }
+  const agents = all.filter((a): a is QuvmAgent => Boolean(a) && typeof a === "object");
+  const source = agents.find((a) => a.name === sb.source);
+  if (!source || source === first || first.name === sb.source) {
+    return null;
+  }
+  if (
+    agents.some((a) => Number(a.replicas ?? 1) > 1 || (Array.isArray(a.instances) && a.instances.length > 0)) ||
+    hasParameters(source)
+  ) {
+    return null;
+  }
+  if (first.sequence_item !== undefined && first.sequence_item === source.sequence_item) {
+    return null;
+  }
+  return {
+    index: 0,
+    name: typeof sb.name === "string" && sb.name ? sb.name : undefined,
+    source: sb.source,
+    first: first.name,
+  };
+}
+
+/** what moving an agent to the front of `agents` changes besides the order */
+export interface AgentFirstEffects {
+  /** why quick-uvm would refuse the bench after the move, or null */
+  blocker: string | null;
+  /** the tests that run a default sequence and would start it on another agent
+   *  (`tests` is empty when the file declares no test: the generator's own) */
+  retargeted: { tests: string[]; from: string; to: string } | null;
+  /** a responder-only bench whose tests would wait on another clock */
+  waitClock: { from: string; to: string } | null;
+  /** the auto virtual sequence is sequential: it follows the agents' order */
+  vseqOrder: boolean;
+  /** a VIP agent's `active` / `mode` are in its own file: `retargeted` may be
+   *  incomplete */
+  unsure: boolean;
+}
+
+/**
+ * The first agent is QuickUVM's PRIMARY one, and more than the scoreboard
+ * follows it — each of these read in the generator (1.3.0) and held against
+ * it by `test:e2e` scenario 19:
+ *
+ * - a WALL: only the first agent of a flat bench may be parameterized
+ *   (`models.py`: the DUT stub and tb_top thread agents[0]'s parameters), so
+ *   moving another agent in front of a parameterized one is refused;
+ * - a test with neither `vseq:` nor `sequence:` runs the DEFAULT sequence of
+ *   the first agent that sends stimulus (active, and not a responder unless
+ *   proactive) whenever there is no auto virtual sequence — and there is none
+ *   once the file declares a virtual sequence, sets `auto_virtual_sequences:
+ *   false` or has fewer than two such agents. Such a test changes agent with
+ *   the order, and nothing in the YAML diff says so;
+ * - a responder-only bench waits on the first agent's clock;
+ * - a SEQUENTIAL auto virtual sequence runs the agents in their order.
+ *
+ * (The interface a top-driven reset reaches the DUT through changes too, with
+ * no effect: every interface takes the same net. An agent-driven reset stays
+ * with its agent.) `name` already first, or missing: nothing.
+ */
+export function agentFirstEffects(config: QuvmConfig, name: string): AgentFirstEffects {
+  const none: AgentFirstEffects = {
+    blocker: null,
+    retargeted: null,
+    waitClock: null,
+    vseqOrder: false,
+    unsure: false,
+  };
+  const agents = (Array.isArray(config.agents) ? config.agents : []).filter(
+    (a) => a && typeof a === "object"
+  );
+  const at = agents.findIndex((a) => a.name === name);
+  if (at <= 0) {
+    return none;
+  }
+  const first = agents[0];
+  const moved = agents[at];
+  if (hasParameters(first)) {
+    return {
+      ...none,
+      blocker: `agent "${first.name ?? ""}" is parameterized, and quick-uvm lets only the FIRST agent of a flat bench carry parameters`,
+    };
+  }
+  const sends = (list: QuvmAgent[]): QuvmAgent[] =>
+    list.filter(
+      (a) => !no(a.active) && (a.mode !== "responder" || yes((a as { proactive?: unknown }).proactive))
+    );
+  const out: AgentFirstEffects = {
+    ...none,
+    unsure: agents.some((a) => (a as { from_vip?: unknown }).from_vip !== undefined),
+  };
+  const stimulus = sends(agents);
+  if (!stimulus.length && agents.some((a) => !no(a.active))) {
+    // responder-only: each test waits N periods of the first agent's clock
+    const clocks = Array.isArray(config.clock) ? config.clock : [];
+    const fallback = (clocks[0] as { name?: string } | undefined)?.name;
+    const clockOf = (a: QuvmAgent): string | undefined => a.clock ?? fallback;
+    if (clocks.length > 1 && clockOf(first) !== clockOf(moved)) {
+      out.waitClock = { from: first.name ?? "", to: name };
+    }
+    return out;
+  }
+  const declaresVseq = Array.isArray(config.virtual_sequences) && config.virtual_sequences.length > 0;
+  if (!declaresVseq && !no(config.auto_virtual_sequences) && stimulus.length >= 2) {
+    // the auto virtual sequence starts every stimulus agent: no test changes agent
+    out.vseqOrder = config.auto_vseq_mode === "sequential";
+    return out;
+  }
+  const primary = (list: QuvmAgent[]): string => (sends(list)[0] ?? list[0]).name ?? "";
+  const from = primary(agents);
+  const to = primary([moved, ...agents.filter((_, i) => i !== at)]);
+  if (from !== to) {
+    const declared = Array.isArray(config.tests) ? config.tests.filter((t) => t && typeof t === "object") : [];
+    const tests = declared
+      .filter((t) => !t.vseq && !t.sequence)
+      .map((t) => (typeof t.name === "string" ? t.name : ""))
+      .filter(Boolean);
+    if (!declared.length || tests.length) {
+      out.retargeted = { tests, from, to };
+    }
+  }
+  return out;
+}
+
+/** the two names of an agent that become FILES of their own: `<interface>.sv`
+ *  and `<sequence_item>.svh` */
+export type AgentFileName = "interface" | "sequence_item";
+export const AGENT_FILE_NAMES: readonly AgentFileName[] = ["interface", "sequence_item"];
+
+/** the names `createAgent` gives an agent's interface and sequence item */
+export const ownAgentNames = (agent: string): Record<AgentFileName, string> => ({
+  interface: `${agent}_if`,
+  sequence_item: `${agent}_seq_item`,
+});
+
+/** Two names that are ONE file where the file system ignores letter case
+ *  (Windows, macOS): quick-uvm names its files after them, and `Bus_if.sv`
+ *  written after `bus_if.sv` replaces it (generated on Windows: "1 updated",
+ *  a `.bak.0`, and a tb_top that instantiates an interface defined nowhere). */
+export const sameFileName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+
+/** a plain word YAML 1.1 reads as a boolean or null: the generator (a 1.1
+ *  loader) refuses it as a name, so nothing is said about it here */
+const YAML11_WORD = /^(y|n|yes|no|on|off|true|false|null|~)$/i;
+
+interface NamedAgent {
+  agent: QuvmAgent;
+  name: string;
+  index: number;
+}
+
+/** the entries of `agents` that are mappings with a name, by index */
+function namedAgents(config: QuvmConfig): NamedAgent[] {
+  const all: unknown[] = Array.isArray(config.agents) ? config.agents : [];
+  const out: NamedAgent[] = [];
+  all.forEach((a, index) => {
+    const agent = a as QuvmAgent | null;
+    if (agent && typeof agent === "object" && typeof agent.name === "string" && agent.name) {
+      out.push({ agent, name: agent.name, index });
+    }
+  });
+  return out;
+}
+
+/** ... those that name their own files: a VIP reference left out (its
+ *  interface and item are in the VIP's manifest, another file) */
+const namingAgents = (config: QuvmConfig): NamedAgent[] =>
+  namedAgents(config).filter((a) => (a.agent as { from_vip?: unknown }).from_vip === undefined);
+
+/** the usable value of an agent's `interface` / `sequence_item`, or null */
+function fileNameOf(agent: QuvmAgent, field: AgentFileName): string | null {
+  const v = agent[field];
+  return typeof v === "string" && v && !YAML11_WORD.test(v) ? v : null;
+}
+
+/** The agent, other than `except`, whose `field` is the same FILE as `name`
+ *  (letter case apart) — with its own spelling — or null. */
+export function agentNaming(
+  config: QuvmConfig,
+  field: AgentFileName,
+  name: string,
+  except?: string
+): { agent: string; name: string } | null {
+  for (const a of namingAgents(config)) {
+    const value = fileNameOf(a.agent, field);
+    if (a.name !== except && value !== null && sameFileName(value, name)) {
+      return { agent: a.name, name: value };
+    }
+  }
+  return null;
+}
+
+/** two agents whose names are one generated file */
+export interface SharedAgentName {
+  /** the LATER agent — the one whose file replaces the earlier agent's */
+  agent: string;
+  /** its index in `agents` */
+  agentIndex: number;
+  /** `name`: the AGENTS' names themselves, which differ only by letter case */
+  field: AgentFileName | "name";
+  /** the later agent's spelling */
+  name: string;
+  /** the earlier agent that has it too ... */
+  otherAgent: string;
+  /** ... in its own spelling */
+  otherName: string;
+  /** the two spellings differ by letter case only: one file on Windows and
+   *  macOS, two files (and legal SystemVerilog) where case matters */
+  caseOnly: boolean;
+}
+
+/**
+ * Agents that name the same `interface` or the same `sequence_item`. QuickUVM
+ * writes ONE file per name (`<interface>.sv`, `<sequence_item>.svh`), the
+ * second agent's over the first's: `generate` exits 0 — "1 updated" and a
+ * `.bak.0` in an empty folder are the only sign — and the bench does not
+ * compile (QuickUVM#138; probed on quick-uvm 1.3.0 and elaborated with
+ * Xcelium: the item shared in the flat layout `*E,DUPIDN`, packaged
+ * `*E,NOTCLM`; the interface shared `*E,DUPIDN` in both). The way into it by
+ * hand is an agent entry copied, its name and ports changed, the two names
+ * below them forgotten (with the ports left alike the generator refuses the
+ * file for the ports, which `port-claimed` reports).
+ *
+ * Letter case: names that differ only by it are one file where the file
+ * system ignores case — generated on Windows — and two elsewhere (`caseOnly`:
+ * the caller decides the severity by platform). The same holds for two
+ * AGENTS named `Tx` and `tx` (`field: "name"`): nine files of one written
+ * over the other's.
+ *
+ * Read per KIND: an item named like another agent's INTERFACE is two files
+ * (`.svh`, `.sv`) and elaborates, as does a name that is the DUT's — compiled
+ * too, and not reported. On a composition top two boundary agents with the
+ * SAME ports and one item compile (each package includes the one, identical
+ * file) and are left alone.
+ *
+ * Silent where the generator refuses the file before it writes anything, so
+ * that "generates and does not compile" is not said of it: agents of one
+ * name, a replicated or multi-instance agent beside another agent, a name
+ * YAML 1.1 reads as a boolean (`on`). Not read: a VIP agent's names (they are
+ * in its manifest — a local agent that takes one of them generates two
+ * definitions and nothing here can see it), an item named like another
+ * agent's component class (`<agent>_driver`: one file again, compiled).
+ * One entry per later agent and field, against the first agent of that name.
+ */
+export function sharedAgentNames(config: QuvmConfig): SharedAgentName[] {
+  const named = namedAgents(config);
+  if (new Set(named.map((a) => a.name)).size !== named.length) {
+    return [];
+  }
+  if (
+    named.length > 1 &&
+    named.some((a) => Number(a.agent.replicas ?? 1) > 1 || (Array.isArray(a.agent.instances) && a.agent.instances.length > 0))
+  ) {
+    return [];
+  }
+  const out: SharedAgentName[] = [];
+  const byName = new Map<string, string>();
+  for (const a of named) {
+    const key = a.name.toLowerCase();
+    const owner = byName.get(key);
+    if (owner === undefined) {
+      byName.set(key, a.name);
+    } else {
+      out.push({
+        agent: a.name,
+        agentIndex: a.index,
+        field: "name",
+        name: a.name,
+        otherAgent: owner,
+        otherName: owner,
+        caseOnly: true,
+      });
+    }
+  }
+  const composition = Array.isArray(config.subenvs) && config.subenvs.length > 0;
+  for (const field of AGENT_FILE_NAMES) {
+    const first = new Map<string, { agent: string; value: string; ports: string }>();
+    for (const a of namingAgents(config)) {
+      const value = fileNameOf(a.agent, field);
+      if (value === null) {
+        continue;
+      }
+      const ports = JSON.stringify(a.agent.ports ?? null);
+      const owner = first.get(value.toLowerCase());
+      if (owner === undefined) {
+        first.set(value.toLowerCase(), { agent: a.name, value, ports });
+      } else if (!(composition && field === "sequence_item" && value === owner.value && ports === owner.ports)) {
+        out.push({
+          agent: a.name,
+          agentIndex: a.index,
+          field,
+          name: value,
+          otherAgent: owner.agent,
+          otherName: owner.value,
+          caseOnly: value !== owner.value,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Why `agent` cannot be given `createAgent`'s names (`<agent>_if`,
+ * `<agent>_seq_item`) in place of the ones it shares with another agent — or
+ * null (also when it shares nothing). The repair of `agent-name-shared` must
+ * not trade one clash for another, so the name it would write is checked
+ * against what else lands in that FILE namespace, each probed on quick-uvm
+ * 1.3.0: for the interface (`.sv`) another agent's interface, the DUT's name,
+ * a probe's name (the generator's own refusal); for the item (`.svh`) another
+ * agent's item, a library sequence, a test, a virtual sequence (QuickUVM#129:
+ * one file for two classes, or the pragma guard's baffling refusal). Not the
+ * whole list of generated names — the ones a configuration can plausibly hold.
+ */
+export function ownNamesBlocker(config: QuvmConfig, agent: string): string | null {
+  const mine = namingAgents(config).find((a) => a.name === agent);
+  if (!mine) {
+    return null;
+  }
+  const names = (list: unknown): string[] =>
+    (Array.isArray(list) ? list : [])
+      .map((e) => (e && typeof e === "object" ? (e as { name?: unknown }).name : undefined))
+      .filter((n): n is string => typeof n === "string" && n !== "");
+  for (const field of AGENT_FILE_NAMES) {
+    const value = fileNameOf(mine.agent, field);
+    if (value === null || agentNaming(config, field, value, agent) === null) {
+      continue;
+    }
+    const own = ownAgentNames(agent)[field];
+    const taken = agentNaming(config, field, own, agent);
+    if (taken) {
+      return `"${taken.name}" is already the ${field === "interface" ? "interface" : "sequence item"} of agent "${taken.agent}"`;
+    }
+    const is = (n: string): boolean => sameFileName(n, own);
+    if (field === "interface") {
+      const dut = (config.dut as { name?: unknown } | undefined)?.name;
+      if (typeof dut === "string" && is(dut)) {
+        return `"${dut}" is the DUT's name`;
+      }
+      const probe = names((config as { probes?: unknown }).probes).find(is);
+      if (probe) {
+        return `"${probe}" is already a probe`;
+      }
+    } else {
+      const test = names(config.tests).find(is);
+      if (test) {
+        return `"${test}" is already a test`;
+      }
+      const vseq = names(config.virtual_sequences).find(is);
+      if (vseq) {
+        return `"${vseq}" is already a virtual sequence`;
+      }
+      for (const a of namedAgents(config)) {
+        const seq = names((a.agent as { sequences?: unknown }).sequences).find(is);
+        if (seq) {
+          return `"${seq}" is already a sequence of agent "${a.name}"`;
+        }
+      }
+    }
+  }
+  return null;
+}
+
 /** A cross-block scoreboard = an `analysis.scoreboards` entry with endpoints
  *  qualified `<subenv>.<agent>` (quick-uvm >= 1.0.0 — the top-level
  *  `subenv_scoreboards` key NO longer exists; 1.0 rejects it with a teaching error). */
@@ -228,7 +934,8 @@ export function isCrossBlockSb(
   subenvNames: ReadonlySet<string>
 ): boolean {
   const dotted = (s: string | undefined): boolean => {
-    if (!s) return false;
+    // (a hand-typed `source: 7` is a number here: no throw on a file being typed)
+    if (typeof s !== "string" || !s) return false;
     const first = s.split(".")[0];
     return subenvNames.has(first) && first.length < s.length - 1;
   };

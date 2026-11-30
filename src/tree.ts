@@ -5,7 +5,7 @@
 //
 // Above the top sits a synthetic "top module" root (D24): selecting
 // it shows the top's SYMBOL, while the rest of the nodes (with names) show
-// the module's internal SCHEMATIC (leaves fall gracefully onto the symbol). This way there is
+// the module's internal SCHEMATIC (a leaf: its ports as boundary flags, "ports only"). This way there is
 // a symbol/schematic differentiation at the top level too — which otherwise could not
 // be reflected in the tree selection (docs/05).
 

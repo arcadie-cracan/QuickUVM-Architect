@@ -32,6 +32,7 @@ import {
   type FieldInfo,
   type OtherField,
 } from "../inspector";
+import { incrementableFields, nestableSteps, testItemsNote, testSequenceBlocker } from "../sequences";
 import { statusIdsTb } from "../status";
 import type { ActionKind, WebviewMessage } from "../protocol";
 import type {
@@ -40,7 +41,7 @@ import type {
   QuvmPort,
   QuvmScoreboard,
 } from "../quickuvm";
-import { scoreboardNodeIds } from "../quickuvm";
+import { cPredictorBlocker, constraintBody, scoreboardNodeIds } from "../quickuvm";
 import type { Instance } from "../model";
 import type { SchematicScene } from "./scene";
 import { canCollapse, type TbScene } from "./tbscene";
@@ -832,22 +833,42 @@ function tbTestsEditor(cfg: QuvmConfig): void {
   const vseqs = (cfg.virtual_sequences ?? [])
     .map((v) => v.name)
     .filter((n): n is string => Boolean(n));
-  for (const t of tests) {
+  // decision D28 — the library sequences a test may run: `<agent>.<sequence>` of
+  // every agent whose sequencer a test can use (`testSequenceBlocker`)
+  const library: { value: string; nested: boolean; count: number | undefined }[] = [];
+  for (const a of Array.isArray(cfg.agents) ? cfg.agents : []) {
+    if (!a?.name || a.from_vip !== undefined || testSequenceBlocker(a) !== null) {
+      continue;
+    }
+    for (const s of Array.isArray(a.sequences) ? a.sequences : []) {
+      if (s?.name) {
+        library.push({ value: `${a.name}.${s.name}`, nested: s.kind === "nested", count: s.count });
+      }
+    }
+  }
+  tests.forEach((t, index) => {
     const name = t.name;
     if (!name) {
-      continue;
+      return;
     }
     const send = (field: string, value: string): void =>
       ctx.postAction("editTest", { name, field, value });
     ctx.root.append(h("div", "prop-group", name));
 
+    // what the count does HERE: only the first test's reaches the generated
+    // default sequences, and every test repeats it (`testItemsNote`, QuickUVM#132)
+    const items = testItemsNote(cfg, index);
     const itemsIn = h("input", "prop");
     itemsIn.type = "number";
     itemsIn.min = "0";
     itemsIn.value = t.num_items != null ? String(t.num_items) : "";
-    itemsIn.placeholder = "100";
+    // the schema's default is the count that applies only where the key is read
+    itemsIn.placeholder = items?.kind === "unused" ? "" : "100";
     itemsIn.addEventListener("change", () => send("num_items", itemsIn.value));
     ctx.root.append(tbPropRow("Items", itemsIn));
+    if (items) {
+      ctx.root.append(h("div", "note", items.text));
+    }
 
     if (vseqs.length) {
       ctx.root.append(
@@ -860,6 +881,46 @@ function tbTestsEditor(cfg: QuvmConfig): void {
           )
         )
       );
+    }
+
+    const selAgent = t.sequence?.agent;
+    const selName = t.sequence?.name;
+    const selected = selAgent && selName ? `${selAgent}.${selName}` : "";
+    if (library.length || selected) {
+      const known = library.find((l) => l.value === selected);
+      const options: (readonly [string, string])[] = [
+        ["", "— the default sequence —"],
+        ...library.map((l) => [l.value, l.value] as const),
+      ];
+      if (selected && !known) {
+        // in the YAML, but not in the lists above: shown, never hidden. A VIP
+        // agent's library is in its manifest, not in this file — nothing wrong
+        const vip = (Array.isArray(cfg.agents) ? cfg.agents : []).some(
+          (a) => a?.name === selAgent && a.from_vip !== undefined
+        );
+        options.push([selected, vip ? `${selected} (VIP)` : `${selected} (not available)`] as const);
+      }
+      const seqRow = tbPropRow("Sequence", tbSelect(options, selected, (v) => send("sequence", v)));
+      seqRow.title =
+        "one sequence of an agent's library, run instead of the default — a test runs this OR a virtual sequence";
+      ctx.root.append(seqRow);
+      if (selected && known && !known.nested) {
+        const cntIn = h("input", "prop");
+        cntIn.type = "number";
+        cntIn.min = "1";
+        cntIn.value = t.sequence?.count != null ? String(t.sequence.count) : "";
+        cntIn.placeholder = String(known.count ?? 100);
+        cntIn.title = "overrides the sequence's item count for this test only";
+        const shownCnt = cntIn.value;
+        cntIn.addEventListener("change", () => {
+          if (cntIn.validity.badInput || (cntIn.value !== "" && !/^[1-9]\d*$/.test(cntIn.value))) {
+            cntIn.value = shownCnt; // a typo or a count below 1: not sent
+            return;
+          }
+          send("sequence.count", cntIn.value);
+        });
+        ctx.root.append(tbPropRow("Seq items", cntIn));
+      }
     }
 
     const seedsIn = h("input", "prop");
@@ -876,7 +937,7 @@ function tbTestsEditor(cfg: QuvmConfig): void {
     ctx.root.append(
       button(`Delete ${name}`, true, () => ctx.postAction("removeTest", { name }), true)
     );
-  }
+  });
   ctx.root.append(button("Add test…", true, () => ctx.postAction("addTest", {}), true));
 }
 
@@ -1238,7 +1299,14 @@ function tbAgentPorts(agent: QuvmAgent): void {
           const cIn = h("input", "prop");
           cIn.value = rich.constraint ?? "";
           cIn.placeholder = "e.g. op inside {[0:2]}";
-          cIn.addEventListener("change", () => send("constraint", cIn.value));
+          cIn.title =
+            "A constraint expression on this field, without the closing semicolon — the generator adds it (so end with code, not with a // comment).";
+          cIn.addEventListener("change", () => {
+            // the field shows what is written: a typed `;` at the end would be a
+            // second one in the generated class (QuickUVM#131)
+            cIn.value = constraintBody(cIn.value);
+            send("constraint", cIn.value);
+          });
           ctx.root.append(prow("Constraint", cIn));
           break;
         }
@@ -1309,6 +1377,133 @@ function tbAgentPorts(agent: QuvmAgent): void {
       }
     },
     true
+  );
+}
+
+/** the kinds of a library sequence as the editor names them (decision D28) */
+const SEQUENCE_KIND_OPTIONS = [
+  ["random", "Random"],
+  ["incrementing", "Incrementing (steps one field)"],
+  ["directed", "Directed (you write the body)"],
+  ["reset", "Reset (you write the body)"],
+  ["error", "Error (you write the body)"],
+  ["nested", "Nested (starts other sequences)"],
+] as const;
+
+/**
+ * The agent's sequence library (decision D28; `agents[].sequences`, QuickUVM S2).
+ * Every entry generates `<name>.svh`; a test runs one through its "Sequence" row
+ * (the Tests section), a virtual sequence through a step.
+ *
+ * What is edited here is the LIBRARY — which sequences exist, of what kind, how
+ * many items, what a nested one starts — never a body: a `directed` / `reset` /
+ * `error` sequence is a skeleton whose body is written in the generated file's
+ * pragma, and the row says so. The couplings are QuickUVM's validators
+ * (`src/sequences.ts`): the field of an incrementing sequence is offered among
+ * the ports that can be stepped, a nested one's steps among its plain siblings,
+ * and a nested sequence has no item count. The host re-checks and asks for what
+ * a new kind needs.
+ */
+function tbAgentSequences(agent: QuvmAgent): void {
+  const name = agent.name;
+  if (!name || agent.from_vip !== undefined) {
+    return; // a VIP reference carries `name` + `from_vip` only: its library is the VIP's
+  }
+  const seqs = (Array.isArray(agent.sequences) ? agent.sequences : []).filter(
+    (s) => s && typeof s === "object" && s.name
+  );
+  const send = (op: string, args: Record<string, unknown> = {}): void =>
+    ctx.postAction("editSequence", { op, agent: name, ...args });
+
+  tbSection(
+    "agent.sequences",
+    `Sequences (${seqs.length})`,
+    () => {
+      ctx.root.append(
+        h("div", "dim", `${name}_seq — the default sequence, always generated`)
+      );
+      if (agent.active === false) {
+        ctx.root.append(
+          h("div", "note", "a passive agent builds no sequencer — nothing can run these")
+        );
+      }
+      for (const s of seqs) {
+        const seq = s.name as string;
+        const kind = s.kind ?? "random";
+        const set = (field: string, value: string): void =>
+          send("set", { name: seq, field, value });
+        ctx.root.append(h("div", "prop-group", seq));
+
+        // a kind typed by hand that the generator does not know is shown as it is
+        const kindOptions: readonly (readonly [string, string])[] = SEQUENCE_KIND_OPTIONS.some(
+          ([v]) => v === kind
+        )
+          ? SEQUENCE_KIND_OPTIONS
+          : [[kind, `${kind} (not a kind)`] as const, ...SEQUENCE_KIND_OPTIONS];
+        const kindSel = tbSelect(kindOptions, kind, (v) => {
+          set("kind", v);
+          // the host may ask for a field / steps first (the user may cancel) or
+          // refuse the change: the control shows the YAML's value until the YAML
+          // changes, and the re-render that follows shows the new one
+          kindSel.value = kind;
+        });
+        ctx.root.append(tbPropRow("Kind", kindSel));
+
+        if (kind === "incrementing") {
+          const fields = incrementableFields(agent);
+          const cur = s.field ?? "";
+          const options: (readonly [string, string])[] = fields.map((f) => [f, f] as const);
+          if (cur && !fields.includes(cur)) {
+            options.unshift([cur, `${cur} (cannot be stepped)`] as const);
+          } else if (!cur) {
+            // no field in the YAML: say so, instead of showing the first as chosen
+            options.unshift(["", "— pick the field —"] as const);
+          }
+          ctx.root.append(tbPropRow("Field", tbSelect(options, cur, (v) => set("field", v))));
+        }
+
+        if (kind === "nested") {
+          const stepsIn = h("input", "prop");
+          stepsIn.value = (Array.isArray(s.steps) ? s.steps : []).join(", ");
+          const plain = nestableSteps(agent, seq);
+          stepsIn.placeholder = plain.join(", ");
+          stepsIn.title = `the sequences it starts, in order, separated by commas — one may repeat. Plain sequences of this agent: ${
+            plain.join(", ") || "none"
+          }`;
+          stepsIn.addEventListener("change", () => set("steps", stepsIn.value));
+          ctx.root.append(tbPropRow("Steps", stepsIn));
+        } else {
+          const countIn = h("input", "prop");
+          countIn.type = "number";
+          countIn.min = "1";
+          countIn.value = s.count != null ? String(s.count) : "";
+          countIn.placeholder = "100";
+          countIn.title = "the number of items it sends (the generator's default: 100)";
+          const shown = countIn.value;
+          countIn.addEventListener("change", () => {
+            // "" is also what the browser reports for text it cannot parse: that
+            // is a typo, not "back to the default"; and a count below 1 is refused
+            // by QuickUVM — neither is sent, and the field shows the YAML again
+            if (countIn.validity.badInput || (countIn.value !== "" && !/^[1-9]\d*$/.test(countIn.value))) {
+              countIn.value = shown;
+              return;
+            }
+            set("count", countIn.value);
+          });
+          ctx.root.append(tbPropRow("Items", countIn));
+        }
+        if (kind === "directed" || kind === "reset" || kind === "error") {
+          ctx.root.append(
+            h("div", "note", `a skeleton — its body is yours to write, in ${seq}.svh (the "body" section)`)
+          );
+        }
+        ctx.root.append(
+          button(`Delete sequence ${seq}`, true, () => send("remove", { name: seq }), true)
+        );
+      }
+      ctx.root.append(button("Add sequence…", true, () => send("add"), true));
+    },
+    seqs.length > 0
   );
 }
 
@@ -1639,6 +1834,7 @@ function tbAgentEditor(agent: QuvmAgent): void {
   }
 
   tbAgentPorts(agent);
+  tbAgentSequences(agent);
 }
 
 /**
@@ -1825,21 +2021,31 @@ function tbScoreboardEditor(sb: QuvmScoreboard): void {
         ctx.root.append(prow("Samples", lenIn));
         break;
       }
-      case "reference_model.language":
-        ctx.root.append(
-          prow(
-            "Predictor",
-            tbSelect(
-              [
-                ["sv", "SystemVerilog"],
-                ["c", "C (DPI bridge)"],
-              ],
-              sb.reference_model?.language ?? "sv",
-              (v) => send("reference_model.language", v)
-            )
-          )
+      case "reference_model.language": {
+        const lang = sb.reference_model?.language ?? "sv";
+        const langSel = tbSelect(
+          [
+            ["sv", "SystemVerilog"],
+            ["c", "C (DPI bridge)"],
+          ],
+          lang,
+          (v) => send("reference_model.language", v)
         );
+        // QuickUVM generates the C bridge on one shape of bench only: where it
+        // would refuse the language the choice is not offered, and the reason is
+        // (a scoreboard that already says C keeps its control — to go back)
+        const whyNotC =
+          ctx.state.config && sb.name ? cPredictorBlocker(ctx.state.config, sb.name) : null;
+        if (whyNotC && lang !== "c") {
+          langSel.disabled = true;
+          langSel.title = whyNotC;
+        }
+        ctx.root.append(prow("Predictor", langSel));
+        if (whyNotC) {
+          ctx.root.append(h("div", "note", `C is not available here: ${whyNotC}`));
+        }
         break;
+      }
       default:
         break;
     }

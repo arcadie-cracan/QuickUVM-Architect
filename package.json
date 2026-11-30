@@ -555,6 +555,11 @@
             "%config.previewEdits.never%"
           ]
         },
+        "quickuvm.checkRegeneratedSections": {
+          "type": "boolean",
+          "default": true,
+          "description": "%config.checkRegeneratedSections%"
+        },
         "quickuvm.codeFollowsSelection": {
           "type": "boolean",
           "default": false,
@@ -596,6 +601,7 @@
     "test:heuristics": "node scripts/test-heuristics.mjs",
     "test:configcheck": "node scripts/test-configcheck.mjs",
     "test:e2e": "node scripts/e2e-quickuvm.mjs",
+    "sim:candy": "node scripts/candy-sim.mjs",
     "vscode:prepublish": "npm run build",
     "test:tbtree": "node scripts/test-tbtree.mjs",
     "test:navfind": "node scripts/test-navfind.mjs",
@@ -613,7 +619,8 @@
     "test:filters": "node scripts/test-filters.mjs",
     "test:proposals": "node scripts/test-proposals.mjs",
     "test:preview": "node scripts/test-preview.mjs",
-    "test:trace": "node scripts/test-trace.mjs"
+    "test:trace": "node scripts/test-trace.mjs",
+    "test:sections": "node scripts/test-sections.mjs"
   },
   "devDependencies": {
     "@types/node": "^20.14.0",

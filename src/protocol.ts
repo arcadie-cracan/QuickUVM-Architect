@@ -81,6 +81,20 @@ export type ActionKind =
   | "editAgentPort"
   | "addVipAgent"
   | "editSubenvNamespace"
+  // D28: the agent's sequence library — `{op: add | remove | set, agent, name?,
+  // field?, value?}`; `editTest` also takes the fields `sequence`
+  // (`<agent>.<sequence>` or "") and `sequence.count`
+  | "editSequence"
+  // the repair of the `constraint-semicolon` finding: no arguments — every
+  // closing `;` of the file's constraints goes in one edit
+  | "fixConstraints"
+  // the repair of the `sb-source-not-first` finding: {agent} moves to the
+  // front of `agents` (the first agent is the one a sole single-stream
+  // scoreboard is generated for)
+  | "makeAgentFirst"
+  // the repair of the `agent-name-shared` finding: {agent} gets `<agent>_if` /
+  // `<agent>_seq_item` for the interface / sequence item it shares with another
+  | "giveAgentOwnNames"
   | "addTest"
   | "removeTest"
   | "editTest"

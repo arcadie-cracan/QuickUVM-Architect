@@ -702,6 +702,763 @@ test("setAgentPortField: enum/type are EXCLUSIVE; randomize/constraint", () => {
   assert.equal(ops.parseQuvm(text).agents[0].ports.inputs[0].constraint, "op inside {[0:2]}");
 });
 
+test("setAgentPortField: a constraint is written without its closing semicolon", () => {
+  // quick-uvm appends the `;` itself: `op != 0;` in the YAML is `op != 0;;` in the
+  // generated item, which generates (exit 0) and does not compile (QuickUVM#131)
+  const base = ops.createAgent(ops.setDut(ops.newConfigText("s"), DUT), {
+    name: "cmd",
+    inputs: [{ name: "op", width: 2 }],
+    outputs: [],
+  });
+  const constraintOf = (t) => ops.parseQuvm(t).agents[0].ports.inputs[0].constraint;
+  const plain = ops.setAgentPortField(base, "cmd", "op", "constraint", "op != 0");
+  assert.equal(constraintOf(plain), "op != 0");
+  for (const typed of ["op != 0;", "op != 0 ;", "  op != 0;;  ", "op != 0; ;"]) {
+    assert.equal(
+      ops.setAgentPortField(base, "cmd", "op", "constraint", typed),
+      plain,
+      `${JSON.stringify(typed)} must write what "op != 0" writes`
+    );
+  }
+  // only the END is stripped: a semicolon between two expressions is the user's
+  assert.equal(
+    constraintOf(ops.setAgentPortField(base, "cmd", "op", "constraint", "op != 0; op != 3;")),
+    "op != 0; op != 3"
+  );
+  // the same rule typed again, with or without the semicolon, is no edit: the
+  // ORIGINAL text comes back, hand formatting included
+  const hand = plain.replace("constraint: op != 0", "constraint:   'op != 0'");
+  assert.notEqual(hand, plain, "the hand-formatted fixture was not applied");
+  assert.equal(constraintOf(hand), "op != 0");
+  assert.equal(ops.setAgentPortField(hand, "cmd", "op", "constraint", "op != 0;"), hand);
+  assert.equal(ops.setAgentPortField(hand, "cmd", "op", "constraint", "op != 0"), hand);
+  // a semicolon alone is nothing: it removes the key, and on a port without one it is no edit
+  assert.equal("constraint" in ops.parseQuvm(ops.setAgentPortField(plain, "cmd", "op", "constraint", ";")).agents[0].ports.inputs[0], false);
+  assert.equal(ops.setAgentPortField(base, "cmd", "op", "constraint", " ; "), base);
+  assert.equal(ops.setAgentPortField(base, "cmd", "op", "constraint", undefined), base);
+  // a `;` the generator's would NOT double stays: before a closing `//` comment the
+  // generator's own lands inside the comment (review: the first cut stripped by the
+  // last character and moved the statement's only semicolon into a comment)
+  assert.equal(constraintOf(ops.setAgentPortField(base, "cmd", "op", "constraint", "op != 0; // not idle")), "op != 0; // not idle");
+  assert.equal(constraintOf(ops.setAgentPortField(base, "cmd", "op", "constraint", "op != 0; /* why */")), "op != 0 /* why */");
+  assert.equal(constraintOf(ops.setAgentPortField(base, "cmd", "op", "constraint", 'op != ";" ;')), 'op != ";"');
+  // a body the generator's YAML 1.1 loader would read as a boolean is written quoted
+  const bool = ops.setAgentPortField(base, "cmd", "op", "constraint", "on;");
+  assert.match(bool, /constraint: "on"/);
+  assert.equal(constraintOf(bool), "on");
+  // (the whole-file repair is stripConstraintSemicolons, below)
+  // a constraint the file already holds WITH a semicolon is repaired by retyping it
+  const old = plain.replace("constraint: op != 0", "constraint: op != 0;");
+  assert.equal(constraintOf(old), "op != 0;");
+  assert.equal(constraintOf(ops.setAgentPortField(old, "cmd", "op", "constraint", "op != 0;")), "op != 0");
+});
+
+test("testItemsNote: only the first test's count is read — what each Items row says", () => {
+  // quick-uvm renders `<agent>_seq` once, with the FIRST test's num_items; a later
+  // test's appears nowhere (QuickUVM#132; test:e2e asks the generator)
+  const agent = (extra = {}) => ({ name: "a", interface: "a_if", ports: { inputs: [{ name: "x" }], outputs: [] }, ...extra });
+  const note = (cfg, i) => ops.testItemsNote(cfg, i);
+  const two = { agents: [agent()], tests: [{ name: "t1", num_items: 500 }, { name: "t2", num_items: 3 }] };
+  assert.equal(note(two, 0).kind, "shared");
+  // true whether or not any test starts a default sequence, this one included
+  assert.equal(note(two, 0).text, "the length of each agent's default sequence, whichever test starts it");
+  assert.equal(note(two, 1).kind, "unused");
+  assert.equal(note(two, 1).text, "no effect — the default sequences repeat the first test's count (t1: 500). Clear it");
+  // a later test without the key: the same fact, as a warning before it is typed
+  const bare = { agents: [agent()], tests: [{ name: "t1" }, { name: "t2" }] };
+  assert.match(note(bare, 1).text, /first test's count \(t1: 100\) — a value here would have no effect/);
+  // one test: nothing to add
+  assert.equal(note({ agents: [agent()], tests: [{ name: "t1", num_items: 5 }] }, 0), null);
+  // a library sequence or a virtual sequence on either test changes nothing
+  const lib = { agents: [agent({ sequences: [{ name: "burst", count: 5 }] })],
+    tests: [{ name: "t1", sequence: { agent: "a", name: "burst" } }, { name: "t2", num_items: 9, vseq: "v" }] };
+  assert.equal(note(lib, 1).kind, "unused");
+  assert.match(note(lib, 1).text, /\(t1: 100\)/);
+  // the advice names the Sequence row only where a test CAN run a library sequence
+  // with a count: not without a library (above), not on a replicated or passive agent
+  // (quick-uvm refuses the selector there), not when the library is nested only
+  assert.match(note(lib, 1).text, /or give this test a library sequence with its own count \(the Sequence row\)$/);
+  const seqs = [{ name: "burst", count: 5 }];
+  for (const extra of [{ replicas: 2 }, { active: false }, { sequences: [{ name: "box", kind: "nested", steps: ["x"] }] }]) {
+    const cfg = { agents: [agent({ sequences: seqs, ...extra })], tests: [{ name: "t1" }, { name: "t2", num_items: 9 }] };
+    assert.doesNotMatch(note(cfg, 1).text, /library sequence/, JSON.stringify(extra));
+  }
+  // the first test's count is quoted only when it is a plain integer HERE: the
+  // generator also takes "777", 7_77 and true, and a wrong number is worse than none
+  for (const [raw, shown] of [["777", "(t1)"], [true, "(t1)"], [7.5, "(t1)"], [0, "(t1: 0)"], [null, "(t1: 100)"]]) {
+    const cfg = { agents: [agent()], tests: [{ name: "t1", num_items: raw }, { name: "t2" }] };
+    assert.ok(note(cfg, 1).text.includes(`count ${shown} —`), `${JSON.stringify(raw)}: ${note(cfg, 1).text}`);
+  }
+  assert.match(note({ agents: [agent()], tests: [{ num_items: 5 }, { name: "t2" }] }, 1).text, /count \(5\) —/);
+  // a responder-only bench: each test's own length, in clock edges — on every test
+  const resp = { agents: [agent({ mode: "responder" })], tests: [{ name: "t1" }, { name: "t2", num_items: 3 }] };
+  assert.deepEqual([note(resp, 0).kind, note(resp, 1).kind], ["clocks", "clocks"]);
+  // "clock periods", not "clock edges": with a DUT-driven clock the generator
+  // waits wall-clock time (`#(N * period)`), and counts no edge (review)
+  assert.match(note(resp, 0).text, /in clock periods$/);
+  // the generator's reading of the flags: `active: 0` / "0" is a passive agent (so the
+  // responder beside it makes the bench responder-only), `proactive: 1` a hybrid
+  for (const off of [0, "0", "off", "f", "no"]) {
+    const cfg = { agents: [agent({ active: off }), agent({ name: "r", mode: "responder" })], tests: two.tests };
+    assert.equal(note(cfg, 1).kind, "clocks", `active: ${JSON.stringify(off)}`);
+  }
+  for (const on of [1, "1", "t", "on"]) {
+    const cfg = { agents: [agent({ mode: "responder", proactive: on })], tests: two.tests };
+    assert.equal(note(cfg, 1).kind, "unused", `proactive: ${JSON.stringify(on)}`);
+  }
+  // … but not a proactive responder, a responder next to a stimulus agent, or passive agents only
+  for (const agents of [
+    [agent({ mode: "responder", proactive: true })],
+    [agent({ mode: "responder", proactive: "yes" })],
+    [agent({ mode: "responder" }), agent({ name: "b" })],
+    [agent({ active: false })],
+    [agent({ replicas: 2 })],
+  ]) {
+    assert.equal(note({ agents, tests: two.tests }, 1).kind, "unused", JSON.stringify(agents));
+  }
+  // not judged: a VIP agent (its mode is in the manifest), a composition, no agents; junk
+  for (const cfg of [
+    { agents: [{ name: "v", from_vip: "x.yaml" }], tests: two.tests },
+    { agents: [agent()], subenvs: [{ name: "s" }], tests: two.tests },
+    // a YAML merge key is not resolved by this parser: a `mode` or a count taken
+    // through one is invisible here, so nothing is said (review, generated)
+    { agents: [agent({ mode: "responder" }), { "<<": { mode: "responder" }, name: "s" }], tests: two.tests },
+    { agents: [agent()], tests: [{ "<<": { num_items: 9 }, name: "t1" }, { name: "t2", num_items: 3 }] },
+    { tests: two.tests },
+    { agents: 5, tests: two.tests },
+    { agents: [null], tests: two.tests },
+    { agents: [agent()], tests: 5 },
+    { agents: [agent()], tests: [null, null] },
+    {},
+  ]) {
+    assert.equal(note(cfg, 1), null, JSON.stringify(cfg));
+  }
+});
+
+test("setAgentPortField: an enum that would share a value name inside one package is refused", () => {
+  // quick-uvm writes both typedefs into one package, exits 0, and the package does
+  // not compile (QuickUVM#130); flat = the whole bench, packaged = each agent
+  let base = ops.setDut(ops.newConfigText("s"), DUT);
+  base = ops.createAgent(base, { name: "a", inputs: [{ name: "a_op", width: 2 }, { name: "a_mode", width: 2 }], outputs: [] });
+  base = ops.createAgent(base, { name: "b", inputs: [{ name: "b_op", width: 2 }], outputs: [] });
+  const first = ops.setAgentPortField(base, "a", "a_op", "enum", { IDLE: 0, GO: 1 });
+  // another agent of a flat bench, and another port of the same agent
+  assert.throws(() => ops.setAgentPortField(first, "b", "b_op", "enum", { IDLE: 0, RUN: 1 }),
+    /enum value "IDLE" is already a value of port "a_op" of agent "a".*for example B_IDLE/s);
+  assert.throws(() => ops.setAgentPortField(first, "a", "a_mode", "enum", { FAST: 0, GO: 1 }), /enum value "GO"/);
+  // the EARLIER port given a name a later one has is refused too
+  const later = ops.setAgentPortField(base, "b", "b_op", "enum", { IDLE: 0, RUN: 1 });
+  assert.throws(() => ops.setAgentPortField(later, "a", "a_op", "enum", { IDLE: 0 }), /already a value of port "b_op" of agent "b"/);
+  // distinct names are written; so is the same enum typed again (no new clash)
+  const ok = ops.setAgentPortField(first, "b", "b_op", "enum", { B_IDLE: 0, B_GO: 1 });
+  assert.deepEqual(ops.parseQuvm(ok).agents[1].ports.inputs[0].enum, { B_IDLE: 0, B_GO: 1 });
+  assert.doesNotThrow(() => ops.setAgentPortField(ok, "a", "a_op", "enum", { IDLE: 0, GO: 1 }));
+  // a packaged bench: each agent has its own package — the same names are legal
+  // across agents, and still refused inside one
+  const packaged = first.replace(/^dut:/m, "layout: packaged\ndut:");
+  assert.notEqual(packaged, first);
+  assert.doesNotThrow(() => ops.setAgentPortField(packaged, "b", "b_op", "enum", { IDLE: 0, GO: 1 }));
+  assert.throws(() => ops.setAgentPortField(packaged, "a", "a_mode", "enum", { GO: 0 }), /enum value "GO"/);
+  // a clash the file ALREADY has is repaired one name at a time: an edit that
+  // leaves an old shared name is not refused for it, a new one still is
+  const clash = first.replace("{ name: b_op, width: 2 }", "{ name: b_op, width: 2, enum: { IDLE: 0, GO: 1 } }");
+  assert.notEqual(clash, first, "the hand-written clash was not applied");
+  const half = ops.setAgentPortField(clash, "b", "b_op", "enum", { B_IDLE: 0, GO: 1 });
+  assert.deepEqual(ops.parseQuvm(half).agents[1].ports.inputs[0].enum, { B_IDLE: 0, GO: 1 });
+  assert.throws(() => ops.setAgentPortField(half, "a", "a_mode", "enum", { B_IDLE: 0 }), /enum value "B_IDLE"/);
+  // A BLOCK A PARENT COMPOSES (`composedChild`, the host's knowledge): through the
+  // parent each agent has its own package, so the names of two AGENTS do not meet
+  // — written; inside one agent they still do (review, generated)
+  assert.doesNotThrow(() => ops.setAgentPortField(first, "b", "b_op", "enum", { IDLE: 0, RUN: 1 }, { composedChild: true }));
+  assert.throws(() => ops.setAgentPortField(first, "a", "a_mode", "enum", { GO: 0 }, { composedChild: true }), /enum value "GO"/);
+  // labels that are YAML 1.1 booleans are written QUOTED: bare, `ON` is a boolean
+  // key to the generator's loader, which refuses the file (review, generated)
+  const onOff = ops.setAgentPortField(base, "a", "a_op", "enum", { OFF: 0, ON: 1, IDLE: 2, Yes: 3 });
+  assert.match(onOff, /enum: \{ "OFF": 0, "ON": 1, IDLE: 2, "Yes": 3 \}/);
+  assert.deepEqual(ops.parseQuvm(onOff).agents[0].ports.inputs[0].enum, { OFF: 0, ON: 1, IDLE: 2, Yes: 3 });
+  // removing an enum is never refused
+  assert.equal("enum" in ops.parseQuvm(ops.setAgentPortField(clash, "b", "b_op", "enum", {})).agents[1].ports.inputs[0], false);
+});
+
+// ---- the sole scoreboard on an agent that is not the first (QuickUVM#137)
+const TWO_AGENTS = (() => {
+  const dut = { module: "cbox", clock: "clk", reset: "rst_n", resetActiveLow: true, combinational: false };
+  let t = ops.setDut(ops.newConfigText("cbox"), dut);
+  t = ops.createAgent(t, { name: "a", inputs: [{ name: "ax", width: 4 }], outputs: [{ name: "ay", width: 4 }] });
+  return ops.createAgent(t, { name: "b", inputs: [{ name: "bx", width: 12 }], outputs: [{ name: "by", width: 12 }] });
+})();
+const offFirst = (text) => ops.soleScoreboardOffFirst(ops.parseQuvm(text));
+
+test("soleScoreboardOffFirst: the only scoreboard, single-stream, on an agent that is not the first", () => {
+  const onB = ops.addScoreboard(TWO_AGENTS, { name: "sb1", source: "b" });
+  assert.deepEqual(offFirst(onB), { index: 0, name: "sb1", source: "b", first: "a" });
+  // unnamed (generated as `sbd`), packaged, a selftest, a window, C: the same path
+  assert.deepEqual(offFirst(onB.replace("name: sb1, ", "")), { index: 0, name: undefined, source: "b", first: "a" });
+  assert.ok(offFirst(ops.setBenchField(onB, "layout", "packaged")));
+  assert.ok(offFirst(`${onB.replace("{ name: sb1, source: b }", "{ name: sb1, source: b, window: { boundary: by, length: 4 } }")}`));
+  assert.ok(offFirst(onB.replace("source: b }", "source: b, reference_model: { language: c } }")));
+  assert.ok(offFirst(ops.setAgentActive(onB, "a", false)), "a passive first agent is still the first");
+  // what the generator types correctly (each elaborated with Xcelium)
+  assert.equal(offFirst(ops.addScoreboard(TWO_AGENTS, { name: "sb1", source: "a" })), null, "on the first agent");
+  assert.equal(offFirst(ops.addScoreboard(onB, { name: "sb2", source: "a" })), null, "two scoreboards");
+  assert.equal(offFirst(ops.addScoreboard(TWO_AGENTS, { name: "sb1", source: "b", monitor: "a" })), null, "two-stream");
+  assert.equal(offFirst(ops.addScoreboard(TWO_AGENTS, { name: "sb1", source: "a", monitor: "b" })), null, "two-stream");
+  assert.equal(offFirst(ops.makeAgentFirst(onB, "b")), null, "the repair");
+  assert.equal(offFirst(TWO_AGENTS), null, "no analysis: the inferred scoreboard is the first agent's");
+});
+
+test("soleScoreboardOffFirst: silent where the file cannot tell", () => {
+  const onB = ops.addScoreboard(TWO_AGENTS, { name: "sb1", source: "b" });
+  // a source that names no agent is `sb-unknown-agent`'s
+  assert.equal(offFirst(onB.replace("source: b }", "source: nobody }")), null);
+  // a composition, a VIP: other generator paths
+  assert.equal(offFirst(`${onB}subenvs:\n  - { name: u1, config: c1.yaml }\n`), null);
+  assert.equal(offFirst(onB.replace("project:", "kind: vip\nproject:")), null);
+  // what the generator REFUSES is not "generates and does not elaborate":
+  // a monitor that is there at all (it tests `is not None`), even an empty one
+  for (const monitor of ['""', "''", "0", "false"]) {
+    assert.equal(offFirst(onB.replace("source: b }", `source: b, monitor: ${monitor} }`)), null, monitor);
+  }
+  // ... while a null monitor is single-stream to it, and the mismatch is generated
+  for (const monitor of ["~", "null", ""]) {
+    assert.ok(offFirst(onB.replace("source: b }", `source: b, monitor: ${monitor} }`)), `monitor: ${monitor}`);
+  }
+  // a replicated or multi-instance agent next to a second agent
+  assert.equal(offFirst(ops.setAgentField(onB, "a", "replicas", 2)), null);
+  assert.equal(offFirst(ops.setAgentField(onB, "b", "replicas", 2)), null);
+  assert.equal(offFirst(onB.replace("  - name: a\n", "  - name: a\n    instances: [ { name: a0 } ]\n")), null);
+  // a parameterized agent that is not the first (the generator says to reorder)
+  assert.equal(offFirst(onB.replace("  - name: b\n", "  - name: b\n    parameters: [ { name: W, default: 8 } ]\n")), null);
+  // ... on the FIRST agent the bench generates, and the mismatch with it
+  assert.ok(offFirst(onB.replace("  - name: a\n", "  - name: a\n    parameters: [ { name: W, default: 8 } ]\n")));
+  // two agents that name one item: the types agree
+  assert.equal(offFirst(onB.replace("sequence_item: b_seq_item", "sequence_item: a_seq_item")), null);
+  // junk never throws
+  for (const junk of [
+    "analysis:\n  scoreboards: 5\n", "analysis:\n  scoreboards:\n    -\n", "agents: 5\nanalysis:\n  scoreboards:\n    - { source: b }\n",
+    "agents:\n  -\n  - { name: b }\nanalysis:\n  scoreboards:\n    - { source: b }\n", "analysis:\n", "",
+  ]) {
+    assert.doesNotThrow(() => offFirst(junk), junk);
+  }
+  // the first agent is the first ENTRY: a null or nameless one is a file the
+  // generator refuses, never a list to read around
+  const tail = "  - { name: a, sequence_item: a_item }\n  - { name: b, sequence_item: b_item }\nanalysis:\n  scoreboards:\n    - { source: b }\n";
+  assert.ok(offFirst(`agents:\n${tail}`), "the control: the shape, with nothing in front");
+  assert.equal(offFirst(`agents:\n  -\n${tail}`), null, "a null first entry");
+  assert.equal(offFirst(`agents:\n  - { interface: x_if }\n${tail}`), null, "a nameless first entry");
+  assert.equal(offFirst(`agents:\n  - { name: 7 }\n${tail}`), null, "a first entry with a numeric name");
+});
+
+test("soleScoreboardOffFirst: a VIP agent is no reason for silence (its item is another package's)", () => {
+  const onB = ops.addScoreboard(TWO_AGENTS, { name: "sb1", source: "b" });
+  const vip = (name) => onB.replace(
+    new RegExp(`  - name: ${name}\\n    interface: ${name}_if\\n    sequence_item: ${name}_seq_item\\n(?:    .*\\n|      .*\\n)*?(?=  - name|analysis:)`),
+    `  - { name: ${name}, from_vip: vip/${name}.qvip }\n`
+  );
+  // a VIP agent first, the scoreboard on the local one — and the other way round
+  for (const name of ["a", "b"]) {
+    const text = vip(name);
+    assert.notEqual(text, onB, `the VIP reference for ${name} was not written`);
+    assert.equal(ops.parseQuvm(text).agents.find((a) => a.name === name).from_vip, `vip/${name}.qvip`);
+    assert.deepEqual(offFirst(text), { index: 0, name: "sb1", source: "b", first: "a" }, name);
+  }
+  // two VIP agents: no `sequence_item` on either side, and still two types
+  const both = vip("a").replace(
+    /  - name: b\n(?:    .*\n|      .*\n)*?(?=analysis:)/, "  - { name: b, from_vip: vip/b.qvip }\n");
+  assert.equal(ops.parseQuvm(both).agents.filter((a) => a.from_vip).length, 2);
+  assert.ok(offFirst(both));
+});
+
+test("agentFirstEffects: what follows the first agent besides the scoreboard", () => {
+  const fx = (text, name = "b") => ops.agentFirstEffects(ops.parseQuvm(text), name);
+  const none = { blocker: null, retargeted: null, waitClock: null, vseqOrder: false, unsure: false };
+  const onB = ops.addScoreboard(TWO_AGENTS, { name: "sb1", source: "b" });
+  // two agents that send stimulus, the auto virtual sequence: every test starts both
+  assert.deepEqual(fx(onB), none);
+  assert.deepEqual(fx(onB, "a"), none, "already first");
+  assert.deepEqual(fx(onB, "nobody"), none);
+  // a declared virtual sequence turns the auto one off: a plain test runs the
+  // default sequence of the first agent that sends stimulus
+  const declared = ops.addVirtualSequence(onB, {
+    name: "both", mode: "parallel",
+    steps: [{ agent: "a", sequence: "a_seq" }, { agent: "b", sequence: "b_seq" }],
+  });
+  const dflt = ops.parseQuvm(declared).tests[0].name;
+  assert.deepEqual(fx(declared), { ...none, retargeted: { tests: [dflt], from: "a", to: "b" } });
+  // ... a test with a virtual sequence or a sequence of its own keeps its agent
+  const pinned = ops.setTestField(declared, dflt, "vseq", "both");
+  assert.deepEqual(fx(pinned), none);
+  // ... and `auto_virtual_sequences: false` does the same
+  const off = onB.replace("project:", "auto_virtual_sequences: false\nproject:");
+  assert.deepEqual(fx(off).retargeted, { tests: [dflt], from: "a", to: "b" });
+  // no test declared: the generator's own default test
+  assert.deepEqual(fx(off.replace(/tests:\n  - \{ name: \w+ \}\n/, "")).retargeted, { tests: [], from: "a", to: "b" });
+  // the first agent that SENDS is not the first entry: a passive or responder
+  // first agent leaves `b` the primary already, so nothing changes
+  assert.deepEqual(fx(ops.setAgentActive(off, "a", false)), none);
+  assert.deepEqual(fx(off.replace("  - name: a\n", "  - name: a\n    mode: responder\n")), none);
+  // ... a passive agent moved first does not take the tests either
+  assert.deepEqual(fx(ops.setAgentActive(off, "b", false)), none);
+  // the generator's booleans: `active: 0`, `auto_virtual_sequences: no`
+  assert.deepEqual(fx(off.replace("  - name: a\n", "  - name: a\n    active: 0\n")), none);
+  assert.ok(fx(onB.replace("project:", "auto_virtual_sequences: no\nproject:")).retargeted);
+  // a sequential auto virtual sequence follows the order
+  assert.deepEqual(fx(onB.replace("project:", "auto_vseq_mode: sequential\nproject:")), { ...none, vseqOrder: true });
+  // a responder-only bench waits on the first agent's clock: said when they differ
+  const responders = onB
+    .replace("  - name: a\n", "  - name: a\n    mode: responder\n    clock: clk_a\n")
+    .replace("  - name: b\n", "  - name: b\n    mode: responder\n    clock: clk_b\n")
+    .replace(/clock:\n  period: 10\n  unit: ns\n/, "clock:\n  - { name: clk_a, period: 10 }\n  - { name: clk_b, period: 37 }\n");
+  assert.ok(Array.isArray(ops.parseQuvm(responders).clock), "the clock list was not written");
+  assert.deepEqual(fx(responders), { ...none, waitClock: { from: "a", to: "b" } });
+  assert.deepEqual(fx(responders.replace("clock: clk_b", "clock: clk_a")), none, "one clock for both");
+  // a WALL: a parameterized agent may only be the first
+  const params = onB.replace("  - name: a\n", "  - name: a\n    parameters: [ { name: W, default: 8 } ]\n");
+  assert.match(fx(params).blocker, /"a" is parameterized/);
+  assert.equal(fx(params.replace("- name: a\n    parameters", "- name: a\n    x_parameters")).blocker, null);
+  // a VIP agent: its mode is in another file
+  assert.equal(fx(onB.replace("  - name: a\n", "  - name: a\n    from_vip: v.qvip\n")).unsure, true);
+  // junk never throws
+  for (const junk of ["agents: 5\n", "agents:\n  -\n  - { name: b }\n", "tests: 5\nagents:\n  - { name: a }\n  - { name: b }\n", ""]) {
+    assert.doesNotThrow(() => fx(junk), junk);
+  }
+});
+
+test("makeAgentFirst: refused in front of a parameterized agent (quick-uvm allows parameters on the first only)", () => {
+  const onB = ops.addScoreboard(TWO_AGENTS, { name: "sb1", source: "b" });
+  const params = onB.replace("  - name: a\n", "  - name: a\n    parameters: [ { name: W, default: 8 } ]\n");
+  assert.throws(() => ops.makeAgentFirst(params, "b"), /cannot be made the first agent: agent "a" is parameterized/);
+  // the parameterized agent itself moves first freely (what the generator asks for)
+  const second = onB.replace("  - name: b\n", "  - name: b\n    parameters: [ { name: W, default: 8 } ]\n");
+  assert.deepEqual(ops.parseQuvm(ops.makeAgentFirst(second, "b")).agents.map((a) => a.name), ["b", "a"]);
+});
+
+test("makeAgentFirst: an UNNAMED scoreboard in C has the same walls (it is generated as sbd)", () => {
+  const wide = ops.setAgentPortWidth(TWO_AGENTS, "b", "bx", 65);
+  const named = ops.addScoreboard(wide, { name: "sb1", source: "b" }).replace(
+    "source: b }", "source: b, reference_model: { language: c } }");
+  const unnamed = named.replace("name: sb1, ", "");
+  assert.equal(ops.parseQuvm(unnamed).analysis.scoreboards[0].name, undefined);
+  assert.throws(() => ops.makeAgentFirst(named, "b"), /"sb1" predicts in C/);
+  assert.throws(() => ops.makeAgentFirst(unnamed, "b"), /"sbd" predicts in C.*65 bits/);
+});
+
+test("makeAgentFirst: anchors — never an alias before its anchor, never an alias pointed elsewhere", () => {
+  const shared = /share values through YAML anchors/;
+  // the moved agent takes its ports from an EARLIER agent
+  const later = "agents:\n  - name: a\n    ports: &p { inputs: [ { name: x } ] }\n  - name: b\n    ports: *p\n";
+  assert.throws(() => ops.makeAgentFirst(later, "b"), shared);
+  // an entry that is itself an alias is that agent to every reader
+  const entry = "defs:\n  b: &b { name: b, interface: b_if }\nagents:\n  - { name: a }\n  - *b\n";
+  assert.equal(ops.parseQuvm(entry).agents[1].name, "b");
+  assert.equal(ops.makeAgentFirst("defs:\n  b: &b { name: b }\nagents:\n  - *b\n  - { name: a }\n", "b"),
+    "defs:\n  b: &b { name: b }\nagents:\n  - *b\n  - { name: a }\n", "already first: the original text");
+  // (anchored OUTSIDE the list: the alias may move, nothing is before its anchor)
+  assert.deepEqual(ops.parseQuvm(ops.makeAgentFirst(entry, "b")).agents.map((a) => a.name), ["b", "a"]);
+  // a re-used anchor name: after the move `*k` would be a's list, not b's
+  const reused = [
+    "agents:",
+    "  - name: a",
+    "    constraints: &k [ 'ax != 0' ]",
+    "  - name: b",
+    "    constraints: &k [ 'ax != 1' ]",
+    "  - name: c",
+    "    constraints: *k",
+    "",
+  ].join("\n");
+  assert.deepEqual(ops.parseQuvm(reused).agents[2].constraints, ["ax != 1"]);
+  assert.throws(() => ops.makeAgentFirst(reused, "b"), shared);
+  // ... and the same for an alias OUTSIDE the list (the rest of the file is data too)
+  const outside = reused.replace("  - name: c\n    constraints: *k\n", "") + "notes: *k\n";
+  assert.deepEqual(ops.parseQuvm(outside).notes, ["ax != 1"]);
+  assert.throws(() => ops.makeAgentFirst(outside, "b"), shared);
+  // an anchor that only LATER entries use moves with its entry, harmlessly
+  const fine = "agents:\n  - name: a\n  - name: b\n    ports: &p { inputs: [ { name: x } ] }\n  - name: c\n    ports: *p\n";
+  const moved = ops.makeAgentFirst(fine, "b");
+  assert.deepEqual(ops.parseQuvm(moved).agents.map((a) => a.name), ["b", "a", "c"]);
+  assert.deepEqual(ops.parseQuvm(moved).agents[2].ports, { inputs: [{ name: "x" }] });
+});
+
+test("makeAgentFirst: a comment on the `agents:` line stays with the list", () => {
+  const keyLine = "agents:   # every agent of the bench\n  - name: a\n  - name: b\n";
+  const out = ops.makeAgentFirst(keyLine, "b");
+  assert.match(out, /# every agent of the bench\n  - name: b\n  - name: a\n/);
+  // with a comment line above the first entry too: each goes where it was written
+  const both = "agents:   # every agent of the bench\n  # the command stream\n  - name: a\n  - name: b\n";
+  const out2 = ops.makeAgentFirst(both, "b");
+  assert.match(out2, /# every agent of the bench\n  - name: b\n  # the command stream\n  - name: a\n/);
+});
+
+
+test("makeAgentFirst: the entry moves whole, each comment stays with its agent", () => {
+  const hand = [
+    "dut: { name: cbox, clock: clk, reset: rst_n }",
+    "agents:",
+    "  # the command stream",
+    "  - name: a",
+    "    interface: a_if",
+    "    sequence_item: a_item",
+    "",
+    "  # the response stream",
+    "  - name: b   # checked",
+    "    interface: b_if",
+    "    sequence_item: b_item",
+    "    sequences: [ { name: burst, kind: directed } ]",
+    "  - name: c",
+    "    interface: c_if",
+    "    sequence_item: c_item",
+    "analysis:",
+    "  scoreboards:",
+    "    - { name: sb1, source: b }   # the only one",
+    "",
+  ].join("\n");
+  const out = ops.makeAgentFirst(hand, "b");
+  assert.deepEqual(ops.parseQuvm(out).agents.map((a) => a.name), ["b", "a", "c"]);
+  // the comment written above `a` was the LIST's to the parser: it must not head `b`
+  assert.match(out, /agents:\n  # the response stream\n  - name: b # checked\n/);
+  assert.match(out, /\n  # the command stream\n  - name: a\n/);
+  // the blank line that set `b` apart now sets `a` apart from it
+  assert.match(out, /sequences: .*\n\n  # the command stream\n/);
+  assert.doesNotMatch(out, /agents:\n\n/);
+  assert.match(out, /sequences: \[ \{ name: burst, kind: directed \} \]/);
+  assert.match(out, /- \{ name: sb1, source: b \} +# the only one/);
+  // the rest of the file is what it was
+  assert.deepEqual(
+    { ...ops.parseQuvm(out), agents: null },
+    { ...ops.parseQuvm(hand), agents: null }
+  );
+  // the last of three, and back: the same agents, nothing lost
+  const c = ops.makeAgentFirst(hand, "c");
+  assert.deepEqual(ops.parseQuvm(c).agents.map((a) => a.name), ["c", "a", "b"]);
+  assert.match(c, /\n  # the command stream\n  - name: a\n/);
+  assert.match(c, /\n  # the response stream\n  - name: b # checked\n/);
+});
+
+test("makeAgentFirst: an agent already first is no edit; a missing one throws", () => {
+  const hand = "agents:\n  - name:   a\n  - name: b\n";
+  assert.equal(ops.makeAgentFirst(hand, "a"), hand, "the original text, not a re-serialisation");
+  assert.throws(() => ops.makeAgentFirst(hand, "nobody"), /does not exist/);
+  assert.throws(() => ops.makeAgentFirst("agents: 5\n", "a"), /does not exist/);
+  assert.throws(() => ops.makeAgentFirst("", "a"), /does not exist/);
+});
+
+test("makeAgentFirst: the C predictor's walls are asked again (the bridge marshals the first agent's fields)", () => {
+  const wide = ops.setAgentPortWidth(TWO_AGENTS, "b", "bx", 65);
+  const sv = ops.addScoreboard(wide, { name: "sb1", source: "b" });
+  // in SystemVerilog a wide agent moves first freely
+  assert.deepEqual(ops.parseQuvm(ops.makeAgentFirst(sv, "b")).agents.map((a) => a.name), ["b", "a"]);
+  // under a C predictor the move would put a 65-bit field in the bridge: refused
+  const c = sv.replace("source: b }", "source: b, reference_model: { language: c } }");
+  assert.notEqual(c, sv);
+  assert.equal(ops.cPredictorBlocker(ops.parseQuvm(c), "sb1"), null, "legal before the move");
+  assert.throws(() => ops.makeAgentFirst(c, "b"), /predicts in C/);
+  // 64 bits: written
+  const narrow = ops.setAgentPortWidth(c, "b", "bx", 64);
+  assert.deepEqual(ops.parseQuvm(ops.makeAgentFirst(narrow, "b")).agents.map((a) => a.name), ["b", "a"]);
+});
+
+// ---- two agents that name one interface / one sequence item (QuickUVM#138)
+/** agents from `name: interface / item` triples, ports distinct per agent */
+const agentsOf3 = (...rows) =>
+  "dut: { name: cbox, clock: clk, reset: rst_n }\nagents:\n" +
+  rows
+    .map(([name, iface, item, extra = ""]) =>
+      `  - name: ${name}\n    interface: ${iface}\n    sequence_item: ${item}\n    ports: { inputs: [ { name: ${name}x } ] }\n${extra}`)
+    .join("");
+const SHARED = [
+  "dut: { name: cbox, clock: clk, reset: rst_n }",
+  "agents:",
+  "  - name: a",
+  "    interface: bus_if   # the bus",
+  "    sequence_item: bus_item",
+  "    ports: { inputs: [ { name: ax } ] }",
+  "  - name: b",
+  "    interface: bus_if",
+  "    sequence_item: bus_item",
+  "    ports: { inputs: [ { name: bx } ] }",
+  "",
+].join("\n");
+const shared = (text) => ops.sharedAgentNames(ops.parseQuvm(text));
+const sharedKeys = (text) => shared(text).map((s) => `${s.agent}.${s.field}=${s.name}~${s.otherAgent}`);
+
+test("sharedAgentNames: the later agent, per name, against the first that has it", () => {
+  assert.deepEqual(shared(SHARED), [
+    { agent: "b", agentIndex: 1, field: "interface", name: "bus_if", otherAgent: "a", otherName: "bus_if", caseOnly: false },
+    { agent: "b", agentIndex: 1, field: "sequence_item", name: "bus_item", otherAgent: "a", otherName: "bus_item", caseOnly: false },
+  ]);
+  // one name shared, the other not
+  assert.deepEqual(sharedKeys(agentsOf3(["a", "bus_if", "a_item"], ["b", "bus_if", "b_item"])), ["b.interface=bus_if~a"]);
+  // three agents: each later one against the FIRST
+  assert.deepEqual(shared(agentsOf3(["a", "bus_if", "a_item"], ["b", "bus_if", "b_item"], ["c", "bus_if", "c_item"]))
+    .map((s) => [s.agent, s.agentIndex, s.otherAgent]), [["b", 1, "a"], ["c", 2, "a"]]);
+  // what the gestures write never shares
+  assert.deepEqual(shared(TWO_AGENTS), []);
+});
+
+test("sharedAgentNames: read per kind — a class and an interface of one name are two files", () => {
+  // a's ITEM named like b's INTERFACE, and b's interface named like a's item: compiled, not reported
+  assert.deepEqual(shared(agentsOf3(["a", "a_if", "b_if"], ["b", "b_if", "b_item"])), []);
+  assert.deepEqual(shared(agentsOf3(["a", "a_if", "a_item"], ["b", "a_item", "b_item"])), []);
+  // an agent whose interface is its OWN item's name
+  assert.deepEqual(shared(agentsOf3(["a", "x", "x"], ["b", "b_if", "b_item"])), []);
+});
+
+test("sharedAgentNames: silent where the generator refuses the file, or the file cannot tell", () => {
+  // agents of ONE name ("Agent names must be unique"): nothing at all, whatever else they share
+  assert.deepEqual(shared(agentsOf3(["a", "x_if", "a_item"], ["a", "x_if", "b_item"])), []);
+  assert.deepEqual(shared(agentsOf3(["y", "bar_if", "y_item"], ["x", "foo_if", "x_item"], ["y", "foo_if", "z_item"])), []);
+  // a replicated or multi-instance agent beside another agent
+  assert.deepEqual(shared(agentsOf3(["a", "bus_if", "a_item", "    replicas: 2\n"], ["b", "bus_if", "b_item"])), []);
+  assert.deepEqual(shared(agentsOf3(["a", "bus_if", "a_item"], ["b", "bus_if", "b_item", "    instances: [ { name: b0 } ]\n"])), []);
+  assert.deepEqual(sharedKeys(agentsOf3(["a", "bus_if", "a_item", "    replicas: 1\n"], ["b", "bus_if", "b_item"])), ["b.interface=bus_if~a"]);
+  // a name YAML 1.1 reads as a boolean is not a string to the generator
+  assert.deepEqual(shared(agentsOf3(["a", "on", "yes"], ["b", "on", "yes"])), []);
+  // empty names, a nameless agent
+  assert.deepEqual(shared(agentsOf3(["a", '""', '""'], ["b", '""', '""'])), []);
+  assert.deepEqual(shared(agentsOf3(['""', "bus_if", "bus_item"], ["b", "bus_if", "bus_item"])), []);
+  // a VIP reference has no names of its own here (one that carries any is a
+  // file the generator refuses: a reference entry carries only name + from_vip)
+  assert.deepEqual(shared("agents:\n  - { name: a, interface: x_if, sequence_item: x_item }\n  - { name: io, from_vip: v.qvip, interface: x_if }\n"), []);
+  // the index is the entry's, a null in front included (the span is taken by it)
+  assert.deepEqual(shared("agents:\n  -\n  - { name: a, interface: x_if }\n  - { name: b, interface: x_if }\n").map((s) => s.agentIndex), [2]);
+  // junk never throws
+  for (const junk of ["agents: 5\n", "agents:\n  - 5\n  - { name: a, interface: 7 }\n  - { name: b, interface: 7 }\n", "agents:\n  - { name: a, interface: [ x ] }\n", ""]) {
+    assert.doesNotThrow(() => shared(junk), junk);
+    assert.deepEqual(shared(junk), [], junk);
+  }
+});
+
+test("sharedAgentNames: names that differ by letter case only are one file on Windows and macOS", () => {
+  assert.deepEqual(shared(agentsOf3(["a", "Bus_if", "Pkt_item"], ["b", "bus_if", "b_item"])), [
+    { agent: "b", agentIndex: 1, field: "interface", name: "bus_if", otherAgent: "a", otherName: "Bus_if", caseOnly: true },
+  ]);
+  assert.deepEqual(shared(agentsOf3(["a", "a_if", "Pkt_item"], ["b", "b_if", "pkt_item"])).map((s) => [s.field, s.caseOnly]), [["sequence_item", true]]);
+  // ... whichever of the two has the capital
+  assert.deepEqual(shared(agentsOf3(["a", "bus_if", "a_item"], ["b", "Bus_If", "b_item"])).map((s) => [s.name, s.otherName, s.caseOnly]),
+    [["Bus_If", "bus_if", true]]);
+  assert.deepEqual(shared(agentsOf3(["a", "a_if", "pkt_item"], ["b", "b_if", "PKT_ITEM"])).map((s) => [s.name, s.otherName]), [["PKT_ITEM", "pkt_item"]]);
+  // the AGENTS' names themselves: every file of one is the other's
+  assert.deepEqual(shared(TWO_AGENTS.replace("- name: b\n", "- name: A\n")).filter((s) => s.field === "name"), [
+    { agent: "A", agentIndex: 1, field: "name", name: "A", otherAgent: "a", otherName: "a", caseOnly: true },
+  ]);
+});
+
+test("sharedAgentNames: a composition's boundary agents with the SAME ports and one item are left alone", () => {
+  const same = (subenvs, portB, iface = "tb_if") => `${subenvs}agents:
+  - name: ta
+    interface: ta_if
+    sequence_item: t_item
+    ports: { inputs: [ { name: z, width: 8 } ] }
+  - name: tb
+    interface: ${iface}
+    sequence_item: t_item
+    ports: { inputs: [ { name: ${portB}, width: 8 } ] }
+`;
+  const subenvs = "subenvs:\n  - { name: p1, config: p.yaml }\n  - { name: c1, config: c.yaml }\n";
+  // each package includes the one, identical file: compiled
+  assert.deepEqual(shared(same(subenvs, "z")), []);
+  // different ports: one file for two different classes
+  assert.deepEqual(sharedKeys(same(subenvs, "w")), ["tb.sequence_item=t_item~ta"]);
+  // not a composition: reported (there the generator refuses the equal ports anyway)
+  assert.deepEqual(sharedKeys(same("", "z")), ["tb.sequence_item=t_item~ta"]);
+  // the interface shared is two instances of one name in tb_top, composition or not
+  assert.deepEqual(sharedKeys(same(subenvs, "z", "ta_if")), ["tb.interface=ta_if~ta"]);
+});
+
+test("giveAgentOwnNames: only the shared names change, to createAgent's", () => {
+  const out = ops.giveAgentOwnNames(SHARED, "b");
+  const [a, b] = ops.parseQuvm(out).agents;
+  assert.deepEqual([a.interface, a.sequence_item], ["bus_if", "bus_item"]);
+  assert.deepEqual([b.interface, b.sequence_item], ["b_if", "b_seq_item"]);
+  assert.deepEqual(shared(out), []);
+  assert.match(out, /interface: bus_if +# the bus/);
+  // the EARLIER agent can be the one that changes (the finding offers it where the later cannot)
+  const first = ops.parseQuvm(ops.giveAgentOwnNames(SHARED, "a")).agents;
+  assert.deepEqual([first[0].interface, first[1].interface], ["a_if", "bus_if"]);
+  // ... and its trailing comment stays on the line
+  assert.match(ops.giveAgentOwnNames(SHARED, "a"), /interface: a_if +# the bus/);
+  // a hand-written name that is the agent's alone stays
+  const kept = ops.parseQuvm(ops.giveAgentOwnNames(agentsOf3(["a", "bus_if", "a_item"], ["b", "bus_if", "my_b_item"]), "b")).agents[1];
+  assert.deepEqual([kept.interface, kept.sequence_item], ["b_if", "my_b_item"]);
+  // nothing shared: the ORIGINAL text; a missing agent throws
+  assert.equal(ops.giveAgentOwnNames(TWO_AGENTS, "b"), TWO_AGENTS);
+  const odd = "agents:\n  - name:   a\n    interface: a_if\n";
+  assert.equal(ops.giveAgentOwnNames(odd, "a"), odd);
+  assert.throws(() => ops.giveAgentOwnNames(SHARED, "nobody"), /does not exist/);
+  // names that differ by case only are shared too: the repair writes its own
+  const cased = ops.parseQuvm(ops.giveAgentOwnNames(agentsOf3(["a", "Bus_if", "a_item"], ["b", "bus_if", "b_item"]), "b")).agents[1];
+  assert.equal(cased.interface, "b_if");
+});
+
+test("ownNamesBlocker: the name the repair would write must be free in its file namespace", () => {
+  const blocker = (text, agent = "b") => ops.ownNamesBlocker(ops.parseQuvm(text), agent);
+  // another agent's interface / ITEM — each kind against its own
+  const ifaceTaken = agentsOf3(["a", "bus_if", "a_item"], ["b", "bus_if", "b_item"], ["c", "b_if", "c_item"]);
+  assert.match(blocker(ifaceTaken), /"b_if" is already the interface of agent "c"/);
+  assert.throws(() => ops.giveAgentOwnNames(ifaceTaken, "b"), /cannot be given names of its own.*"b_if" is already the interface of agent "c"/);
+  assert.equal(blocker(ifaceTaken, "a"), null, "the other agent can still be the one that changes");
+  const itemTaken = agentsOf3(["a", "a_if", "bus_item"], ["b", "b_if", "bus_item"], ["c", "c_if", "b_seq_item"]);
+  assert.match(blocker(itemTaken), /"b_seq_item" is already the sequence item of agent "c"/);
+  // per kind: c's INTERFACE named b_seq_item is another file and blocks nothing
+  assert.equal(blocker(agentsOf3(["a", "a_if", "bus_item"], ["b", "b_if", "bus_item"], ["c", "b_seq_item", "c_item"])), null);
+  // only what the agent SHARES is judged: its item is its own, so a taken `b_seq_item` is nobody's problem
+  assert.equal(blocker(agentsOf3(["a", "bus_if", "a_item"], ["b", "bus_if", "my_item"], ["c", "c_if", "b_seq_item"])), null);
+  // letter case apart
+  assert.match(blocker(agentsOf3(["a", "bus_if", "a_item"], ["b", "bus_if", "b_item"], ["c", "B_If", "c_item"])), /"B_If" is already the interface of agent "c"/);
+  // a library sequence blocks the ITEM (one .svh for two classes, QuickUVM#129) — in any agent's library, its own included
+  const lib = (owner) => agentsOf3(["a", "a_if", "bus_item", owner === "a" ? "    sequences: [ { name: b_seq_item, kind: directed } ]\n" : ""],
+    ["b", "b_if", "bus_item", owner === "b" ? "    sequences: [ { name: b_seq_item, kind: directed } ]\n" : ""]);
+  assert.match(blocker(lib("a")), /"b_seq_item" is already a sequence of agent "a"/);
+  assert.match(blocker(lib("b")), /"b_seq_item" is already a sequence of agent "b"/);
+  assert.throws(() => ops.giveAgentOwnNames(lib("a"), "b"), /already a sequence/);
+  // ... and not the interface (a sequence `b_if` is a .svh, the interface a .sv)
+  assert.equal(blocker(agentsOf3(["a", "bus_if", "a_item", "    sequences: [ { name: b_if, kind: directed } ]\n"], ["b", "bus_if", "b_item"])), null);
+  // the other names that land in those files: a test, a virtual sequence (the item); a probe, the DUT (the interface)
+  const sharedItem = agentsOf3(["a", "a_if", "bus_item"], ["b", "b_if", "bus_item"]);
+  const sharedIface = agentsOf3(["a", "bus_if", "a_item"], ["b", "bus_if", "b_item"]);
+  assert.match(blocker(`${sharedItem}tests:\n  - { name: b_seq_item }\n`), /"b_seq_item" is already a test/);
+  assert.match(blocker(`${sharedItem}virtual_sequences:\n  - { name: b_seq_item, body: [] }\n`), /already a virtual sequence/);
+  assert.match(blocker(`${sharedIface}probes:\n  - { name: b_if, path: u.x, width: 1 }\n`), /"b_if" is already a probe/);
+  assert.match(blocker(sharedIface.replace("name: cbox", "name: b_if")), /"b_if" is the DUT's name/);
+  // ... each against its own kind only
+  assert.equal(blocker(`${sharedIface}tests:\n  - { name: b_if }\n`), null);
+  assert.equal(blocker(`${sharedItem}probes:\n  - { name: b_seq_item, path: u.x, width: 1 }\n`), null);
+  // an agent that shares nothing has no blocker, whatever its names
+  assert.equal(blocker(TWO_AGENTS), null);
+  assert.equal(blocker(SHARED, "nobody"), null);
+});
+
+test("giveAgentOwnNames: names shared THROUGH a YAML anchor", () => {
+  const anchors = /shared through YAML anchors/;
+  // b takes a's names through aliases: b gets scalars of its own, a keeps its anchors
+  const alias = "agents:\n  - name: a\n    interface: &bus bus_if\n    sequence_item: &it bus_item\n  - name: b\n    interface: *bus\n    sequence_item: *it\n";
+  assert.deepEqual(sharedKeys(alias), ["b.interface=bus_if~a", "b.sequence_item=bus_item~a"]);
+  const out = ops.giveAgentOwnNames(alias, "b");
+  assert.notEqual(out, alias, "a click that does nothing was the first cut");
+  assert.deepEqual(ops.parseQuvm(out).agents.map((a) => [a.interface, a.sequence_item]), [["bus_if", "bus_item"], ["b_if", "b_seq_item"]]);
+  assert.match(out, /interface: &bus bus_if/);
+  // the anchor is on the agent being repaired and a THIRD agent aliases it:
+  // renaming in place renamed c too and moved the clash — refused instead
+  const anchored = "agents:\n  - name: a\n    interface: bus_if\n  - name: b\n    interface: &bus bus_if\n  - name: c\n    interface: *bus\n";
+  assert.throws(() => ops.giveAgentOwnNames(anchored, "b"), anchors);
+  // ... while c, which only aliases, can be given its own
+  assert.deepEqual(ops.parseQuvm(ops.giveAgentOwnNames(anchored, "c")).agents.map((a) => a.interface), ["bus_if", "bus_if", "c_if"]);
+  // an anchor nobody aliases is no obstacle
+  const lonely = "agents:\n  - name: a\n    interface: bus_if\n  - name: b\n    interface: &bus bus_if\n";
+  assert.deepEqual(ops.parseQuvm(ops.giveAgentOwnNames(lonely, "b")).agents.map((a) => a.interface), ["bus_if", "b_if"]);
+  // the agent ENTRY is an alias of a mapping kept elsewhere: editing it would edit that too
+  const entry = "defs:\n  e: &e { name: b, interface: bus_if }\nagents:\n  - { name: a, interface: bus_if }\n  - *e\n";
+  assert.deepEqual(sharedKeys(entry), ["b.interface=bus_if~a"]);
+  assert.throws(() => ops.giveAgentOwnNames(entry, "b"), anchors);
+});
+
+test("createAgent / renameAgent: refuse the conventional names another agent already has", () => {
+  // a hand-written agent `x` that names `a_if`: a new agent `a` would name it too
+  const hand = "dut: { name: cbox, clock: clk, reset: rst_n }\nagents:\n  - name: x\n    interface: a_if\n    sequence_item: x_item\n";
+  const spec = { name: "a", inputs: [{ name: "ax", width: 4 }], outputs: [] };
+  assert.throws(() => ops.createAgent(hand, spec), /agent "x" already names the interface "a_if"/);
+  assert.throws(() => ops.createAgent(hand.replace("a_if", "x_if").replace("x_item", "a_seq_item"), spec),
+    /agent "x" already names the sequence item "a_seq_item"/);
+  // letter case apart, with the spelling that is in the file
+  assert.throws(() => ops.createAgent(hand.replace("a_if", "A_If"), spec),
+    /agent "x" already names the interface "A_If".*"a_if": the same file where letter case is ignored/);
+  // per kind: x's ITEM named a_if is another file
+  assert.equal(ops.parseQuvm(ops.createAgent(hand.replace("interface: a_if", "interface: x_if").replace("x_item", "a_if"), spec)).agents.length, 2);
+  // free names: written
+  assert.equal(ops.parseQuvm(ops.createAgent(hand, { ...spec, name: "c" })).agents.length, 2);
+  // a rename CARRIES the conventional names: refused when the new ones are taken
+  const two = ops.createAgent(hand, { ...spec, name: "c" });
+  assert.throws(() => ops.renameAgent(two, "c", "a"), /agent "x" already names the interface "a_if"/);
+  // ... and not when the renamed agent's names are hand-written (they do not move)
+  const own = two.replace("interface: c_if", "interface: my_if");
+  assert.notEqual(own, two);
+  const renamed = ops.parseQuvm(ops.renameAgent(own, "c", "a")).agents[1];
+  assert.deepEqual([renamed.name, renamed.interface, renamed.sequence_item], ["a", "my_if", "a_seq_item"]);
+  // a file that ALREADY shares names stays editable: a new agent, a rename of either
+  assert.equal(ops.parseQuvm(ops.createAgent(SHARED, { ...spec, name: "c" })).agents.length, 3);
+  assert.equal(ops.parseQuvm(ops.renameAgent(SHARED, "b", "d")).agents[1].name, "d");
+});
+
+test("createAgent / renameAgent: an agent name that differs from another's by letter case only", () => {
+  const spec = { name: "A", inputs: [{ name: "zx", width: 4 }], outputs: [] };
+  assert.throws(() => ops.createAgent(TWO_AGENTS, spec), /agent "a" exists, and "A" differs from it only by letter case/);
+  assert.throws(() => ops.renameAgent(TWO_AGENTS, "b", "A"), /agent "a" exists, and "A" differs from it only by letter case/);
+  // an agent may change the case of its OWN name
+  const up = ops.parseQuvm(ops.renameAgent(TWO_AGENTS, "b", "B")).agents[1];
+  assert.deepEqual([up.name, up.interface, up.sequence_item], ["B", "B_if", "B_seq_item"]);
+});
+
+test("stripConstraintSemicolons: every closing semicolon in one edit, the rest of the file untouched", () => {
+  const file = `# a hand-written bench
+dut: { name: soc_top, reset: '' }
+agents:
+  - name: a
+    interface: a_if
+    sequence_item: a_item
+    constraints:
+      - "x != 0;"   # the list's first rule
+      - x < 9
+      - ';'
+    ports:
+      inputs:
+        - { name: x, width: 4, constraint: 'x != 3; ' }   # a port's rule
+        - { name: y, width: 4, constraint: "y != 1; y != 2" }
+        - { name: z, width: 4, constraint: ';' }
+      outputs: [ { name: q, width: 4, randomize: false } ]
+  - name: b
+    interface: b_if
+    sequence_item: b_item
+    constraints: [ ' ; ' ]
+    ports:
+      inputs: [ { name: w, width: 4 } ]
+`;
+  const fixed = ops.stripConstraintSemicolons(file);
+  const cfg = ops.parseQuvm(fixed);
+  assert.deepEqual(cfg.agents[0].constraints, ["x != 0", "x < 9"], "the list: stripped, the empty entry gone");
+  assert.deepEqual(
+    cfg.agents[0].ports.inputs.map((p) => p.constraint),
+    ["x != 3", "y != 1; y != 2", undefined],
+    "the ports: stripped at the END only, a constraint that was only a semicolon goes"
+  );
+  assert.equal("constraints" in cfg.agents[1], false, "a list this edit emptied goes");
+  // the text around it is the user's: comments, quote style, flow style
+  // (the library sets the spacing before a comment itself, on any edit)
+  for (const kept of [/^# a hand-written bench$/m, /- "x != 0"\s+# the list's first rule/, /constraint: 'x != 3' \}\s+# a port's rule/, /"y != 1; y != 2"/]) {
+    assert.match(fixed, kept);
+  }
+  // what must NOT be touched: a `;` a comment protects — the ORIGINAL text comes back
+  for (const kept of [
+    "      - \"x != 0; // was: x != 3;\"\n",
+    "      - |\n        x != 0\n        // x != 3;\n",
+    "      - 'x != 0 /* a; b; */'\n",
+  ]) {
+    const t = `agents:\n  - name: a\n    constraints:\n${kept}`;
+    assert.equal(ops.stripConstraintSemicolons(t), t, kept);
+  }
+  // … and what must: the `;` before a closing block comment; a bare `on;` becomes
+  // the STRING "on", not the YAML 1.1 boolean
+  const tail = ops.stripConstraintSemicolons("agents:\n  - name: a\n    constraints:\n      - x != 0; /* why */\n      - on;\n");
+  assert.deepEqual(ops.parseQuvm(tail).agents[0].constraints, ["x != 0 /* why */", "on"]);
+  assert.match(tail, /- "on"/);
+  // nothing left to strip: the ORIGINAL text, and no finding-shaped residue
+  assert.equal(ops.stripConstraintSemicolons(fixed), fixed);
+  assert.equal(/;\s*['"]?\s*(#.*)?$/m.test(fixed.replace(/y != 1; y != 2/, "")), false, fixed);
+  // a file with no constraint, no agents, or a shape being typed: unchanged, no throw
+  for (const t of ["", "agents:\n", "agents: 5\n", "agents:\n  - \n", "agents:\n  - name: a\n    constraints: 5\n    ports: 3\n"]) {
+    assert.equal(ops.stripConstraintSemicolons(t), t, JSON.stringify(t));
+  }
+  // an aliased constraint is repaired at its anchor, for every user of it
+  const aliased = `agents:
+  - name: a
+    ports:
+      inputs:
+        - { name: x, constraint: &c 'x != 0;' }
+        - { name: y, constraint: *c }
+`;
+  const al = ops.parseQuvm(ops.stripConstraintSemicolons(aliased));
+  assert.deepEqual(al.agents[0].ports.inputs.map((p) => p.constraint), ["x != 0", "x != 0"]);
+});
+
 test("clock domains: mapping <-> list, add/edit/remove, cascade onto the agents", () => {
   let text = ops.setDut(ops.newConfigText("s"), DUT);
   // newConfigText writes clock: {period, unit} (a MAPPING)
@@ -1513,7 +2270,12 @@ test("renameAgent: the name, its conventional interface/seq_item and every refer
   assert.deepEqual(cfg.analysis.coverage, ["req"]);
   assert.deepEqual(cfg.analysis.scoreboards.map((s) => [s.source, s.monitor]), [["req", "rsp"], ["u_a.cmd", undefined]]);
   assert.deepEqual(cfg.virtual_sequences[0].body.map((s) => s.agent), ["req", "rsp"]);
-  assert.deepEqual(cfg.virtual_sequences[0].body.map((s) => s.sequence), ["cmd_seq", "rsp_seq"], "sequence names are the user's");
+  // the DEFAULT sequence's name is derived from the agent's (`<agent>_seq`), so it
+  // follows the rename: left as `cmd_seq`, quick-uvm refuses the step ("not a
+  // library sequence of agent 'req' (nor its default)" — second review, D28).
+  // This line used to assert the opposite ("sequence names are the user's"),
+  // which holds for a LIBRARY sequence — see the review test below.
+  assert.deepEqual(cfg.virtual_sequences[0].body.map((s) => s.sequence), ["req_seq", "rsp_seq"]);
   // a rich coverage entry and the RAL bus agent follow too
   const rich = text.replace("coverage: [ cmd ]", "coverage:\n    - { agent: cmd, coverpoints: [] }") + "register_model:\n  package: p\n  block: b\n  bus_agent: cmd\n";
   const rcfg = ops.parseQuvm(ops.renameAgent(rich, "cmd", "req"));
@@ -1837,6 +2599,452 @@ test("addCoverage: an agent already covered returns the ORIGINAL text (the no-op
   const rich = hand.replace("[cmd,rsp]   # mine", "[{agent: cmd, coverpoints: []}]");
   assert.equal(ops.addCoverage(rich, "cmd"), rich);
   assert.notEqual(ops.addCoverage(hand, "other"), hand, "a new agent is still added");
+});
+
+// ------------------------------------------- the sequence library (QuickUVM S2)
+
+/** a bench with two agents: `a` (a plain, an enum and a constrained input) and `b` */
+function seqBench() {
+  let t = ops.setDut(ops.newConfigText("s"), DUT);
+  t = ops.createAgent(t, {
+    name: "a",
+    inputs: [{ name: "x", width: 4 }, { name: "f", width: 2 }, { name: "c", width: 4 }],
+    outputs: [{ name: "y", width: 4 }],
+  });
+  t = ops.setAgentPortField(t, "a", "f", "enum", { P: 0, Q: 1 });
+  t = ops.setAgentPortField(t, "a", "c", "constraint", "c < 5");
+  return ops.createAgent(t, { name: "b", inputs: [{ name: "bx", width: 4 }], outputs: [] });
+}
+const seqsOf = (text, agent) => ops.parseQuvm(text).agents.find((a) => a.name === agent).sequences;
+
+test("addAgentSequence: flow entries, the defaults left out, one list per agent", () => {
+  let t = seqBench();
+  t = ops.addAgentSequence(t, "a", { name: "one", kind: "random", count: 1 });
+  t = ops.addAgentSequence(t, "a", { name: "many", kind: "random", count: 100 });
+  t = ops.addAgentSequence(t, "a", { name: "walk", kind: "incrementing", field: "x" });
+  t = ops.addAgentSequence(t, "a", { name: "box", kind: "nested", steps: ["one", "many", "one"] });
+  assert.deepEqual(seqsOf(t, "a"), [
+    { name: "one", count: 1 },
+    { name: "many" },
+    { name: "walk", kind: "incrementing", field: "x" },
+    { name: "box", kind: "nested", steps: ["one", "many", "one"] },
+  ]);
+  assert.match(t, /^ {6}- \{ name: one, count: 1 \}$/m, `not a one-line flow entry:\n${t}`);
+  assert.match(t, /^ {6}- \{ name: box, kind: nested, steps: \[ one, many, one \] \}$/m);
+  assert.equal(seqsOf(t, "b"), undefined, "the other agent got a library");
+  assert.throws(() => ops.addAgentSequence(t, "nope", { name: "z", kind: "random" }), /does not exist/);
+});
+
+test("addAgentSequence: the shapes QuickUVM refuses are refused first", () => {
+  const t = ops.addAgentSequence(seqBench(), "a", { name: "one", kind: "random" });
+  const add = (spec) => () => ops.addAgentSequence(t, "a", spec);
+  assert.throws(add({ name: "s", kind: "random", count: 0 }), />= 1/);
+  assert.throws(add({ name: "s", kind: "incrementing" }), /needs the field/);
+  assert.throws(add({ name: "s", kind: "incrementing", field: "f" }), /cannot be stepped/); // enum
+  assert.throws(add({ name: "s", kind: "incrementing", field: "c" }), /cannot be stepped/); // constrained
+  assert.throws(add({ name: "s", kind: "incrementing", field: "y" }), /cannot be stepped/); // sampled
+  assert.throws(add({ name: "s", kind: "random", field: "x" }), /incrementing sequence only/);
+  assert.throws(add({ name: "s", kind: "nested" }), /at least one step/);
+  assert.throws(add({ name: "s", kind: "nested", steps: ["s"] }), /itself/);
+  assert.throws(add({ name: "s", kind: "nested", steps: ["nope"] }), /not a plain sequence/);
+  assert.throws(add({ name: "s", kind: "nested", steps: ["one"], count: 3 }), /no item count/);
+  assert.throws(add({ name: "s", kind: "random", steps: ["one"] }), /nested sequence only/);
+  assert.throws(add({ name: "s", kind: "sideways" }), /unknown kind/);
+  // a nested sequence is not a step of another one (no cycles)
+  const nested = ops.addAgentSequence(t, "a", { name: "n", kind: "nested", steps: ["one"] });
+  assert.throws(
+    () => ops.addAgentSequence(nested, "a", { name: "m", kind: "nested", steps: ["n"] }),
+    /not a plain sequence/
+  );
+  assert.deepEqual(ops.incrementableFields(ops.parseQuvm(t).agents[0]), ["x"]);
+  assert.deepEqual(ops.nestableSteps(ops.parseQuvm(nested).agents[0], "n"), ["one"]);
+});
+
+test("sequenceNameBlocker: the generated namespace, across agents (quick-uvm exits 0 on these)", () => {
+  let t = ops.addAgentSequence(seqBench(), "a", { name: "smoke", kind: "random" });
+  t = ops.addTest(t, "nightly");
+  t = ops.addVirtualSequence(t, { name: "both", mode: "parallel",
+    steps: [{ agent: "a", sequence: "a_seq" }, { agent: "b", sequence: "b_seq" }] });
+  t = ops.addScoreboard(t, { name: "chk", source: "a" });
+  const no = (name, re) => assert.match(ops.sequenceNameBlocker(t, name) ?? "(accepted)", re, name);
+  no("smoke", /agent "a" already has/); // the same name on ANOTHER agent is one file written twice
+  assert.throws(() => ops.addAgentSequence(t, "b", { name: "smoke", kind: "random" }), /already has/);
+  no("a_seq", /default sequence/);
+  no("b_seq", /default sequence/);
+  no("b_driver", /generates for agent "b"/);
+  no("a_seq_item", /generates for agent "a"/);
+  no("a_if", /generates for agent "a"/);
+  no("nightly", /is a test/);
+  no("s_test", /is a test/);
+  no("both", /virtual sequence/);
+  no("chk", /scoreboard/);
+  no("soc_top_env", /for the DUT/);
+  no("soc_top", /for the DUT/);
+  no("begin", /keyword/);
+  no("2fast", /not a SystemVerilog identifier/);
+  assert.equal(ops.sequenceNameBlocker(t, "burst"), null);
+  // with no `tests:` key QuickUVM generates `test1`
+  const bare = ops.removeTest(ops.removeTest(t, "nightly"), "s_test");
+  assert.equal(ops.parseQuvm(bare).tests, undefined);
+  assert.match(ops.sequenceNameBlocker(bare, "test1"), /is a test/);
+  // a VIP reference has no library of its own
+  const vip = ops.addVipAgent(t, "io", "../vip/io.qvip");
+  assert.throws(() => ops.addAgentSequence(vip, "io", { name: "z", kind: "random" }), /VIP reference/);
+});
+
+test("setAgentSequenceField: kind / count / field / steps with their cascades; a no-op is the ORIGINAL text", () => {
+  let t = ops.addAgentSequence(seqBench(), "a", { name: "one", kind: "random", count: 3 });
+  t = ops.addAgentSequence(t, "a", { name: "two", kind: "directed" });
+  const get = (text, name) => seqsOf(text, "a").find((s) => s.name === name);
+  // no-ops
+  assert.equal(ops.setAgentSequenceField(t, "a", "one", "count", 3), t);
+  assert.equal(ops.setAgentSequenceField(t, "a", "one", "kind", "random"), t);
+  assert.equal(ops.setAgentSequenceField(t, "a", "one", "kind", ""), t, "empty = the default kind");
+  // count: the default deletes the key
+  assert.deepEqual(get(ops.setAgentSequenceField(t, "a", "one", "count", 100), "one"), { name: "one" });
+  assert.deepEqual(get(ops.setAgentSequenceField(t, "a", "one", "count", ""), "one"), { name: "one" });
+  assert.throws(() => ops.setAgentSequenceField(t, "a", "one", "count", 0), />= 1/);
+  assert.throws(() => ops.setAgentSequenceField(t, "a", "one", "count", 1.5), />= 1/);
+  // -> incrementing needs its field; leaving it drops the field
+  assert.throws(() => ops.setAgentSequenceField(t, "a", "one", "kind", "incrementing"), /needs the field/);
+  let inc = ops.setAgentSequenceField(t, "a", "one", "kind", "incrementing", { field: "x" });
+  assert.deepEqual(get(inc, "one"), { name: "one", kind: "incrementing", count: 3, field: "x" });
+  assert.throws(() => ops.setAgentSequenceField(inc, "a", "one", "field", "f"), /cannot be stepped/);
+  inc = ops.setAgentSequenceField(inc, "a", "one", "kind", "directed");
+  assert.deepEqual(get(inc, "one"), { name: "one", kind: "directed", count: 3 });
+  // -> nested needs steps, loses its count; leaving it drops the steps
+  assert.throws(() => ops.setAgentSequenceField(t, "a", "two", "kind", "nested"), /at least one step/);
+  const nest = ops.setAgentSequenceField(t, "a", "two", "kind", "nested", { steps: ["one", "one"] });
+  assert.deepEqual(get(nest, "two"), { name: "two", kind: "nested", steps: ["one", "one"] });
+  assert.throws(() => ops.setAgentSequenceField(nest, "a", "two", "count", 5), /no item count/);
+  assert.throws(() => ops.setAgentSequenceField(nest, "a", "two", "steps", []), /at least one step/);
+  assert.throws(() => ops.setAgentSequenceField(nest, "a", "two", "steps", ["two"]), /itself/);
+  // a STEP of a nested sequence cannot become nested
+  assert.throws(
+    () => ops.setAgentSequenceField(nest, "a", "one", "kind", "nested", { steps: ["two"] }),
+    /is a step of two/
+  );
+  assert.deepEqual(
+    get(ops.setAgentSequenceField(nest, "a", "two", "kind", "error"), "two"),
+    { name: "two", kind: "error" }
+  );
+  assert.throws(() => ops.setAgentSequenceField(t, "a", "nope", "count", 5), /does not exist/);
+  // a test's count override goes when the sequence it selects becomes nested
+  let sel = ops.addTest(t, "t1");
+  sel = ops.setTestSequence(sel, "t1", { agent: "a", name: "two", count: 7 });
+  sel = ops.setAgentSequenceField(sel, "a", "two", "kind", "nested", { steps: ["one"] });
+  assert.deepEqual(ops.parseQuvm(sel).tests.find((x) => x.name === "t1").sequence, { agent: "a", name: "two" });
+  // a hand-written comment and an unknown key on the entry survive an edit
+  const hand = t.replace("- { name: one, count: 3 }", "- { name: one, count: 3, mine: 1 } # keep");
+  assert.notEqual(hand, t);
+  const edited = ops.setAgentSequenceField(hand, "a", "one", "count", 9);
+  assert.match(edited, /- \{ name: one, count: 9, mine: 1 \} # keep/, edited);
+});
+
+test("removeAgentSequence: the cascade (nested steps, vseq steps, test selectors); missing = ORIGINAL text", () => {
+  let t = ops.addAgentSequence(seqBench(), "a", { name: "one", kind: "random" });
+  t = ops.addAgentSequence(t, "a", { name: "two", kind: "random" });
+  t = ops.addAgentSequence(t, "a", { name: "only_one", kind: "nested", steps: ["one", "one"] });
+  t = ops.addAgentSequence(t, "a", { name: "mixed", kind: "nested", steps: ["one", "two", "one"] });
+  t = ops.addAgentSequence(t, "b", { name: "bseq", kind: "random" });
+  t = ops.addVirtualSequence(t, { name: "v_one", mode: "sequential", steps: [{ agent: "a", sequence: "one" }] });
+  t = ops.addVirtualSequence(t, { name: "v_nested", mode: "sequential", steps: [{ agent: "a", sequence: "only_one" }] });
+  t = ops.addVirtualSequence(t, { name: "v_mixed", mode: "parallel",
+    steps: [{ agent: "a", sequence: "one" }, { agent: "b", sequence: "bseq" }] });
+  for (const [name, f] of [
+    ["t_one", (x) => ops.setTestSequence(x, "t_one", { agent: "a", name: "one", count: 4 })],
+    ["t_nested", (x) => ops.setTestSequence(x, "t_nested", { agent: "a", name: "only_one" })],
+    ["t_two", (x) => ops.setTestSequence(x, "t_two", { agent: "a", name: "two" })],
+    ["t_vseq", (x) => ops.setTestField(x, "t_vseq", "vseq", "v_one")],
+    ["t_vmixed", (x) => ops.setTestField(x, "t_vmixed", "vseq", "v_mixed")],
+  ]) {
+    t = f(ops.addTest(t, name));
+  }
+  assert.equal(ops.removeAgentSequence(t, "a", "nope"), t);
+  assert.equal(ops.removeAgentSequence(t, "nope", "one"), t);
+  assert.equal(ops.sequenceCascade(t, "a", "nope"), null);
+  assert.deepEqual(ops.sequenceCascade(t, "a", "one"), {
+    nestedEdited: ["mixed"],
+    nestedRemoved: ["only_one"],
+    tests: ["t_one", "t_nested"],
+    vseqsEdited: ["v_mixed"],
+    vseqsRemoved: ["v_one", "v_nested"],
+    vseqTests: ["t_vseq"],
+  });
+  const out = ops.parseQuvm(ops.removeAgentSequence(t, "a", "one"));
+  assert.deepEqual(out.agents[0].sequences, [{ name: "two" }, { name: "mixed", kind: "nested", steps: ["two"] }]);
+  assert.deepEqual(out.virtual_sequences, [
+    { name: "v_mixed", mode: "parallel", body: [{ agent: "b", sequence: "bseq" }] },
+  ]);
+  const byName = Object.fromEntries(out.tests.map((x) => [x.name, x]));
+  assert.equal(byName.t_one.sequence, undefined);
+  assert.equal(byName.t_nested.sequence, undefined);
+  assert.deepEqual(byName.t_two.sequence, { agent: "a", name: "two" });
+  assert.equal(byName.t_vseq.vseq, undefined);
+  assert.equal(byName.t_vmixed.vseq, "v_mixed");
+  // the last sequence takes the `sequences` key with it (absent == empty for the generator)
+  const last = ops.removeAgentSequence(t, "b", "bseq");
+  assert.equal("sequences" in ops.parseQuvm(last).agents[1], false);
+  assert.equal(ops.parseQuvm(last).virtual_sequences.find((v) => v.name === "v_mixed").body.length, 1);
+});
+
+test("setTestSequence: exclusive with vseq, the walls of the selector, the no-op invariant", () => {
+  let t = ops.addAgentSequence(seqBench(), "a", { name: "one", kind: "random" });
+  t = ops.addAgentSequence(t, "a", { name: "box", kind: "nested", steps: ["one"] });
+  t = ops.addVirtualSequence(t, { name: "v", mode: "sequential", steps: [{ agent: "a", sequence: "one" }] });
+  t = ops.addTest(t, "t1");
+  const test1 = (text) => ops.parseQuvm(text).tests.find((x) => x.name === "t1");
+  const sel = ops.setTestSequence(t, "t1", { agent: "a", name: "one" });
+  assert.match(sel, /- \{ name: t1, sequence: \{ agent: a, name: one \} \}/, sel);
+  assert.equal(ops.setTestSequence(sel, "t1", { agent: "a", name: "one" }), sel, "a no-op re-serialised");
+  assert.deepEqual(test1(ops.setTestSequence(sel, "t1", { agent: "a", name: "one", count: 9 })).sequence,
+    { agent: "a", name: "one", count: 9 });
+  // sequence <-> vseq: QuickUVM refuses both on one test
+  const v = ops.setTestField(sel, "t1", "vseq", "v");
+  assert.deepEqual(test1(v), { name: "t1", vseq: "v" });
+  assert.deepEqual(test1(ops.setTestSequence(v, "t1", { agent: "a", name: "box" })),
+    { name: "t1", sequence: { agent: "a", name: "box" } });
+  // removal
+  assert.deepEqual(test1(ops.setTestSequence(sel, "t1", undefined)), { name: "t1" });
+  assert.equal(ops.setTestSequence(t, "t1", undefined), t);
+  // the walls
+  assert.throws(() => ops.setTestSequence(t, "nope", { agent: "a", name: "one" }), /does not exist/);
+  assert.throws(() => ops.setTestSequence(t, "t1", { agent: "zz", name: "one" }), /does not exist/);
+  assert.throws(() => ops.setTestSequence(t, "t1", { agent: "a", name: "zz" }), /not a sequence of agent/);
+  assert.throws(() => ops.setTestSequence(t, "t1", { agent: "a", name: "box", count: 2 }), /no item count/);
+  assert.throws(() => ops.setTestSequence(t, "t1", { agent: "a", name: "one", count: 0 }), />= 1/);
+  const passive = ops.setAgentActive(t, "a", false);
+  assert.throws(() => ops.setTestSequence(passive, "t1", { agent: "a", name: "one" }), /passive agent/);
+  const replicated = ops.setAgentField(t, "a", "replicas", 2);
+  assert.throws(() => ops.setTestSequence(replicated, "t1", { agent: "a", name: "one" }), /replicated/);
+  const responder = ops.setAgentField(t, "a", "mode", "responder");
+  assert.throws(() => ops.setTestSequence(responder, "t1", { agent: "a", name: "one" }), /responder/);
+});
+
+test("removeAgent / renameAgent: a test's sequence selector follows the agent", () => {
+  let t = ops.addAgentSequence(seqBench(), "a", { name: "one", kind: "random" });
+  t = ops.setTestSequence(ops.addTest(t, "t1"), "t1", { agent: "a", name: "one" });
+  const renamed = ops.parseQuvm(ops.renameAgent(t, "a", "front"));
+  assert.deepEqual(renamed.tests.find((x) => x.name === "t1").sequence, { agent: "front", name: "one" });
+  const removed = ops.parseQuvm(ops.removeAgent(t, "a"));
+  assert.deepEqual(removed.tests.find((x) => x.name === "t1"), { name: "t1" });
+});
+
+test("C predictor: legal on the bench's only single-stream scoreboard — every other edit is refused first", () => {
+  let t = ops.setDut(ops.newConfigText("s"), DUT);
+  t = ops.createAgent(t, { name: "a", inputs: [{ name: "x", width: 4 }], outputs: [{ name: "y", width: 4 }] });
+  t = ops.createAgent(t, { name: "b", inputs: [{ name: "bx", width: 4 }], outputs: [{ name: "by", width: 4 }] });
+  const one = ops.addScoreboard(t, { name: "sb1", source: "a" });
+  const blocker = (text, name) => ops.cPredictorBlocker(ops.parseQuvm(text), name);
+  assert.equal(blocker(one, "sb1"), null);
+  assert.equal(blocker(one, "nope"), null, "an unknown scoreboard has nothing to refuse");
+  const c = ops.setScoreboardField(one, "sb1", "reference_model.language", "c");
+  assert.deepEqual(ops.parseQuvm(c).analysis.scoreboards[0].reference_model, { language: "c" });
+  // a second scoreboard next to a C one, a monitor or a window on it
+  assert.throws(() => ops.addScoreboard(c, { name: "sb2", source: "b" }), /predicts in C.*only scoreboard/);
+  assert.throws(() => ops.setScoreboardField(c, "sb1", "monitor", "b"), /two-stream/);
+  assert.throws(() => ops.setScoreboardField(c, "sb1", "window.boundary", "y"), /windowed/);
+  // ... and back to SystemVerilog frees all three
+  const sv = ops.setScoreboardField(c, "sb1", "reference_model.language", "sv");
+  assert.equal(ops.parseQuvm(sv).analysis.scoreboards[0].reference_model, undefined);
+  const two = ops.addScoreboard(sv, { name: "sb2", source: "b" });
+  // with two scoreboards the language cannot be set on either
+  assert.match(blocker(two, "sb1"), /only scoreboard/);
+  assert.throws(() => ops.setScoreboardField(two, "sb2", "reference_model.language", "c"), /only scoreboard/);
+  // the other shapes QuickUVM refuses
+  assert.match(blocker(ops.setScoreboardField(one, "sb1", "monitor", "b"), "sb1"), /two-stream/);
+  assert.match(blocker(ops.setAgentField(one, "b", "replicas", 2), "sb1"), /replicated/);
+  const wide = ops.setAgentPortWidth(one, "a", "x", 65);
+  assert.match(blocker(wide, "sb1"), /at most 64 bits/);
+  assert.equal(blocker(ops.setAgentPortWidth(one, "a", "x", 64), "sb1"), null);
+  // an edit that is not about the predictor still works next to a legal C one
+  assert.equal(ops.parseQuvm(ops.setScoreboardField(c, "sb1", "max_latency", 5)).analysis.scoreboards[0].max_latency, 5);
+});
+
+// ---- review of the sequence library (D28): each case was a reproduced defect
+
+test("review: an agent cannot be created or renamed onto a name its classes would share with a library sequence", () => {
+  // quick-uvm exits 0 and writes `front_seq.svh` once for two classes
+  const t = ops.addAgentSequence(seqBench(), "a", { name: "front_seq", kind: "random" });
+  assert.throws(() => ops.renameAgent(t, "b", "front"), /would generate a class "front_seq".*sequence of agent "a"/);
+  assert.throws(
+    () => ops.createAgent(t, { name: "front", inputs: [{ name: "q", width: 1 }], outputs: [] }),
+    /would generate a class "front_seq"/
+  );
+  const drv = ops.addAgentSequence(seqBench(), "a", { name: "front_driver", kind: "random" });
+  assert.throws(() => ops.renameAgent(drv, "b", "front"), /front_driver/);
+  // an unrelated name still works, and so does the agent's own rename
+  assert.equal(ops.parseQuvm(ops.renameAgent(t, "b", "back")).agents[1].name, "back");
+  assert.equal(ops.parseQuvm(ops.renameAgent(t, "a", "first")).agents[0].name, "first");
+  // a test / a virtual sequence named like a library sequence: refused by the mutation too
+  assert.throws(() => ops.addTest(t, "front_seq"), /is a sequence of agent "a"/);
+  assert.throws(
+    () => ops.addVirtualSequence(t, { name: "front_seq", mode: "sequential", steps: [{ agent: "a", sequence: "a_seq" }] }),
+    /is a sequence of agent "a"/
+  );
+});
+
+test("review: sequenceNameBlocker knows the per-scoreboard files and the bench-wide names; survives a half-typed file", () => {
+  let t = ops.addScoreboard(seqBench(), { name: "chk", source: "a" });
+  t = ops.addScoreboard(t, { name: "chk2", source: "b" });
+  for (const n of ["soc_top_chk_scoreboard", "soc_top_chk2_reference_model", "tb_top", "clkgen", "env_vseq_base"]) {
+    assert.notEqual(ops.sequenceNameBlocker(t, n), null, n);
+  }
+  assert.match(ops.sequenceNameBlocker(t.replace(/^project:/m, "top_name: my_top\nproject:"), "my_top"), /every bench/);
+  // shapes a file being typed can have: no throw
+  for (const junk of [
+    "analysis: { scoreboards: 5 }\n",
+    "tests: [ null, 7, { name: t } ]\nvirtual_sequences: 3\n",
+    "agents: [ null, { name: a, sequences: 5 }, { name: b, sequences: [ null, x, {} ] } ]\n",
+  ]) {
+    assert.equal(ops.sequenceNameBlocker(junk, "fresh"), null, junk);
+  }
+});
+
+test("review: a no-op is judged on effective values — a hand-written default is not a change", () => {
+  const hand = seqBench().replace(
+    "  - name: b\n",
+    "    sequences:\n      - name: one\n        kind: random\n        count: 100   # mine\n  - name: b\n"
+  );
+  assert.deepEqual(seqsOf(hand, "a"), [{ name: "one", kind: "random", count: 100 }]);
+  assert.equal(ops.setAgentSequenceField(hand, "a", "one", "count", 100), hand);
+  assert.equal(ops.setAgentSequenceField(hand, "a", "one", "kind", "random"), hand);
+  assert.equal(ops.setAgentSequenceField(hand, "a", "one", "count", ""), hand);
+  assert.equal(seqsOf(ops.setAgentSequenceField(hand, "a", "one", "count", 5), "a")[0].count, 5);
+});
+
+test("review: setTestSequence edits a hand-written selector in place (key order, comments, block style)", () => {
+  let t = ops.addAgentSequence(seqBench(), "a", { name: "one", kind: "random" });
+  t = ops.addTest(t, "t1");
+  const flow = t.replace("- { name: t1 }", "- { name: t1, sequence: { name: one, agent: a } }");
+  assert.notEqual(flow, t);
+  assert.equal(ops.setTestSequence(flow, "t1", { agent: "a", name: "one" }), flow, "key order is not a change");
+  const block = t.replace(
+    "- { name: t1 }",
+    "- name: t1\n    sequence:\n      agent: a   # which agent\n      name: one\n      count: 7"
+  );
+  const out = ops.setTestSequence(block, "t1", { agent: "a", name: "one", count: 8 });
+  assert.match(out, /agent: a +# which agent/, out);
+  assert.match(out, /count: 8/);
+  assert.match(ops.setTestSequence(block, "t1", { agent: "a", name: "one" }), /name: one\n(?! {6}count)/);
+});
+
+test("review: a virtual sequence that goes takes the tests' vseq with it (removeVirtualSequence, removeAgent)", () => {
+  let t = ops.addVirtualSequence(seqBench(), { name: "only_a", mode: "sequential", steps: [{ agent: "a", sequence: "a_seq" }] });
+  t = ops.addVirtualSequence(t, { name: "both", mode: "parallel",
+    steps: [{ agent: "a", sequence: "a_seq" }, { agent: "b", sequence: "b_seq" }] });
+  t = ops.setTestField(ops.addTest(t, "t_a"), "t_a", "vseq", "only_a");
+  t = ops.setTestField(ops.addTest(t, "t_both"), "t_both", "vseq", "both");
+  const tests = (text) => Object.fromEntries(ops.parseQuvm(text).tests.map((x) => [x.name, x.vseq]));
+  assert.deepEqual(tests(ops.removeVirtualSequence(t, "only_a")), { s_test: undefined, t_a: undefined, t_both: "both" });
+  // removing agent a: `only_a` goes whole (its test with it), `both` keeps a step
+  assert.deepEqual(tests(ops.removeAgent(t, "a")), { s_test: undefined, t_a: undefined, t_both: "both" });
+});
+
+test("review: removeAgentSequence leaves a hand-written empty virtual_sequences alone; an aliased library is not edited", () => {
+  const t = ops.addAgentSequence(seqBench(), "a", { name: "one", kind: "random" }) + "virtual_sequences: []\n";
+  assert.match(ops.removeAgentSequence(t, "a", "one"), /^virtual_sequences: \[\]$/m);
+  const aliased = [
+    "project: { name: s }",
+    "lib: &lib",
+    "  - { name: one }",
+    "agents:",
+    "  - { name: a, interface: a_if, sequence_item: a_item, ports: { inputs: [ { name: x } ] }, sequences: *lib }",
+    "",
+  ].join("\n");
+  assert.throws(() => ops.addAgentSequence(aliased, "a", { name: "fresh", kind: "random" }), /alias/);
+  assert.equal(ops.removeAgentSequence(aliased, "a", "one"), aliased);
+  assert.equal(ops.sequenceCascade(aliased, "a", "one"), null);
+});
+
+test("review: the C predictor's walls stop only the edit that breaks one — a file with two C scoreboards can be repaired", () => {
+  let t = ops.addScoreboard(seqBench(), { name: "sb1", source: "a" });
+  t = ops.addScoreboard(t, { name: "sb2", source: "b" });
+  const twoC = t
+    .replace("{ name: sb1, source: a }", "{ name: sb1, source: a, reference_model: { language: c } }")
+    .replace("{ name: sb2, source: b }", "{ name: sb2, source: b, reference_model: { language: c } }");
+  assert.equal(ops.parseQuvm(twoC).analysis.scoreboards.filter((s) => s.reference_model).length, 2);
+  // the repair, one scoreboard at a time (it used to throw about the OTHER one)
+  let fixed = ops.setScoreboardField(twoC, "sb1", "reference_model.language", "sv");
+  fixed = ops.setScoreboardField(fixed, "sb2", "reference_model.language", "sv");
+  assert.equal(ops.parseQuvm(fixed).analysis.scoreboards.some((s) => s.reference_model), false);
+  // an unrelated edit on the broken file goes through
+  assert.equal(ops.parseQuvm(ops.setScoreboardField(twoC, "sb1", "max_latency", 3)).analysis.scoreboards[0].max_latency, 3);
+  // (on the single-C bench the same edit is new, and refused — the test above)
+  // the 64-bit wall counts packed dimensions and struct members, as the generator does
+  const one = ops.addScoreboard(seqBench(), { name: "sb1", source: "a" });
+  const blocker = (text) => ops.cPredictorBlocker(ops.parseQuvm(text), "sb1");
+  assert.match(blocker(one.replace("{ name: x, width: 4 }", "{ name: x, packed_dims: [ 4, 32 ] }")), /128 bits/);
+  assert.match(
+    blocker(one.replace("{ name: x, width: 4 }", "{ name: x, struct: [ { name: p, width: 40 }, { name: q, width: 40 } ] }")),
+    /80 bits/
+  );
+  assert.equal(blocker(one.replace("{ name: x, width: 4 }", "{ name: x, packed_dims: [ 4, 8 ] }")), null);
+});
+
+// ---- second review (D28): each case was a reproduced defect
+
+test("review 2: a rename carries the agent's DEFAULT sequence in virtual-sequence steps; a library sequence keeps its name", () => {
+  let t = ops.addAgentSequence(seqBench(), "a", { name: "burst", kind: "random" });
+  t = ops.addVirtualSequence(t, { name: "v", mode: "sequential",
+    steps: [{ agent: "a", sequence: "a_seq" }, { agent: "a", sequence: "burst" }, { agent: "b", sequence: "b_seq" }] });
+  const body = ops.parseQuvm(ops.renameAgent(t, "a", "front")).virtual_sequences[0].body;
+  assert.deepEqual(body, [
+    { agent: "front", sequence: "front_seq" },
+    { agent: "front", sequence: "burst" },
+    { agent: "b", sequence: "b_seq" },
+  ]);
+});
+
+test("review 2: the names createAgent itself writes, and the register model's classes, are in the wall", () => {
+  // `<agent>_if` / `<agent>_seq_item` from the agent's side
+  const t = ops.addAgentSequence(seqBench(), "a", { name: "late_if", kind: "random" });
+  assert.throws(() => ops.createAgent(t, { name: "late", inputs: [{ name: "q", width: 1 }], outputs: [] }), /late_if/);
+  const u = ops.addAgentSequence(seqBench(), "a", { name: "late_seq_item", kind: "random" });
+  assert.throws(() => ops.renameAgent(u, "b", "late"), /late_seq_item/);
+  // the generated register test is `class reg_test` (its file is <dut>_reg_test.svh)
+  const ral = ops.addRegisterModel(seqBench(), { package: "my_reg_pkg", block: "my_reg_block", bus_agent: "a" });
+  for (const n of ["reg_test", "reg_adapter", "my_reg_pkg", "my_reg_block"]) {
+    assert.match(ops.sequenceNameBlocker(ral, n) ?? "(accepted)", /register model/, n);
+  }
+  assert.throws(() => ops.addTest(ral, "reg_test"), /register model/);
+  assert.equal(ops.sequenceNameBlocker(seqBench(), "reg_test"), null, "without a register model the name is free");
+  const off = ops.setRegisterModelField(ral, "reg_test", false);
+  assert.equal(ops.sequenceNameBlocker(off, "reg_test"), null, "with the generated test switched off too");
+  assert.match(ops.sequenceNameBlocker(ops.setRegisterModelField(ral, "csr_tests", ["rw"]), "soc_top_csr_rw_test"), /register model/);
+});
+
+test("review 2: the generator's YAML is 1.1 and it tests truthiness — the rules read values its way", () => {
+  // `enum:` with no value and `type: null` are "not typed"; `randomize: no` is false
+  const t = seqBench()
+    .replace("{ name: x, width: 4 }", "{ name: x, width: 4, enum: , type: null }")
+    .replace("{ name: bx, width: 4 }", "{ name: bx, width: 4, randomize: no }");
+  const cfg = ops.parseQuvm(t);
+  assert.deepEqual(ops.incrementableFields(cfg.agents[0]), ["x"]);
+  assert.deepEqual(ops.incrementableFields(cfg.agents[1]), []);
+  // `proactive: yes` is a hybrid; `active: no` is passive
+  assert.equal(ops.testSequenceBlocker({ name: "r", mode: "responder", proactive: "yes" }), null);
+  assert.match(ops.testSequenceBlocker({ name: "r", mode: "responder", proactive: "no" }), /responder/);
+  assert.match(ops.testSequenceBlocker({ name: "p", active: "no" }), /passive/);
+  assert.equal(ops.testSequenceBlocker({ name: "p", active: "yes" }), null);
+});
+
+test("review 2: a C scoreboard already in violation can be repaired one wall at a time; an aliased library says so on an edit", () => {
+  // two-stream AND a replicated agent: clearing the monitor uncovers the next reason
+  let t = ops.addScoreboard(seqBench(), { name: "sb1", source: "a", monitor: "b" });
+  t = t.replace("{ name: sb1, source: a, monitor: b }", "{ name: sb1, source: a, monitor: b, reference_model: { language: c } }");
+  t = ops.setAgentField(t, "b", "replicas", 2);
+  const cleared = ops.setScoreboardField(t, "sb1", "monitor", "");
+  assert.equal(ops.parseQuvm(cleared).analysis.scoreboards[0].monitor, undefined);
+  const aliased = [
+    "project: { name: s }",
+    "lib: &lib",
+    "  - { name: one }",
+    "agents:",
+    "  - { name: a, interface: a_if, sequence_item: a_item, ports: { inputs: [ { name: x } ] }, sequences: *lib }",
+    "",
+  ].join("\n");
+  assert.throws(() => ops.setAgentSequenceField(aliased, "a", "one", "count", 5), /alias/);
 });
 
 if (failures) {

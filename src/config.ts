@@ -7,7 +7,15 @@
 import * as path from "path";
 import * as vscode from "vscode";
 import { parseDocument } from "yaml";
-import { checkConfig, Finding, RESET_CODE, WIDTH_CODE } from "./configcheck";
+import {
+  AGENT_NAMES_CODE,
+  checkConfig,
+  CONSTRAINT_CODE,
+  Finding,
+  RESET_CODE,
+  SB_FIRST_CODE,
+  WIDTH_CODE,
+} from "./configcheck";
 import { ProjectModel } from "./model";
 import { OverlayConfig, StatusDeco } from "./protocol";
 import { decosFromFindings, statusIdsTree, type ElementStatus } from "./status";
@@ -15,7 +23,8 @@ import { changedSpan, minimalEdit, wholeLines } from "./textedit";
 import { overlayOf } from "./overlay";
 import { QuvmConfig } from "./quickuvm";
 import { docParseError, parseQuvm, type QuvmParseError } from "./yamlops";
-import { newConfigText, topConfigPaths } from "./yamlops";
+import { isComposedChild, newConfigText, topConfigPaths } from "./yamlops";
+import { enumClashes } from "./quickuvm";
 
 // re-export: the width quick-fix code lives in the pure core
 export { WIDTH_CODE } from "./configcheck";
@@ -235,6 +244,26 @@ export class ConfigService implements vscode.Disposable {
     return vscode.Uri.file(pick);
   }
 
+  /** Is the config at `uri` referenced as `subenvs[].config` by another one of
+   *  the workspace? (the pure predicate is yamlops' `isComposedChild`) */
+  private async referencedByAnotherConfig(uri: vscode.Uri): Promise<boolean> {
+    try {
+      const found = await vscode.workspace.findFiles(GLOB, "**/node_modules/**");
+      if (found.length < 2) {
+        return false;
+      }
+      const files = await Promise.all(
+        found.map(async (u) => ({
+          path: u.fsPath,
+          text: Buffer.from(await vscode.workspace.fs.readFile(u)).toString("utf8"),
+        }))
+      );
+      return isComposedChild(files, uri.fsPath);
+    } catch {
+      return false;
+    }
+  }
+
   /**
    * Did the last `ensureConfig` CREATE the file (rather than find an existing one)?
    *
@@ -415,7 +444,28 @@ export class ConfigService implements vscode.Disposable {
     await this.loadChildAgents();
     // the validation core is PURE (configcheck.ts, tested); here we only map
     // findings -> vscode.Diagnostic with the localized messages (D19)
-    const res = checkConfig(ydoc, this.current, this.model);
+    // Two agents of a FLAT config whose enums share a value name: an error for
+    // a bench of its own, fine when a parent composes this block (each agent
+    // then has its own package). Only that rare state costs the workspace scan.
+    let composedChild = false;
+    let res: ReturnType<typeof checkConfig>;
+    try {
+      if (enumClashes(this.current).some((c) => c.agentIndex !== c.otherAgentIndex)) {
+        composedChild = await this.referencedByAnotherConfig(doc.uri);
+      }
+      res = checkConfig(ydoc, this.current, this.model, {
+        composedChild,
+        // quick-uvm runs on this machine: names that differ only by letter
+        // case are one generated file where the file system ignores case
+        caseInsensitiveFs: process.platform === "win32" || process.platform === "darwin",
+      });
+    } catch (e) {
+      // the checks are defensive and tested on junk shapes; if one still throws
+      // on a file being typed, the YAML errors above must reach Problems and
+      // the diagram must keep its overlay — not a dead refresh
+      this.log.appendLine(`[config] the model<->YAML checks failed: ${(e as Error).message}`);
+      res = { findings: [], orphans: [] };
+    }
     // the status decorations for the diagram (docs/05): pure derivation from
     // the same findings; extension.ts posts them at onOverlay
     this.decorations = decosFromFindings(res.findings);
@@ -513,7 +563,10 @@ export class ConfigService implements vscode.Disposable {
 
 /** The YAML quick-fixes of the findings that carry a `code` (docs/03): "update
  *  the width to N" on WIDTH_CODE, "let the testbench top drive the reset" on
- *  RESET_CODE. The diagram offers the same repairs through `StatusDeco.fixes`. */
+ *  RESET_CODE, the constraints' closing semicolons on CONSTRAINT_CODE, the
+ *  source agent moved first on SB_FIRST_CODE, an agent's own names on
+ *  AGENT_NAMES_CODE. The diagram offers the same
+ *  repairs through `StatusDeco.fixes`. */
 export class ConfigFixProvider implements vscode.CodeActionProvider {
   static readonly metadata: vscode.CodeActionProviderMetadata = {
     providedCodeActionKinds: [vscode.CodeActionKind.QuickFix],
@@ -549,6 +602,41 @@ export class ConfigFixProvider implements vscode.CodeActionProvider {
           title: fix.title,
           arguments: [port, repair],
         };
+        actions.push(fix);
+        continue;
+      }
+      if (code === CONSTRAINT_CODE) {
+        const fix = new vscode.CodeAction(
+          vscode.l10n.t('Remove the closing ";" from the constraints'),
+          vscode.CodeActionKind.QuickFix
+        );
+        fix.diagnostics = [d];
+        fix.isPreferred = true;
+        fix.command = { command: "quickuvm.fixConstraintSemicolons", title: fix.title };
+        actions.push(fix);
+        continue;
+      }
+      if (code.startsWith(`${AGENT_NAMES_CODE}:`)) {
+        const agent = code.slice(AGENT_NAMES_CODE.length + 1);
+        const fix = new vscode.CodeAction(
+          vscode.l10n.t('Give "{0}" an interface and a sequence item of its own', agent),
+          vscode.CodeActionKind.QuickFix
+        );
+        fix.diagnostics = [d];
+        fix.isPreferred = true;
+        fix.command = { command: "quickuvm.giveAgentOwnNames", title: fix.title, arguments: [agent] };
+        actions.push(fix);
+        continue;
+      }
+      if (code.startsWith(`${SB_FIRST_CODE}:`)) {
+        const agent = code.slice(SB_FIRST_CODE.length + 1);
+        const fix = new vscode.CodeAction(
+          vscode.l10n.t('Make "{0}" the first agent', agent),
+          vscode.CodeActionKind.QuickFix
+        );
+        fix.diagnostics = [d];
+        fix.isPreferred = true;
+        fix.command = { command: "quickuvm.makeAgentFirst", title: fix.title, arguments: [agent] };
         actions.push(fix);
         continue;
       }
@@ -631,6 +719,157 @@ function findingMessage(f: Finding): string {
         'Coverage names agent "{0}", which does not exist in this configuration',
         String(p.agent)
       );
+    case "sequence-unusable": {
+      const reason = ((): string => {
+        switch (String(p.why)) {
+          case "unknown-agent":
+            return vscode.l10n.t("the agent does not exist in this configuration");
+          case "unknown-sequence":
+            return vscode.l10n.t("the agent has no sequence of that name");
+          case "passive":
+            return vscode.l10n.t("a passive agent builds no sequencer");
+          case "responder":
+            return vscode.l10n.t("a responder's sequencer is owned by its responder sequence");
+          case "multi-instance":
+            return vscode.l10n.t(
+              "a replicated or multi-instance agent runs its default sequence on every instance"
+            );
+          case "count-on-nested":
+            return vscode.l10n.t("a nested sequence has no item count to override");
+          case "field":
+            return vscode.l10n.t(
+              'it steps "{0}", which is not a plain, randomizable input port without enum or constraint',
+              String(p.detail ?? "")
+            );
+          case "step":
+            return vscode.l10n.t('its step "{0}" is not a plain sequence of the agent', String(p.detail ?? ""));
+          default:
+            return vscode.l10n.t("a nested sequence needs at least one step");
+        }
+      })();
+      return p.what === "test"
+        ? vscode.l10n.t(
+            'Test "{0}" runs sequence "{1}" of agent "{2}": {3} — quick-uvm refuses it',
+            String(p.owner),
+            String(p.sequence),
+            String(p.agent),
+            reason
+          )
+        : p.what === "vseq"
+          ? vscode.l10n.t(
+              'Virtual sequence "{0}" starts "{1}" on agent "{2}": {3} — quick-uvm refuses it',
+              String(p.owner),
+              String(p.sequence),
+              String(p.agent),
+              reason
+            )
+          : vscode.l10n.t(
+              'Sequence "{0}" of agent "{1}": {2} — quick-uvm refuses it',
+              String(p.owner),
+              String(p.agent),
+              reason
+            );
+    }
+    case "enum-clash":
+      if (p.composed) {
+        return vscode.l10n.t(
+          'The enum of port "{0}" (agent "{1}") declares {2}, and so does the enum of port "{3}" (agent "{4}"). Composed into its parent bench each agent has its own package, and this compiles; generated as a bench of its own, this configuration puts both into one package, where a value name can exist once, and would not compile.',
+          String(p.port),
+          String(p.agent),
+          String(p.values),
+          String(p.otherPort),
+          String(p.otherAgent)
+        );
+      }
+      return vscode.l10n.t(
+        'The enum of port "{0}" (agent "{1}") declares {2}, and so does the enum of port "{3}" (agent "{4}"): both are generated into one package, where a value name can exist once — the bench would generate and not compile. Rename the values on one side (a prefix is enough).',
+        String(p.port),
+        String(p.agent),
+        String(p.values),
+        String(p.otherPort),
+        String(p.otherAgent)
+      );
+    case "agent-name-shared":
+      if (p.field === "name") {
+        return vscode.l10n.t(
+          'Agents "{0}" and "{1}" have names that differ only by letter case: where the file system ignores case (Windows, macOS) quick-uvm writes one set of files for both, and the bench would generate and not compile. Rename one of them.',
+          String(p.otherAgent),
+          String(p.agent)
+        );
+      }
+      if (p.caseOnly) {
+        return p.field === "interface"
+          ? vscode.l10n.t(
+              'Agents "{0}" and "{1}" name the interface "{2}" and "{3}", which differ only by letter case: where the file system ignores case (Windows, macOS) quick-uvm writes one file for both, and the bench would generate and not compile. Name them apart.',
+              String(p.otherAgent),
+              String(p.agent),
+              String(p.otherName),
+              String(p.name)
+            )
+          : vscode.l10n.t(
+              'Agents "{0}" and "{1}" name the sequence item "{2}" and "{3}", which differ only by letter case: where the file system ignores case (Windows, macOS) quick-uvm writes one file for both, and the bench would generate and not compile. Name them apart.',
+              String(p.otherAgent),
+              String(p.agent),
+              String(p.otherName),
+              String(p.name)
+            );
+      }
+      if (p.field === "interface") {
+        return p.blocked
+          ? vscode.l10n.t(
+              'Agents "{0}" and "{1}" both name the interface "{2}": quick-uvm writes one file, {2}.sv, the second agent\'s over the first\'s — the bench would generate and not compile. Name them apart in the YAML.',
+              String(p.otherAgent),
+              String(p.agent),
+              String(p.name)
+            )
+          : vscode.l10n.t(
+              'Agents "{0}" and "{1}" both name the interface "{2}": quick-uvm writes one file, {2}.sv, the second agent\'s over the first\'s — the bench would generate and not compile. Give "{3}" a name of its own (quick fix), or name them apart in the YAML.',
+              String(p.otherAgent),
+              String(p.agent),
+              String(p.name),
+              String(p.repair)
+            );
+      }
+      return p.blocked
+        ? vscode.l10n.t(
+            'Agents "{0}" and "{1}" both name the sequence item "{2}": quick-uvm writes one file, {2}.svh, the second agent\'s over the first\'s — the bench would generate and not compile. Name them apart in the YAML.',
+            String(p.otherAgent),
+            String(p.agent),
+            String(p.name)
+          )
+        : vscode.l10n.t(
+            'Agents "{0}" and "{1}" both name the sequence item "{2}": quick-uvm writes one file, {2}.svh, the second agent\'s over the first\'s — the bench would generate and not compile. Give "{3}" a name of its own (quick fix), or name them apart in the YAML.',
+            String(p.otherAgent),
+            String(p.agent),
+            String(p.name),
+            String(p.repair)
+          );
+    case "sb-source-not-first":
+      if (p.blocked) {
+        return vscode.l10n.t(
+          'Scoreboard "{0}" is the only scoreboard of the bench and reads agent "{1}", but quick-uvm generates a single-stream scoreboard for the transactions of the first agent ("{2}") and connects it to "{1}": the bench would generate and not elaborate. Add a scoreboard on "{2}" as well — with two, each is generated for its own agent. ("{1}" cannot be moved first: "{2}" is parameterized, and quick-uvm allows parameters on the first agent only.)',
+          String(p.sb),
+          String(p.agent),
+          String(p.first)
+        );
+      }
+      return vscode.l10n.t(
+        'Scoreboard "{0}" is the only scoreboard of the bench and reads agent "{1}", but quick-uvm generates a single-stream scoreboard for the transactions of the first agent ("{2}") and connects it to "{1}": the bench would generate and not elaborate. Make "{1}" the first agent (quick fix), or add a scoreboard on "{2}" as well — with two, each is generated for its own agent.',
+        String(p.sb),
+        String(p.agent),
+        String(p.first)
+      );
+    case "constraint-semicolon":
+      return p.port !== undefined
+        ? vscode.l10n.t(
+            'The constraint of port "{0}" (agent "{1}") ends with ";": quick-uvm adds the semicolon itself, so the generated class would have ";;" and would not compile. Remove it (quick fix).',
+            String(p.port),
+            String(p.agent)
+          )
+        : vscode.l10n.t(
+            'A constraint of agent "{0}" ends with ";": quick-uvm adds the semicolon itself, so the generated class would have ";;" and would not compile. Remove it (quick fix).',
+            String(p.agent)
+          );
     case "reset-undriven":
       if (p.repair === "clear") {
         return p.why === "reset-port"

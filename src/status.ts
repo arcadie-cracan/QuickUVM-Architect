@@ -126,6 +126,163 @@ export function decosFromFindings(
           ],
         });
         break;
+      case "sequence-unusable": {
+        // on the agent's box when the agent exists (its Sequences section and
+        // its Role are where the repair is), else on the Env
+        const what = String(f.params.what);
+        const owner = String(f.params.owner ?? "");
+        const seq = String(f.params.sequence ?? "");
+        const why = String(f.params.why);
+        const reason =
+          why === "unknown-agent"
+            ? "the agent does not exist"
+            : why === "unknown-sequence"
+              ? "the agent has no sequence of that name"
+              : why === "passive"
+                ? "a passive agent builds no sequencer"
+                : why === "responder"
+                  ? "a responder's sequencer is owned by its responder sequence"
+                  : why === "multi-instance"
+                    ? "a replicated or multi-instance agent runs its default sequence on every instance"
+                    : why === "count-on-nested"
+                      ? "a nested sequence has no item count to override"
+                      : why === "field"
+                        ? `it steps "${String(f.params.detail ?? "")}", which cannot be stepped`
+                        : why === "step"
+                          ? `its step "${String(f.params.detail ?? "")}" is not a plain sequence of the agent`
+                          : "a nested sequence needs at least one step";
+        const msg = text(
+          what === "test"
+            ? `test "${owner}" runs sequence "${seq}" of agent "${agent}": ${reason}`
+            : what === "vseq"
+              ? `virtual sequence "${owner}" starts "${seq}" on agent "${agent}": ${reason}`
+              : `sequence "${owner}": ${reason}`
+        );
+        // a test goes back to the default sequence with the gesture of its row
+        // (a count on a nested sequence: only the count is wrong, only it goes)
+        const fixes: StatusFix[] =
+          what !== "test"
+            ? []
+            : why === "count-on-nested"
+              ? [
+                  {
+                    label: `Drop the item count of "${owner}"`,
+                    action: "editTest",
+                    args: { name: owner, field: "sequence.count", value: "" },
+                  },
+                ]
+              : [
+                  {
+                    label: `Run the default sequence in "${owner}"`,
+                    action: "editTest",
+                    args: { name: owner, field: "sequence", value: "" },
+                  },
+                ];
+        out.push(
+          why === "unknown-agent" || !agent
+            ? { scope: "env", severity: f.severity, message: msg, fixes }
+            : { scope: "agent", agent, severity: f.severity, message: msg, fixes }
+        );
+        break;
+      }
+      case "enum-clash": {
+        // on the later port's pin and on BOTH agents' boxes: either side can be
+        // the one renamed, so there is no one-click repair
+        const otherAgent = String(f.params.otherAgent ?? "");
+        const tail = f.params.composed
+          ? " — composed into its parent bench each agent has its own package and this compiles; as a bench of its own, this configuration would not"
+          : " — both are generated into one package, where a value name can exist once, and the bench would not compile";
+        const msg = text(
+          `the enum of port "${port}" declares ${String(f.params.values)}, and so does the enum of port "${String(f.params.otherPort)}"${otherAgent && otherAgent !== agent ? ` of agent "${otherAgent}"` : ""}${tail}`
+        );
+        if (port) {
+          out.push({ scope: "port", port, severity: f.severity, message: msg, fixes: [] });
+        }
+        const boxes = [...new Set([agent, otherAgent].filter(Boolean))];
+        for (const box of boxes) {
+          out.push({ scope: "agent", agent: box, severity: f.severity, message: msg, fixes: [] });
+        }
+        if (!boxes.length) {
+          out.push({ scope: "env", severity: f.severity, message: msg, fixes: [] });
+        }
+        break;
+      }
+      case "agent-name-shared": {
+        // on both agents' boxes; the repair renames the shared names of the
+        // agent in `repair` (the later one, or the earlier where the later's own
+        // names are taken) and is not offered where neither can be (`blocked`)
+        const other = String(f.params.otherAgent ?? "");
+        const what =
+          f.params.field === "interface" ? "interface" : f.params.field === "name" ? "name" : "sequence item";
+        const repair = typeof f.params.repair === "string" ? f.params.repair : "";
+        const msg = text(
+          f.params.field === "name"
+            ? `agents "${other}" and "${agent}" have names that differ only by letter case — where the file system ignores case (Windows, macOS) quick-uvm writes one set of files for both`
+            : f.params.caseOnly
+              ? `agents "${other}" and "${agent}" name the ${what} "${String(f.params.otherName)}" and "${String(f.params.name)}", which differ only by letter case — where the file system ignores case (Windows, macOS) quick-uvm writes one file for both`
+              : `agents "${other}" and "${agent}" both name the ${what} "${String(f.params.name)}" — quick-uvm writes one file for the two, and the bench would generate and not compile${
+                  repair ? "" : "; name them apart in the YAML (the names a new agent would get are taken too)"
+                }`
+        );
+        const fixes: StatusFix[] = repair
+          ? [
+              {
+                label: `Give "${repair}" an interface and a sequence item of its own`,
+                action: "giveAgentOwnNames",
+                args: { agent: repair },
+              },
+            ]
+          : [];
+        for (const box of [...new Set([agent, other].filter(Boolean))]) {
+          out.push({ scope: "agent", agent: box, severity: f.severity, message: msg, fixes });
+        }
+        break;
+      }
+      case "sb-source-not-first": {
+        // on the scoreboard's box (at the root it bubbles onto Env): the repair
+        // is the Problems quick-fix's — the source agent moved first — and is
+        // not offered where quick-uvm would refuse the moved bench (`blocked`)
+        const sb = String(f.params.sb ?? "sbd");
+        const key = typeof f.params.node === "string" ? f.params.node : undefined;
+        out.push({
+          scope: "scoreboard",
+          name: sb,
+          ...(key ? { key } : {}),
+          severity: f.severity,
+          message: text(
+            `the bench's only scoreboard reads agent "${agent}", but quick-uvm generates a single-stream scoreboard for the transactions of the first agent ("${String(f.params.first)}") — the bench would generate and not elaborate${
+              f.params.blocked
+                ? `; add a scoreboard on "${String(f.params.first)}" as well ("${agent}" cannot be moved first: "${String(f.params.first)}" is parameterized)`
+                : `; make "${agent}" the first agent, or add a scoreboard on "${String(f.params.first)}" as well`
+            }`
+          ),
+          fixes: f.params.blocked
+            ? []
+            : [{ label: `Make "${agent}" the first agent`, action: "makeAgentFirst", args: { agent } }],
+        });
+        break;
+      }
+      case "constraint-semicolon": {
+        // on the agent's box, and on the DUT pin when it is a port's own
+        // constraint; ONE repair for the file (the Problems quick-fix's)
+        const msg = text(
+          f.params.port !== undefined
+            ? `the constraint of port "${port}" ends with ";" — quick-uvm adds the semicolon itself, and the generated class would have ";;" and would not compile`
+            : `a constraint of agent "${agent}" ends with ";" — quick-uvm adds the semicolon itself, and the generated class would have ";;" and would not compile`
+        );
+        const fixes: StatusFix[] = [
+          { label: 'Remove the closing ";" from the constraints', action: "fixConstraints", args: {} },
+        ];
+        if (f.params.port !== undefined && port) {
+          out.push({ scope: "port", port, severity: f.severity, message: msg, fixes });
+        }
+        out.push(
+          agent
+            ? { scope: "agent", agent, severity: f.severity, message: msg, fixes }
+            : { scope: "env", severity: f.severity, message: msg, fixes }
+        );
+        break;
+      }
       case "reset-undriven": {
         // the DUT's reset pin (RTL) and the Env box (TB root: the bench as a whole
         // does not elaborate) — the repair is the SAME gesture as the inspector's

@@ -6,17 +6,36 @@
 // `subenvs` + `agents` is LEGAL now (boundary agents, H2) — the old
 // hard "hybrid" diagnostic was REMOVED; do not reintroduce it.
 
-import { Document, isMap, isSeq } from "yaml";
+import { Document, isMap, isScalar, isSeq, visit } from "yaml";
 import type { ProjectModel } from "./model";
 import { coveredAgent } from "./coverage";
-import { isCrossBlockSb, scoreboardNodeIds } from "./quickuvm";
+import {
+  agentFirstEffects,
+  doubledSemicolon,
+  enumClashes,
+  isCrossBlockSb,
+  ownNamesBlocker,
+  scoreboardNodeIds,
+  sharedAgentNames,
+  soleScoreboardOffFirst,
+} from "./quickuvm";
 import type { QuvmConfig } from "./quickuvm";
+import { no, sequenceIssues } from "./sequences";
 
 /** the prefix of the diagnostic code that carries the width quick-fix */
 export const WIDTH_CODE = "quickuvm.width";
 /** the prefix of the diagnostic code that carries the reset quick-fix
  *  (`quickuvm.reset-undriven:<repair>:<port>`, repair = external | clear) */
 export const RESET_CODE = "quickuvm.reset-undriven";
+/** the diagnostic code that carries the constraint quick-fix (no parameters:
+ *  the repair strips every closing semicolon of the file in one edit) */
+export const CONSTRAINT_CODE = "quickuvm.constraint-semicolon";
+/** the prefix of the diagnostic code that carries the scoreboard quick-fix
+ *  (`quickuvm.sb-source-not-first:<agent>`: the agent to move first) */
+export const SB_FIRST_CODE = "quickuvm.sb-source-not-first";
+/** the prefix of the diagnostic code that carries the shared-name quick-fix
+ *  (`quickuvm.agent-name-shared:<agent>`: the agent to give its own names) */
+export const AGENT_NAMES_CODE = "quickuvm.agent-name-shared";
 
 export type FindingKind =
   /** dut.name does not exist in the current model — {module} */
@@ -44,7 +63,55 @@ export type FindingKind =
    *  (`dut.reset: ''`), the latter with `why`: `no-port` (the model's DUT has no
    *  such port) or `reset-port` (an agent drives the reset through `reset_port`,
    *  and quick-uvm refuses `external: true` next to it). Carries `code`. */
-  | "reset-undriven";
+  | "reset-undriven"
+  /** a sequence QuickUVM will refuse at generate (decision D28) — {what, owner,
+   *  agent, sequence, why, detail?}, the fields of `SequenceIssue`
+   *  (src/sequences.ts): a test's `sequence:` selector or a virtual-sequence
+   *  step that cannot run on its agent (the agent is gone, passive, a
+   *  responder, replicated; the sequence is not in its library), or a library
+   *  entry whose stepped field / nested step is no longer legal. The editor's
+   *  own gestures do not write these; a gesture elsewhere can (an agent made
+   *  passive, a stepped field given an enum). A YAML-internal rule. */
+  | "sequence-unusable"
+  /** the bench's only scoreboard, single-stream, reads an agent that is not the
+   *  first — {sb, node?, named, agent, first, blocked?}. quick-uvm generates that
+   *  scoreboard for the FIRST agent's transactions and connects the agent
+   *  `source` names: exit 0, does not elaborate (QuickUVM#137). The repair moves
+   *  the source agent first (`makeAgentFirst`) and travels in `code`; where the
+   *  move itself would be refused (`blocked: 1` — a parameterized first agent)
+   *  there is no `code` and the message names the other way out. A
+   *  YAML-internal rule. */
+  | "sb-source-not-first"
+  /** two agents name one `interface` or one `sequence_item` — {agent, field,
+   *  name, otherAgent, repair? | blocked, otherName?, caseOnly?}, on the LATER
+   *  agent. quick-uvm writes one file per name, the second agent's over the
+   *  first's: exit 0, does not compile (QuickUVM#138). `repair` is the agent
+   *  `giveAgentOwnNames` can rename — the later one, or the EARLIER where the
+   *  later's conventional names are taken (an entry copied ABOVE the original)
+   *  — and travels in `code`; `blocked: 1` where neither can. `caseOnly`: the
+   *  two spellings (`name`, `otherName`) differ by letter case — one file
+   *  only where the file system ignores case, so an error there and a warning
+   *  elsewhere (`opts.caseInsensitiveFs`); `field: "name"` is that for the
+   *  agents' own names, with no repair. A YAML-internal rule. */
+  | "agent-name-shared"
+  /** a constraint that ends with `;` — {agent, port} for a port's `constraint:`,
+   *  {agent, index} for an entry of the agent's `constraints:` list. quick-uvm
+   *  appends the semicolon when it renders the item's constraint block, so the
+   *  file's own makes `;;`: the configuration validates, `generate` exits 0 and
+   *  the item does not compile (probed on quick-uvm 1.3.0, Xcelium `*E,ILLPRI`;
+   *  QuickUVM#131). Only what the generator RENDERS is reported
+   *  (`constraintSemicolons`). Carries `code`. A YAML-internal rule. */
+  | "constraint-semicolon"
+  /** two enumerations of one package declare the same value name — {agent,
+   *  port, otherAgent, otherPort, values} (`values` joined with ", "): the
+   *  later port and the earlier one, as a compiler reports a redeclaration.
+   *  quick-uvm validates it and exits 0; the package does not compile
+   *  (`enumClashes` in src/quickuvm.ts has the shapes, each compiled;
+   *  QuickUVM#130). No repair: which side is renamed is the user's choice.
+   *  With `composed: 1` it is a WARNING: two agents of a flat block config
+   *  that a parent composes — only the block's standalone bench is flat.
+   *  A YAML-internal rule. */
+  | "enum-clash";
 
 export interface Finding {
   kind: FindingKind;
@@ -60,6 +127,61 @@ export interface CheckResult {
   findings: Finding[];
   /** the agent ports that disappeared from the model (graceful invalidation) */
   orphans: string[];
+}
+
+/** one constraint whose closing `;` quick-uvm would double */
+export interface ConstraintSemicolon {
+  agent: string;
+  agentIndex: number;
+  /** a port's `constraint:` — the port and its index in `ports.inputs` */
+  port?: string;
+  portIndex?: number;
+  /** an entry of the agent's `constraints:` list */
+  index?: number;
+}
+
+/**
+ * The constraints of `cfg` whose own `;` the generator's would double
+ * (`doubledSemicolon`: judged on the code, a closing comment is not code) AND
+ * that quick-uvm renders — each probed on 1.3.0:
+ *   - every string entry of an agent's `constraints:` list (rendered for an
+ *     active and a passive agent alike);
+ *   - the `constraint:` of a port in `ports.inputs` that is randomized. With
+ *     `randomize` or `rand_mode` false (as the generator reads it: a YAML 1.1
+ *     `no`, pydantic's `0` / `"f"`) the generator REFUSES the configuration
+ *     for that reason, and it refuses a constraint on an output; a constraint
+ *     on an inout is accepted and rendered nowhere. None of those is this
+ *     finding: its message says what the generated class contains.
+ * Trailing white space counts (`x != 0; ` is rendered `x != 0; ;`). Defensive:
+ * it runs on every edit of a half-typed file.
+ */
+export function constraintSemicolons(cfg: QuvmConfig): ConstraintSemicolon[] {
+  const ends = (v: unknown): boolean => typeof v === "string" && doubledSemicolon(v) >= 0;
+  const out: ConstraintSemicolon[] = [];
+  const agents: unknown[] = Array.isArray(cfg?.agents) ? cfg.agents : [];
+  agents.forEach((raw, agentIndex) => {
+    if (!raw || typeof raw !== "object") {
+      return;
+    }
+    const a = raw as { name?: unknown; constraints?: unknown; ports?: { inputs?: unknown } | null };
+    const agent = typeof a.name === "string" ? a.name : "";
+    const inputs: unknown[] = Array.isArray(a.ports?.inputs) ? (a.ports?.inputs as unknown[]) : [];
+    inputs.forEach((p, portIndex) => {
+      if (!p || typeof p !== "object") {
+        return;
+      }
+      const port = p as { name?: unknown; constraint?: unknown; randomize?: unknown; rand_mode?: unknown };
+      if (ends(port.constraint) && !no(port.randomize) && !no(port.rand_mode)) {
+        out.push({ agent, agentIndex, port: typeof port.name === "string" ? port.name : "", portIndex });
+      }
+    });
+    (Array.isArray(a.constraints) ? a.constraints : []).forEach((c: unknown, index: number) => {
+      if (ends(c)) {
+        out.push({ agent, agentIndex, index });
+      }
+    });
+  });
+  return out;
 }
 
 /** The span of a yaml node ([start, valEnd] from range), or null. */
@@ -87,11 +209,69 @@ function getPortNode(
 }
 
 /** The model<->YAML validations; findings order = the historical emission order. */
+/**
+ * `cfg` with its containers in the SHAPE the checks walk: the lists are lists
+ * of mappings (a junk entry becomes `{}`, so indices — the spans — are kept),
+ * `dut` / `analysis` / an agent's `ports` are mappings. The host calls
+ * `checkConfig` on every edit, with whatever the parser returned for a file
+ * being typed: `agents: 5`, a bare `-` under `subenvs:` or `scoreboards:`,
+ * `unverified_ports: 5` each threw somewhere below and stopped the diagnostics
+ * of the whole file (review finding; `shapeError` reports those shapes to the
+ * diagram, it does not stop this call).
+ */
+function shaped(cfg: QuvmConfig): QuvmConfig {
+  const isObj = (v: unknown): v is Record<string, unknown> =>
+    Boolean(v) && typeof v === "object" && !Array.isArray(v);
+  const objs = (v: unknown): Record<string, unknown>[] =>
+    Array.isArray(v) ? v.map((e) => (isObj(e) ? e : {})) : [];
+  const c = isObj(cfg) ? cfg : {};
+  const dut = isObj(c.dut) ? c.dut : undefined;
+  const analysis = isObj(c.analysis) ? c.analysis : undefined;
+  return {
+    ...c,
+    dut: dut && {
+      ...dut,
+      unverified_ports: Array.isArray(dut.unverified_ports)
+        ? dut.unverified_ports.filter((p) => typeof p === "string")
+        : undefined,
+    },
+    agents: objs(c.agents).map((a) => {
+      const ports = isObj(a.ports) ? a.ports : undefined;
+      return {
+        ...a,
+        ports: ports && {
+          ...ports,
+          ...Object.fromEntries(
+            ["inputs", "outputs", "inouts"].filter((k) => k in ports).map((k) => [k, objs(ports[k])])
+          ),
+        },
+      };
+    }),
+    subenvs: c.subenvs === undefined ? undefined : objs(c.subenvs),
+    analysis: analysis && {
+      ...analysis,
+      ...("scoreboards" in analysis ? { scoreboards: objs(analysis.scoreboards) } : {}),
+      ...("coverage" in analysis
+        ? { coverage: Array.isArray(analysis.coverage) ? analysis.coverage : [] }
+        : {}),
+    },
+  } as QuvmConfig;
+}
+
 export function checkConfig(
   ydoc: Document,
-  cfg: QuvmConfig,
-  model: ProjectModel | undefined
+  rawCfg: QuvmConfig,
+  model: ProjectModel | undefined,
+  /** `composedChild`: the file is a block config another bench composes
+   *  (`subenvs[].config`) — the host knows, the file does not say */
+  opts: {
+    composedChild?: boolean;
+    /** the generator runs where letter case does not tell two files apart
+     *  (Windows, macOS): names that differ only by case are an error there */
+    caseInsensitiveFs?: boolean;
+  } = {}
 ): CheckResult {
+  const cfg = shaped(rawCfg);
   const findings: Finding[] = [];
   const orphans: string[] = [];
   const dutName = cfg.dut?.name;
@@ -109,17 +289,21 @@ export function checkConfig(
   const modelPorts = new Map((def?.ports ?? []).map((p) => [p.name, p.width]));
   const claimedBy = new Map<string, string>();
   const agentsNode = ydoc.getIn(["agents"]);
-  const agents = cfg.agents ?? [];
+  // (a file being typed: `agents: 5`, a bare `-` entry, `inputs: 5`, a null
+  // port — the host calls this on every edit, and a throw here stops the
+  // diagnostics of the whole file)
+  const agents = Array.isArray(cfg.agents) ? cfg.agents : [];
 
   agents.forEach((agent, ai) => {
-    const agentName = agent.name;
+    const agentName = agent?.name;
     if (!agentName) {
       return;
     }
     for (const side of ["inputs", "outputs"] as const) {
-      const list = agent.ports?.[side] ?? [];
+      const ports = agent.ports?.[side];
+      const list = Array.isArray(ports) ? ports : [];
       list.forEach((p, pi) => {
-        if (!p.name) {
+        if (!p?.name) {
           return;
         }
         const span = spanOf(getPortNode(agentsNode, ai, side, pi));
@@ -182,7 +366,7 @@ export function checkConfig(
   // broken input stub and an error badge, with the repair one click away. The
   // cross-block endpoints (`<subenv>.<agent>`) live in other files — not checked.
   const agentNames = new Set(
-    agents.map((a) => a.name).filter((n): n is string => Boolean(n))
+    agents.map((a) => a?.name).filter((n): n is string => Boolean(n))
   );
   const subenvNames = new Set(
     (cfg.subenvs ?? []).map((s) => s.name).filter((n): n is string => Boolean(n))
@@ -232,6 +416,147 @@ export function checkConfig(
   // key left to its `rst_n` default on a DUT without a reset, or a typo), the
   // generated top is just as broken — but `external: true` would not repair it
   // (the DUT has no such pin): the repair on offer is `dut.reset: ''`.
+  // decision D28 — the sequences a gesture ELSEWHERE left unusable
+  const agentIndex = (name: string): number =>
+    (Array.isArray(cfg.agents) ? cfg.agents : []).findIndex((a) => a?.name === name);
+  // YAML merge keys (`<<: *common`) are resolved by the generator's loader and
+  // not by this parser: an agent that takes its library through one looks
+  // empty here. Judging such a file would raise errors on a configuration
+  // that generates — it is not judged (the whole extension reads merge keys
+  // this way; a finding with a repair must not be built on that).
+  // Read from the NODES — a key `<<`, in a block or a flow mapping. The first
+  // cut tested `ydoc.toString()`, which THROWS on a document with a syntax
+  // error ("Document with errors cannot be stringified"): the host calls this
+  // on every edit, so a half-typed file stopped the diagnostics altogether.
+  let usesMerge = false;
+  visit(ydoc, {
+    Pair(_key, pair) {
+      if (isScalar(pair.key) && pair.key.value === "<<") {
+        usesMerge = true;
+        return visit.BREAK;
+      }
+      return undefined;
+    },
+  });
+  for (const issue of usesMerge ? [] : sequenceIssues(cfg)) {
+    const ai = agentIndex(issue.agent);
+    const node =
+      issue.what === "test"
+        ? (ydoc.getIn(["tests", issue.index, "sequence"], true) ?? ydoc.getIn(["tests", issue.index], true))
+        : issue.what === "vseq"
+          ? (ydoc.getIn(["virtual_sequences", issue.index, "body", issue.step ?? 0], true) ??
+            ydoc.getIn(["virtual_sequences", issue.index], true))
+          : // an aliased library has no entry of its own under the agent
+            (ydoc.getIn(["agents", ai, "sequences", issue.index], true) ??
+            ydoc.getIn(["agents", ai, "sequences"], true) ??
+            ydoc.getIn(["agents", ai], true));
+    findings.push({
+      kind: "sequence-unusable",
+      span: spanOf(node),
+      severity: "error",
+      params: {
+        what: issue.what,
+        owner: issue.owner,
+        agent: issue.agent,
+        sequence: issue.sequence,
+        why: issue.why,
+        ...(issue.detail !== undefined ? { detail: issue.detail } : {}),
+      },
+    });
+  }
+  // the only scoreboard, single-stream, on an agent that is not the first: typed
+  // with the first agent's item, connected to its source (QuickUVM#137)
+  const offFirst = usesMerge ? null : soleScoreboardOffFirst(cfg);
+  if (offFirst) {
+    const entry = ydoc.getIn(["analysis", "scoreboards", offFirst.index], true);
+    const drawn = scoreboardNodeIds(cfg)[offFirst.index];
+    // the repair is offered only where the move is one quick-uvm accepts
+    const blocked = agentFirstEffects(cfg, offFirst.source).blocker !== null;
+    findings.push({
+      kind: "sb-source-not-first",
+      span: spanOf(isMap(entry) ? entry.get("source", true) : undefined) ?? spanOf(entry),
+      severity: "error",
+      params: {
+        sb: offFirst.name ?? "sbd",
+        named: offFirst.name ? 1 : 0,
+        agent: offFirst.source,
+        first: offFirst.first,
+        ...(drawn ? { node: drawn.id.slice("sb:".length) } : {}),
+        ...(blocked ? { blocked: 1 } : {}),
+      },
+      ...(blocked ? {} : { code: `${SB_FIRST_CODE}:${offFirst.source}` }),
+    });
+  }
+  // two agents that name one interface / one sequence item: one file for the
+  // two definitions (QuickUVM#138)
+  for (const s of usesMerge ? [] : sharedAgentNames(cfg)) {
+    const node =
+      ydoc.getIn(["agents", s.agentIndex, s.field], true) ?? ydoc.getIn(["agents", s.agentIndex], true);
+    // the repair renames ONE agent's shared names: the later one, or the
+    // earlier where the later's conventional names are taken
+    const repair =
+      s.field === "name"
+        ? undefined
+        : [s.agent, s.otherAgent].find((a) => ownNamesBlocker(cfg, a) === null);
+    findings.push({
+      kind: "agent-name-shared",
+      span: spanOf(node),
+      severity: s.caseOnly && !opts.caseInsensitiveFs ? "warning" : "error",
+      params: {
+        agent: s.agent,
+        field: s.field,
+        name: s.name,
+        otherAgent: s.otherAgent,
+        ...(s.caseOnly ? { otherName: s.otherName, caseOnly: 1 } : {}),
+        ...(repair ? { repair } : { blocked: 1 }),
+      },
+      ...(repair ? { code: `${AGENT_NAMES_CODE}:${repair}` } : {}),
+    });
+  }
+  // a constraint with its own closing `;` — rendered `;;` (QuickUVM#131). Not
+  // judged through a merge key either: the port may not be the one read here.
+  for (const c of usesMerge ? [] : constraintSemicolons(cfg)) {
+    const node =
+      c.port !== undefined
+        ? (ydoc.getIn(["agents", c.agentIndex, "ports", "inputs", c.portIndex, "constraint"], true) ??
+          ydoc.getIn(["agents", c.agentIndex, "ports", "inputs", c.portIndex], true))
+        : ydoc.getIn(["agents", c.agentIndex, "constraints", c.index], true);
+    findings.push({
+      kind: "constraint-semicolon",
+      span: spanOf(node) ?? spanOf(ydoc.getIn(["agents", c.agentIndex], true)),
+      severity: "error",
+      params: {
+        agent: c.agent,
+        ...(c.port !== undefined ? { port: c.port } : { index: c.index ?? 0 }),
+      },
+      code: CONSTRAINT_CODE,
+    });
+  }
+  // two enumerations of one package that share a value name (QuickUVM#130)
+  for (const c of usesMerge ? [] : enumClashes(cfg)) {
+    const portPath = ["agents", c.agentIndex, "ports", c.side, c.portIndex];
+    // Two AGENTS of a flat block config that a parent bench composes: built
+    // through the parent each agent has its own package and this compiles;
+    // only the block's own standalone bench is flat. A warning that says so,
+    // not an error on a bench that compiles (review finding, generated).
+    const viaParent = opts.composedChild === true && c.agentIndex !== c.otherAgentIndex;
+    findings.push({
+      kind: "enum-clash",
+      span:
+        spanOf(ydoc.getIn([...portPath, "enum"], true)) ??
+        spanOf(ydoc.getIn(portPath, true)) ??
+        spanOf(ydoc.getIn(["agents", c.agentIndex], true)),
+      severity: viaParent ? "warning" : "error",
+      params: {
+        agent: c.agent,
+        port: c.port,
+        otherAgent: c.otherAgent,
+        otherPort: c.otherPort,
+        values: c.values.join(", "),
+        ...(viaParent ? { composed: 1 } : {}),
+      },
+    });
+  }
   const undriven = undrivenReset(cfg);
   if (undriven) {
     const noPort = Boolean(def) && !modelPorts.has(undriven.port);
@@ -304,8 +629,8 @@ export function undrivenReset(
   if (external === true || (typeof external === "string" && /^(true|yes|on|y)$/i.test(external))) {
     return null;
   }
-  const agents = (cfg.agents ?? []).filter((a) => a && typeof a === "object");
-  if (!agents.length && (cfg.subenvs ?? []).length) {
+  const agents = (Array.isArray(cfg.agents) ? cfg.agents : []).filter((a) => a && typeof a === "object");
+  if (!agents.length && (Array.isArray(cfg.subenvs) ? cfg.subenvs : []).length) {
     return null;
   }
   let repair: "external" | "clear" = "external";

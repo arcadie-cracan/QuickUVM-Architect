@@ -67,8 +67,12 @@ Hierarchy**, **Signals** (collapsed) and **Properties**.
 ## 1. Open the design and set the DUT
 
 1. **Design Hierarchy** shows the **"top module"** root and, under it,
-   `yapp_buffer`. Click `yapp_buffer` → its **schematic/symbol** opens (a box
-   with all the pins on its sides).
+   `yapp_buffer`. Click **"top module"** → the **symbol** of the top module
+   opens: one box, with all the pins on its sides. (Clicking the name
+   `yapp_buffer` under it shows the same module from the inside — its ports
+   as flags around an empty interior, the header saying "ports only": the
+   module instantiates nothing, so there is no interconnect to draw. The
+   steps below work there too; the figures show the symbol.)
 2. In the **Properties** panel of the side bar, in the configuration section,
    press **"Set as DUT"**. The extension:
    - proposes the clock (`clk`) and the reset (`rst_n`, active-low — the `_n`
@@ -95,7 +99,7 @@ Hierarchy**, **Signals** (collapsed) and **Properties**.
 
 ## 2. The COMMAND agent (`cmd`) — from the input pins
 
-1. In the schematic/symbol of `yapp_buffer`, **select** the pins of the command
+1. On the symbol of `yapp_buffer`, **select** the pins of the command
    stream: `in_data`, `in_addr`, `in_valid` and the handshake `in_ready` (click
    each pin with Ctrl held, or drag a lasso over them).
 2. The inspector shows **"Agent from selection (4)"** — press it.

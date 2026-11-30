@@ -1,0 +1,153 @@
+# Candy Lovers — the jelly-bean taster with QuickUVM Architect
+
+**"UVM Tutorial for Candy Lovers"**, by **Keisuke Shimizu**, is a series of
+thirty-six posts published on [cluelogic.com](https://cluelogic.com/) between
+2011 and 2016. It teaches UVM by writing, post after post, the verification
+environment of a jelly-bean taster. It is one of the clearest introductions to
+UVM there is, and this series does not replace it.
+
+What this series does is build **the same environment** with QuickUVM, on the
+diagram of QuickUVM Architect: where the original writes a class, a step here is
+a gesture, the YAML it writes, and a pointer to the generated file that holds
+the class. Reading the two side by side shows what a generator takes over and
+what stays yours to write.
+
+| Part | Design | Original posts |
+|---|---|---|
+| [1 — the jelly-bean taster](tutorial-candy-lovers-1-taster.md) | `examples-candy/taster` | 1–6 (the taster, the transaction, the sequences, the agent, the environment, the test), 25 (the check in C) |
+| [2 — two tasters and a virtual sequence](tutorial-candy-lovers-2-subsystem.md) | `examples-candy/subsystem` | 7 (virtual sequence), 8 (configurations), 19 (analysis FIFO) |
+| [3 — the taster with registers](tutorial-candy-lovers-3-registers.md) | `examples-candy/registers` | 9 (register abstraction), with pointers to 16, 17 and 31 |
+
+## About the original, and what was reused
+
+The text and the figures of the original posts are © ClueLogic, LLC, and the
+site states no licence for them; nothing of them is reproduced here. The
+original's source code is published at
+[github.com/cluelogic/uvm-tutorial-for-candy-lovers](https://github.com/cluelogic/uvm-tutorial-for-candy-lovers),
+its files under the MIT licence; none of it is copied either. What this series
+takes from the original is its **idea and its facts** — a taster that dislikes
+sour chocolate, the fields of a jelly bean and their legal combinations, which
+components the environment has, and the names that go with them
+(`jelly_bean_taster`, `flavor`, `CHOCOLATE`, `YUCKY`, …) — and it says so at each
+step, with a link to the post. The designs under `examples-candy/` were written for this series (plain
+ports and a reset, where the original's taster takes an interface), and so was
+every line of prose.
+
+## Every post, and where it went
+
+"Generated" means: QuickUVM writes that UVM for you, and the named file is where
+to read it. "Yours" means a marked section of a generated file (a *pragma*
+section, kept across regenerations) or a file of your own.
+
+| # | Post | With QuickUVM / Architect |
+|---|---|---|
+| 1 | [Overview](https://cluelogic.com/2011/07/uvm-tutorial-for-candy-lovers-overview/) | part 1, step 1 |
+| 2 | [Recipe](https://cluelogic.com/2011/07/uvm-tutorial-for-candy-lovers-recipe/) | part 1, step 2: the agent's ports are the transaction that travels |
+| 3 | [Transactions and Sequences](https://cluelogic.com/2011/07/uvm-tutorial-for-candy-lovers-transactions-and-sequences/) | part 1, steps 3 (port Enum / Constraint) and 4 (the sequence library) |
+| 4 | [Agent](https://cluelogic.com/2011/07/uvm-tutorial-for-candy-lovers-agent/) | part 1, step 2; generated: `<agent>_if.sv`, `_driver`, `_monitor`, `_sequencer`, `_agent` |
+| 5 | [Environment](https://cluelogic.com/2011/07/uvm-tutorial-for-candy-lovers-environment/) | part 1, steps 5 (scoreboard) and 6 (coverage model); generated: `<dut>_env.svh` |
+| 6 | [Tasting](https://cluelogic.com/2011/07/uvm-tutorial-for-candy-lovers-tasting/) | part 1, steps 7–8; generated: the tests, `tb_top.sv`. The sugar-free override: yours, in the test's `build_phase_additional` section |
+| 7 | [Virtual Sequence](https://cluelogic.com/2012/01/uvm-tutorial-for-candy-lovers-virtual-sequence/) | part 2, steps 1–4 |
+| 8 | [Configurations](https://cluelogic.com/2012/01/uvm-tutorial-for-candy-lovers-configurations/) | part 2, steps 5–6; generated: `<agent>_cfg.svh`, `<dut>_env_cfg.svh` |
+| 9 | [Register Abstraction](https://cluelogic.com/2012/10/uvm-tutorial-for-candy-lovers-register-abstraction/) | part 3: the **Register model** section; generated: `reg_adapter.svh` (a skeleton), the predictor and its wiring in `<dut>_env.svh`. The register model itself: yours |
+| 10 | [Inside Candy Factory](https://cluelogic.com/2012/11/uvm-tutorial-for-candy-lovers-10-inside-candy-factory/) | generated: every component and item is created through the factory (`type_id::create`) |
+| 11 | [Sequence Item Port](https://cluelogic.com/2012/11/uvm-tutorial-for-candy-lovers-sequence-item-port/) | generated: `<agent>_agent.svh` connects the driver to the sequencer; the dashed wire inside the agent on the diagram |
+| 12 | [Analysis Port](https://cluelogic.com/2012/11/uvm-tutorial-for-candy-lovers-analysis-port/) | generated: the monitor's `ap`, connected in `<dut>_env.svh`; the wires of the Env on the diagram |
+| 13 | [Configuration Database](https://cluelogic.com/2012/11/uvm-tutorial-for-candy-lovers-configuration-database/) | generated: `tb_top.sv` sets the virtual interfaces, the base test the configuration objects |
+| 14 | [Field Macros](https://cluelogic.com/2012/12/uvm-tutorial-for-candy-lovers-field-macros/) | the agent's **Seq item style** row: `field_macros` |
+| 15 | ["Do" Hooks](https://cluelogic.com/2013/01/uvm-tutorial-for-candy-lovers-do-hooks/) | the default item style (`manual`): `do_copy`, `do_compare`, `convert2string` generated in `<agent>_seq_item.svh` |
+| 16 | [Register Access Methods](https://cluelogic.com/2013/02/uvm-tutorial-for-candy-lovers-register-access-methods/) | UVM's register layer, unchanged — part 3's model is the place to try it; generated: `<dut>_reg_test.svh` runs UVM's built-in register sequences |
+| 17 | [Register Read Demystified](https://cluelogic.com/2013/09/uvm-tutorial-for-candy-lovers-register-read-demystified/) | part 3, step 6: the read data is yours to return, in the driver's `drive_item_additional` section |
+| 18 | [Configuration Database Revisited](https://cluelogic.com/2013/12/uvm-tutorial-for-candy-lovers-configuration-database-revisited/) | as post 13 |
+| 19 | [Analysis FIFO](https://cluelogic.com/2014/02/uvm-tutorial-for-candy-lovers-analysis-fifo/) | part 2, step 5; generated: every comparator pairs two analysis FIFOs. A scoreboard with a **Monitor** compares two agents' streams |
+| 20 | [TLM 1](https://cluelogic.com/2014/04/uvm-tutorial-for-candy-lovers-tlm1/) | no counterpart: the generated environment uses analysis ports, analysis FIFOs (in the comparators) and the sequencer–driver port — no put, get or transport ports |
+| 21 | [TLM 1 Example](https://cluelogic.com/2014/04/uvm-tutorial-for-candy-lovers-tlm-1-example/) | no counterpart |
+| 22 | [Phasing](https://cluelogic.com/2014/08/uvm-tutorial-for-candy-lovers-phasing/) | generated: the phases of every component; the tests raise and drop the objection |
+| 23 | [Jelly Bean Taster in UVM 1.2](https://cluelogic.com/2014/09/uvm-tutorial-for-candy-lovers-uvm1-2/) | the **UVM** row of the bench's **Identity** section (`project.uvm_version`: 1.2 by default, 1.1d available). On the benches of this series it changes nothing in the generated code — the generator reads it for the back-door register test; the simulator's own UVM library is what runs |
+| 24 | [Register Access through the Back Door](https://cluelogic.com/2014/09/uvm-tutorial-for-candy-lovers-register-access-through-the-back-door/) | the **Register model** section's back-door rows (`backdoor_root`, the register test's door); not walked through in this series |
+| 25 | [Using a C-Model](https://cluelogic.com/2015/02/uvm-tutorial-for-candy-lovers-using-a-c-model/) | part 1, step 10: the scoreboard's **Predictor** row |
+| 26 | [Sequence Arbitration](https://cluelogic.com/2015/04/uvm-tutorial-for-candy-lovers-sequence-arbitration/) | no key; a sequencer of your own would replace the generated one |
+| 27 | [Message Verbosity](https://cluelogic.com/2015/05/uvm-tutorial-for-candy-lovers-reporting-verbosity/) | a run-time matter (`+UVM_VERBOSITY`); the generated code reports at the levels it documents |
+| 28 | [Message Logging](https://cluelogic.com/2015/05/uvm-tutorial-for-candy-lovers-message-logging/) | a run-time matter; with a **Regression** block the generated Makefile keeps one log per run, and the diagram shows their verdicts |
+| 29 | [Backdoor HDL Path](https://cluelogic.com/2015/12/uvm-tutorial-for-candy-lovers-29-backdoor-hdl-path/) | UVM's register layer, unchanged: the HDL paths belong to the register model, which is yours |
+| 30 | [Back of the Back Door](https://cluelogic.com/2015/12/uvm-tutorial-for-candy-lovers-back-of-the-back-door/) | as post 29 |
+| 31 | [Provides Responses?](https://cluelogic.com/2016/03/uvm-tutorial-for-candy-lovers-provides-responses/) | part 3, step 6: the generated driver completes the request item (no separate response); the adapter's `new_additional` section is where the flag would be set |
+| 32 | [Using randc](https://cluelogic.com/2016/04/uvm-tutorial-for-candy-lovers-using-randc/) | no key (a port is `rand` or not); yours, in the item's `class_item_additional` section |
+| 33 | [Defining do_print](https://cluelogic.com/2016/05/uvm-tutorial-for-candy-lovers-defining-do_print/) | no counterpart: the generated `do_print` is a fixed stub, with no marked section; `convert2string` is generated and is what the bench's messages use |
+| 34 | [Component Override](https://cluelogic.com/2016/06/uvm-tutorial-for-candy-lovers-component-override/) | yours, in a test's `build_phase_additional` section — the generated components are created through the factory; not tried in this series |
+| 35 | [Defining do_record](https://cluelogic.com/2016/07/uvm-tutorial-for-candy-lovers-defining-do_record/) | no counterpart |
+| 36 | [Register Callbacks](https://cluelogic.com/2016/08/uvm-tutorial-for-candy-lovers-register-callbacks/) | UVM's register layer, unchanged: a callback is attached to a register of the model, which is yours |
+
+### The register posts (9, 16, 17, 24, 29, 30, 36)
+
+QuickUVM connects a register model to a bench — the **Register model** section
+of the Properties panel writes `register_model:`, and the generator then writes
+the adapter's skeleton, the predictor, their wiring in the environment and a
+register test. The register model itself (the `uvm_reg` classes), the adapter's
+two conversion functions and what the driver must do to return read data are UVM
+you write by hand. [Part 3](tutorial-candy-lovers-3-registers.md) walks through
+post 9 that way and shows every hand-written line; the later register posts are
+about UVM's register layer as such, and apply to its model unchanged.
+
+## How the series is kept true
+
+- Each YAML listing in the parts is compared, in `npm run test:e2e` (scenario
+  18), with what the extension's own mutations write for that step
+  (`scripts/candy-benches.mjs`); each bench is generated with `quick-uvm` and its
+  top is checked for undeclared signals.
+- Each fragment of code a part shows for a marked section is tagged with its
+  file and section; the same test fills the generated bench with it, so a
+  fragment for a section the generator does not write fails the suite.
+- The figures are captured from the extension's real webview on those same
+  configurations (`npm run shots`).
+- The designs are parsed by the backend in `python -m pytest backend/tests`.
+- What none of this can do is run a simulator — see below.
+
+## What was simulated
+
+The extension has no simulator, and neither have its tests. The benches of this
+series were simulated **by hand, in one session**, and this section is the
+record of it — not a claim that stays true by itself.
+
+`npm run sim:candy -- <folder>` builds, for each bench, a folder ready to
+simulate: the testbench `quick-uvm` generates for the tutorial's configuration,
+the real RTL in place of the generated stub, and each marked section filled with
+exactly the code the part shows for it. Those folders were run with
+`bash simulate.sh` in each `tb/`:
+
+| | |
+|---|---|
+| Simulator | Cadence Xcelium 25.09-s002 (`xrun -uvm`, its UVM 1.1d library) |
+| Generator | quick-uvm 1.3.0 |
+| Date | 29 November 2026 |
+
+| Bench | Test | Result |
+|---|---|---|
+| part 1, the taster | `jelly_bean_taster_test` | passed — 101 transactions compared, 0 UVM errors or warnings |
+| | `gift_box_test` | passed — 13 compared; the driver's log shows twelve beans in three runs of four, one flavour per run (bubble gum, bubble gum, blueberry in this run) |
+| part 1, the prediction in C | `jelly_bean_taster_test`, `gift_box_test` | passed — 101 and 13 compared |
+| part 2, the subsystem | `jelly_bean_taster_subsystem_test` | passed — 101 compared by each of the two scoreboards |
+| | `recipe_test` | passed — 4 compared by each scoreboard; the drivers' log shows two beans on the first stream and three on the second, starting on the same clock |
+| part 3, the registers | `jelly_bean_reg_taster_test` | passed — 46 accesses compared |
+| | `recipe_reg_test` | passed — 52 compared; the three recipes read back 2 (yucky), 1, 1 (yummy) through the register model |
+| | `reg_test` (generated) | ran UVM's reset and bit-bash sequences to the end, 0 UVM errors — which on this model shows that the plumbing runs, not more (part 3, step 7) |
+
+Three things the simulator showed that generation could not:
+
+- A constraint written as `(flavor == APPLE -> color != BLUE) && (…)` generates
+  and does not compile (an implication is not an operand of `&&` in a constraint
+  for this simulator). Part 1 writes the rule with `||` instead.
+- Left as generated, part 1's prediction stops the run at the first transaction
+  with `UVM_FATAL [UNFILLED_PREDICTOR]` — by design.
+- Without the driver's section of part 3, the bench compiles, the scoreboard
+  passes and every `read` of the register sequence returns 0: three
+  `UVM_ERROR`s. The section is there because of that run.
+
+Not simulated: any other simulator; anything beyond these tests (coverage
+figures were not collected); this series' own benches with the two-agent
+enumeration clash that part 2 describes — the clash was compiled on a minimal
+two-agent bench instead, where Xcelium refuses it (`*E,DUPIDN`).
+
+What the series ran into in the generator is reported upstream, one issue per
+finding (QuickUVM#129 … #136); the record on this side is
+[`upstream-quickuvm-candy-findings.md`](upstream-quickuvm-candy-findings.md).

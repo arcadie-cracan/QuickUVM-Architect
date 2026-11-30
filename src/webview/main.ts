@@ -129,6 +129,7 @@ import {
   QuickMarks,
   rankPalette,
   rtlParentPath,
+  designReturn,
   tbParentFocus,
   titleUpscale,
   unionBounds,
@@ -326,6 +327,23 @@ function expandedFor(viewId: string): Set<string> {
  *  "Design" button from the header of the verification (TB) view (docs/05) */
 let lastRtl: { viewId: string; mode: "symbol" | "schematic" } | null = null;
 
+/**
+ * Remembers the design view on screen, for the way back. Called at EVERY entry
+ * into the verification view — the header button (`openTbView`), a `view/show`
+ * from the host (the "Open verification view" command, a click in the
+ * Verification Hierarchy) and the history. The first cut remembered only at
+ * the header button: from the other ways in, "Design" led to the top's symbol,
+ * or to whichever view an earlier visit had left (review finding).
+ */
+function rememberDesignView(): void {
+  if (state.viewId && !state.viewId.startsWith("tb:") && state.mode !== "tb") {
+    lastRtl = {
+      viewId: state.viewId,
+      mode: state.mode === "schematic" ? "schematic" : "symbol",
+    };
+  }
+}
+
 /** does the current configuration have anything drawable in the verification (TB) view? */
 function tbAvailable(): boolean {
   const c = state.config;
@@ -340,12 +358,7 @@ function openTbView(): void {
   if (state.mode === "tb" || !tbAvailable()) {
     return;
   }
-  if (state.viewId && !state.viewId.startsWith("tb:")) {
-    lastRtl = {
-      viewId: state.viewId,
-      mode: state.mode === "schematic" ? "schematic" : "symbol",
-    };
-  }
+  rememberDesignView();
   state.viewId = `tb:${state.configPath ?? ""}`;
   state.mode = "tb";
   state.selection.clear();
@@ -359,15 +372,18 @@ function openTbView(): void {
  *  returns to the view and mode from before entering TB (D24: there is no longer a
  *  switch, so a single "Design" button, not Symbol/Schematic) */
 function leaveTbView(): void {
-  const target = lastRtl?.viewId ?? state.model?.tops[0];
-  if (!target) {
+  // the mode as it was left: a leaf's inside view is `schematic` too (designReturn)
+  // a remembered view a recompile has removed is not a place to go back to
+  const back = designReturn(
+    lastRtl && findInstance(lastRtl.viewId) ? lastRtl : null,
+    state.model?.tops[0]
+  );
+  if (!back) {
     return;
   }
+  const target = back.viewId;
   state.viewId = target;
-  state.mode =
-    lastRtl?.mode === "schematic" && hasSchematic(state.model, target)
-      ? "schematic"
-      : "symbol";
+  state.mode = back.mode;
   state.selection.clear();
   postSelection();
   persistState();
@@ -536,6 +552,9 @@ window.addEventListener("message", (e: MessageEvent) => {
       );
       break;
     case "view/show":
+      if (m.mode === "tb" || m.viewId.startsWith("tb:")) {
+        rememberDesignView(); // the host opens the verification view over a design view
+      }
       state.viewId = m.viewId;
       if (m.mode) {
         state.mode = m.mode;
@@ -943,7 +962,7 @@ function renderHeader(inst: Instance, leafInside = false): void {
   }
   // no Symbol/Schematic switch (D24): the view is derived from the node
   // selected in the hierarchy — the "top module" root -> the top's symbol, the rest
-  // of the modules -> internal schematic (leaves fall gracefully onto the symbol)
+  // of the modules -> internal schematic (a leaf: its inside view, "ports only")
   const tgl = h("span", "mode-toggle");
   if (tbAvailable()) {
     // the third view (docs/05): the diagram of the verification environment of the
@@ -5093,6 +5112,7 @@ function goHistory(back: boolean): void {
   navApplying = true;
   try {
     if (entry.mode === "tb") {
+      rememberDesignView();
       state.viewId = entry.viewId;
       state.mode = "tb";
       persistState();

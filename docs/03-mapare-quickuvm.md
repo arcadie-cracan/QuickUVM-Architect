@@ -234,3 +234,88 @@ Validations at edit time:
 the Pydantic/CLI errors are parsed into Problems. Post-MVP: `quick-uvm status`
 feeds decorations on the generated files (user-modified / orphaned /
 out-of-band), making QuickUVM's fail-closed contract visible.
+
+**What a regeneration leaves behind** (Nov 2026). Some marked sections are
+not empty hooks: the generator writes a body there from the configuration
+— the DUT instance in `tb_top.sv` (`dut_connections`), the DUT stub
+(`dut_logic`), the predictor (`prediction_logic`), the clock and reset
+generators. quick-uvm 1.3.0 and older keep ANY body that differs from the
+one they render now, and a body rendered for the previous configuration
+differs exactly as a hand edit does. It shows in two forms, both probed:
+
+- **exit 0**: add an agent, generate again, and `tb_top` still instantiates
+  the DUT without that agent's ports;
+- **a refusal**: where the new configuration has no such section at all (a
+  second clock domain, a reset list, `kind: selftest`), the kept body is
+  "hand edits … no home in the regenerated file" and quick-uvm exits 1 — over
+  code nobody wrote. Its next message may then tell the user to type a
+  connection into `dut_connections`, which makes that body an edit.
+
+The generator that writes `quickuvm_sections.json` next to the files
+(arcadie-cracan/QuickUVM#139) refreshes an untouched body itself. For the
+ones before it, after a generation over an existing bench — one that
+succeeded, or one refused with a message about a marked section — the host
+generates the same configuration once more, into the system's temporary
+folder, and compares the marked sections. The steps
+are `checkSections` in `src/sections-check.ts` (no VS Code in it), the rule
+is the pure `src/sections.ts` — both in `test:sections` —, the host is
+`src/sections-service.ts`; `test:e2e` scenario 22 runs `checkSections`
+against the generator.
+
+A difference alone means nothing (the filled-in predictor differs too). The
+rule works from a memory kept per output folder in the workspace state: the
+fingerprint of the GENERATED body each section carried when it was last in
+step.
+
+- **Left behind** — a fact. The body still has that fingerprint and the
+  configuration generates something else. A warning diagnostic on the
+  generated file, at the section's begin marker (source
+  `quickuvm/sections`), a line in the Output channel, and one notification
+  when the set is new. The diagnostic is what stays: the generation has just
+  reported success, and a notification leaves after seconds. After a refusal
+  the notification says the code is not hand-written. The remedy is in the
+  text: delete the lines between the section's two markers and generate again
+  (quick-uvm takes the fresh body for a section with no code in it — probed
+  on every way of emptying one). The texts say "an earlier generation", not
+  "an earlier configuration": another quick-uvm version leaves bodies the
+  same way.
+- **To look at** — a question: an information diagnostic and a notification,
+  once per generated content. The body is something else AND what the
+  configuration generates there has changed since the section was in step —
+  or nothing is remembered about the section. It is the user's code that may
+  need the change (one comment line typed into the DUT instance, then a new
+  agent: the instance lacks the new ports), or a body left behind out of the
+  extension's sight (a generation in a terminal, a checkout, a bench older
+  than the check, another machine). Nobody can tell which.
+- **Nothing**: an edit of a body the configuration still generates as it
+  did; code in a section the generator leaves empty.
+
+Which generator this is: with no record after a run that succeeded, an older
+one. WITH a record it is not known — the file may be left by a newer
+generator (a downgrade, a bench committed by a colleague) — so the fresh
+generation decides, once per session: it has the record or it does not. A
+generator that keeps its own record makes the check stand down; a folder the
+host has a memory of is judged one last time first (the fixed generator's
+first run over an older bench keeps what it finds).
+
+Known limits:
+
+- One silence: the bench changed out of sight AND the configuration is back
+  to exactly what it generated when the section was last in step. The kept
+  body then reads as an edit.
+- The left-behind diagnostic returns at every generation until the section is
+  emptied or edited; the notification is not repeated for the same set.
+- Nothing is judged — and what was remembered is dropped, so that the next
+  check asks instead of stating — when the fresh generation fails after one
+  that succeeded. One known way: a `from_vip` bench whose workspace is on
+  another drive than the temporary folder (quick-uvm computes a relative path
+  between the two). Nothing is judged either when the configuration was saved
+  between the two runs, or when the fresh run left no file.
+- Each check is a second run of quick-uvm: "Generate testbench" over an
+  existing bench costs about twice the generator's time, after its answer is
+  shown. `quickuvm.checkRegeneratedSections: false` turns the check off.
+- The memory is the workspace's and this machine's: a clone, a second
+  checkout or a bench generated before the check starts with questions, not
+  facts.
+
+Nothing in the check writes into the generated bench.

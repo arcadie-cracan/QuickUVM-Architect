@@ -540,4 +540,29 @@ test("docs/08 R13: the inline widgets — active on agents, match/latency on a t
   assert.ok(!nodeById(s3, "sb:sbd").widgets?.length, "a ghost has nothing to edit");
 });
 
+test("D28: an agent's sequence library is listed on its box and on its sequencer — only when it has one", () => {
+  // without a library nothing changes (the boxes of every earlier figure and layout)
+  const plain = buildTbScene(CFG, "env", null);
+  assert.deepEqual(nodeById(plain, "agent:cmd").compartments.map((c) => c.title), [undefined, "components"]);
+  assert.deepEqual(nodeById(buildTbScene(CFG, "agent:cmd", null), "u.sequencer").compartments, []);
+  const lib = {
+    ...CFG,
+    agents: [
+      { name: "cmd", interface: "cmd_if", sequences: [
+        { name: "one", count: 1 },
+        { name: "box", kind: "nested", steps: ["one", "one"] },
+        null, 7, { kind: "random" }, // a file being typed: entries without a name are skipped
+      ] },
+      { name: "rsp", active: false, sequences: "oops" },
+    ],
+  };
+  const env = buildTbScene(lib, "env", null);
+  assert.deepEqual(nodeById(env, "agent:cmd").compartments.at(-1), { title: "sequences", items: ["one", "box (nested)"] });
+  assert.deepEqual(nodeById(env, "agent:rsp").compartments.map((c) => c.title), [undefined, "components"]);
+  const agent = buildTbScene(lib, "agent:cmd", null);
+  assert.deepEqual(nodeById(agent, "u.sequencer").compartments, [
+    { title: "sequences", items: ["cmd_seq", "one", "box (nested)"] },
+  ]);
+});
+
 console.log(`\ntest-tbscene: ${passed} tests passed.`);

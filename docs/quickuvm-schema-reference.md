@@ -203,14 +203,14 @@ Two entry shapes in one list — **declared** (full config) or **reference**
 | key | type | default | notes |
 |-----|------|---------|-------|
 | `name` | str | **required** | SV identifier |
-| `interface` | str | **required** | no defaulting from `name` |
-| `sequence_item` | str | **required** | no defaulting from `name` |
+| `interface` | str | **required** | no defaulting from `name`. **Not checked for uniqueness** (1.3.0, QuickUVM#138): two agents with one `interface` write `<interface>.sv` twice, exit 0, `*E,DUPIDN` on the instance in tb_top. Architect: `agent-name-shared`. |
+| `sequence_item` | str | **required** | no defaulting from `name`. **Not checked for uniqueness** (QuickUVM#138): two agents with one `sequence_item` write `<sequence_item>.svh` twice, exit 0 — `*E,DUPIDN` flat, `*E,NOTCLM` packaged; so does an item named like another agent's component class. A class and an interface of one name are two files and elaborate. |
 | `seq_item_style` | `manual` \| `field_macros` | `manual` | |
 | `active` | bool | `true` | |
 | `ports` | `{inputs:[], outputs:[], inouts:[]}` | all `[]` | see §1.5.1 |
 | `sequences` | list | `[]` | `{name (req), kind: random|incrementing|directed|reset|error|nested = random, count: 100, field, steps[]}` |
 | `fields` | list | `[]` | extra non-port item fields: `{name (req), element_width: 8, kind: dynamic|queue, randomize: true, min_size: 0, max_size: 64, bound_size: true}` |
-| `constraints` | list[str] | `[]` | verbatim SV constraint bodies |
+| `constraints` | list[str] | `[]` | verbatim SV constraint bodies, each WITHOUT its closing `;` — the generator appends one, and `x != 0;` is rendered `x != 0;;` (exit 0, does not compile; QuickUVM#131). Two consequences, both compiled: after a closing `//` comment the appended `;` is inside the comment, so the body needs its own; a body that ends with `}` cannot be written (the appended `;` after the brace is refused) |
 | `emit_when` | str \| null | null | monitor gating expression |
 | `parameters` | list | `[]` | `{name (req), type: int, default (req int)}` |
 | `instances` | list | `[]` | per-instance param overrides `{name (req), values: {param: int}}`; requires `parameters` (`agent 'ch': `instances` requires `parameters` — each instance overrides the agent's parameter values.`) |
@@ -246,11 +246,51 @@ Missing manifest (CLI): `Error: Invalid config: agent 'io': VIP manifest not fou
 | `width_param` | str \| null | null | width from a declared parameter |
 | `randomize` / `rand_mode` | bool | `true` | |
 | `open_drain` | bool | `false` | inouts; `pullup: false` — a pullup is mandatory for open-drain nets (validator-enforced) |
-| `enum` | dict[str,int] \| null | null | symbolic values (also drives symbolic coverage bins) |
+| `enum` | dict[str,int] \| null | null | symbolic values (also drives symbolic coverage bins). The value names are declared at PACKAGE level: two enums of one package cannot share a name — the whole bench in the flat layout, one agent in `layout: packaged` (exit 0, `*E,DUPIDN` at compile; QuickUVM#130; Architect: `enum-clash`). On an inout no typedef is generated |
 | `type` | str \| null | null | user SV type name |
 | `packed_dims` | list[int] \| null | null | |
 | `struct` | list \| null | null | inline struct members `{name, width: 1, packed_dims, struct, enum}` (recursive) |
-| `constraint` | str \| null | null | per-port constraint expression |
+| `constraint` | str \| null | null | per-port constraint expression, without the closing `;` (the same `;;` as `constraints`; Architect's port editor strips it, and reports one written by hand — `constraint-semicolon`) |
+
+#### 1.5.2 The sequence library and a test's selector (probed on 1.3.0, Nov 2026) {#sequence-library}
+
+`agents[].sequences[]` entries are `{name (req), kind = random, count = 100,
+field, steps[]}`; each generates `<name>.svh` with `class <name>`, next to the
+default `<agent>_seq`. `tests[].sequence = {agent (req), name (req), count}`
+runs one instead of the default; a virtual-sequence step may name one too.
+What `generate` does with each shape (the messages verbatim):
+
+| shape | result |
+|---|---|
+| `kind: random` / `incrementing` | a complete body (`count` items; `incrementing` steps `field` 0, 1, 2, …) |
+| `kind: directed` / `reset` / `error` | a skeleton: the `body` pragma holds a loop of `count` randomized items, to be replaced |
+| `kind: nested`, `steps: [a, b, a]` | starts the sibling sequences in order on its own sequencer; a step may repeat |
+| `incrementing` without `field` | `sequence 's': kind 'incrementing' requires a 'field' to step.` |
+| `field` on an enum / typed port | `steps field 'f', which is enum/typed/composite — 'incrementing' needs a plain integral field.` |
+| `field` on a port with a `constraint` | `which also has a per-field constraint — stepping and constraining the same field conflict.` |
+| `field` on a sampled port | `which is not a randomizable input port.` |
+| `nested` step that is nested | `step 'n' is itself nested — only non-nested sequences may be composed (avoids cycles).` |
+| `count: 0` | `sequence 's': count must be >= 1.` |
+| a name equal to the agent's `<agent>_seq` | `collides with the generated default sequence — choose another name.` |
+| a SystemVerilog keyword as name | `sequence name 'begin' is a SystemVerilog reserved word` |
+| **the same name on two agents** | **exit 0** — one `<name>.svh`, included twice in the package |
+| **a name that is a test, a virtual sequence, another agent's `<agent>_seq`** | **exit 0** — the two classes share one file name |
+| test with `sequence` and `vseq` | `set either 'sequence' (single-agent) or 'vseq' (virtual sequence), not both.` |
+| test `sequence.count` on a nested sequence | `is a nested sequence-of-sequences and has no item count to override — set count on its steps instead.` |
+| test `sequence` on a passive agent | `sequence selector targets passive agent 'b' — a passive agent builds no sequencer to run on.` |
+| test `sequence` on an agent with `replicas` > 1 / `instances` | `a `sequence` selector is not supported on a multi-instance agent` (a sole replicated agent; next to a second agent the bench is refused earlier: `must be the SOLE agent for now`) |
+| an agent named `x` next to a library sequence `x_seq` (or `x_driver`, …) of another agent | **exit 0** — the agent's class and the sequence share one file |
+| `tests[].vseq` naming no declared virtual sequence | `vseq 'v' is not a declared vsequence` |
+| sequences declared on a passive agent | exit 0 (generated, nothing can run them) |
+
+The three **exit 0** rows are why Architect checks the names itself
+(`sequenceNameBlocker` and `agentNameVsSequences`, `src/yamlops.ts` /
+`src/sequences.ts`). Also measured: `<agent>_seq` repeats
+`tests[0].num_items` times — the FIRST test's — whichever test starts it, so a
+later test's `num_items` does not shorten the default sequence it runs
+(QuickUVM#132; Architect says so on the test's Items row). The exception is a
+responder-only bench, where each test waits its own `num_items` clock periods
+(edges of the primary agent's clock; `#(N * period)` when the DUT drives it).
 
 ### 1.6 `analysis:` {#analysis}
 
@@ -272,13 +312,13 @@ Scoreboard entries (`ScoreboardSpec`):
 | key | type | default | rule (verbatim) |
 |-----|------|---------|------|
 | `name` | str | `sbd` | |
-| `source` | str | **required** | agent name, or on compositions `<subenv>.<agent>` / a boundary-agent name. `analysis.scoreboards 'sbd' references unknown source agent 'nope'.` |
+| `source` | str | **required** | agent name, or on compositions `<subenv>.<agent>` / a boundary-agent name. `analysis.scoreboards 'sbd' references unknown source agent 'nope'.` **A sole single-stream scoreboard is typed with `agents[0]`'s item whatever `source` says** (1.3.0, QuickUVM#137): with `source` on another agent the bench generates and does not elaborate (`*E,TYCMPAT`). Two-stream scoreboards and benches with two or more scoreboards follow `source`. Architect reports it (`sb-source-not-first`) and repairs it by moving the agent first — where that is a bench quick-uvm accepts: **only the FIRST agent of a flat bench may be parameterized** (`only the FIRST agent of a flat bench may be parameterized … reorder it first`). |
 | `monitor` | str \| null | null | absent ⇒ single-stream. `analysis.scoreboards 'sbd': monitor must differ from source (a two-stream scoreboard needs distinct in/out streams); omit monitor for a single-stream scoreboard.` |
 | `match` | `in_order` \| `out_of_order` | `in_order` | |
 | `match_key` | str \| null | null | `scoreboard 'sbd': match_key is only used with match='out_of_order'.` |
 | `max_latency` | int \| null | null | **works with both match modes** (new); `scoreboard 'sbd': max_latency must be >= 1 cycle.` |
 | `window` | `{boundary (req), length (req)}` \| null | null | windowed N:1 statistic checking (single-stream only) |
-| `reference_model` | `{language: sv|c}` | `{language: sv}` | per-scoreboard predict() language (C via DPI bridge) |
+| `reference_model` | `{language: sv|c}` | `{language: sv}` | per-scoreboard predict() language (C via DPI bridge). **`c` is legal on ONE shape** (probed on 1.3.0): the bench's sole scoreboard, single-stream, unwindowed, no `replicas` / `instances` / parameterized agent, not on a composition, the primary agent's fields ≤ 64 bits — `reference_model.language 'c' needs the SOLE scoreboard (multi-scoreboard benches emit one SV predict() per set — the language would be silently ignored).`, `a two-stream scoreboard requires reference_model.language 'sv'`, `a windowed scoreboard needs a SystemVerilog reference model`. Architect's `cPredictorBlocker` (`src/quickuvm.ts`) holds them. |
 
 ### 1.7 `register_model:` (`RegisterModelConfig`)
 

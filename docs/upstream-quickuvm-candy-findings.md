@@ -1,0 +1,213 @@
+# Upstream notes for QuickUVM — what the "Candy Lovers" series ran into
+
+*Written from QuickUVM Architect's side; observed on quick-uvm 1.3.0 while
+writing `docs/tutorial-candy-lovers*.md`. Filed upstream on 29 Nov 2026 as
+[arcadie-cracan/QuickUVM#129](https://github.com/arcadie-cracan/QuickUVM/issues/129)
+… [#136](https://github.com/arcadie-cracan/QuickUVM/issues/136), one issue
+per finding; the issues hold the full text and the suggested fixes. This note
+is the record on this side: what was seen, how far each claim was taken
+(generated, compiled, simulated) and what Architect does about it meanwhile.
+None is fixed in a released quick-uvm at the time of writing.*
+
+## The eight findings
+
+"Compiled" and "simulated" mean Xcelium 25.09, by hand; "generated" means
+`quick-uvm generate` was run and its output read, nothing more.
+
+| # | finding | exit code | taken as far as | what Architect does meanwhile |
+|---|---|---|---|---|
+| [#129](https://github.com/arcadie-cracan/QuickUVM/issues/129) | a library sequence named like another generated class (a sequence of another agent, a test, another agent's `<agent>_seq`, a virtual sequence; an agent whose classes take a sequence's name; a test `reg_test` next to a register model) — one file written for two classes | 0 | compiled: a bench with the first three clashes at once fails (`*E,SVNOTY` on the test's file, included among the sequences); the others generated only | the gestures refuse these names (`sequenceNameBlocker`, `agentNameVsSequences`, `addTest`, `addVirtualSequence`); a hand-written clash is NOT reported |
+| [#130](https://github.com/arcadie-cracan/QuickUVM/issues/130) | two agents whose `enum` ports share a value name — both `typedef enum` land in one package | 0 | compiled, each shape: two agents of a flat bench, an input against an output, one agent with two such ports (in either layout) — `*E,DUPIDN` on each shared name. Two agents of a `layout: packaged` bench elaborate clean, and so do the packages of a FLAT block config built through a parent bench (one package per agent there) | the port editor refuses an enum that would share a name inside one package (`setAgentPortField`), and one written by hand is the `enum-clash` error (`enumClashes` in `src/quickuvm.ts`; `test:configcheck`, `test:yamlops`, a leg of scenario 18). Part 2 of the series still uses plain numbers and says why |
+| [#131](https://github.com/arcadie-cracan/QuickUVM/issues/131) | a constraint that ends with `;` is rendered as `;;` — the agent's `constraints:` list and the per-port `constraint:` alike | 0 | compiled for the list (`*E,ILLPRI`); generated only for the per-port key | the port editor's Constraint field writes the rule WITHOUT its closing `;` (`constraintBody`, in the mutation `setAgentPortField`; `test:yamlops`, and a leg of `test:e2e` scenario 18 that asks the generator). A semicolon written by hand — on a port or in the agent-level `constraints:` list, which has no editor — is the `constraint-semicolon` error (`test:configcheck`), with a one-edit repair for the whole file (`fixConstraints`) |
+| [#132](https://github.com/arcadie-cracan/QuickUVM/issues/132) | `tests[].num_items` has an effect on the FIRST test only — `<agent>_seq` is rendered once, with the first test's count | 0 | generated (the count read in `<agent>_seq.svh`, with the two tests in both orders) | the Tests section says it on the row: a later test's **Items** carries "no effect — the default sequences repeat the first test's count (…)", the first test's "the length of each agent's default sequence, whichever test starts it" (`testItemsNote` in `src/sequences.ts`; `test:yamlops`, a leg of scenario 18). No finding in Problems: the key is legal and harmless |
+| [#133](https://github.com/arcadie-cracan/QuickUVM/issues/133) | the refusal of a virtual-sequence step names the agent's default sequence `<agent>_sequence`; it is `<agent>_seq` | 1 | generated (the message, and the same file accepted with `<agent>_seq`) | "Add virtual sequence" offers the default by its real name; `renameAgent` carries it |
+| [#134](https://github.com/arcadie-cracan/QuickUVM/issues/134) | with `register_model:`, the generated driver never copies the DUT's outputs into the item, so a front-door `read` returns the request's own value (0) | 0 | simulated: three reads return 0 and the data-path scoreboard passes; with the driver's section filled in they return 2, 1, 1 | part 3 gives the driver's `drive_item_additional` section, locked as a seam by `test:e2e` scenario 18 |
+| [#135](https://github.com/arcadie-cracan/QuickUVM/issues/135) | `reference_model.language` switched to `c` over a generated bench is refused by the pragma guard even when the stub was never edited | 1 | generated (the refusal; then the file deleted and the same config accepted) | part 1 says to delete `<dut>_reference_model.svh` first; scenario 18 holds the refusal; the extension passes no `--allow-drop` |
+| [#136](https://github.com/arcadie-cracan/QuickUVM/issues/136) | the real design copied over the DUT stub — what the stub's header suggests — is replaced by the stub at the next `generate`, kept as `.bak`, one `[~]` line | 0 | generated (the file read back after the second run) | the parts say to copy the RTL LAST, after each generation; `npm run sim:candy` copies it after generating |
+
+The first three are the ones that hurt: the generator exits 0 and the result
+does not compile, so nothing short of a simulator says so — and the extension
+has none (the reset pitfall in `CLAUDE.md`, D25, is the same lesson). #132 and
+#134 compile and run and are silently not what the configuration reads as.
+#133 is a wrong word in a message. #135 and #136 are friction around
+regeneration rather than wrong output.
+
+## The reproductions
+
+Each issue carries its own. They are all cuts of one bench — a clocked DUT
+`one` with `reset: {external: true}` and an agent `a` with one 4-bit input
+`ax` and one sampled output `ay` — plus the one key the finding is about:
+
+- **#129** — a second agent `b`; agent `a` with `sequences: [burst, smoke,
+  b_seq]`, agent `b` with `sequences: [burst]`, a test `smoke`. Into an empty
+  folder the run reports `36 created, 3 updated`: three files written twice.
+  The package then includes `burst.svh`, `smoke.svh` and `b_seq.svh` twice
+  each, and the test's file among the sequences, before its base class.
+- **#130** — a second agent; `enum: {IDLE: 0, GO: 1}` on an input of each.
+  `a_item.svh` and `b_item.svh` both declare `IDLE` and `GO`; the type names
+  differ (`a_op_e`, `b_op_e`), the value names meet. The names meet wherever
+  two typedefs share a package: the whole bench in the default flat layout
+  (outputs get a typedef too), one agent's item in `layout: packaged` — where
+  two agents with the same names compile, each in its own package. An enum
+  on an inout generates no typedef.
+- **#131** — `constraints: ["ax != 0;"]`, or `constraint: "ax != 0;"` on the
+  port: `ax != 0;;` inside the item's constraint block.
+- **#132** — `tests: [{name: long_test, num_items: 500}, {name: short_test,
+  num_items: 3}]`: `a_seq.svh` has `repeat(500)` and `short_test.svh`
+  mentions no count. Swapped, `repeat(3)`. The template is rendered with the
+  first test in its context (`generator.py`); a test's own `num_items` is read
+  only on a responder-only bench, as a time bound. Probed afterwards with 777
+  and 333 on twelve shapes (one or two agents, a library or a virtual
+  sequence on either test, replicas, packaged, a passive agent, responders):
+  the second number appears only in the responder-only bench, as `repeat
+  (333) @(posedge …vif.clk)` in that test's file.
+- **#133** — `virtual_sequences: [{name: v, body: [{agent: a, sequence:
+  a_sequence}]}]`. The valid set is built from `default_seq_name`
+  (`<agent>_seq`), the message from `<agent>_sequence`.
+- **#134** — the bench of part 3 (`examples-candy/registers/`, built ready to
+  simulate by `npm run sim:candy`), with and without the driver's section.
+  The adapter's skeleton suggests `rw.data = tr.rsp_data;` — a field nothing
+  writes — and mentions `provides_responses`; the driver's empty section says
+  nothing.
+- **#135** — a scoreboard `{name: sbd, source: a}`, generate, add
+  `reference_model: {language: c}`, generate: `section "prediction_logic" has
+  no home in the regenerated file`. The message says the previous file is
+  backed up; no `.bak` is written on this path. The way back (`c` to `sv`)
+  is accepted and leaves the `.c` file behind, out of `run.f`.
+- **#136** — generate, copy any module over `tb/one.sv`, generate: `0 created,
+  1 updated, 22 unchanged`, the stub back in place, the copy in
+  `one.sv.bak.0`.
+
+## Found afterwards: #137 and #138
+
+Not met by the series (its benches put the first scoreboard on the first
+agent); found on 29 Nov 2026 while a shape was being compiled for the C
+predictor's guard, and filed as
+[arcadie-cracan/QuickUVM#137](https://github.com/arcadie-cracan/QuickUVM/issues/137).
+
+| # | finding | exit code | taken as far as | what Architect does meanwhile |
+|---|---|---|---|---|
+| [#137](https://github.com/arcadie-cracan/QuickUVM/issues/137) | a bench's ONLY scoreboard, single-stream, with `source` on an agent that is not the first: its classes are typed with the first agent's item, the environment connects the source agent | 0 | compiled: `*E,TYCMPAT` at elaboration on twelve shapes (flat, packaged, a selftest, three agents, a passive or responder first agent, with coverage, unnamed, an agent-driven reset, in C, a VIP agent as the first one or as the source) and `*E,NOTCLM` on a windowed one; a two-stream scoreboard in either order, two scoreboards, and the same bench with the source agent first all elaborate | the `sb-source-not-first` error on the scoreboard, with the repair `makeAgentFirst` (the source agent moves to the front of `agents`, after a question where a test would change agent with it); the gestures still write the shape, since it is a step on the way to a scoreboard per agent |
+
+| [#138](https://github.com/arcadie-cracan/QuickUVM/issues/138) | two agents that name the same `interface` or the same `sequence_item` (an agent entry copied by hand): one file per name, the second agent's written over the first's — "1 updated" and a `.bak.0` in an empty output folder | 0 | compiled: the item shared `*E,DUPIDN` (flat) and `*E,NOTCLM` (packaged), the interface shared `*E,DUPIDN` in both, an item named like another agent's `<agent>_driver` `*E,DUPIDN`; an item named like another agent's INTERFACE, an interface named like another's item or `<agent>_cfg`, an item named like the DUT all elaborate (two files). Four more shapes are refused by accident, by the pragma guard | the `agent-name-shared` error on the later agent's key and on both agents' boxes, with the repair `giveAgentOwnNames`; `createAgent` and `renameAgent` refuse a conventional name another agent has; names that differ by letter case only (one file on Windows and macOS — generated here: `Bus_if.sv` holding `interface bus_if`) are the same finding, an error where the file system ignores case |
+
+#137: the cause is one line of `files_to_generate`: the single-stream branch takes
+`cfg.agents[0]` where the two-stream branch looks `source` up by name. The
+64-bit check of a C predictor reads the first agent's fields for the same
+reason, which is why `cPredictorBlocker` looks at `agents[0]`.
+
+#138 is the family of #129 (one file for two definitions): a check over the
+set of generated file names — compared without letter case — would close
+both. Two shapes of it are out of this side's reach and are in the issue's
+thread: a local agent that names a VIP agent's interface (the name is in the
+manifest; tb_top then declares one instance twice, with no file written
+twice to give it away), and names that differ only by case on a
+case-insensitive file system.
+
+Seen while the repair was reviewed: tb_top's DUT instance is the marked
+section `dut_connections`, which regeneration kept verbatim. A bench
+generated with one agent and generated again after a second agent is added
+kept the old instance — the new agent's ports not connected to the DUT,
+exit 0, `12 created, 8 updated`; a fresh folder connects them. Every "add
+something, generate again" flow of the extension passes through it, and
+the DUT instance is not the only such body: the DUT stub (`dut_logic`), the
+predictor (`prediction_logic`), the clock and reset generators follow the
+configuration too. The merger could only compare the body on disk with the
+NEW default, and a default generated for the old configuration differs from
+it exactly as a hand edit does.
+
+This one was FIXED in the generator rather than reported:
+[arcadie-cracan/QuickUVM#139](https://github.com/arcadie-cracan/QuickUVM/pull/139)
+(30 Nov 2026; open, in no released quick-uvm at the time of writing). The
+generator keeps `quickuvm_sections.json` next to the generated files — a
+fingerprint of the body it wrote in each such section: a body that still
+carries it was never edited and follows the configuration; an edited one is
+kept, and reported when what is generated there has changed; a folder
+without the record (1.3.0 or older) behaves as before, and says what it
+kept. It also closes #135 (an untouched stub no longer blocks the language
+switch). `test:e2e` passes on both generators — run against that branch,
+126 checks, with scenario 18's line reading "now regenerates as it is".
+On this side, for the generators without the fix (1.3.0 and older): after a
+generation over an existing bench — one that succeeded, or one refused over a
+marked section, which is #135's form of the same thing — the extension
+compares the output folder with a fresh generation of the same configuration
+and names the sections that were left behind (`src/sections.ts`,
+`src/sections-check.ts`, `src/sections-service.ts`; docs/03 "What a
+regeneration leaves behind"; `test:sections`, `test:e2e` scenario 22). It
+tells a body left behind from an edit the way the fix does — by the
+fingerprint of what was generated — but keeps the fingerprints in the
+workspace state and only REPORTS: the remedy (empty the section, generate
+again) is the user's. With the fix, the output folder gains
+`quickuvm_sections.json`; the extension reads nothing from it — a fresh
+generation that writes one is how the host knows to stand down. When the
+release that has the fix is the minimum version, the check can go.
+
+A generator fact the repair of
+#137 had to learn (not a gap, but nowhere in the YAML): once a virtual sequence is
+declared there is no auto virtual sequence, and every test with neither
+`vseq:` nor `sequence:` runs the default sequence of the FIRST agent that
+sends stimulus only — the other agents are not driven by that test.
+
+## What to do on this side when one is fixed
+
+- **#129** — `sequenceNameBlocker` and `agentNameVsSequences` stay: they are
+  right on every 1.x, and a refusal at the gesture is better than one at
+  generate. `test:e2e` scenario 18 holds two of the clashes (one name on two
+  agents, an agent whose default sequence is a library sequence's name) and
+  passes on both generators: its line says "exits 0 and includes one file
+  twice" or "REFUSED by the generator (fixed upstream)". The third it
+  holds, a test `reg_test` on the register bench, is checked only while the
+  generator still exits 0 and says nothing when it stops.
+- **#130** — if the fix is a refusal, nothing changes here (the wall and the
+  finding say the same thing earlier). If the names become scoped, the
+  `enum-clash` finding and the refusal in `setAgentPortField` report a
+  bench that compiles and go for that version on, with part 2's box about
+  enumerations. Scenario 18's line says which generator it met ("declares it
+  twice in one package", "REFUSED" or "no longer declared twice").
+- **#131** — reported to the issue afterwards: a constraint that ends with
+  `}` gets the appended `;` after the brace (`*E,ILLPRI`), and one that ends
+  with a `//` comment loses it into the comment — the rule on this side
+  (`doubledSemicolon`) follows the generated code, not the last character.
+- **#131** (when fixed) — the mutation's strip is right on any generator and stays.
+  Scenario 18's line says which one it met ("renders ;;", "rendered with
+  ONE semicolon" or "REFUSED"). If the generator starts to strip the
+  semicolon itself, the `constraint-semicolon` finding reports a file that
+  compiles: lower it to a warning or drop it for that version on.
+- **#132** — the notes of the Items rows (`testItemsNote`) go for that
+  version on: scenario 18's line changes from "appears nowhere in the
+  generated code" to "is now READ by the generator … the note is stale".
+  The responder-only note stays (each test's own length, in clock periods).
+- **#134** — if the generator starts to write the read path, part 3's seam
+  for `bus_driver.svh:drive_item_additional` will stop fitting and scenario 18
+  will say so.
+- **#135** — scenario 18 runs the switch and has a branch for each answer;
+  when its line stops saying "is refused", part 1's "delete the file
+  first" goes.
+- **#136** — the "copy the RTL last" sentences of the three parts, and the
+  order in `scripts/candy-sim.mjs`.
+
+- **#137** — `test:e2e` scenario 19 reads the item the predictor is typed
+  with against the agent the environment connects, and its line changes to
+  "typed with its SOURCE agent's item (fixed upstream)". From that version
+  on the `sb-source-not-first` finding is a FALSE error, with a repair that
+  reorders agents for nothing — unlike the reset's and the resolve fence's
+  walls it is not harmless afterwards. It must then be limited to the
+  generators before the fix (the host knows `quick-uvm --version`), not
+  dropped: 1.3.0 stays supported. Nothing fails by itself that day — the
+  scenario's line is the only signal. If the fix also moves the C bridge's
+  64-bit check to the source agent, `cPredictorBlocker`'s `agents[0]`
+  follows it, version for version. The scenario's other lines hold the
+  facts the repair rests on (the parameter wall, what a plain test runs)
+  and say so when one changes.
+
+- **#138** — if the fix is a refusal, nothing changes here: the finding and
+  the walls say the same thing earlier and stay (harmless on a generator
+  that refuses the file). `test:e2e` scenario 20 reads the tell — the file
+  written twice in one run — and its line changes to "REFUSED by the
+  generator (fixed upstream)".
+
+## Looked at and not filed
+
+- `project.uvm_version` changes nothing in the generated code except the
+  back-door register test. Not a gap as far as this side can tell — noted so
+  that nobody probes it again.

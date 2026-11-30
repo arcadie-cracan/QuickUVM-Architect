@@ -22,6 +22,7 @@ import { QuvmConfigEditor, reopenConfigAs } from "./customeditor";
 const PANEL_ORIGIN = "panel";
 import { codeFollowSetting, TraceService } from "./trace-service";
 import { Generator } from "./generate";
+import { StaleSections } from "./sections-service";
 import { resolveLocPath } from "./filelistops";
 import { buildLocIndex, LocEntry, resolveLoc } from "./locmap";
 import { ProjectModel } from "./model";
@@ -56,6 +57,9 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.languages.createDiagnosticCollection("quickuvm-config");
   const generateDiags =
     vscode.languages.createDiagnosticCollection("quickuvm-generate");
+  // on the GENERATED files: the marked sections a regeneration left behind
+  const sectionDiags =
+    vscode.languages.createDiagnosticCollection("quickuvm-sections");
   const tree = new HierarchyProvider();
   // the generation state feeds the row actions (Generate / Regenerate / none)
   const vtree = new VerificationProvider(
@@ -73,7 +77,12 @@ export function activate(context: vscode.ExtensionContext): void {
   const actions = new Actions(() => model, config, log, preview, (text, uri) =>
     resolve.resolveText(text, uri)
   );
-  const generator = new Generator(config, log, generateDiags);
+  const generator = new Generator(
+    config,
+    log,
+    generateDiags,
+    new StaleSections(log, context.workspaceState, sectionDiags)
+  );
   const layout = new LayoutStore(log);
   // docs/07 line 1 — the "not generated" star on the verification tree, driven by
   // `quick-uvm manifest` (which elements have no generated code behind them yet).
@@ -211,7 +220,7 @@ export function activate(context: vscode.ExtensionContext): void {
     DiagramPanel.current?.postStatus();
   });
   context.subscriptions.push(
-    log, slangDiags, configDiags, generateDiags, tree, vtree, backend, config,
+    log, slangDiags, configDiags, generateDiags, sectionDiags, tree, vtree, backend, config,
     layout, genState, genDeco, resolve, findDeco, yamlLink, trace,
     onGestureApplied((e) => void yamlLink.afterGesture(e.uri, e.span, e.version)),
     vscode.window.registerFileDecorationProvider(genDeco),
@@ -509,6 +518,21 @@ export function activate(context: vscode.ExtensionContext): void {
           void actions.editSubenvNamespace(
             typeof args.subenv === "string" ? args.subenv : "",
             typeof args.mode === "string" ? args.mode : ""
+          );
+          break;
+        case "fixConstraints":
+          void actions.fixConstraints();
+          break;
+        case "makeAgentFirst":
+          void actions.makeAgentFirst(String(args.agent ?? ""));
+          break;
+        case "giveAgentOwnNames":
+          void actions.giveAgentOwnNames(String(args.agent ?? ""));
+          break;
+        case "editSequence":
+          void actions.editSequence(
+            typeof args.op === "string" ? args.op : "",
+            args as Parameters<typeof actions.editSequence>[1]
           );
           break;
         case "addTest":
@@ -1466,6 +1490,21 @@ export function activate(context: vscode.ExtensionContext): void {
           : actions.editReset("set", { name: port, field: "external", value: "true" }));
       }
     ),
+
+    // the YAML quick-fix of the `constraint-semicolon` finding: the same gesture
+    // as the diagram's badge fix. Internal, like the two above.
+    vscode.commands.registerCommand("quickuvm.fixConstraintSemicolons", () => {
+      void actions.fixConstraints();
+    }),
+    // the YAML quick-fix of the `sb-source-not-first` finding: the same gesture
+    // as the badge's fix on the scoreboard's box
+    vscode.commands.registerCommand("quickuvm.makeAgentFirst", (agent: string) => {
+      void actions.makeAgentFirst(agent);
+    }),
+    // the YAML quick-fix of the `agent-name-shared` finding
+    vscode.commands.registerCommand("quickuvm.giveAgentOwnNames", (agent: string) => {
+      void actions.giveAgentOwnNames(agent);
+    }),
 
     // docs/08 R20 — the code view follows the selection (HDL Coder's Code view):
     // a setting, so it is a choice, not a surprise; the palette row toggles it.

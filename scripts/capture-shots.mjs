@@ -60,7 +60,7 @@ writeFileSync(
     `export { overlayOf } from ${JSON.stringify(fwd(join(ROOT, "src/overlay.ts")))};`,
     `export { proposalsFor } from ${JSON.stringify(fwd(join(ROOT, "src/proposals.ts")))};`,
     `export * as results from ${JSON.stringify(fwd(join(ROOT, "src/results.ts")))};`,
-    `export { inferredComponents } from ${JSON.stringify(fwd(join(ROOT, "src/resolved.ts")))};`,
+    `export { inferredComponents, keepOnFirstAnalysis, parseResolved } from ${JSON.stringify(fwd(join(ROOT, "src/resolved.ts")))};`,
   ].join("\n")
 );
 await esbuild.build({
@@ -74,9 +74,8 @@ await esbuild.build({
     js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);",
   },
 });
-const { ops, overlayOf, proposalsFor, results: R, inferredComponents } = await import(
-  pathToFileURL(join(tmp, "pure.mjs"))
-);
+const pure = await import(pathToFileURL(join(tmp, "pure.mjs")));
+const { ops, overlayOf, proposalsFor, results: R, inferredComponents } = pure;
 
 // ------------------------------------------------------------- real inputs
 /** a real svmodel run: the project model of one top */
@@ -286,6 +285,120 @@ const add = (name, built, shot) => {
     add("rt-env", Rt({ name: "env", mode: "tb", focus: "env" }, final), {
       file: "3-schematic-env.png", w: 1180, h: 600, query: "only=canvas", arrange: true,
       about: "Step 6 — inside the Env: agent, scoreboard, coverage",
+    });
+  }
+}
+
+// --- the "Candy Lovers" series: docs/tutorial-candy-lovers*.md. The benches are
+// the ones `npm run test:e2e` holds the documents' listings to
+// (scripts/candy-benches.mjs): a figure shows the configuration of its step.
+{
+  const candy = await import(pathToFileURL(join(ROOT, "scripts", "candy-benches.mjs")));
+  const { keepOnFirstAnalysis, parseResolved } = pure;
+  // what the host asks before the first `analysis:` entry (docs/07 "Interim")
+  let asked = 0;
+  const keepOf = (text, gesture) => {
+    const res = resolveOf(`candy-keep-${asked++}`, text);
+    return keepOnFirstAnalysis(
+      res ? parseResolved(JSON.stringify(res)) : null,
+      ops.parseQuvm(text).agents.map((a) => a.name),
+      gesture
+    );
+  };
+  const dir = "candy/";
+
+  // part 1 — the taster
+  {
+    const model = svmodel(join(ROOT, "examples-candy", "taster"), "jelly_bean_taster.sv", "jelly_bean_taster");
+    const st = candy.tasterStages(ops, keepOf);
+    const T = (view, text) =>
+      scene("candy_taster", model, "jelly_bean_taster.quickuvm.yaml", text, view);
+    add("candy-dut", T({ name: "dut", mode: "symbol", proposals: true }, st.dut), {
+      file: `${dir}1-01-set-as-dut.png`, w: 1180, h: 520, query: "side=left",
+      about: "part 1, step 1 — the taster's symbol after \"Set as DUT\"",
+    });
+    add("candy-agent", T({ name: "agent", mode: "symbol" }, st.agent), {
+      file: `${dir}1-02-agent.png`, w: 1180, h: 520, query: "side=left",
+      about: "part 1, step 2 — the five data pins carry the agent's colour",
+    });
+    add("candy-item", T({ name: "item", mode: "tb", focus: "env", select: ["agent:jb"] }, st.sequences), {
+      file: `${dir}1-03-agent-properties.png`, w: PANEL_W, h: 3200, query: "only=inspector", trim: true,
+      about: "part 1, steps 3–4 — Properties with the agent selected: the enums, the constraints, the sequence library",
+    });
+    add("candy-inside", T({ name: "inside", mode: "tb", focus: "agent:jb" }, st.sequences), {
+      file: `${dir}1-04-inside-agent.png`, w: 1180, h: 460, query: "only=canvas", arrange: true,
+      about: "part 1, step 4 — inside the agent: the sequencer lists what can run on it",
+    });
+    add("candy-env", T({ name: "env", mode: "tb", focus: "env" }, st.final), {
+      file: `${dir}1-05-env.png`, w: 1180, h: 600, query: "only=canvas", arrange: true,
+      about: "part 1, steps 5–6 — inside the Env: the agent, the scoreboard, the collector",
+    });
+    add("candy-cov", T({ name: "cov", mode: "tb", focus: "env", select: ["cov:jb"] }, st.coverage), {
+      file: `${dir}1-06-coverage-model.png`, w: PANEL_W, h: 2400, query: "only=inspector", trim: true,
+      about: "part 1, step 6 — the coverage model: four coverpoints and their cross",
+    });
+    const tests = T({ name: "tests", mode: "tb", focus: "" }, st.final);
+    tests.sc.openSections = ["bench.tests"];
+    add("candy-tests", tests, {
+      file: `${dir}1-07-tests.png`, w: PANEL_W, h: 2400, query: "only=inspector", trim: true,
+      about: "part 1, step 7 — the Tests section: the gift-box test runs a library sequence",
+    });
+  }
+
+  // part 2 — the subsystem
+  {
+    const sub = join(ROOT, "examples-candy", "subsystem");
+    const out = join(tmp, "candy_subsystem.model.json");
+    const r = spawnSync(
+      "python",
+      [join(ROOT, "backend", "svmodel.py"), "jelly_bean_taster.sv", "jelly_bean_taster_subsystem.sv",
+        "--top", "jelly_bean_taster_subsystem", "-o", out],
+      { cwd: sub, env, encoding: "utf8" }
+    );
+    if (r.status !== 0) {
+      throw new Error(`svmodel failed on the candy subsystem:\n${r.stdout}${r.stderr}`);
+    }
+    const model = JSON.parse(readFileSync(out, "utf8"));
+    const st = candy.subsystemStages(ops, keepOf);
+    const S = (view, text) =>
+      scene("candy_subsystem", model, "jelly_bean_taster_subsystem.quickuvm.yaml", text, view);
+    add("candy2-design", S({ name: "design", mode: "schematic", proposals: true }, st.dut), {
+      file: `${dir}2-01-subsystem.png`, w: 1280, h: 620, query: "side=left", arrange: true,
+      about: "part 2, steps 1–2 — the subsystem's schematic after \"Set as DUT\": two tasters, two proposed agents",
+    });
+    add("candy2-env", S({ name: "env", mode: "tb", focus: "env" }, st.final), {
+      file: `${dir}2-02-env.png`, w: 1280, h: 720, query: "only=canvas", arrange: true,
+      about: "part 2, steps 3–5 — inside the Env: two agents under the virtual sequencer, a scoreboard and a collector each",
+    });
+    const tests = S({ name: "tests", mode: "tb", focus: "" }, st.final);
+    tests.sc.openSections = ["bench.tests"];
+    add("candy2-tests", tests, {
+      file: `${dir}2-03-tests.png`, w: PANEL_W, h: 2400, query: "only=inspector", trim: true,
+      about: "part 2, step 4 — the Tests section: the recipe test runs the virtual sequence",
+    });
+  }
+
+  // part 3 — the registers
+  {
+    const model = svmodel(
+      join(ROOT, "examples-candy", "registers"),
+      "jelly_bean_reg_taster.sv",
+      "jelly_bean_reg_taster"
+    );
+    const st = candy.registersStages(ops, keepOf);
+    const G = (view, text) =>
+      scene("candy_registers", model, "jelly_bean_reg_taster.quickuvm.yaml", text, view);
+    add("candy3-agent", G({ name: "agent", mode: "symbol" }, st.agent), {
+      file: `${dir}3-01-bus-agent.png`, w: 1180, h: 560, query: "side=left",
+      about: "part 3, step 1 — the register taster's symbol with the bus agent on its seven data pins",
+    });
+    add("candy3-ral", G({ name: "ral", mode: "tb", focus: "" }, st.ral), {
+      file: `${dir}3-03-register-model.png`, w: PANEL_W, h: 2400, query: "only=inspector", trim: true,
+      about: "part 3, step 3 — the Register model section after \"Add register model…\"",
+    });
+    add("candy3-env", G({ name: "env", mode: "tb", focus: "env" }, st.final), {
+      file: `${dir}3-02-env.png`, w: 1180, h: 600, query: "only=canvas", arrange: true,
+      about: "part 3, steps 4–5 — inside the Env: the bus agent, the scoreboard, the collector",
     });
   }
 }
