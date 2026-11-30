@@ -17,7 +17,14 @@ import { parseDocument } from "yaml";
 const outDir = mkdtempSync(join(tmpdir(), "quickuvm-configcheck-"));
 const outFile = join(outDir, "configcheck.mjs");
 await esbuild.build({
-  entryPoints: ["src/configcheck.ts"],
+  // one bundle for the checks AND the switch that tells them which generator is
+  // installed: the rules' module keeps that as its own state
+  stdin: {
+    contents:
+      'export * from "./src/configcheck"; export { setGeneratorVersion } from "./src/quickuvm";',
+    resolveDir: process.cwd(),
+    loader: "ts",
+  },
   outfile: outFile,
   bundle: true,
   format: "esm",
@@ -27,7 +34,9 @@ await esbuild.build({
     js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);",
   },
 });
-const { checkConfig, undrivenReset, RESET_CODE, WIDTH_CODE } = await import(pathToFileURL(outFile));
+const { checkConfig, undrivenReset, RESET_CODE, WIDTH_CODE, setGeneratorVersion } = await import(
+  pathToFileURL(outFile)
+);
 
 let passed = 0;
 function test(name, fn) {
@@ -949,6 +958,38 @@ ${subs.map((s) => `  - { name: ${s}, config: ${s}.quickuvm.yaml }`).join("\n")}
   // a half-typed file does not throw
   for (const junk of ["subenvs: 5\nagents: 5\n", "subenvs:\n  -\n  -\nagents:\n  -\n", "subenvs: [ { name: 7 }, { name: p1 } ]\nagents: [ { name: a } ]\n"]) {
     assert.doesNotThrow(() => check(junk, undefined, { blocks: { p1: clocked, 7: clocked } }), junk);
+  }
+});
+
+test("boundary-clock-undriven: reported on the generators before the fix only (quick-uvm < 1.4.0)", () => {
+  const top = `dut: { name: sys, clock: clk, reset: '', combinational: true }
+layout: packaged
+agents:
+  - name: cmd
+    interface: cmd_if
+    sequence_item: cmd_item
+    ports: { inputs: [ { name: x, width: 8 } ] }
+subenvs:
+  - { name: p1, config: p1.quickuvm.yaml }
+  - { name: c1, config: c1.quickuvm.yaml }
+`;
+  const clocked = { dut: { name: "blk", clock: "clk", reset: "rst_n" }, agents: [{ name: "a" }] };
+  const count = () =>
+    check(top, undefined, { blocks: { p1: clocked, c1: clocked } }).findings.filter(
+      (f) => f.kind === "boundary-clock-undriven"
+    ).length;
+  try {
+    // unknown is the oldest: the error is shown until the generator says it is fixed
+    assert.equal(count(), 1);
+    setGeneratorVersion("1.3.0");
+    assert.equal(count(), 1);
+    // 1.4.0 declares and drives the net (QuickUVM#140): a false error there
+    setGeneratorVersion("1.4.0");
+    assert.equal(count(), 0);
+    setGeneratorVersion("2.0.0");
+    assert.equal(count(), 0);
+  } finally {
+    setGeneratorVersion(null);
   }
 });
 

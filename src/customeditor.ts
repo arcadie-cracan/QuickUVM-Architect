@@ -193,6 +193,7 @@ export class QuvmConfigEditor implements vscode.CustomTextEditorProvider {
           configPath,
           config,
           resolved,
+          generator: this.resolve?.generator ?? null,
           // docs/08 R8 — this editor is the DEFAULT one for the file: a document
           // that does not parse must say so and offer its text, not sit there
           // as an unexplained empty diagram
@@ -263,6 +264,9 @@ export class QuvmConfigEditor implements vscode.CustomTextEditorProvider {
                 postConfig();
               }
             }),
+            // the generator's version became known, or changed: the panel's
+            // rules follow it (`config/full.generator`)
+            this.resolve.onDidChangeGenerator(() => postConfig()),
           ]
         : []),
       vscode.window.onDidChangeActiveColorTheme(() => {

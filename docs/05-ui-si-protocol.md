@@ -1120,6 +1120,20 @@ confirmation) adds its messages here as well, at implementation time.
    domain — the Signals view's "+" and the two commands reach that flow on a
    composition, where the panel's button is disabled. Not done: a cross-block
    scoreboard (`xsb:`) still has no editor and no delete in the panel.
+   **The rules follow the installed generator** (Nov 2026): what a composition
+   left out without a word — a virtual sequence, a test's own sequence, the
+   automatic-sequence settings, a VIP agent — is generated from quick-uvm
+   1.4.0 on, so those walls and their disabled choices exist on quick-uvm <
+   1.4.0 only, and so does the `boundary-clock-undriven` error. The host
+   learns the version from `quick-uvm --version` at activation and from every
+   `resolve` (`ResolveService.generator`), tells its own copy of the rules
+   (`setGeneratorVersion`, `src/quickuvm.ts`), re-checks the configuration
+   when it changes, and sends it to the webviews as **`config/full.generator`**
+   (`string | null`) — they have their own copy of the rules and say it to
+   them before they draw. Null (the generator has not answered) is the oldest
+   behaviour: the walls stand. Not taken from `resolved.version`: a
+   configuration that does not resolve has no `resolved`, and its panel must
+   still offer what this generator does.
 5. **The coverage indicator** (permanent in the inspector): "N/M ports mapped",
    with the list of the unmapped ports as a checklist; the states per port:
    agent X / clock-reset / explicitly ignored / unmapped.

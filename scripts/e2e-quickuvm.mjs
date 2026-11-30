@@ -38,6 +38,14 @@ await esbuild.build({
   },
 });
 const ops = await import(pathToFileURL(join(outDir, "yamlops.mjs")));
+
+// A few rules hold only for the generators before a fix (src/quickuvm.ts): the
+// extension says the installed generator's version to them, and so does this
+// script — the legs that ask "does the wall match the generator" (scenario 21)
+// are then asked of THIS generator, in the direction that is true for it.
+const GEN = ops.parseGeneratorVersion(quickUvm(["--version"]).stdout ?? "");
+ops.setGeneratorVersion(GEN);
+console.log(`  (quick-uvm ${GEN ?? "of an unknown version: the oldest rules apply"})`);
 await esbuild.build({
   entryPoints: ["src/benchid.ts"],
   outfile: join(outDir, "benchid.mjs"),
@@ -3310,13 +3318,31 @@ endpackage
     return { status: r.status, out: (r.stdout ?? "") + (r.stderr ?? ""), tb: join(d, "tb") };
   };
   const tbFile = (tb, name) => (existsSync(join(tb, name)) ? readFileSync(join(tb, name), "utf8") : null);
+  //     FROM quick-uvm 1.4.0 (QuickUVM#144) the generator renders them, and the
+  //     rules follow its version (`generatorAtLeast`, said at the top of this
+  //     script): the walls are down, so the legs turn round — the mutations must
+  //     WRITE each thing, composing a bench that has it and adding it to a
+  //     composition, and the generator must render what they wrote.
+  const FIXED = ops.generatorAtLeast(1, 4);
   const rendered = [];
   const left = (label, add, mutRe, isLeftOut, pre) => {
-    assert.throws(() => ops.createSubenvs(add(bench), subs), mutRe, `${label}: the mutation should refuse to compose it`);
-    assert.throws(() => add(composed), mutRe, `${label}: added to a composition, the mutation should refuse it`);
     const plain = askDir(add(bench), {}, pre);
     assert.equal(plain.status, 0, `${label}: the ordinary bench does not generate:\n${plain.out.slice(-600)}`);
     assert.equal(isLeftOut(plain.tb), false, `${label}: the check does not see it on an ordinary bench — it proves nothing`);
+    if (FIXED) {
+      for (const [how, text] of [
+        ["a bench that has it, composed", wire(ops.createSubenvs(add(bench), subs))],
+        ["added to a composition", add(composed)],
+      ]) {
+        const g = askDir(text, blocks, pre);
+        assert.equal(g.status, 0, `${label} (${how}): quick-uvm ${GEN} refuses what the mutation wrote:\n${g.out.slice(-600)}`);
+        assert.equal(isLeftOut(g.tb), false,
+          `${label} (${how}): quick-uvm ${GEN} generated the bench WITHOUT it — the wall is needed on this version too (compositionTopFixed, src/quickuvm.ts)`);
+      }
+      return;
+    }
+    assert.throws(() => ops.createSubenvs(add(bench), subs), mutRe, `${label}: the mutation should refuse to compose it`);
+    assert.throws(() => add(composed), mutRe, `${label}: added to a composition, the mutation should refuse it`);
     const r = askDir(aroundComposition(composed, add), blocks, pre);
     assert.equal(r.status, 0,
       `${label}: quick-uvm REFUSES it on a composition now — it belongs with the refused kinds, not in IGNORED_ON_COMPOSITION (src/quickuvm.ts):\n${r.out.slice(-600)}`);
@@ -3374,7 +3400,9 @@ endpackage
       (d) => cpSync(vipDir, join(d, "vip"), { recursive: true }));
   }
   console.log(
-    rendered.length === 0
+    FIXED
+      ? `  ok    create subenv: on quick-uvm ${GEN} a composition's top takes a virtual sequence, a test's own sequence, the two automatic-sequence settings and a VIP reference — the mutations write each (composing a bench that has it, and adding it to a composition) and the generator renders what they wrote`
+      : rendered.length === 0
       ? "  ok    create subenv: what a composition leaves out without a word — a virtual sequence, a test's own sequence, the two automatic-sequence settings, a VIP reference — is generated on the bench, is NOT on the composition (exit 0), and is refused by the mutations from both sides"
       : `  ok    create subenv: quick-uvm now RENDERS on a composition: ${rendered.join("; ")} (changed upstream) — those kinds of IGNORED_ON_COMPOSITION may go; the mutation still refuses them`
   );
@@ -3419,13 +3447,23 @@ endpackage
   assert.equal(shared.status, 0);
   assert.ok(onBoundary(shared.tb) && declared(shared.tb), "combinational blocks: the top no longer puts the boundary agents on a declared `clk` — re-read the template");
   assert.equal(ops.boundaryClockUndriven(ops.parseQuvm(composed), parsed(blocks)), null);
-  assert.deepEqual(ops.boundaryClockUndriven(ops.parseQuvm(composed), parsed(clockedBlocks)), { agents: ["cmd", "rsp"], blocks: ["p1", "c1"] });
   const lone = askDir(composed, clockedBlocks);
   assert.equal(lone.status, 0, `a composition over clocked blocks no longer generates:\n${lone.out.slice(-600)}`);
-  if (onBoundary(lone.tb) && !declared(lone.tb)) {
-    console.log("  ok    create subenv: over blocks that are all clocked the boundary agents' interfaces are on a `clk` the generated top does not declare (exit 0) — the boundary-clock-undriven finding reports it; with a combinational block the net is declared");
+  if (FIXED) {
+    // quick-uvm >= 1.4.0: the net is declared, and the finding is silent — a
+    // false error otherwise. Both halves are asked: the rule and the generator.
+    assert.equal(ops.boundaryClockUndriven(ops.parseQuvm(composed), parsed(clockedBlocks)), null);
+    assert.ok(onBoundary(lone.tb) && declared(lone.tb),
+      `quick-uvm ${GEN} does not declare the boundary agents' clk over clocked blocks — boundary-clock-undriven must report this version too`);
+    console.log(`  ok    create subenv: on quick-uvm ${GEN} the boundary agents' interfaces are on a clk the generated top declares, over clocked blocks too — and the boundary-clock-undriven finding is silent`);
   } else {
-    console.log("  ok    create subenv: quick-uvm now gives the boundary agents a declared clock over clocked blocks (fixed upstream) — limit the boundary-clock-undriven finding to the generators before the fix");
+    // before the fix: the rule reports it, and the generated top shows why
+    assert.deepEqual(ops.boundaryClockUndriven(ops.parseQuvm(composed), parsed(clockedBlocks)), { agents: ["cmd", "rsp"], blocks: ["p1", "c1"] });
+    if (onBoundary(lone.tb) && !declared(lone.tb)) {
+      console.log("  ok    create subenv: over blocks that are all clocked the boundary agents' interfaces are on a `clk` the generated top does not declare (exit 0) — the boundary-clock-undriven finding reports it; with a combinational block the net is declared");
+    } else {
+      console.log("  ok    create subenv: quick-uvm now gives the boundary agents a declared clock over clocked blocks (fixed upstream) — limit the boundary-clock-undriven finding to the generators before the fix");
+    }
   }
 }
 

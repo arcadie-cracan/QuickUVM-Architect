@@ -20,6 +20,7 @@ import { buildSchematicScene, hasSchematic, netOfPin as sceneNetOfPin } from "./
 import { buildTbScene } from "./tbscene";
 import { renderInspector } from "./inspector-view";
 import { pinIdentities } from "../inspector";
+import { setGeneratorVersion } from "../quickuvm";
 import type {
   ActionKind,
   HostMessage,
@@ -190,6 +191,7 @@ window.addEventListener("message", (event: MessageEvent<HostMessage>) => {
   const m = event.data;
   switch (m.type) {
     case "config/full":
+      setGeneratorVersion(m.generator ?? null); // the rules of THIS generator
       state.config = m.config;
       state.configPath = m.configPath;
       state.childAgents = m.childAgents ?? {};

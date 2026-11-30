@@ -14,7 +14,7 @@ import type {
   WebviewMessage,
 } from "../protocol";
 import type { ElementCard, GenerateStatus, Proposal, ProposalApply, ProposalSet, SidecarData, SidecarNode, StatusDeco, UiConfig, XprobeTarget } from "../protocol";
-import { compositionForbids } from "../quickuvm";
+import { compositionForbids, setGeneratorVersion } from "../quickuvm";
 import { probeIds, ProbeViewCtx, remapSelection } from "../locmap";
 import { ElementStatus, statusIdsRtl, statusIdsTb } from "../status";
 import { alignSnap, AlignPt, AlignSnap, centerChipSigns, drawSchematic, Flip, layoutSchematic, pinTipOffsets, portLabelText, routeEdges } from "./schematic";
@@ -666,6 +666,8 @@ window.addEventListener("message", (e: MessageEvent) => {
     case "config/full":
       cardCache.clear(); // docs/08 R15 — the YAML changed: the cards are stale
       cardRequested.clear();
+      // the rules of THIS generator, before anything is drawn from the config
+      setGeneratorVersion(m.generator ?? null);
       state.config = m.config;
       configError = m.parseError ?? null; // docs/08 R8
       state.configPath = m.configPath;

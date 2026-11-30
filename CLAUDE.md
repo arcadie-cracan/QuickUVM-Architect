@@ -470,7 +470,37 @@ designs — do not reintroduce the name collision.
   the host refuses — it is a "Remove the bound" button there); a section's
   early return can hide the only way back (a `reset:` list under "no reset
   port on the DUT"); a surface outside the panel reaches the same flow (the
-  Signals view's "+" asked for a domain's name, then refused). Still open:
+  Signals view's "+" asked for a domain's name, then refused). (h) **The
+  two rules of (a) and (b) describe a generator DEFECT, and quick-uvm 1.4.0
+  fixed it** (QuickUVM#144: the clock is declared, the left-out things are
+  rendered). A rule about a defect is right until the release that fixes it
+  and a false error — or a wall around something that works — from then on,
+  so both are limited to the generators before it: `generatorAtLeast(1, 4)`
+  in `src/quickuvm.ts` (`compositionViolations` drops the
+  `IGNORED_ON_COMPOSITION` kinds, `compositionForbids` answers null for
+  them, `boundaryClockUndriven` answers null). The version is not in the
+  YAML and the rules are pure, so whoever knows it SAYS it, once
+  (`setGeneratorVersion`): the host from `quick-uvm --version` at activation
+  and from the `version` of every `resolve` (`ResolveService.generator`; it
+  re-checks the configuration when the answer changes), each webview from
+  `config/full.generator` — a webview bundles its OWN copy of the module, and
+  `resolved.version` would not do (an invalid configuration has no
+  `resolved`). UNKNOWN is the oldest behaviour: a wall that stands where it
+  is no longer needed refuses something legal and says why; a wall that is
+  down where it is still needed writes a bench that silently does something
+  else. A test that sets the version restores "unknown" (`withGenerator` in
+  `test:yamlops`): the state is the module's, and the suite's other tests
+  are written for the oldest rules. Scenario 21 of `test:e2e` says the
+  installed generator's version at its top and asks each leg in the
+  direction that is true for it — run against 1.4.0 (installed) and against
+  a copy of the 1.3.0 tag (`PYTHONPATH`). Any new rule that describes a
+  generator defect gets its version limit WHEN the fix is released, in the
+  same commit as the lock that proves it on both generators. Still open:
+  what 1.4.0 newly REFUSES on a subsystem top is not known to Architect (a
+  virtual sequence named like another generated file, the top's clock unit,
+  a VIP whose interface takes a reset, a stale local copy of a VIP agent) —
+  the user meets the generator's own message; on 1.4.0 a test with its own
+  `vseq:` / `sequence:` runs that and nothing else, unannounced;
   a bench in implicit mode loses its inferred scoreboard and collector when
   composed, unannounced; the blocks' own configurations are not asked before
   the gesture writes (a block with a register model is refused when its

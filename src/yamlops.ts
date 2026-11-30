@@ -42,7 +42,11 @@ export {
   compositionViolations,
   cPredictorBlocker,
   describeComposition,
+  generatorAtLeast,
+  generatorVersion,
   ownNamesBlocker,
+  parseGeneratorVersion,
+  setGeneratorVersion,
   sharedAgentNames,
   soleScoreboardOffFirst,
 } from "./quickuvm";

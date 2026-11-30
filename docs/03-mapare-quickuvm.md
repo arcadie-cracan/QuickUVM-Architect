@@ -171,7 +171,9 @@ Implementation (Jul 2026, the `createSubenv` action):
   the shell** (`setDut`): it sets the name, and says that the clock and the
   reset it asked about were not written;
 - **the shell does not give the top's own agents a clock when every block is
-  clocked** (found by the adversarial review; simulated): quick-uvm 1.3.0
+  clocked — on quick-uvm < 1.4.0** (found by the adversarial review;
+  simulated; fixed in 1.4.0, and the finding below is reported only for the
+  generators before it): quick-uvm 1.3.0
   puts their interfaces on `clk` and declares that net only when a composed
   block is combinational. Over sequential blocks — what the skeletons of
   "Create subenv" are — the bench generates, elaborates with a warning, and
@@ -194,7 +196,11 @@ Implementation (Jul 2026, the `createSubenv` action):
   removed for the user (decided Nov 2026: refuse and name, not a cascade):
   coverage and probes belong to the blocks' configurations, a scoreboard is
   given a monitor first;
-- a second family is refused by the gesture although the generator accepts it:
+- a second family is refused by the gesture although the generator accepts it
+  — **on quick-uvm < 1.4.0 only**; from 1.4.0 the generator renders each of
+  them, the walls are down and the panel offers them (the rules follow the
+  installed generator's version, `generatorAtLeast` in `src/quickuvm.ts`; an
+  unknown version is the oldest) —:
   what a composition **leaves out without a word** (exit 0; the review's
   finding — the first cut listed virtual sequences as accepted). A
   composition's test always runs the generated top sequence, every block's

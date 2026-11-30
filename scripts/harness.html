@@ -339,6 +339,9 @@
               config: sc.config ?? null,
               children: sc.children,
               resolved: sc.resolved ?? null,
+              // the installed generator's version, as the host would say it (a
+              // scene without one is drawn by the oldest rules: unknown)
+              generator: sc.generator ?? null,
             });
             if (sc.status) {
               send({ type: "status/decorations", ...sc.status });

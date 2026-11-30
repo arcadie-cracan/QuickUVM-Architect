@@ -641,6 +641,18 @@ generated trees on this commit.
    been probed, and Architect kept the clock of such a top.) Architect's
    `createSubenvs` makes the top a shell, agents or not, with the second
    block; `setDut` keeps it.
+   **Both notes below describe quick-uvm 1.3.0 and older.** 1.4.0 (QuickUVM#144)
+   declares and drives the boundary agents' `clk` whatever the blocks are, and
+   renders what is listed under "Accepted and LEFT OUT"; Architect's rules for
+   the two are limited to the generators before it (`generatorAtLeast(1, 4)`).
+   What 1.4.0 newly REFUSES on a subsystem top, each with a teaching message:
+   a declared virtual sequence named like another generated file of the
+   composition; `auto_virtual_sequences: false` with no active boundary agent
+   and a test that names neither `vseq:` nor `sequence:`; a `clock:` unit that
+   differs from the clocked blocks' while something is on `clk`; a `from_vip`
+   agent whose VIP interface takes a reset; `sim: {bender: true}`. And at
+   `generate`: a stale generated copy of a `from_vip` agent in the output
+   folder, `clk` declared twice in the top.
    **The boundary agents' clock** (simulated on Xcelium 25.09, Nov 2026): the
    subsystem top instantiates their interfaces on `clk`
    (`cmd_if cmd_if_inst (clk);`) and declares and drives that net only when

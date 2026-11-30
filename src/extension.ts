@@ -40,6 +40,7 @@ import { SignalsProvider } from "./signals-view";
 import { VerificationProvider } from "./tbtree";
 import { GenStateService } from "./genstate-service";
 import { ResolveService } from "./resolve-service";
+import { setGeneratorVersion } from "./quickuvm";
 import { inferredComponents } from "./resolved";
 import { benchNames } from "./results";
 import { ResultsService, type ResultsState } from "./results-service";
@@ -681,6 +682,7 @@ export function activate(context: vscode.ExtensionContext): void {
             // reloads (view moved, window reopened) loses its ghosts until the next
             // config edit — the divergence that once left "Create agent" disabled
             resolved: resolve.current,
+            generator: resolve.generator,
           }
         : null;
       const overlay = config.lastOverlay;
@@ -793,9 +795,26 @@ export function activate(context: vscode.ExtensionContext): void {
         config: config.current,
         childAgents: config.childAgents,
         resolved: resolve.current,
+        generator: resolve.generator,
       });
     }
   });
+
+  // The generator's version decides a few rules (src/quickuvm.ts: what a
+  // composition's top may have, the boundary agents' clock). The host's copy of
+  // the rules is told HERE, before anything is re-checked; the webviews get it
+  // on `config/full`, which the refresh below posts.
+  setGeneratorVersion(resolve.generator);
+  context.subscriptions.push(
+    resolve.onDidChangeGenerator((version) => {
+      if (setGeneratorVersion(version)) {
+        // the diagnostics, the status decorations and every panel were computed
+        // by the rules of a generator this is not
+        void config.refresh();
+      }
+    })
+  );
+  void resolve.probeGenerator();
 
   /** docs/08 R25 — the source line a UVM report came from. The simulator prints
    *  the path relative to ITS working directory; the file is looked up by name
@@ -837,6 +856,7 @@ export function activate(context: vscode.ExtensionContext): void {
       childAgents: config.childAgents,
       children: config.childConfigs, // docs/08 R18: the hover preview of a subenv
       resolved: resolve.current,
+      generator: resolve.generator,
       parseError: config.parseError, // docs/08 R8: the invalid-config banner
     }),
     // the quick-uvm status decorations (docs/05): validations + the last generate
@@ -1038,6 +1058,7 @@ export function activate(context: vscode.ExtensionContext): void {
         config: config.current,
         childAgents: config.childAgents,
         resolved: resolve.current,
+        generator: resolve.generator,
       });
     }
     DiagramPanel.current?.postStatus(); // the status decorations (docs/05)

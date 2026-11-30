@@ -21,6 +21,7 @@ import * as os from "os";
 import * as path from "path";
 import * as vscode from "vscode";
 import { invokeQuickUvm } from "./generate";
+import { parseGeneratorVersion } from "./quickuvm";
 import { parseResolved, type LiveResolve, type ResolvedConfig } from "./resolved";
 
 /** a gesture waits for this answer: a Python that hangs must not hang it */
@@ -41,8 +42,47 @@ export class ResolveService implements vscode.Disposable {
   private readonly seq = new Map<string, number>();
   /** logged once per session — a missing `resolve` is normal on older quick-uvm */
   private warned = false;
+  /** The installed generator's version, as it last reported it — `quick-uvm
+   *  --version` at activation (`probeGenerator`), then the `version` of every
+   *  `resolve` (the user may install another quick-uvm while the window is
+   *  open). Null until one of them answers. A few rules hold only for the
+   *  generators before a fix (`setGeneratorVersion` in src/quickuvm.ts). */
+  private generatorNow: string | null = null;
+  private readonly generatorEmitter = new vscode.EventEmitter<string | null>();
+  /** fires when the generator's version becomes known, or changes */
+  readonly onDidChangeGenerator = this.generatorEmitter.event;
 
   constructor(private readonly log: vscode.OutputChannel) {}
+
+  /** the installed generator's version, or null while nothing has said */
+  get generator(): string | null {
+    return this.generatorNow;
+  }
+
+  /** Asks the generator for its version, once, without a configuration: the
+   *  answer must not wait for a config that resolves (an invalid one gives no
+   *  `resolve`, and the rules still need to know which generator they face). */
+  async probeGenerator(): Promise<void> {
+    const root = vscode.workspace.workspaceFolders?.[0];
+    const cfg = vscode.workspace.getConfiguration("quickuvm", root?.uri);
+    try {
+      const r = await invokeQuickUvm(["--version"], root?.uri.fsPath ?? os.tmpdir(), cfg);
+      if (r.code === 0) {
+        this.noteGenerator(parseGeneratorVersion(r.out));
+      }
+    } catch (e) {
+      this.log.appendLine(`[resolve] quick-uvm --version failed: ${String(e)}`);
+    }
+  }
+
+  /** a version the generator just reported; an answer without one changes nothing */
+  private noteGenerator(version: string | null): void {
+    if (version && version !== this.generatorNow) {
+      this.generatorNow = version;
+      this.log.appendLine(`[resolve] quick-uvm ${version}`);
+      this.generatorEmitter.fire(version);
+    }
+  }
 
   /** the effective topology of the ACTIVE config, or null when unavailable
    *  (quick-uvm < 1.1.0, an invalid config, no config at all) */
@@ -105,7 +145,11 @@ export class ResolveService implements vscode.Disposable {
       this.set(configUri, null);
       return;
     }
-    this.set(configUri, parseResolved(r.out));
+    const resolved = parseResolved(r.out);
+    // BEFORE the answer is announced: what is drawn from it is judged by the
+    // rules of the generator that gave it
+    this.noteGenerator(parseGeneratorVersion(resolved?.version));
+    this.set(configUri, resolved);
   }
 
   /**
@@ -190,5 +234,6 @@ export class ResolveService implements vscode.Disposable {
 
   dispose(): void {
     this.emitter.dispose();
+    this.generatorEmitter.dispose();
   }
 }

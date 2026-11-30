@@ -567,8 +567,66 @@ export interface CompositionViolation {
   option?: string;
 }
 
-/** the kinds QuickUVM does not REFUSE on a composition: it exits 0 and leaves
- *  the thing out (see `compositionBlockers`) */
+// ------------------------------------------------- the installed generator
+//
+// A few rules of this module describe a DEFECT of the generator — a thing it
+// accepts and does not do. They are right until a release fixes it, and wrong
+// from then on: a wall around something that works, an error about a bench
+// that runs. So they are limited to the generators before the fix, by the one
+// fact that tells them apart: the version `quick-uvm` reports.
+//
+// The version is not in the YAML, and the rules are pure: the caller that
+// knows it says so ONCE (`setGeneratorVersion`) — the host when the generator
+// answers (`quick-uvm --version` at activation, the `version` of every
+// `resolve`), the webview from `config/full.generator`, a test for the case
+// it tests. UNKNOWN is the oldest behaviour: the walls stand. A wall that
+// stands on a generator that no longer needs it refuses something legal and
+// says why; a wall that is down on a generator that still needs it writes a
+// bench that silently does something else.
+
+let generator: readonly [number, number, number] | null = null;
+
+/** `1.4.0`, or `quick-uvm, version 1.4.0` (the `--version` line) -> `1.4.0`;
+ *  null for anything that has no such number */
+export function parseGeneratorVersion(text: unknown): string | null {
+  const m = typeof text === "string" ? /(\d+)\.(\d+)\.(\d+)/.exec(text) : null;
+  return m ? `${Number(m[1])}.${Number(m[2])}.${Number(m[3])}` : null;
+}
+
+/** Says which generator is installed (null / unreadable: unknown). Returns
+ *  whether that CHANGED what is known — the host re-checks the configuration
+ *  and posts it again when it did. */
+export function setGeneratorVersion(version: string | null | undefined): boolean {
+  const parsed = parseGeneratorVersion(version);
+  const next = parsed
+    ? (parsed.split(".").map(Number) as unknown as readonly [number, number, number])
+    : null;
+  const changed = (generator?.join(".") ?? null) !== (next?.join(".") ?? null);
+  generator = next;
+  return changed;
+}
+
+/** the installed generator's version as it was last said, or null (unknown) */
+export function generatorVersion(): string | null {
+  return generator ? generator.join(".") : null;
+}
+
+/** is the installed generator KNOWN to be at least this version? (unknown: no) */
+export function generatorAtLeast(major: number, minor: number, patch = 0): boolean {
+  if (!generator) {
+    return false;
+  }
+  const [a, b, c] = generator;
+  return a !== major ? a > major : b !== minor ? b > minor : c >= patch;
+}
+
+/** quick-uvm 1.4.0 (QuickUVM#144) renders what a composition's top used to
+ *  accept and leave out, and gives its boundary agents their clock */
+const compositionTopFixed = (): boolean => generatorAtLeast(1, 4);
+
+/** the kinds QuickUVM does not REFUSE on a composition: BEFORE 1.4.0 it exits
+ *  0 and leaves the thing out (see `compositionBlockers`); from 1.4.0 on it
+ *  generates them, and they are no violation at all */
 const IGNORED_ON_COMPOSITION = new Set<CompositionViolation["kind"]>([
   "vseq",
   "test-sequence",
@@ -711,7 +769,8 @@ export function compositionViolations(config: QuvmConfig): CompositionViolation[
   if (config.auto_virtual_sequences === false) {
     add("auto-vseq", "auto_virtual_sequences: false", undefined, "auto_virtual_sequences");
   }
-  return out;
+  // ...on the generators that leave them out. From 1.4.0 on they are generated.
+  return compositionTopFixed() ? out.filter((v) => !ignoredOnComposition(v)) : out;
 }
 
 /** why each kind of thing has no place on a composition's top — one text for
@@ -756,6 +815,9 @@ export function compositionForbids(
   const subenvs: unknown = config?.subenvs;
   if (!Array.isArray(subenvs) || subenvs.length === 0) {
     return null;
+  }
+  if (IGNORED_ON_COMPOSITION.has(kind) && compositionTopFixed()) {
+    return null; // quick-uvm >= 1.4.0 generates it: nothing to hold back
   }
   return `not on a composition (a bench with subenvs) — ${COMPOSITION_WHY[kind]}`;
 }
@@ -895,6 +957,9 @@ export function boundaryClockUndriven(
   config: QuvmConfig | null | undefined,
   blocks: Record<string, QuvmConfig | null | undefined> | null | undefined
 ): { agents: string[]; blocks: string[] } | null {
+  if (compositionTopFixed()) {
+    return null; // quick-uvm >= 1.4.0 declares and drives the net (QuickUVM#140)
+  }
   const subenvs: unknown = config?.subenvs;
   if (!config || !Array.isArray(subenvs) || subenvs.length < 2) {
     return null; // fewer than two blocks is no composition the generator takes
