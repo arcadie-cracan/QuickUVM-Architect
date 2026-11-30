@@ -555,11 +555,6 @@
             "%config.previewEdits.never%"
           ]
         },
-        "quickuvm.checkRegeneratedSections": {
-          "type": "boolean",
-          "default": true,
-          "description": "%config.checkRegeneratedSections%"
-        },
         "quickuvm.codeFollowsSelection": {
           "type": "boolean",
           "default": false,
@@ -620,7 +615,6 @@
     "test:proposals": "node scripts/test-proposals.mjs",
     "test:preview": "node scripts/test-preview.mjs",
     "test:trace": "node scripts/test-trace.mjs",
-    "test:sections": "node scripts/test-sections.mjs",
     "test:l10n": "node scripts/test-l10n.mjs"
   },
   "devDependencies": {

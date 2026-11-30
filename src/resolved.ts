@@ -92,12 +92,19 @@ export interface InferredComponent {
  * This is the one place the extension knows something about WHERE inference
  * happens; what is inferred still comes from the generator alone. Each shape
  * is locked in `test:e2e` (scenario 17) against the generator, so a quick-uvm
- * that starts wiring one of them makes that lock fail instead of this fence
+ * that starts wiring one of them makes that lock fail instead of this rule
  * hiding real components.
  *
- * quick-uvm 1.3.0 fixed the report (QuickUVM#121): there `resolve` reports
- * nothing inferred on these shapes, and this fence changes nothing. It stays
- * for 1.2.0 and older, which the extension supports.
+ * quick-uvm 1.3.0 fixed the report (QuickUVM#121), and 1.4.0 is the minimum:
+ * `resolve` reports nothing inferred on these shapes. The rule is NOT a version
+ * fence, and it stays: `resolve` reads the file on DISK, and the LIVE text is
+ * often another shape — "Create subenv" on an implicit bench, `replicas: 2`
+ * typed, `kind: vip` chosen, unsaved (`quickuvm.autoSaveConfig` is off by
+ * default). The disk answer then still says `sbd` + a collector, and without
+ * this rule they were drawn as ghosts, offered for materialising (refused by
+ * the composition walls), and the first analysis gesture asked `resolve` about
+ * a text whose block paths do not resolve from a temporary folder — a modal
+ * quoting that error (the adversarial review of the 1.4.0 minimum, reproduced).
  */
 export function inferenceIsReal(
   config:

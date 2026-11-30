@@ -75,6 +75,14 @@ function quickUvm(args, cwd) {
   }
   return r;
 }
+// the benches are folded by the extension's rules, which are quick-uvm 1.4.0's
+// (its minimum, decision D29): an older generator would build them otherwise
+const GEN = ops.parseGeneratorVersion(quickUvm(["--version"], tmp).stdout ?? "");
+ops.setGeneratorVersion(GEN);
+if (!GEN || ops.generatorBelowMinimum()) {
+  console.error(`sim:candy: quick-uvm ${GEN ?? "of an unreadable version"} is installed — ${ops.MIN_GENERATOR} or newer is needed`);
+  process.exit(1);
+}
 let asked = 0;
 const keepOf = (text, gesture) => {
   const d = join(tmp, `resolve${asked++}`);

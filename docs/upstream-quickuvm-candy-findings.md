@@ -129,20 +129,20 @@ switch). `test:e2e` passes on both generators — run against that branch,
 126 checks, with scenario 18's line reading "now regenerates as it is" —
 and scenario 22, the extension's own check, run against the 1.4.0 release
 takes its "stands down" line.
-On this side, for the generators without the fix (1.3.0 and older): after a
-generation over an existing bench — one that succeeded, or one refused over a
-marked section, which is #135's form of the same thing — the extension
-compares the output folder with a fresh generation of the same configuration
-and names the sections that were left behind (`src/sections.ts`,
-`src/sections-check.ts`, `src/sections-service.ts`; docs/03 "What a
-regeneration leaves behind"; `test:sections`, `test:e2e` scenario 22). It
-tells a body left behind from an edit the way the fix does — by the
-fingerprint of what was generated — but keeps the fingerprints in the
-workspace state and only REPORTS: the remedy (empty the section, generate
-again) is the user's. With the fix, the output folder gains
-`quickuvm_sections.json`; the extension reads nothing from it — a fresh
-generation that writes one is how the host knows to stand down. When 1.4.0
-is the minimum version, the check can go.
+Until quick-uvm 1.4.0 became Architect's minimum (30 Nov 2026), the
+extension covered the generators without the fix on its own side: after a
+generation over an existing bench it compared the output folder with a fresh
+generation of the same configuration and named the sections that were left
+behind (`src/sections.ts`, `src/sections-check.ts`,
+`src/sections-service.ts`, `test:sections`), and only REPORTED — the remedy
+(empty the section, generate again) was the user's. That check went with the
+decision: the extension now relies on #139 and does nothing of its own there
+(docs/03 "What a regeneration leaves behind"). `test:e2e` scenario 22 locks
+the fix directly — an untouched DUT instance follows a second agent, the
+user's predictor and hook are kept, the bench equals a fresh folder apart
+from the user's files, a touched instance is kept and named in the
+generator's output, and a second clock domain over an untouched bench
+generates.
 
 A generator fact the repair of
 #137 had to learn (not a gap, but nowhere in the YAML): once a virtual sequence is
@@ -196,8 +196,10 @@ sends stimulus only — the other agents are not driven by that test.
   on the `sb-source-not-first` finding is a FALSE error, with a repair that
   reorders agents for nothing — unlike the reset's and the resolve fence's
   walls it is not harmless afterwards. It must then be limited to the
-  generators before the fix (the host knows `quick-uvm --version`), not
-  dropped: 1.3.0 stays supported. Nothing fails by itself that day — the
+  generators before the fix (the host knows `quick-uvm --version`;
+  `generatorAtLeast` in `src/quickuvm.ts`), not dropped: 1.4.0, the
+  minimum Architect supports, still has the defect. Nothing fails by
+  itself that day — the
   scenario's line is the only signal. If the fix also moves the C bridge's
   64-bit check to the source agent, `cPredictorBlocker`'s `agents[0]`
   follows it, version for version. The scenario's other lines hold the

@@ -500,16 +500,12 @@ export function cPredictorBlocker(config: QuvmConfig, name: string): string | nu
  * subsystem top yet`, `parameters/instances/replicas are not supported at a
  * subsystem top yet`, and `kind: vip`, which drops `subenvs`.
  *
- * A second family is NOT refused by the generator: it exits 0 and leaves the
- * thing out (`IGNORED_ON_COMPOSITION`, found by the adversarial review of the
- * first cut, which had listed virtual sequences as "accepted"; each read in
- * the generated files). A composition's test always runs the generated top
- * sequence — every block's and every boundary agent's default sequence, in a
- * `fork … join` — so a declared virtual sequence gets no file, a test's
- * `vseq:` / `sequence:` is not started, `auto_vseq_mode: sequential` and
- * `auto_virtual_sequences: false` change nothing; and a `from_vip` boundary
- * agent is generated again, locally, instead of being referenced. A bench that
- * silently runs other stimulus is worse than a refusal, so these are walls too.
+ * Two more are refused since quick-uvm 1.4.0, which generates what a
+ * composition's top used to accept and leave out (QuickUVM#144 — declared
+ * virtual sequences, a test's own `vseq:` / `sequence:`, the automatic-sequence
+ * settings, `from_vip` boundary agents): a test left with nothing to start
+ * (`compositionIdleTests`) and a declared virtual sequence named like another
+ * generated file (`compositionVseqNameClashes`).
  * One more is refused only AFTER the shell: an agent that names a `reset:`,
  * which the shell no longer declares.
  *
@@ -554,37 +550,38 @@ export interface CompositionViolation {
     | "probe"
     | "regress"
     | "register-model"
-    | "vseq"
-    | "test-sequence"
-    | "auto-vseq"
-    | "vip-agent"
     | "agent-reset"
     | "idle-tests"
     | "vseq-name";
-  /** the agent, scoreboard, probe, virtual sequence or test; the setting as
-   *  written for `auto-vseq`; "" where the violation is the bench's */
+  /** the agent, scoreboard, probe, virtual sequence or test; "" where the
+   *  violation is the bench's */
   name: string;
-  /** `option`: which one (`match: out_of_order`, `max_latency`, …);
-   *  `test-sequence`: the test's key (`vseq` or `sequence`) */
+  /** `option`: which one (`match: out_of_order`, `max_latency`, …) */
   option?: string;
 }
 
 // ------------------------------------------------- the installed generator
 //
-// A few rules of this module describe a DEFECT of the generator — a thing it
-// accepts and does not do. They are right until a release fixes it, and wrong
-// from then on: a wall around something that works, an error about a bench
-// that runs. So they are limited to the generators before the fix, by the one
-// fact that tells them apart: the version `quick-uvm` reports.
+// The extension supports quick-uvm 1.4.0 and newer (`MIN_GENERATOR`, decided
+// on 30 Nov 2026: the rules for the older generators are gone). A rule of this
+// module that describes a DEFECT of the generator — a thing it accepts and does
+// not do — is right until a release fixes it, and wrong from then on: a wall
+// around something that works, an error about a bench that runs. When such a
+// fix is released, the rule is limited to the generators before it by the one
+// fact that tells them apart: the version `quick-uvm` reports
+// (`generatorAtLeast`).
 //
 // The version is not in the YAML, and the rules are pure: the caller that
 // knows it says so ONCE (`setGeneratorVersion`) — the host when the generator
 // answers (`quick-uvm --version` at activation, the `version` of every
 // `resolve`), the webview from `config/full.generator`, a test for the case
-// it tests. UNKNOWN is the oldest behaviour: the walls stand. A wall that
-// stands on a generator that no longer needs it refuses something legal and
-// says why; a wall that is down on a generator that still needs it writes a
-// bench that silently does something else.
+// it tests. UNKNOWN is the minimum: the rules are those of `MIN_GENERATOR`, and
+// so are they for a KNOWN older generator, which the host refuses to run
+// (`generatorBelowMinimum`).
+
+/** the oldest quick-uvm the extension supports */
+export const MIN_GENERATOR = "1.4.0";
+const MIN_AT = [1, 4, 0] as const;
 
 let generator: { version: string; at: readonly [number, number, number]; pre: boolean } | null =
   null;
@@ -637,40 +634,35 @@ export function generatorVersion(): string | null {
   return generator ? generator.version : null;
 }
 
-/** Is the installed generator KNOWN to be at least this version? Unknown: no.
- *  A pre-release of exactly that version: no (it comes before the release). */
-export function generatorAtLeast(major: number, minor: number, patch = 0): boolean {
-  if (!generator) {
-    return false;
+/** is version `at` (a pre-release when `pre`) at least `want`? A pre-release
+ *  of exactly that version: no (it comes before the release). */
+function atLeast(
+  at: readonly [number, number, number],
+  pre: boolean,
+  want: readonly [number, number, number]
+): boolean {
+  for (let i = 0; i < 3; i++) {
+    if (at[i] !== want[i]) {
+      return at[i] > want[i];
+    }
   }
-  const [a, b, c] = generator.at;
-  if (a !== major) {
-    return a > major;
-  }
-  if (b !== minor) {
-    return b > minor;
-  }
-  return c !== patch ? c > patch : !generator.pre;
+  return !pre;
 }
 
-/** quick-uvm 1.4.0 (QuickUVM#144) renders what a composition's top used to
- *  accept and leave out, and gives its boundary agents their clock */
-const compositionTopFixed = (): boolean => generatorAtLeast(1, 4);
+/** The installed generator's version when it is KNOWN to be older than
+ *  `MIN_GENERATOR` (a pre-release of 1.4.0 included), else null. */
+export function generatorBelowMinimum(): string | null {
+  return generator && !atLeast(generator.at, generator.pre, MIN_AT) ? generator.version : null;
+}
 
-/** the kinds QuickUVM does not REFUSE on a composition: BEFORE 1.4.0 it exits
- *  0 and leaves the thing out (see `compositionBlockers`); from 1.4.0 on it
- *  generates them, and they are no violation at all */
-const IGNORED_ON_COMPOSITION = new Set<CompositionViolation["kind"]>([
-  "vseq",
-  "test-sequence",
-  "auto-vseq",
-  "vip-agent",
-]);
-
-/** is this one of the things a composition silently leaves out (true), or one
- *  the generator refuses (false)? */
-export function ignoredOnComposition(v: CompositionViolation): boolean {
-  return IGNORED_ON_COMPOSITION.has(v.kind);
+/** Does the installed generator behave as at least this version? It is judged
+ *  as `MIN_GENERATOR` when it is unknown or known to be older (the extension
+ *  has no rules for those). */
+export function generatorAtLeast(major: number, minor: number, patch = 0): boolean {
+  const want = [major, minor, patch] as const;
+  return generator && !generatorBelowMinimum()
+    ? atLeast(generator.at, generator.pre, want)
+    : atLeast(MIN_AT, false, want);
 }
 
 /** `compositionBlockers`, one entry per violation (see `CompositionViolation`) */
@@ -708,9 +700,6 @@ export function compositionViolations(config: QuvmConfig): CompositionViolation[
   }
   for (const a of objects<QuvmAgent>(config.agents)) {
     const name = a.name ?? "";
-    if (a.from_vip !== undefined && a.from_vip !== null) {
-      add("vip-agent", name);
-    }
     if (typeof a.reset === "string" && a.reset !== "") {
       add("agent-reset", name);
     }
@@ -781,39 +770,11 @@ export function compositionViolations(config: QuvmConfig): CompositionViolation[
   if (config.register_model !== undefined && config.register_model !== null) {
     add("register-model");
   }
-  // --- what a composition leaves out without a word (`IGNORED_ON_COMPOSITION`)
-  for (const v of objects<QuvmVseq>(config.virtual_sequences)) {
-    if (typeof v.name === "string" && v.name !== "") {
-      add("vseq", v.name);
-    }
-  }
-  for (const t of objects<QuvmTest>(config.tests)) {
-    const name = typeof t.name === "string" ? t.name : "";
-    if (typeof t.vseq === "string" && t.vseq !== "") {
-      add("test-sequence", name, "vseq");
-    }
-    if (t.sequence !== undefined && t.sequence !== null) {
-      add("test-sequence", name, "sequence");
-    }
-  }
-  if (config.auto_vseq_mode === "sequential") {
-    add("auto-vseq", "auto_vseq_mode: sequential", undefined, "auto_vseq_mode");
-  }
-  if (config.auto_virtual_sequences === false) {
-    add("auto-vseq", "auto_virtual_sequences: false", undefined, "auto_virtual_sequences");
-  }
-  // ...on the generators that leave them out. From 1.4.0 on they are generated.
-  if (!compositionTopFixed()) {
-    return out;
-  }
-  // From 1.4.0 the left-out things are generated — and the generator REFUSES
-  // two shapes they can take (found by the review of #91, each asked of 1.4.0;
-  // dropping the walls whole let the gestures walk into them): a test left
-  // with nothing to start, and a declared virtual sequence named like another
-  // generated file. Keyed per test / per name, like the others.
-  const kept = out.filter((v) => !ignoredOnComposition(v));
-  out.length = 0;
-  out.push(...kept);
+  // Since 1.4.0 a composition's top generates its virtual sequences, a test's
+  // own choice and the automatic-sequence settings — and the generator REFUSES
+  // two shapes they can take (found by the review of #91, each asked of 1.4.0):
+  // a test left with nothing to start, and a declared virtual sequence named
+  // like another generated file. Keyed per test / per name, like the others.
   for (const test of compositionIdleTests(config)) {
     add("idle-tests", test);
   }
@@ -839,13 +800,6 @@ const COMPOSITION_WHY: Record<CompositionViolation["kind"], string> = {
     "a probe's path is relative to one DUT, and a composition has one per block: probe the block's own configuration",
   regress: "QuickUVM generates no regression for a composition",
   "register-model": "it belongs to a block's configuration",
-  vseq: "a composition's tests run the generated top sequence, every default sequence in parallel: a declared virtual sequence gets no file",
-  "test-sequence":
-    "a composition's tests run the generated top sequence, every default sequence in parallel: a test's own choice is not started",
-  "auto-vseq":
-    "a composition's tests run the generated top sequence, every default sequence in parallel: the setting changes nothing",
-  "vip-agent":
-    "a composition generates a boundary agent again, in the bench: the VIP is not referenced",
   "agent-reset": "a composition's top declares no reset: its blocks carry their own",
   "idle-tests":
     "with `auto_virtual_sequences: false` a test that names no `vseq:` / `sequence:` starts the first boundary agent's default sequence, and this top has no active one: name `vseq: <top>_vseq` on the test, or leave the automatic sequence on",
@@ -869,9 +823,6 @@ export function compositionForbids(
   const subenvs: unknown = config?.subenvs;
   if (!Array.isArray(subenvs) || subenvs.length === 0) {
     return null;
-  }
-  if (IGNORED_ON_COMPOSITION.has(kind) && compositionTopFixed()) {
-    return null; // quick-uvm >= 1.4.0 generates it: nothing to hold back
   }
   return `not on a composition (a bench with subenvs) — ${COMPOSITION_WHY[kind]}`;
 }
@@ -930,8 +881,7 @@ const isComposition = (config: QuvmConfig | null | undefined): boolean =>
  * reason to refuse.
  */
 export function compositionIdleTests(config: QuvmConfig | null | undefined): string[] {
-  // before 1.4.0 the setting was ignored on a composition (a wall of its own)
-  if (!compositionTopFixed() || !config || !isComposition(config) || !no(config.auto_virtual_sequences)) {
+  if (!config || !isComposition(config) || !no(config.auto_virtual_sequences)) {
     return [];
   }
   const sends = mappings<QuvmAgent>(config.agents).some((a) =>
@@ -1035,8 +985,7 @@ export function compositionVseqNameClashes(
   config: QuvmConfig | null | undefined,
   blocks?: Record<string, QuvmConfig | null | undefined> | null
 ): string[] {
-  // before 1.4.0 a declared virtual sequence got no file at all (a wall of its own)
-  if (!compositionTopFixed() || !config || !isComposition(config)) {
+  if (!config || !isComposition(config)) {
     return [];
   }
   const taken = compositionGeneratedNames(config, blocks);
@@ -1050,17 +999,15 @@ export function compositionVseqNameClashes(
  * clocks in different units, while something is on the top's own `clk` (a
  * boundary agent, or a combinational block). The top's `clk` is generated from
  * the TOP's `clock:` under the blocks' -timescale, and the generator refuses the
- * pair ("Give the top its clock in `<unit>`"). The successor of
- * `boundaryClockUndriven`, which 1.4.0 fixed by giving the boundary agents that
- * very clock (found by the review of #91: the old rule was silenced, and this
- * one was not there). Null on older generators (the mixed shape was a silent
- * wrong period there, not reported), and when a block is unknown or nested.
+ * pair ("Give the top its clock in `<unit>`"; found by the review of #91, when
+ * 1.4.0 gave the boundary agents that very clock — QuickUVM#140). Null when a
+ * block is unknown or nested.
  */
 export function compositionClockUnitMismatch(
   config: QuvmConfig | null | undefined,
   blocks: Record<string, QuvmConfig | null | undefined> | null | undefined
 ): { top: string; blocks: string } | null {
-  if (!compositionTopFixed() || !config || !isComposition(config)) {
+  if (!config || !isComposition(config)) {
     return null;
   }
   const unitOf = (cfg: QuvmConfig): string => {
@@ -1095,7 +1042,7 @@ export function compositionClockUnitMismatch(
  *  or null: on quick-uvm >= 1.4.0 it would leave a test with nothing to start
  *  (`compositionIdleTests`) */
 export function autoVseqOffBlocker(config: QuvmConfig | null | undefined): string | null {
-  if (!compositionTopFixed() || !config) {
+  if (!config) {
     return null;
   }
   const idle = compositionIdleTests({ ...config, auto_virtual_sequences: false });
@@ -1109,7 +1056,7 @@ export function autoVseqOffBlocker(config: QuvmConfig | null | undefined): strin
  *  The panel says it under the rows that choose one (review of #91: with the
  *  wall gone, nothing said it). */
 export function compositionStimulusNote(config: QuvmConfig | null | undefined): string | null {
-  if (!compositionTopFixed() || !config || !isComposition(config)) {
+  if (!config || !isComposition(config)) {
     return null;
   }
   const top = typeof config.dut?.name === "string" ? config.dut.name : "<top>";
@@ -1184,36 +1131,6 @@ export function describeComposition(violations: CompositionViolation[]): string[
       case "register-model":
         out.push(`a register model (${COMPOSITION_WHY[v.kind]})`);
         break;
-      case "vseq": {
-        if (done.has("vseq")) {
-          break;
-        }
-        done.add("vseq");
-        const names = violations.filter((x) => x.kind === "vseq").map((x) => x.name);
-        out.push(
-          `the virtual sequence${names.length > 1 ? "s" : ""} ${quoted(names)} (${COMPOSITION_WHY[v.kind]})`
-        );
-        break;
-      }
-      case "test-sequence": {
-        if (done.has("test-sequence")) {
-          break;
-        }
-        done.add("test-sequence");
-        const tests = [
-          ...new Set(violations.filter((x) => x.kind === "test-sequence").map((x) => x.name)),
-        ];
-        out.push(
-          `the sequence chosen for test${tests.length > 1 ? "s" : ""} ${quoted(tests)} (${COMPOSITION_WHY[v.kind]})`
-        );
-        break;
-      }
-      case "auto-vseq":
-        out.push(`\`${v.name}\` (${COMPOSITION_WHY[v.kind]})`);
-        break;
-      case "vip-agent":
-        out.push(`the VIP agent "${v.name}" (${COMPOSITION_WHY[v.kind]})`);
-        break;
       case "idle-tests": {
         if (done.has("idle-tests")) {
           break;
@@ -1242,67 +1159,6 @@ export function describeComposition(violations: CompositionViolation[]): string[
     }
   }
   return out;
-}
-
-/**
- * The agents of a composition's top that get NO CLOCK from the generator, or
- * `[]` (found by the adversarial review of the shell, compiled and simulated
- * on Xcelium 25.09: `*W,CSINFI implicit wire has no fanin (tb_top.clk)`, the
- * net stays `z`, the test has not ended after 5 ms).
- *
- * quick-uvm 1.3.0 instantiates every boundary agent's interface on `clk`
- * (`cmd_if cmd_if_inst (clk);`) and declares and drives that net only when no
- * block is clocked, or when at least one block is combinational — the shared
- * cadence of the combinational leaves (`templates/subenv_top.sv.j2`). With
- * every block clocked each has its own `<block>_clk`, and `clk` is an implicit
- * wire nobody drives: exit 0, elaborates with a warning, never ends. That is
- * the default outcome of "Create subenv" on a bench with agents over
- * sequential blocks — and no shape of the TOP avoids it (a clocked top is
- * refused, `compositionBlockers`).
- *
- * `blocks`: the composed blocks' configurations by subenv name, as far as the
- * host could read them. Silent unless EVERY block is known to be a clocked
- * leaf: an unreadable block, or one that is itself a composition (its leaves
- * are in files this does not have), may bring the shared clock.
- *
- * When the generator declares the net, this becomes a false error: it is to be
- * limited to the generators before the fix, not dropped (QuickUVM#140;
- * docs/upstream-quickuvm-composition-findings.md).
- */
-export function boundaryClockUndriven(
-  config: QuvmConfig | null | undefined,
-  blocks: Record<string, QuvmConfig | null | undefined> | null | undefined
-): { agents: string[]; blocks: string[] } | null {
-  if (compositionTopFixed()) {
-    return null; // quick-uvm >= 1.4.0 declares and drives the net (QuickUVM#140)
-  }
-  const subenvs: unknown = config?.subenvs;
-  if (!config || !Array.isArray(subenvs) || subenvs.length < 2) {
-    return null; // fewer than two blocks is no composition the generator takes
-  }
-  const agents = (Array.isArray(config.agents) ? (config.agents as unknown[]) : [])
-    .map((a) => (a !== null && typeof a === "object" ? (a as { name?: unknown }).name : undefined))
-    .filter((n): n is string => typeof n === "string" && n !== "");
-  if (agents.length === 0) {
-    return null;
-  }
-  const names: string[] = [];
-  for (const s of subenvs as unknown[]) {
-    const name = s !== null && typeof s === "object" ? (s as { name?: unknown }).name : undefined;
-    const block = typeof name === "string" ? blocks?.[name] : undefined;
-    if (typeof name !== "string" || !block || typeof block !== "object") {
-      return null; // not read: nothing is claimed about it
-    }
-    if (Array.isArray(block.subenvs) && block.subenvs.length > 0) {
-      return null; // a nested composition: its leaves decide, and are elsewhere
-    }
-    const dut: unknown = block.dut;
-    if (dut === null || typeof dut !== "object" || yes((dut as { combinational?: unknown }).combinational)) {
-      return null; // a combinational leaf brings the shared `clk`
-    }
-    names.push(name);
-  }
-  return { agents, blocks: names };
 }
 
 /** the number of bits of a port as QuickUVM counts them: packed dimensions

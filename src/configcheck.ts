@@ -11,7 +11,6 @@ import type { ProjectModel } from "./model";
 import { coveredAgent } from "./coverage";
 import {
   agentFirstEffects,
-  boundaryClockUndriven,
   compositionClockUnitMismatch,
   compositionIdleTests,
   compositionVseqNameClashes,
@@ -88,16 +87,6 @@ export type FindingKind =
    *  there is no `code` and the message names the other way out. A
    *  YAML-internal rule. */
   | "sb-source-not-first"
-  /** the agents of a composition's top get no clock — {agents, blocks}, both
-   *  comma-separated, on the first agent's name. quick-uvm 1.3.0 instantiates
-   *  their interfaces on `clk` and declares that net only when a composed block
-   *  is combinational; with every block clocked it is an undriven implicit
-   *  wire: exit 0, a warning at elaboration, a test that never ends
-   *  (`boundaryClockUndriven`; simulated). Needs `opts.blocks` — the host reads
-   *  the blocks' files — and is silent when any block is unknown. No repair:
-   *  the ways out are outside the YAML (a hand-declared `clk` in the generated
-   *  top) or change the bench (no agents on the top). */
-  | "boundary-clock-undriven"
   /** quick-uvm >= 1.4.0 refuses this composition's top — {what, names}: `idle`
    *  (`auto_virtual_sequences: false` leaves tests with nothing to start; the
    *  names are the tests), `vseq-name` (a declared virtual sequence named like
@@ -302,7 +291,7 @@ export function checkConfig(
      *  (Windows, macOS): names that differ only by case are an error there */
     caseInsensitiveFs?: boolean;
     /** the composed blocks' configurations by subenv name, as far as the host
-     *  could read them (`boundary-clock-undriven`) */
+     *  could read them (`composition-refused`: the clock unit, the names) */
     blocks?: Record<string, QuvmConfig | null | undefined>;
   } = {}
 ): CheckResult {
@@ -520,19 +509,6 @@ export function checkConfig(
         ...(blocked ? { blocked: 1 } : {}),
       },
       ...(blocked ? {} : { code: `${SB_FIRST_CODE}:${offFirst.source}` }),
-    });
-  }
-  // a composition's own agents over blocks that are all clocked: their
-  // interfaces sit on a `clk` the generator does not declare
-  const noClock = usesMerge ? null : boundaryClockUndriven(cfg, opts.blocks);
-  if (noClock) {
-    const first = (cfg.agents ?? []).findIndex((a) => a?.name === noClock.agents[0]);
-    findings.push({
-      kind: "boundary-clock-undriven",
-      span:
-        spanOf(ydoc.getIn(["agents", first, "name"], true)) ?? spanOf(ydoc.getIn(["agents"], true)),
-      severity: "error",
-      params: { agents: noClock.agents.join(", "), blocks: noClock.blocks.join(", ") },
     });
   }
   // replicas / instances where the env is packaged (QuickUVM#125): this bench's

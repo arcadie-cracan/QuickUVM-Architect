@@ -27,7 +27,6 @@ import {
   describeComposition,
   doubledSemicolon,
   enumClashes,
-  ignoredOnComposition,
   ownAgentNames,
   ownNamesBlocker,
   replicasWherePackaged,
@@ -37,7 +36,6 @@ import {
 // the rule is quickuvm.ts's (the panel uses it too); re-exported for the host and the tests
 export {
   agentFirstEffects,
-  boundaryClockUndriven,
   compositionBlockers,
   compositionForbids,
   compositionViolations,
@@ -53,7 +51,9 @@ export {
   cPredictorBlocker,
   describeComposition,
   generatorAtLeast,
+  generatorBelowMinimum,
   generatorVersion,
+  MIN_GENERATOR,
   ownNamesBlocker,
   parseGeneratorVersion,
   setGeneratorVersion,
@@ -646,10 +646,6 @@ function subenvCount(doc: Document): number {
  * ("the agents wire it"), and "Create subenv" on any clocked bench with an
  * agent wrote a bench that does not generate.
  *
- * What the shell does NOT give: a clock for the boundary agents' interfaces
- * when every block is clocked — `boundaryClockUndriven` in `src/quickuvm.ts`,
- * a generator gap this mutation cannot see (the blocks are other files).
- *
  * A `dut` that is not a mapping is left alone: a selftest without a DUT
  * composes as it is (a `dut:` invented here had no name, and the generator
  * refused it), and `dut: 5` / an alias is not this mutation's to rewrite.
@@ -1191,23 +1187,11 @@ function composedViolations(cfg: QuvmConfig): CompositionViolation[] {
   return Array.isArray(cfg.subenvs) && cfg.subenvs.length > 0 ? compositionViolations(cfg) : [];
 }
 
-/** the refusal: what the generator refuses first, then what it would leave out
- *  without a word — the two are not the same claim, and are not said as one */
+/** the refusal, naming every violation */
 function compositionMessage(violations: CompositionViolation[]): string {
-  const refused = violations.filter((v) => !ignoredOnComposition(v));
-  const ignored = violations.filter(ignoredOnComposition);
-  const parts: string[] = [];
-  if (refused.length) {
-    parts.push(
-      `QuickUVM generates no composition (subenvs) on a bench with ${describeComposition(refused).join("; ")}`
-    );
-  }
-  if (ignored.length) {
-    parts.push(
-      `${refused.length ? "and on" : "On"} a composition (subenvs) QuickUVM leaves out, without a word, ${describeComposition(ignored).join("; ")}`
-    );
-  }
-  return parts.join(" — ");
+  return violations.length
+    ? `QuickUVM generates no composition (subenvs) on a bench with ${describeComposition(violations).join("; ")}`
+    : "";
 }
 
 /**
@@ -1218,9 +1202,9 @@ function compositionMessage(violations: CompositionViolation[]): string {
  * bench a composition (`createSubenvs`), and the edit that adds such a thing
  * to a bench that already is one — coverage, a single-stream scoreboard or an
  * option on one, a probe, a regression, a register model, a clock or reset
- * list, a responder or replicated agent, `kind: vip`, and what a composition
- * would leave out in silence: a virtual sequence, a test's own sequence, a VIP
- * agent.
+ * list, a responder or replicated agent, `kind: vip`, and the shapes quick-uvm
+ * 1.4.0 refuses on a composition's top: a test left with nothing to start, a
+ * virtual sequence named like another generated file.
  *
  * Same rule as the C predictor's guard: only what THIS edit introduces stops
  * it, judged per violation (`CompositionViolation.key`) — a composition that
@@ -2589,7 +2573,7 @@ export function setTestSequence(
     node.set("sequence", fresh);
   }
   node.delete("vseq"); // QuickUVM: "set either 'sequence' or 'vseq', not both"
-  // a composition's test does not start a sequence of its own
+  // on a composition, taking a test's choice away may leave it nothing to start
   return compGuarded(text, doc.toString(TO_STRING));
 }
 
@@ -2950,7 +2934,7 @@ export function setTestField(
             item.delete("sequence");
           }
         }
-        // a composition's test does not start a virtual sequence of its own
+        // on a composition, taking a test's choice away may leave it nothing to start
         return compGuarded(text, doc.toString(TO_STRING));
       }
     }

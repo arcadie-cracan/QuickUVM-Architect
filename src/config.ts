@@ -886,12 +886,6 @@ function findingMessage(f: Finding): string {
         String(p.agent),
         String(p.first)
       );
-    case "boundary-clock-undriven":
-      return vscode.l10n.t(
-        "The agents of this top ({0}) get no clock from quick-uvm: it instantiates the interfaces of a composition's own agents on `clk`, and declares and drives that net only when at least one composed block is combinational — here every block ({1}) is clocked. The bench would generate and elaborate with a warning, the clock would stay undriven, and the test would never end. Until the generator declares it: declare and drive `clk` by hand in a marked section of the generated top that comes before the interfaces (`logic clk; clkgen #(10) ck (clk);` in the first `reset_generator_…` section — kept across regeneration), or keep the top without agents of its own. quick-uvm 1.4.0 declares the clock itself: after upgrading, remove those two hand-written lines, or it refuses the duplicate.",
-        String(p.agents),
-        String(p.blocks)
-      );
     case "replicas-packaged":
       return p.where === "composed"
         ? vscode.l10n.t("Agent \"{0}\" has `replicas` / `instances`, and another bench composes this block: a composition carries one interface per block agent, whatever the block's own layout. quick-uvm 1.4.0 refuses the parent; 1.3.0 generated a bench that did not compile. Take the replicas away, or do not compose this block.", String(p.agent))

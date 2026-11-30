@@ -180,9 +180,10 @@ A `pkt_sb` box appears, linked to both agents. ✔️ *"a two-stream scoreboard"
 > inference, so the gesture declares what was inferred as well, in the same
 > edit: `pkt_sb` takes the place of `sbd` — it checks the same source agent —
 > and the collector on `cmd` is written next to it. A message says what was
-> kept and what was replaced. (This needs a quick-uvm with the `resolve`
-> command, 1.1.0 or newer; with an older one the extension asks before adding,
-> because it cannot tell what would be lost.)
+> kept and what was replaced. (This asks quick-uvm's `resolve` command what
+> the bench infers; the extension needs quick-uvm 1.4.0 or newer, which has
+> it. If the answer cannot be had, the extension asks before adding, because
+> it cannot tell what would be lost.)
 
 Its fields can be edited later from the inspector (select the scoreboard → the
 Source / Monitor / Match / Match key / Max latency editor), or from the pills

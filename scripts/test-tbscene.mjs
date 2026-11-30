@@ -322,22 +322,24 @@ test("ghost: implicit mode draws the scoreboard and coverage the YAML omits", ()
   assert.equal(cov.label, "pkt_cov");
 });
 
-test("ghost: none on a shape where what `resolve` reports is not generated (VIP, replicas, composition)", () => {
-  // quick-uvm 1.2.0 reports sbd + a collector for any bench with an agent and no
-  // `analysis:`; on these shapes it generates neither — a ghost would be a box
-  // for a component that does not exist
-  const vip = buildTbScene({ ...IMPLICIT, kind: "vip" }, "env", null, RESOLVED_IMPLICIT);
-  assert.ok(!nodeById(vip, "sb:sbd") && !nodeById(vip, "cov:pkt"));
+test("ghost: none on a VIP, replicas, a composition — even when `resolve` (the disk, another shape) reports some", () => {
+  // quick-uvm generates neither sbd nor a collector on these shapes. 1.4.0's
+  // `resolve` says so too, but it reads the file on DISK: an implicit bench
+  // made a composition, `replicas` typed, `kind: vip` chosen — unsaved — still
+  // resolves to the old answer, and a ghost would be a box for a component
+  // that does not exist (the review of the 1.4.0 minimum: the live text decides)
+  const NOTHING = { ...RESOLVED_IMPLICIT, analysis: { mode: "implicit", scoreboards: [], coverage: [] } };
   const many = {
     ...IMPLICIT,
     agents: IMPLICIT.agents.map((x, i) => (i === 0 ? { ...x, replicas: 3 } : x)),
   };
-  const rep = buildTbScene(many, "env", null, RESOLVED_IMPLICIT);
-  assert.ok(!nodeById(rep, "sb:sbd") && !nodeById(rep, "cov:pkt"));
   const hybrid = { ...IMPLICIT, subenvs: [{ name: "p1", config: "p.quickuvm.yaml" }, { name: "c1", config: "c.quickuvm.yaml" }] };
-  for (const focus of ["", "env"]) {
-    const h = buildTbScene(hybrid, focus, null, RESOLVED_IMPLICIT);
-    assert.ok(!h.nodes.some((n) => n.inferred), `no ghost at level "${focus}"`);
+  for (const cfg of [{ ...IMPLICIT, kind: "vip" }, many, hybrid]) {
+    for (const focus of ["", "env"]) {
+      for (const disk of [RESOLVED_IMPLICIT, NOTHING]) {
+        assert.ok(!buildTbScene(cfg, focus, null, disk).nodes.some((n) => n.inferred), `no ghost at level "${focus}"`);
+      }
+    }
   }
   // the plain bench still has both
   const plain = buildTbScene(IMPLICIT, "env", null, RESOLVED_IMPLICIT);
@@ -596,7 +598,7 @@ test("composition: a scoreboard's pills are drawn only where their click is the 
 test("1.4.0 review: a composition's virtual sequencer is its `<top>_vseq`", () => {
   // the flat rule (>= 2 active agents, none declared) drew NO sequencer for a
   // composition with one boundary agent, and the declared ones in place of the
-  // top's own sequence — which every test runs (unless 1.4.0's auto off)
+  // top's own sequence — which every test runs (unless auto is off)
   const comp = (extra = {}) => ({
     dut: { name: "sys_top", combinational: true, reset: "" },
     layout: "packaged",
@@ -607,25 +609,20 @@ test("1.4.0 review: a composition's virtual sequencer is its `<top>_vseq`", () =
   const vsqr = (cfg) => nodeById(buildTbScene(cfg, "env", "sys.quickuvm.yaml"), "vsqr");
   const items = (cfg) => vsqr(cfg)?.compartments.flatMap((c) => c.items) ?? null;
   const go = { virtual_sequences: [{ name: "go", body: [{ agent: "edge", sequence: "edge_seq" }] }] };
+  // the same on every version said (unknown and older are judged as the minimum)
   try {
-    for (const ver of [null, "1.3.0", "1.4.0"]) {
+    for (const ver of [null, "1.3.0", "1.4.0", "1.5.0"]) {
       setGeneratorVersion(ver);
       assert.deepEqual(items(comp()), ["sys_top_vseq"], `one boundary agent (${ver})`);
       assert.deepEqual(vsqr(comp()).ports.map((p) => p.label), ["edge"]);
       assert.equal(vsqr(comp({ agents: [{ name: "edge", active: false }] })), undefined,
         "no active boundary agent: no sequencer at this level");
+      assert.deepEqual(items(comp(go)), ["sys_top_vseq", "go"], "a declared one next to the top's own");
+      assert.equal(vsqr(comp({ auto_virtual_sequences: false })), undefined,
+        "auto off: the test runs the boundary agent's own sequence");
+      assert.deepEqual(items(comp({ ...go, auto_virtual_sequences: false })), ["go"]);
+      assert.deepEqual(items(comp({ auto_vseq_mode: "sequential" })), ["sys_top_vseq (sequential)"]);
     }
-    setGeneratorVersion("1.3.0");
-    assert.deepEqual(items(comp(go)), ["sys_top_vseq"], "1.3.0: the declared one gets no file");
-    assert.deepEqual(items(comp({ auto_virtual_sequences: false })), ["sys_top_vseq"],
-      "1.3.0: the setting is ignored on a composition");
-    assert.deepEqual(items(comp({ auto_vseq_mode: "sequential" })), ["sys_top_vseq"]);
-    setGeneratorVersion("1.4.0");
-    assert.deepEqual(items(comp(go)), ["sys_top_vseq", "go"], "1.4.0: next to the top's own");
-    assert.equal(vsqr(comp({ auto_virtual_sequences: false })), undefined,
-      "1.4.0, auto off: the test runs the boundary agent's own sequence");
-    assert.deepEqual(items(comp({ ...go, auto_virtual_sequences: false })), ["go"]);
-    assert.deepEqual(items(comp({ auto_vseq_mode: "sequential" })), ["sys_top_vseq (sequential)"]);
   } finally {
     setGeneratorVersion(null);
   }

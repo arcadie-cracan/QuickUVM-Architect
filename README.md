@@ -137,4 +137,5 @@ recreate the clone: `examples-bender/README.md`).
 
 - Python ≥ 3.10, `pyslang` ≥ 11 (phases 0–1)
 - Node.js ≥ 20 + `@types/vscode` (phases 1+, the extension skeleton)
-- optional: `bender` for file lists, `quick-uvm` for generation
+- optional: `bender` for file lists; `quick-uvm` **≥ 1.4.0** for generation (an older one is
+  refused at "Generate testbench", with a warning when the extension starts — decision D29)

@@ -39,13 +39,20 @@ await esbuild.build({
 });
 const ops = await import(pathToFileURL(join(outDir, "yamlops.mjs")));
 
-// A few rules hold only for the generators before a fix (src/quickuvm.ts): the
-// extension says the installed generator's version to them, and so does this
-// script — the legs that ask "does the wall match the generator" (scenario 21)
-// are then asked of THIS generator, in the direction that is true for it.
+// The extension supports quick-uvm 1.4.0 and newer (`MIN_GENERATOR`): the
+// facts held here are that generator's, so an older one, or one whose version
+// cannot be read, is refused rather than half-tested. The version is said to the
+// rules as the extension says it (a rule limited to the generators before a
+// later fix is then asked in the direction true for THIS generator).
 const GEN = ops.parseGeneratorVersion(quickUvm(["--version"]).stdout ?? "");
 ops.setGeneratorVersion(GEN);
-console.log(`  (quick-uvm ${GEN ?? "of an unknown version: the oldest rules apply"})`);
+if (!GEN || ops.generatorBelowMinimum()) {
+  console.error(
+    `e2e: quick-uvm ${GEN ?? "of an unreadable version"} is installed — the extension (and this suite) needs ${ops.MIN_GENERATOR} or newer`
+  );
+  process.exit(1);
+}
+console.log(`  (quick-uvm ${GEN})`);
 await esbuild.build({
   entryPoints: ["src/benchid.ts"],
   outfile: join(outDir, "benchid.mjs"),
@@ -1869,22 +1876,19 @@ endpackage
   }
   console.log("  ok    first analysis entry: what quick-uvm inferred is kept (or replaced on the same source), asked of the generator");
 
-  // --- WHERE WHAT `resolve` REPORTS IS NOT GENERATED (adversarial review, Nov
-  // 2026). quick-uvm 1.2.0 reports sbd + a collector on agents[0] for ANY bench
-  // without `analysis:`; on a replicated agent, a VIP and a composition the
-  // generator generates neither, and REFUSES both once declared — keeping the
-  // reported set there turned a bench that generated into one that does not.
-  // `inferenceIsReal` fences those shapes off (no ghost, no materialise offer,
-  // the plain gesture). Each lock below has four legs; the day quick-uvm wires
-  // one of these shapes, a leg fails and says which.
-  //
-  // The over-report is QuickUVM#121, fixed in quick-uvm 1.3.0, which reports
-  // nothing inferred on these shapes; so leg 2 accepts BOTH answers and says which one
-  // it met: the fence is needed for 1.2.0 and older, and harmless after — it
-  // stays as long as those versions are supported. What 1.2.0 reported is
-  // written down here (`legacy`) so that leg 4, the reason the fence exists,
-  // keeps being checked whatever the installed generator answers.
-  const overReporting = [];
+  // --- WHERE NOTHING IS INFERRED (adversarial review, Nov 2026). quick-uvm 1.2.0
+  // reported sbd + a collector on agents[0] for ANY bench without `analysis:`;
+  // on a replicated agent, a VIP and a composition the generator generates
+  // neither, and REFUSES both once declared — keeping the reported set there
+  // turned a bench that generated into one that does not. quick-uvm 1.3.0 fixed
+  // the report (QuickUVM#121), and 1.4.0 is the minimum; `inferenceIsReal`
+  // still judges these shapes on the LIVE text (`resolve` reads the disk, and
+  // an unsaved edit may have made the bench one of them). Each lock holds the
+  // facts that rule rests on: it knows the shape and `resolve` reports nothing
+  // inferred there (leg 1), the bench generates without the components
+  // (leg 2), and the pair 1.2.0 reported (`legacy`), declared, is refused
+  // (leg 3) — the day quick-uvm wires one of these shapes, a leg fails and
+  // says which.
   const tryGen = (text, extra = {}) => {
     const d = mkdtempSync(join(tmpdir(), "quickuvm-e2e-shape-"));
     const f = join(d, "b.quickuvm.yaml");
@@ -1904,21 +1908,11 @@ endpackage
   const shapeLock = (label, text, extra, gesture, bare, keeping, wall, absent) => {
     const cfg = ops.parseQuvm(text);
     const agents = (cfg.agents ?? []).map((x) => x.name);
-    // 1. the fence knows the shape
-    assert.equal(R.inferenceIsReal(cfg), false, `${label}: the fence does not know this shape`);
-    assert.deepEqual(R.inferredComponents(resolveOf(text, extra), cfg), [], `${label}: a ghost would be drawn`);
-    // 2. `resolve` either over-reports the shape (<= 1.2.0) or reports nothing
-    //    inferred for it (QuickUVM#121 fixed) — never something else
+    // 1. the rule knows the shape, and `resolve` reports nothing inferred for it
+    assert.equal(R.inferenceIsReal(cfg), false, `${label}: inferenceIsReal does not know this shape`);
     const reported = resolveOf(text, extra);
     const now = R.inferredComponents(reported).map((c) => c.id).sort();
-    const legacyIds = [`cov:${agents[0]}`, `sb:sbd`];
-    assert.ok(
-      now.length === 0 || JSON.stringify(now) === JSON.stringify(legacyIds),
-      `${label}: quick-uvm resolve reports ${JSON.stringify(now)} here — neither the old over-report nor nothing`
-    );
-    if (now.length) {
-      overReporting.push(label);
-    }
+    assert.deepEqual(now, [], `${label}: quick-uvm resolve reports ${JSON.stringify(now)} here — a ghost would be drawn`);
     // what 1.2.0 answered, whatever this generator answers
     const legacy = {
       ...reported,
@@ -1928,30 +1922,28 @@ endpackage
         coverage: [{ agent: agents[0], origin: "inferred" }],
       },
     };
-    // 3. the bench generates as it is, WITHOUT the components resolve reports
+    // 2. the bench generates as it is, WITHOUT the components 1.2.0 reported
     const implicitGen = tryGen(text, extra);
     assert.equal(implicitGen.status, 0, `${label}: the implicit bench does not generate:\n${implicitGen.out.slice(-600)}`);
     for (const [what, re, only] of absent) {
       const hits = generated(implicitGen, re).filter((f) => !only || only.test(f));
-      assert.deepEqual(hits, [], `${label}: the generator DOES generate ${what} now (${hits.join(", ")}) — the fence hides real components`);
+      assert.deepEqual(hits, [], `${label}: the generator DOES generate ${what} now (${hits.join(", ")}) — and resolve does not report it`);
     }
-    // 4. the plain gesture generates; the set 1.2.0 reports, declared with it,
-    //    is refused — and with a generator that reports nothing, nothing is kept
-    if (!now.length) {
-      const honest = R.keepOnFirstAnalysis(reported, agents, gesture);
-      assert.deepEqual(
-        [honest.known, honest.scoreboards, honest.coverage],
-        [true, [], []],
-        `${label}: the fixed generator's answer would still have something kept`
-      );
-    }
+    // 3. the plain gesture generates and nothing is kept; the set 1.2.0
+    //    reported, declared with it, is refused
+    const honest = R.keepOnFirstAnalysis(reported, agents, gesture);
+    assert.deepEqual(
+      [honest.known, honest.scoreboards, honest.coverage],
+      [true, [], []],
+      `${label}: the generator's answer would have something kept`
+    );
     const plan = R.keepOnFirstAnalysis(legacy, agents, gesture);
     assert.equal(plan.known, true, `${label}: the plan would not have been made`);
     assert.ok(plan.scoreboards.length + plan.coverage.length > 0, `${label}: nothing would have been kept`);
     const plain = tryGen(bare(text), extra);
     assert.equal(plain.status, 0, `${label}: the plain gesture no longer generates:\n${plain.out.slice(-600)}`);
     const kept = tryGen(keeping(text, plan), extra);
-    assert.notEqual(kept.status, 0, `${label}: quick-uvm now ACCEPTS the reported set declared — it wires this shape, the fence may go`);
+    assert.notEqual(kept.status, 0, `${label}: quick-uvm now ACCEPTS the pair declared — it wires this shape`);
     assert.match(kept.out, wall, `${label}: it failed for a reason other than the shape's wall`);
   };
 
@@ -2043,17 +2035,14 @@ endpackage
       ["a collector on the boundary agent", /topcmd_cov/, /^sys_top_env\.svh$/],
     ]
   );
-  // a selftest is NOT fenced: it really generates the inferred scoreboard
+  // a selftest DOES infer: it really generates the inferred scoreboard
   const selftest = ops.setBenchField(ops.setBenchField(base, "layout", "packaged"), "kind", "selftest");
   assert.equal(R.inferenceIsReal(ops.parseQuvm(selftest)), true);
   const stGen = tryGen(selftest);
   assert.equal(stGen.status, 0, `the selftest does not generate:\n${stGen.out.slice(-400)}`);
-  assert.ok(generated(stGen, /\bsbd\b/).some((f) => /_env\.svh$/.test(f)), "a selftest no longer generates sbd: it should be fenced too");
+  assert.ok(generated(stGen, /\bsbd\b/).some((f) => /_env\.svh$/.test(f)), "a selftest no longer generates sbd");
   console.log(
-    "  ok    where the implicit pair is not generated (replicas, vip, hybrid): fenced — the plain gesture generates, the pair declared is refused; " +
-      (overReporting.length
-        ? `this quick-uvm still over-reports ${overReporting.join(", ")} (QuickUVM#121)`
-        : "this quick-uvm reports nothing inferred there (QuickUVM#121 fixed)")
+    "  ok    where the implicit pair is not generated (replicas, vip, hybrid): resolve reports nothing inferred, the plain gesture generates, the pair declared is refused"
   );
 }
 
@@ -2609,9 +2598,9 @@ endpackage
   //     file when the user wrote in it — step 9's rule, which the reader of the
   //     part has written there — and the extension passes no --allow-drop, so
   //     "Generate testbench" fails until that file is removed, which is what the
-  //     step says. A section never edited is replaced from quick-uvm 1.4.0 on
-  //     (QuickUVM#139 records what was generated; #135), refused before it: both
-  //     are asked, and the step's parenthesis says so.
+  //     step says. A section never edited is replaced (quick-uvm 1.4.0,
+  //     QuickUVM#139 records what was generated; #135; 1.3.0 refused that too):
+  //     both are asked, and the step's parenthesis says so.
   {
     const seam = candy
       .taggedSeams(readFileSync("docs/tutorial-candy-lovers-1-taster.md", "utf8"))
@@ -2644,15 +2633,11 @@ endpackage
     }
     // a section never edited: the parenthesis of the step
     const untouched = switchToC(false);
-    const fixed = ops.generatorAtLeast(1, 4);
     if (!mine.refused) {
       console.log(`  ok    candy 1: on quick-uvm ${GEN} switching the predictor to C over a bench with step 9's rule regenerates as it is — the rule would be lost: re-read the step's warning`);
-    } else if (fixed) {
-      assert.ok(!untouched.refused, `quick-uvm ${GEN} refuses the switch over a section never edited — part 1 says 1.4.0 replaces it:\n${untouched.out.slice(-600)}`);
-      console.log(`  ok    candy 1: on quick-uvm ${GEN} switching the predictor to C over a generated bench is refused while step 9's rule is in the section (without the old file it generates), and goes through over a section never edited`);
     } else {
-      assert.ok(untouched.refused, `quick-uvm ${GEN} replaces a section never edited — part 1 says only 1.4.0 and later do`);
-      console.log(`  ok    candy 1: on quick-uvm ${GEN} switching the predictor to C over a generated bench is refused, with step 9's rule in the section or not; without the old file it generates`);
+      assert.ok(!untouched.refused, `quick-uvm ${GEN} refuses the switch over a section never edited — part 1 says it is replaced:\n${untouched.out.slice(-600)}`);
+      console.log(`  ok    candy 1: on quick-uvm ${GEN} switching the predictor to C over a generated bench is refused while step 9's rule is in the section (without the old file it generates), and goes through over a section never edited`);
     }
   }
 }
@@ -2939,53 +2924,36 @@ endpackage
   }
 }
 
-// --- scenario 22 (Nov 2026): THE GENERATED BODIES A REGENERATION LEAVES BEHIND.
-// quick-uvm 1.3.0 keeps any marked section whose body differs from the freshly
+// --- scenario 22 (Nov 2026): WHAT A REGENERATION DOES TO THE MARKED SECTIONS.
+// quick-uvm 1.3.0 kept any marked section whose body differed from the freshly
 // rendered one — and a body rendered for the PREVIOUS configuration differs
 // exactly as a hand edit does: one agent, generate, a second agent, generate
-// again, and tb_top still instantiates the DUT without the new agent's ports
-// (exit 0). Where the new configuration has no such section, the same body is
-// "hand edits with no home" and the generation is refused. The generator that
-// writes `quickuvm_sections.json` (arcadie-cracan/QuickUVM#139) refreshes such
-// a body itself. For the ones before it the host runs `checkSections`
-// (`src/sections-check.ts`) after each generation; this leg runs that very
-// function with the real generator — relative `-o tb` in place, an absolute
-// temporary folder for the fresh run, as the host does — and holds:
-//   - what is kept, and that exactly that is named a FACT;
-//   - that the user's code is never named, and is put to the user only when
-//     what is generated under it has changed;
-//   - that a bench changed out of the extension's sight is asked about;
-//   - that after a refusal the bodies quick-uvm generated itself are named;
-//   - that the advice (empty the section, generate again) gives the bench a
-//     fresh folder gets.
+// again, and tb_top still instantiated the DUT without the new agent's ports
+// (exit 0). The extension checked every generation against a fresh one until
+// quick-uvm 1.4.0, its minimum, fixed it (arcadie-cracan/QuickUVM#139): the
+// generator records what it generated in each section (`quickuvm_sections.json`),
+// refreshes an untouched body, and keeps an edited one. This holds the facts the
+// extension now relies on, with nothing of its own in between:
+//   - an untouched body follows the configuration (tb_top connects a new agent),
+//     what the user wrote is kept, and the bench is the one a fresh folder gets
+//     apart from the user's files;
+//   - a body the user touched is kept, and the generator says which;
+//   - a change that removes a section (a second clock domain) goes through over
+//     an untouched bench (1.3.0 refused it: "hand edits ... no home").
 {
-  const build = async (entry, name) => {
-    await esbuild.build({
-      entryPoints: [entry],
-      outfile: join(outDir, name),
-      bundle: true,
-      format: "esm",
-      platform: "node",
-      logLevel: "silent",
-    });
-    return import(pathToFileURL(join(outDir, name)));
-  };
-  const sec = await build("src/sections.ts", "sections.mjs");
-  const chk = await build("src/sections-check.ts", "sections-check.mjs");
+  const RECORD = "quickuvm_sections.json";
   const dut = { module: "cbox", clock: "clk", reset: "rst_n", resetActiveLow: true, combinational: false };
   const agent = (text, n, w) =>
     ops.createAgent(text, { name: n, inputs: [{ name: `${n}x`, width: w }], outputs: [{ name: `${n}y`, width: w }] });
   const one = agent(ops.setDut(ops.newConfigText("cbox"), dut), "a", 4);
   const two = agent(one, "b", 12);
   const three = agent(two, "c", 3);
-  const four = agent(three, "d", 5);
 
-  /** one workspace: the configuration, `tb` beside it, and what the host keeps */
+  /** one workspace: the configuration, `tb` beside it, generated in place as the host does */
   const workspace = () => {
     const ws = mkdtempSync(join(tmpdir(), "quickuvm-e2e-sections-"));
     const cfg = join(ws, "b.quickuvm.yaml");
     const tb = join(ws, "tb");
-    const host = { memory: undefined, writesRecord: undefined };
     const run = (out) => {
       const r = quickUvm(["generate", "-c", cfg, "-o", out], ws);
       return { status: r.status, out: (r.stdout ?? "") + (r.stderr ?? "") };
@@ -2993,38 +2961,23 @@ endpackage
     return {
       ws,
       tb,
-      host,
-      /** `quick-uvm generate` in place, as the host runs it (a relative -o) */
       generate(text) {
         writeFileSync(cfg, text);
         return run("tb");
       },
-      /** the host's check after a generation */
-      async check(opts) {
-        const r = await chk.checkSections({
-          outAbs: tb,
-          memory: host.memory,
-          writesRecord: host.writesRecord,
-          generateFresh: async (dir) => {
-            const f = run(dir);
-            return { ok: f.status === 0, detail: f.out.slice(-300) };
-          },
-          ...opts,
-        });
-        host.memory = r.memory;
-        if (r.writesRecord !== undefined) {
-          host.writesRecord = r.writesRecord;
-        }
-        return r;
-      },
-      /** a fresh generation of the configuration on disk, kept for comparing */
       fresh(name) {
         const r = run(join(ws, name));
         assert.equal(r.status, 0, r.out.slice(-600));
         return join(ws, name);
       },
       read: (file) => readFileSync(join(tb, file), "utf8").replace(/\r\n/g, "\n"),
-      body: (file, section) => sec.sectionBodies(readFileSync(join(tb, file), "utf8")).get(section),
+      section(file, section) {
+        const m = new RegExp(`pragma quickuvm custom ${section} begin\\n([\\s\\S]*?)[ \\t]*(?://|#) pragma quickuvm custom ${section} end`).exec(
+          this.read(file)
+        );
+        assert.ok(m, `no section ${section} in ${file}`);
+        return m[1];
+      },
       setBody(file, section, body) {
         const p = join(tb, file);
         const text = readFileSync(p, "utf8");
@@ -3034,135 +2987,53 @@ endpackage
       },
     };
   };
-  const names = (refs) => refs.map((r) => `${r.file}:${r.section}`).sort();
   const rels = (dir) => listFiles(dir).map((p) => p.slice(dir.length + 1).replace(/\\/g, "/"));
   const lf = (p) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
   /** the files of `tb` that are not what the fresh folder has */
   const unlike = (w, fresh) =>
-    rels(fresh).filter((f) => f !== sec.SECTIONS_RECORD && lf(join(fresh, f)) !== lf(join(w.tb, f))).sort();
-  const PREDICTOR = "cbox_reference_model.svh:prediction_logic";
-  const INSTANCE = "tb_top.sv:dut_connections";
-  const STUB = "cbox.sv:dut_logic";
+    rels(fresh).filter((f) => f !== RECORD && lf(join(fresh, f)) !== lf(join(w.tb, f))).sort();
 
-  // 1. one agent into an empty folder; the user writes the predictor and a hook
+  // 1. one agent into an empty folder; the user writes the predictor and a hook;
+  // a second agent, generated over the bench
   const w = workspace();
-  assert.equal(w.generate(one).status, 0);
-  const first = await w.check({ existed: false });
+  let run = w.generate(one);
+  assert.equal(run.status, 0, run.out.slice(-600));
+  assert.ok(existsSync(join(w.tb, RECORD)), `quick-uvm ${GEN} writes no ${RECORD}: it predates QuickUVM#139, below the extension's minimum`);
   w.setBody("cbox_reference_model.svh", "prediction_logic", "  extr.ay = extr.ax;\n");
   w.setBody("a_driver.svh", "initialize_additional", "    // my reset values\n");
+  run = w.generate(two);
+  assert.equal(run.status, 0, run.out.slice(-600));
+  assert.match(w.read("tb_top.sv"), /\.bx\(/, "the untouched DUT instance should connect the new agent");
+  assert.equal(w.section("cbox_reference_model.svh", "prediction_logic"), "  extr.ay = extr.ax;\n", "the user's predictor should be kept");
+  assert.equal(w.section("a_driver.svh", "initialize_additional"), "    // my reset values\n", "the user's hook should be kept");
+  assert.deepEqual(unlike(w, w.fresh("fresh")), ["a_driver.svh", "cbox_reference_model.svh"],
+    "apart from the user's two files the bench should be the one a fresh folder gets");
+  console.log(`  ok    a second agent over an existing bench: quick-uvm ${GEN} refreshes the untouched DUT instance and stub, keeps the user's predictor and hook, and the bench is the one a fresh folder gets apart from those two files (QuickUVM#139)`);
 
-  // 2. a second agent, generated over the bench
-  assert.equal(w.generate(two).status, 0);
-  const second = await w.check({ existed: true });
-  if (first.kind === "stood-down") {
-    // the fixed generator: it keeps its own record, and nothing is left behind
-    assert.equal(second.kind, "stood-down", "a generator that wrote its record into an empty folder should stand the check down");
-    assert.equal(w.host.writesRecord, true);
-    assert.ok(existsSync(join(w.tb, sec.SECTIONS_RECORD)));
-    assert.match(w.read("tb_top.sv"), /\.bx\(/, "the fixed generator should connect the new agent itself");
-    assert.deepEqual(unlike(w, w.fresh("fresh")), ["a_driver.svh", "cbox_reference_model.svh"],
-      "apart from the user's two files the bench should be the one a fresh folder gets");
-    console.log(`  ok    this quick-uvm keeps ${sec.SECTIONS_RECORD} and refreshes an untouched generated body itself (QuickUVM#139): after a second agent tb_top connects it and only the user's two files differ from a fresh generation — checkSections stands down`);
-  } else {
-    assert.equal(first.kind, "judged");
-    assert.deepEqual([first.stale, first.review], [[], []]);
-    assert.equal(w.host.writesRecord, false);
-    assert.doesNotMatch(w.read("tb_top.sv"), /\.bx\(/,
-      `a second agent is now connected in place, and no ${sec.SECTIONS_RECORD} was written — how does this generator refresh it?`);
-    // exactly the bodies left behind are named; what the user wrote is not
-    assert.deepEqual(names(second.stale), [STUB, INSTANCE]);
-    assert.ok(names(second.review).every((n) => n === PREDICTOR), names(second.review).join(" "));
-    // the same bench, nothing remembered (another machine): asked, never stated
-    const blind = await chk.checkSections({
-      outAbs: w.tb, existed: true, memory: undefined, writesRecord: false,
-      generateFresh: async (dir) => ({ ok: quickUvm(["generate", "-c", join(w.ws, "b.quickuvm.yaml"), "-o", dir], w.ws).status === 0 }),
-    });
-    assert.deepEqual(blind.stale, []);
-    assert.deepEqual(names(blind.review), [PREDICTOR, STUB, INSTANCE].sort());
+  // 2. a body the user TOUCHED: one comment line in the DUT instance, then a
+  // third agent — kept as written (without the new ports), and said
+  w.setBody("tb_top.sv", "dut_connections", `${w.section("tb_top.sv", "dut_connections").replace(/[ \t]*\n?$/, "")}  // my note\n`);
+  run = w.generate(three);
+  assert.equal(run.status, 0, run.out.slice(-600));
+  assert.match(w.read("tb_top.sv"), /\/\/ my note/, "the user's edit should be kept");
+  assert.doesNotMatch(w.read("tb_top.sv"), /\.cx\(/, "an edited instance is the user's: kept as written");
+  assert.match(run.out, /dut_connections/, `quick-uvm ${GEN} keeps the edited instance without saying so:\n${run.out.slice(-600)}`);
+  console.log(`  ok    one comment typed into tb_top's DUT instance, then a third agent: quick-uvm ${GEN} keeps the instance as written and names the section in its output`);
 
-    // 3. the advice: empty each such section, generate again
-    for (const s of second.stale) {
-      w.setBody(s.file, s.section, "");
-    }
-    assert.equal(w.generate(two).status, 0);
-    const third = await w.check({ existed: true });
-    assert.deepEqual([third.stale, third.review], [[], []]);
-    assert.match(w.read("tb_top.sv"), /\.bx\(/);
-    assert.deepEqual(unlike(w, w.fresh("fresh2")), ["a_driver.svh", "cbox_reference_model.svh"],
-      "apart from the user's two files the bench should be the one a fresh folder gets");
-    console.log(`  ok    a second agent, generated over the first bench: quick-uvm keeps ${names(second.stale).join(", ")} as generated for ONE agent (exit 0, no ${sec.SECTIONS_RECORD}) — checkSections names exactly those as left behind, not the user's predictor or hook; emptied and generated again, tb_top connects the agent and, the user's two files apart, the bench is the one a fresh folder gets`);
-
-    // 4. a body the user TOUCHED: one comment line in the DUT instance, then a
-    // third agent. It is not "the user's, nothing to say" — the instance lacks
-    // the new ports. Put to the user once; the untouched stub stays a fact.
-    w.setBody("tb_top.sv", "dut_connections", `${w.body("tb_top.sv", "dut_connections").replace(/[ \t]*$/, "")}  // my note\n`);
-    assert.equal(w.generate(two).status, 0);
-    assert.deepEqual(names((await w.check({ existed: true })).review), [], "an edit under which nothing changed is the user's");
-    assert.equal(w.generate(three).status, 0);
-    const touched = await w.check({ existed: true });
-    assert.doesNotMatch(w.read("tb_top.sv"), /\.cx\(/);
-    assert.deepEqual(names(touched.stale), [STUB]);
-    assert.ok(names(touched.review).includes(INSTANCE), names(touched.review).join(" "));
-    assert.equal(w.generate(three).status, 0);
-    const again = await w.check({ existed: true });
-    assert.deepEqual([names(again.stale), names(again.review)], [[STUB], []], "asked once per generated content");
-    console.log(`  ok    one comment line typed into ${INSTANCE}, then a third agent: quick-uvm keeps the instance without the new ports — checkSections puts it to the user (once; not again at the next generation) and still names the untouched ${STUB} as left behind`);
-
-    // 5. out of sight: the bench is brought in step by a generation the host
-    // does not see (a terminal), then a fourth agent is generated from the
-    // extension. What is remembered describes an older bench: asked, not silent.
-    w.setBody("tb_top.sv", "dut_connections", "");
-    w.setBody("cbox.sv", "dut_logic", "");
-    assert.equal(w.generate(three).status, 0);
-    assert.match(w.read("tb_top.sv"), /\.cx\(/);
-    assert.equal(w.generate(four).status, 0);
-    const unseen = await w.check({ existed: true });
-    assert.doesNotMatch(w.read("tb_top.sv"), /\.dx\(/);
-    assert.deepEqual(names(unseen.stale), []);
-    for (const n of [STUB, INSTANCE]) {
-      assert.ok(names(unseen.review).includes(n), `${n} changed out of sight and is not what the configuration generates: ${names(unseen.review).join(" ")}`);
-    }
-    console.log(`  ok    a bench regenerated out of the extension's sight (three agents, from a terminal), then a fourth agent: the kept ${INSTANCE} and ${STUB} are not what was remembered — checkSections asks about them instead of taking them for the user's edits`);
-
-    // 6. a REFUSAL. A second clock domain changes which sections tb_top has:
-    // quick-uvm calls the generated reset generator "hand edits" with no home.
-    // The host knows it is not: after each refusal it names the bodies
-    // quick-uvm generated itself; emptied, the generation goes through.
-    const r = workspace();
-    assert.equal(r.generate(two).status, 0);
-    await r.check({ existed: false });
-    const clocks = ops.addClockDomain(two, "clk2");
-    let run = r.generate(clocks);
-    if (run.status === 0) {
-      console.log("  ok    quick-uvm now GENERATES a second clock domain over an existing single-clock bench (changed upstream) — the refusal path of checkSections is no longer reached this way");
-    } else {
-      const told = [];
-      for (let round = 0; run.status !== 0; round++) {
-        assert.ok(round < 4, `still refused after emptying what was named:\n${run.out.slice(-600)}`);
-        assert.ok(sec.refusalAboutSections(run.out), `refused for a reason that is not about a marked section:\n${run.out.slice(-600)}`);
-        const refused = await r.check({ existed: true, refused: true });
-        assert.equal(refused.kind, "judged", refused.why);
-        assert.ok(refused.stale.length > 0, `refused, and no body the generator wrote itself is named:\n${run.out.slice(-600)}`);
-        assert.deepEqual(refused.review, []);
-        told.push(names(refused.stale).join(", "));
-        for (const s of refused.stale) {
-          r.setBody(s.file, s.section, "");
-        }
-        run = r.generate(clocks);
-      }
-      assert.match(told[0], /tb_top\.sv:reset_generator/, "the section quick-uvm said had no home should be among the first named");
-      const after = await r.check({ existed: true });
-      assert.deepEqual([after.stale, after.review], [[], []]);
-      assert.deepEqual(unlike(r, r.fresh("fresh")), [], "after the refusals the bench should be the one a fresh folder gets");
-      console.log(`  ok    a second clock domain over an untouched bench is REFUSED by quick-uvm ("hand edits ... no home", exit 1): checkSections names what quick-uvm generated itself (${told.join(" | then ")}); emptied, it generates, and the bench is the one a fresh folder gets`);
-    }
-  }
+  // 3. a change that REMOVES a section: a second clock domain over an untouched
+  // bench (1.3.0: "hand edits ... no home", exit 1)
+  const r = workspace();
+  assert.equal(r.generate(two).status, 0);
+  run = r.generate(ops.addClockDomain(two, "clk2"));
+  assert.equal(run.status, 0, `a second clock domain over an untouched bench is refused:\n${run.out.slice(-600)}`);
+  assert.match(r.read("tb_top.sv"), /\bclk2\b/);
+  console.log(`  ok    a second clock domain over an untouched single-clock bench generates (1.3.0 refused it over its own reset generator)`);
 }
 
 // --- scenario 21 (Nov 2026): "CREATE SUBENV" ON A BENCH THAT IS MORE THAN A SHELL.
 // The composition scenarios above start from an empty top. The gesture is also
 // offered on an ordinary bench — a clocked DUT, agents, a scoreboard, coverage —
-// and there quick-uvm 1.3.0 has two kinds of answer, both probed:
+// and there the generator has two kinds of answer, both probed:
 //   (1) a CLOCKED top is refused, with or without agents ("clock 'clk' is not
 //       connected to the DUT": the subsystem's tb_top instantiates the blocks'
 //       DUTs, never the top's). `createSubenvs` makes the top the combinational
@@ -3330,14 +3201,14 @@ endpackage
       : `  ok    create subenv: quick-uvm now GENERATES a composition whose top has: ${accepted.join("; ")} (changed upstream) — those walls of compositionBlockers may go; the mutation still refuses them`
   );
 
-  // (3) what a composition LEAVES OUT (the adversarial review of the first cut,
-  //     which listed virtual sequences as "accepted … each generates"). The
-  //     generator does not refuse these: it exits 0 and the thing is not there.
-  //     A composition's test always runs the generated top sequence — every
-  //     default sequence in a fork/join. Each leg: the mutations refuse it from
-  //     both sides; on the BENCH the thing is generated (the control — the
-  //     check can see it); on the composition, written around the walls, it is
-  //     not. A generator that renders one prints another line.
+  // (3) what a composition's top takes since quick-uvm 1.4.0 (QuickUVM#144):
+  //     a virtual sequence, a test's own sequence, the two automatic-sequence
+  //     settings, a VIP reference. Up to 1.3.0 the generator exited 0 and left
+  //     each out, and the extension walled them off; on its minimum the walls
+  //     are gone, so the mutations must WRITE each thing — composing a bench
+  //     that has it, and adding it to a composition — and the generator must
+  //     render what they wrote. Each leg has its control: on the BENCH the
+  //     thing is generated (the check can see it).
   const askDir = (text, files, pre) => {
     const d = mkdtempSync(join(tmpdir(), "quickuvm-e2e-shell-"));
     pre?.(d);
@@ -3349,57 +3220,34 @@ endpackage
     return { status: r.status, out: (r.stdout ?? "") + (r.stderr ?? ""), tb: join(d, "tb") };
   };
   const tbFile = (tb, name) => (existsSync(join(tb, name)) ? readFileSync(join(tb, name), "utf8") : null);
-  //     FROM quick-uvm 1.4.0 (QuickUVM#144) the generator renders them, and the
-  //     rules follow its version (`generatorAtLeast`, said at the top of this
-  //     script): the walls are down, so the legs turn round — the mutations must
-  //     WRITE each thing, composing a bench that has it and adding it to a
-  //     composition, and the generator must render what they wrote.
-  const FIXED = ops.generatorAtLeast(1, 4);
-  const rendered = [];
-  const left = (label, add, mutRe, isLeftOut, pre) => {
+  const left = (label, add, isLeftOut, pre) => {
     const plain = askDir(add(bench), {}, pre);
     assert.equal(plain.status, 0, `${label}: the ordinary bench does not generate:\n${plain.out.slice(-600)}`);
     assert.equal(isLeftOut(plain.tb), false, `${label}: the check does not see it on an ordinary bench — it proves nothing`);
-    if (FIXED) {
-      for (const [how, text] of [
-        ["a bench that has it, composed", wire(ops.createSubenvs(add(bench), subs))],
-        ["added to a composition", add(composed)],
-      ]) {
-        const g = askDir(text, blocks, pre);
-        assert.equal(g.status, 0, `${label} (${how}): quick-uvm ${GEN} refuses what the mutation wrote:\n${g.out.slice(-600)}`);
-        assert.equal(isLeftOut(g.tb), false,
-          `${label} (${how}): quick-uvm ${GEN} generated the bench WITHOUT it — the wall is needed on this version too (compositionTopFixed, src/quickuvm.ts)`);
-      }
-      return;
-    }
-    assert.throws(() => ops.createSubenvs(add(bench), subs), mutRe, `${label}: the mutation should refuse to compose it`);
-    assert.throws(() => add(composed), mutRe, `${label}: added to a composition, the mutation should refuse it`);
-    const r = askDir(aroundComposition(composed, add), blocks, pre);
-    assert.equal(r.status, 0,
-      `${label}: quick-uvm REFUSES it on a composition now — it belongs with the refused kinds, not in IGNORED_ON_COMPOSITION (src/quickuvm.ts):\n${r.out.slice(-600)}`);
-    if (!isLeftOut(r.tb)) {
-      rendered.push(label);
+    for (const [how, text] of [
+      ["a bench that has it, composed", wire(ops.createSubenvs(add(bench), subs))],
+      ["added to a composition", add(composed)],
+    ]) {
+      const g = askDir(text, blocks, pre);
+      assert.equal(g.status, 0, `${label} (${how}): quick-uvm ${GEN} refuses what the mutation wrote:\n${g.out.slice(-600)}`);
+      assert.equal(isLeftOut(g.tb), false,
+        `${label} (${how}): quick-uvm ${GEN} generated the bench WITHOUT it — the composition leaves it out again`);
     }
   };
-  const SAID = /QuickUVM leaves out, without a word/;
   left("a virtual sequence",
     (t) => ops.setTestField(
       ops.addVirtualSequence(t, { name: "both_vseq", mode: "parallel", steps: [{ agent: "cmd", sequence: "cmd_seq" }, { agent: "rsp", sequence: "rsp_seq" }] }),
       "sys_top_test", "vseq", "both_vseq"),
-    SAID,
     (tb) => tbFile(tb, "both_vseq.svh") === null && !(tbFile(tb, "sys_top_test.svh") ?? "").includes("both_vseq"));
   left("a test's own sequence",
     (t) => ops.setTestSequence(ops.addAgentSequence(t, "cmd", { name: "cmd_burst", kind: "random", count: 4 }), "sys_top_test", { agent: "cmd", name: "cmd_burst" }),
-    /the sequence chosen for test "sys_top_test"/,
     (tb) => !(tbFile(tb, "sys_top_test.svh") ?? "").includes("cmd_burst"));
   left("auto_virtual_sequences: false",
     (t) => ops.setBenchField(t, "auto_virtual_sequences", false),
-    /`auto_virtual_sequences: false`/,
     // off: the test starts an agent's sequence itself; left out: it starts the top sequence
     (tb) => /_vseq::type_id::create/.test(tbFile(tb, "sys_top_test.svh") ?? ""));
   left("auto_vseq_mode: sequential",
     (t) => ops.setBenchField(t, "auto_vseq_mode", "sequential"),
-    /`auto_vseq_mode: sequential`/,
     (tb) => {
       const top = listFiles(tb).find((p) => /_vseq\.svh$/.test(p) && !/base_vseq/.test(p));
       return top === undefined || /\bfork\b/.test(readFileSync(top, "utf8"));
@@ -3426,24 +3274,19 @@ endpackage
     assert.ok(manifest, "the VIP did not emit a .qvip manifest");
     left("a VIP agent",
       (t) => ops.addVipAgent(t, "io", `vip/gen/${basename(manifest)}`),
-      /the VIP agent "io"/,
       (tb) => tbFile(tb, "io_driver.svh") !== null,
       (d) => cpSync(vipDir, join(d, "vip"), { recursive: true }));
   }
   console.log(
-    FIXED
-      ? `  ok    create subenv: on quick-uvm ${GEN} a composition's top takes a virtual sequence, a test's own sequence, the two automatic-sequence settings and a VIP reference — the mutations write each (composing a bench that has it, and adding it to a composition) and the generator renders what they wrote`
-      : rendered.length === 0
-      ? "  ok    create subenv: what a composition leaves out without a word — a virtual sequence, a test's own sequence, the two automatic-sequence settings, a VIP reference — is generated on the bench, is NOT on the composition (exit 0), and is refused by the mutations from both sides"
-      : `  ok    create subenv: quick-uvm now RENDERS on a composition: ${rendered.join("; ")} (changed upstream) — those kinds of IGNORED_ON_COMPOSITION may go; the mutation still refuses them`
+    `  ok    create subenv: on quick-uvm ${GEN} a composition's top takes a virtual sequence, a test's own sequence, the two automatic-sequence settings and a VIP reference — the mutations write each (composing a bench that has it, and adding it to a composition) and the generator renders what they wrote`
   );
 
-  // (3b) quick-uvm >= 1.4.0 generates those things — and REFUSES four shapes they
-  //      can take (the review of the version limit found the gestures walking
-  //      into each once the walls were down). Each: Architect refuses or reports
-  //      it, and the generator refuses it too. A generator that takes one prints
+  // (3b) the generator renders those things — and REFUSES four shapes they can
+  //      take (the review of the version limit found the gestures walking into
+  //      each once the walls were down). Each: Architect refuses or reports it,
+  //      and the generator refuses it too. A generator that takes one prints
   //      another line: that wall may go.
-  if (FIXED) {
+  {
     const taken = [];
     const asked = (label, text, genRe, files = blocks, pre) => {
       const r = askDir(text, files, pre);
@@ -3520,14 +3363,13 @@ endpackage
   assert.match(ask(one).out, /composes >=2 child block envs/);
   console.log("  ok    create subenv: Set as DUT on a composed top keeps the shell and generates; a flat composition is refused by the mutation and by the generator; one block leaves the top as it was");
 
-  // (5) THE BOUNDARY AGENTS' CLOCK (review; compiled and simulated on Xcelium
-  //     25.09: `*W,CSINFI implicit wire has no fanin (tb_top.clk)`, the net
-  //     stays z, the test has not ended after 5 ms). The blocks above are
-  //     combinational, and the top then declares the shared `clk`. With every
-  //     block CLOCKED — what the skeletons of "Create subenv" are over
-  //     sequential RTL — each block has its own `<block>_clk`, and the boundary
-  //     agents' interfaces sit on a `clk` nobody declares: exit 0. No simulator
-  //     here: the generated top is read. `boundaryClockUndriven` reports it.
+  // (5) THE BOUNDARY AGENTS' CLOCK. Up to 1.3.0, with every block CLOCKED —
+  //     what the skeletons of "Create subenv" are over sequential RTL — the
+  //     boundary agents' interfaces sat on a `clk` nobody declared: exit 0, the
+  //     net `z`, a test that never ended (compiled and simulated on Xcelium
+  //     25.09). quick-uvm 1.4.0 declares it (QuickUVM#140), and the extension's
+  //     finding went with the older generators. No simulator here: the
+  //     generated top is read.
   const clockedBlock = (name, agent, active) =>
     `${blockOf(name, agent, active).replace('reset: "", combinational: true', "reset: rst_n")}reset: {external: true}\n`;
   const clockedBlocks = {
@@ -3542,31 +3384,17 @@ endpackage
   const shared = askDir(composed, blocks);
   assert.equal(shared.status, 0);
   assert.ok(onBoundary(shared.tb) && declared(shared.tb), "combinational blocks: the top no longer puts the boundary agents on a declared `clk` — re-read the template");
-  assert.equal(ops.boundaryClockUndriven(ops.parseQuvm(composed), parsed(blocks)), null);
   const lone = askDir(composed, clockedBlocks);
   assert.equal(lone.status, 0, `a composition over clocked blocks no longer generates:\n${lone.out.slice(-600)}`);
-  if (FIXED) {
-    // quick-uvm >= 1.4.0: the net is declared, and the finding is silent — a
-    // false error otherwise. Both halves are asked: the rule and the generator.
-    assert.equal(ops.boundaryClockUndriven(ops.parseQuvm(composed), parsed(clockedBlocks)), null);
-    assert.ok(onBoundary(lone.tb) && declared(lone.tb),
-      `quick-uvm ${GEN} does not declare the boundary agents' clk over clocked blocks — boundary-clock-undriven must report this version too`);
-    console.log(`  ok    create subenv: on quick-uvm ${GEN} the boundary agents' interfaces are on a clk the generated top declares, over clocked blocks too — and the boundary-clock-undriven finding is silent`);
-  } else {
-    // before the fix: the rule reports it, and the generated top shows why
-    assert.deepEqual(ops.boundaryClockUndriven(ops.parseQuvm(composed), parsed(clockedBlocks)), { agents: ["cmd", "rsp"], blocks: ["p1", "c1"] });
-    if (onBoundary(lone.tb) && !declared(lone.tb)) {
-      console.log("  ok    create subenv: over blocks that are all clocked the boundary agents' interfaces are on a `clk` the generated top does not declare (exit 0) — the boundary-clock-undriven finding reports it; with a combinational block the net is declared");
-    } else {
-      console.log("  ok    create subenv: quick-uvm now gives the boundary agents a declared clock over clocked blocks (fixed upstream) — limit the boundary-clock-undriven finding to the generators before the fix");
-    }
-  }
+  assert.ok(onBoundary(lone.tb) && declared(lone.tb),
+    `quick-uvm ${GEN} does not declare the boundary agents' clk over clocked blocks — the undriven clock of 1.3.0 is back (QuickUVM#140)`);
+  console.log(`  ok    create subenv: on quick-uvm ${GEN} the boundary agents' interfaces are on a clk the generated top declares, over clocked blocks too`);
 }
 
 // --- scenario 23 (Nov 2026): REPLICAS WHERE THE ENV IS PACKAGED (QuickUVM#125).
 // A replicated agent gets per-replica scoreboards (`<dut>_<agent>_<i>_*`), which
-// only the FLAT env threads. On a `layout: packaged` bench quick-uvm 1.3.0 exits
-// 0 with an env package that includes the single scoreboard's files it never
+// only the FLAT env threads. On a `layout: packaged` bench quick-uvm 1.3.0 exited
+// 0 with an env package that included the single scoreboard's files it never
 // wrote; 1.4.0 refuses the configuration. A replicated block composed under a
 // parent is the same story (every composed block is an env package). Architect
 // refuses the first in the mutations (`packagedReplicasGuarded`) and reports both
@@ -3608,22 +3436,11 @@ endpackage
   const composedControl = tryGen({ "sys.quickuvm.yaml": top, "buf.quickuvm.yaml": plain, "blk.quickuvm.yaml": blk }, "sys.quickuvm.yaml");
   assert.equal(composedControl.status, 0, `the composition of two plain blocks no longer generates:\n${composedControl.out.slice(-600)}`);
   const composed = tryGen({ "sys.quickuvm.yaml": top, "buf.quickuvm.yaml": flat, "blk.quickuvm.yaml": blk }, "sys.quickuvm.yaml");
-  if (ops.generatorAtLeast(1, 4)) {
-    assert.notEqual(pkg.status, 0, `quick-uvm ${GEN} generates replicas on a packaged bench — read the env package before lifting the wall`);
-    assert.match(pkg.out, /`replicas` \(agent 'cmd'\) is supported on the default `layout: flat` only/);
-    assert.notEqual(composed.status, 0, `quick-uvm ${GEN} composes a replicated block — read the subsystem top before lifting the finding`);
-    assert.match(composed.out, /block 'buf' uses agent `replicas`\/`instances`, which a composition does not carry/);
-    console.log(`  ok    replicas: on quick-uvm ${GEN} a packaged bench and a composed block with a replicated agent are refused — the mutations refuse the first, the replicas-packaged finding reports both`);
-  } else {
-    // before 1.4.0: exit 0, and the env package names files nobody wrote
-    assert.equal(pkg.status, 0, `quick-uvm ${GEN}: the packaged replicated bench is refused now:\n${pkg.out.slice(-600)}`);
-    const envPkg = readFileSync(join(pkg.tb, "buf_env_pkg.sv"), "utf8");
-    const missing = [...envPkg.matchAll(/`include\s+"([^"]+)"/g)]
-      .map((m) => m[1])
-      .filter((f) => f !== "uvm_macros.svh" && !existsSync(join(pkg.tb, f)));
-    assert.ok(missing.length > 0, `quick-uvm ${GEN}: the packaged env package includes only files it wrote — re-read the rule`);
-    console.log(`  ok    replicas: on quick-uvm ${GEN} a packaged replicated bench generates (exit ${pkg.status}) an env package that includes ${missing.join(", ")}, never written; a composed replicated block exits ${composed.status} — the mutations and the replicas-packaged finding stand on every generator`);
-  }
+  assert.notEqual(pkg.status, 0, `quick-uvm ${GEN} generates replicas on a packaged bench — read the env package before lifting the wall`);
+  assert.match(pkg.out, /`replicas` \(agent 'cmd'\) is supported on the default `layout: flat` only/);
+  assert.notEqual(composed.status, 0, `quick-uvm ${GEN} composes a replicated block — read the subsystem top before lifting the finding`);
+  assert.match(composed.out, /block 'buf' uses agent `replicas`\/`instances`, which a composition does not carry/);
+  console.log(`  ok    replicas: on quick-uvm ${GEN} a packaged bench and a composed block with a replicated agent are refused — the mutations refuse the first, the replicas-packaged finding reports both`);
 }
 
 console.log("the end-to-end flow (yamlops -> quick-uvm generate) is green");
