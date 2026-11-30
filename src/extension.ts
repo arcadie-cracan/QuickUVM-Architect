@@ -22,6 +22,7 @@ import { QuvmConfigEditor, reopenConfigAs } from "./customeditor";
 const PANEL_ORIGIN = "panel";
 import { codeFollowSetting, TraceService } from "./trace-service";
 import { Generator } from "./generate";
+import { StaleSections } from "./sections-service";
 import { resolveLocPath } from "./filelistops";
 import { buildLocIndex, LocEntry, resolveLoc } from "./locmap";
 import { ProjectModel } from "./model";
@@ -73,7 +74,12 @@ export function activate(context: vscode.ExtensionContext): void {
   const actions = new Actions(() => model, config, log, preview, (text, uri) =>
     resolve.resolveText(text, uri)
   );
-  const generator = new Generator(config, log, generateDiags);
+  const generator = new Generator(
+    config,
+    log,
+    generateDiags,
+    new StaleSections(log, context.workspaceState)
+  );
   const layout = new LayoutStore(log);
   // docs/07 line 1 — the "not generated" star on the verification tree, driven by
   // `quick-uvm manifest` (which elements have no generated code behind them yet).

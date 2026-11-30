@@ -614,7 +614,8 @@
     "test:filters": "node scripts/test-filters.mjs",
     "test:proposals": "node scripts/test-proposals.mjs",
     "test:preview": "node scripts/test-preview.mjs",
-    "test:trace": "node scripts/test-trace.mjs"
+    "test:trace": "node scripts/test-trace.mjs",
+    "test:sections": "node scripts/test-sections.mjs"
   },
   "devDependencies": {
     "@types/node": "^20.14.0",

@@ -8,6 +8,7 @@ import * as path from "path";
 import * as vscode from "vscode";
 import { ConfigService } from "./config";
 import { GenerateStatus } from "./protocol";
+import type { StaleSections } from "./sections-service";
 
 export class Generator {
   /** the result of the last run, for the status chip in the diagram
@@ -21,7 +22,10 @@ export class Generator {
   constructor(
     private readonly config: ConfigService,
     private readonly log: vscode.OutputChannel,
-    private readonly diagnostics: vscode.DiagnosticCollection
+    private readonly diagnostics: vscode.DiagnosticCollection,
+    /** what a regeneration left behind in the marked sections, on a
+     *  quick-uvm that does not refresh them itself (`src/sections.ts`) */
+    private readonly sections?: StaleSections
   ) {}
 
   private setStatus(ok: boolean, code: number, detail: string): void {
@@ -78,6 +82,10 @@ export class Generator {
     const outDir = cfg.get<string>("outputDir", "tb");
     const cwd = root?.uri.fsPath ?? path.dirname(uri.fsPath);
     const args = ["generate", "-c", uri.fsPath, "-o", outDir];
+    const abs = path.isAbsolute(outDir) ? outDir : path.join(cwd, outDir);
+    // asked BEFORE the run: a bench generated over an existing one may keep
+    // bodies generated for an earlier configuration
+    const existed = this.sections?.hadBench(abs) ?? false;
 
     const command = cfg.get<string>("quickUvm", "quick-uvm");
     this.log.appendLine(`[generate] ${command} ${args.join(" ")}`);
@@ -110,7 +118,9 @@ export class Generator {
     this.setStatus(r.code === 0, r.code, detail);
 
     if (r.code === 0) {
-      const abs = path.isAbsolute(outDir) ? outDir : path.join(cwd, outDir);
+      // not awaited: the comparison with a fresh generation must not hold
+      // back the answer ("generated in …" waits for the user's click)
+      void this.sections?.check({ configPath: uri.fsPath, outAbs: abs, cwd, existed });
       const pick = await vscode.window.showInformationMessage(
         vscode.l10n.t("QuickUVM Architect: testbench generated in {0}.", abs),
         vscode.l10n.t("Show Files")
@@ -159,6 +169,8 @@ export class Generator {
       outDir,
       ...files.flatMap((f) => ["--only", f]),
     ];
+    const abs = path.isAbsolute(outDir) ? outDir : path.join(cwd, outDir);
+    const existed = this.sections?.hadBench(abs) ?? false;
     this.log.appendLine(`[generate-item] ${label}: ${files.length} file(s)`);
     const r = await invokeQuickUvm(args, cwd, cfg);
     if (r.enoent) {
@@ -179,6 +191,13 @@ export class Generator {
     const detail = this.publishDiagnostics(uri, r.code, r.err);
     this.setStatus(r.code === 0, r.code, detail);
     if (r.code === 0) {
+      void this.sections?.check({
+        configPath: uri.fsPath,
+        outAbs: abs,
+        cwd,
+        existed,
+        only: files,
+      });
       void vscode.window.showInformationMessage(
         vscode.l10n.t("QuickUVM Architect: generated {0}.", label)
       );

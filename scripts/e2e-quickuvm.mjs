@@ -2738,4 +2738,107 @@ endpackage
   }
 }
 
+// --- scenario 22 (Nov 2026): THE GENERATED BODIES A REGENERATION LEAVES BEHIND.
+// quick-uvm 1.3.0 keeps any marked section whose body differs from the freshly
+// rendered one — and a body rendered for the PREVIOUS configuration differs
+// exactly as a hand edit does: one agent, generate, a second agent, generate
+// again, and tb_top still instantiates the DUT without the new agent's ports
+// (exit 0). The generator that writes `quickuvm_sections.json`
+// (arcadie-cracan/QuickUVM#139) refreshes such a body itself. For the ones
+// before it the host compares the output folder with a fresh generation
+// (`src/sections-service.ts`); this leg holds what that comparison rests on —
+// what is kept, that `judgeSections` names exactly that and nothing the user
+// wrote, and that the warning's advice (empty the section, generate again)
+// gives the bench a fresh folder gets.
+{
+  await esbuild.build({
+    entryPoints: ["src/sections.ts"],
+    outfile: join(outDir, "sections.mjs"),
+    bundle: true,
+    format: "esm",
+    platform: "node",
+    logLevel: "silent",
+  });
+  const sec = await import(pathToFileURL(join(outDir, "sections.mjs")));
+  const dut = { module: "cbox", clock: "clk", reset: "rst_n", resetActiveLow: true, combinational: false };
+  let one = ops.setDut(ops.newConfigText("cbox"), dut);
+  one = ops.createAgent(one, { name: "a", inputs: [{ name: "ax", width: 4 }], outputs: [{ name: "ay", width: 4 }] });
+  const two = ops.createAgent(one, { name: "b", inputs: [{ name: "bx", width: 12 }], outputs: [{ name: "by", width: 12 }] });
+
+  const d = mkdtempSync(join(tmpdir(), "quickuvm-e2e-sections-"));
+  const gen = (text, out) => {
+    writeFileSync(join(d, "b.quickuvm.yaml"), text);
+    const r = quickUvm(["generate", "-c", join(d, "b.quickuvm.yaml"), "-o", join(d, out)], d);
+    assert.equal(r.status, 0, `${out}:\n${((r.stdout ?? "") + (r.stderr ?? "")).slice(-600)}`);
+  };
+  const rels = (out) => listFiles(join(d, out)).map((p) => p.slice(join(d, out).length + 1).replace(/\\/g, "/"));
+  const pairs = (fresh) => sec.sectionPairs(rels(fresh).map((file) => ({
+    file,
+    disk: existsSync(join(d, "tb", file)) ? readFileSync(join(d, "tb", file), "utf8") : null,
+    fresh: readFileSync(join(d, fresh, file), "utf8"),
+  })));
+  const names = (refs) => refs.map((r) => `${r.file}:${r.section}`).sort();
+  const setBody = (file, section, body) => {
+    const p = join(d, "tb", file);
+    const text = readFileSync(p, "utf8");
+    const re = new RegExp(`(pragma quickuvm custom ${section} begin\\r?\\n)[\\s\\S]*?([ \\t]*(?://|#) pragma quickuvm custom ${section} end)`);
+    assert.match(text, re, `no section ${section} in ${file}`);
+    writeFileSync(p, text.replace(re, (_m, begin, end) => `${begin}${body}${end}`));
+  };
+
+  // 1. a fresh folder is in step with itself: this is what the host remembers
+  gen(one, "tb");
+  const seeded = sec.judgeSections(pairs("tb"), undefined, true);
+  assert.deepEqual([seeded.stale, seeded.unknown], [[], []]);
+  const generated = pairs("tb").filter((p) => sec.fingerprint(p.fresh) !== "");
+  assert.ok(generated.some((p) => p.file === "tb_top.sv" && p.section === "dut_connections"),
+    `tb_top's DUT instance is no longer a generated section body:\n${names(generated).join(" ")}`);
+
+  // 2. the user writes the predictor and fills a hook; then a second agent
+  setBody("cbox_reference_model.svh", "prediction_logic", "  extr.ay = extr.ax;\n");
+  setBody("a_driver.svh", "initialize_additional", "    // my reset values\n");
+  gen(two, "tb");
+  gen(two, "fresh");
+  const mine = ["a_driver.svh:initialize_additional", "cbox_reference_model.svh:prediction_logic"];
+  const differ = names(pairs("fresh").filter((p) => sec.fingerprint(p.disk) !== sec.fingerprint(p.fresh)));
+  const verdict = sec.judgeSections(pairs("fresh"), seeded.memory, true);
+  const record = existsSync(join(d, "tb", sec.SECTIONS_RECORD));
+  if (record) {
+    // the fixed generator: nothing is left behind, and the host stands down
+    assert.deepEqual(differ, mine, "with its own record the generator should refresh every untouched body");
+    assert.deepEqual([verdict.stale, verdict.unknown], [[], []]);
+    console.log(`  ok    this quick-uvm keeps ${sec.SECTIONS_RECORD} and refreshes an untouched generated body itself (QuickUVM#139): after a second agent only the user's two sections differ from a fresh generation — the host's check stands down`);
+  } else {
+    const left = differ.filter((n) => !mine.includes(n));
+    assert.ok(left.includes("tb_top.sv:dut_connections"),
+      `a second agent no longer leaves tb_top's DUT instance behind, and no ${sec.SECTIONS_RECORD} was written — how does this generator refresh it?\n${differ.join(" ")}`);
+    // exactly the bodies left behind are named; what the user wrote is not
+    assert.deepEqual(names(verdict.stale), left);
+    assert.deepEqual(verdict.unknown, []);
+    // without a memory nobody can tell: the left-behind bodies AND the edited
+    // generated one are asked about, once; code in an empty hook never is
+    const blind = sec.judgeSections(pairs("fresh"), undefined, true);
+    assert.deepEqual(blind.stale, []);
+    assert.deepEqual(names(blind.unknown), [...left, "cbox_reference_model.svh:prediction_logic"].sort());
+    assert.deepEqual(sec.judgeSections(pairs("fresh"), blind.memory, true).unknown, []);
+
+    // 3. the warning's advice: empty each such section, generate again
+    for (const s of verdict.stale) {
+      setBody(s.file, s.section, "");
+    }
+    gen(two, "tb");
+    const after = sec.judgeSections(pairs("fresh"), verdict.memory, true);
+    assert.deepEqual([after.stale, after.unknown], [[], []]);
+    assert.deepEqual(names(pairs("fresh").filter((p) => sec.fingerprint(p.disk) !== sec.fingerprint(p.fresh))), mine,
+      "emptied sections should take the body a fresh generation writes");
+    const lf = (p) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
+    assert.deepEqual(
+      rels("fresh").filter((f) => lf(join(d, "fresh", f)) !== lf(join(d, "tb", f))).sort(),
+      ["a_driver.svh", "cbox_reference_model.svh"],
+      "apart from the user's two files the bench should be the one a fresh folder gets"
+    );
+    console.log(`  ok    a second agent, generated over the first bench: quick-uvm keeps ${left.join(", ")} as generated for ONE agent (exit 0, no ${sec.SECTIONS_RECORD}) — judgeSections names exactly those, not the user's predictor or hook; emptied and generated again, the bench is the one a fresh folder gets`);
+  }
+}
+
 console.log("the end-to-end flow (yamlops -> quick-uvm generate) is green");

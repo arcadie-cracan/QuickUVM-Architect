@@ -153,6 +153,7 @@ npm run test:filters     # per-view filter rules (docs/08 R23): matching, first-
 npm run test:proposals   # designer assistance (docs/08 R12): interfaces/pin groups without an agent, unwired subsystems, inferred ghosts
 npm run test:preview     # the diff preview (docs/08 R19): the +/- line summary of a gesture, the files that change
 npm run test:trace       # diagram <-> generated code (docs/08 R20): file owner, identifier pattern, lit lines, lenses, report
+npm run test:sections    # what a regeneration leaves behind (docs/03): marked sections, a generated body left from an earlier configuration vs the user's code
 npm run test:e2e         # yamlops -> real quick-uvm generate + the elaboration lint of every generated top (needs quick-uvm)
 npm run shots            # the tutorials' figures: the real webview, captured (docs/tutorial-shots/); `-- --arrange` to place the blocks by hand first
 npm run sim:candy -- <dir>  # the "Candy Lovers" benches READY TO SIMULATE (real RTL, the tutorials' code in the marked sections); no simulator is run
@@ -1966,9 +1967,24 @@ designs — do not reintroduce the name collision.
   `quickuvm_sections.json` in the output folder records what was
   generated in each such section, so an untouched body follows the
   configuration and an edited one is kept and reported; `test:e2e` is
-  green on both generators. On 1.3.0 and older nothing in the extension
-  warns about it. "Generates" after an edit is a claim about a FRESH
-  folder until that release is the minimum. Known and left: a VIP agent's names
+  green on both generators. On 1.3.0 and older the HOST warns: after a
+  generation over an existing bench it generates once more into a
+  temporary folder and names the sections left behind (`src/sections.ts`
+  pure, `test:sections`; `src/sections-service.ts`; `test:e2e` scenario
+  22; docs/03). Three things about it that are not obvious: a difference
+  from a fresh generation says NOTHING by itself (the filled-in predictor
+  differs too) — a body is called left behind only while it has the
+  fingerprint it was generated with, remembered per output folder in the
+  workspace state, and without that memory the difference is ASKED about
+  once, never stated; the generator's section body runs up to the end
+  MARKER, so it ends with that marker's indentation, and a file written
+  on Windows has `\r\n` on disk while the generator reads `\n` (the
+  bodies are read the generator's way, or nothing ever matches); the
+  check is feature-detected by `quickuvm_sections.json` in the output
+  folder, not by a version number (the fix is in no release yet). It
+  only warns — nothing in the extension writes into the generated bench.
+  Not exercised in a VS Code window. "Generates" after an edit is
+  still a claim about a FRESH folder until that release is the minimum. Known and left: a VIP agent's names
   are in its manifest, so a local agent that takes a VIP agent's
   interface name generates two definitions that nothing here sees (and no
   file is written twice to give it away); a merge key (`<<: *base` — the

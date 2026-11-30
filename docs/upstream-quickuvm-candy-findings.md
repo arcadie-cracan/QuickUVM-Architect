@@ -127,11 +127,18 @@ without the record (1.3.0 or older) behaves as before, and says what it
 kept. It also closes #135 (an untouched stub no longer blocks the language
 switch). `test:e2e` passes on both generators — run against that branch,
 126 checks, with scenario 18's line reading "now regenerates as it is".
-On this side until a release has it: on 1.3.0 and older a bench generated
-again after an agent, a clock or a reset changed must be compared with a
-fresh generation (or generated into an empty folder) — nothing in the
-extension says so yet. With the fix, the output folder gains one file,
-which the extension neither reads nor minds.
+On this side, for the generators without the fix (1.3.0 and older): after a
+generation over an existing bench the extension compares the output folder
+with a fresh generation of the same configuration and names the sections
+that were left behind (`src/sections.ts`, `src/sections-service.ts`,
+docs/03 "What a regeneration leaves behind"; `test:sections`, `test:e2e`
+scenario 22). It tells a body left behind from an edit the way the fix
+does — by the fingerprint of what was generated — but keeps the fingerprints
+in the workspace state and only WARNS: the remedy (empty the section,
+generate again) is the user's. With the fix, the output folder gains
+`quickuvm_sections.json`; the extension reads nothing from it — its presence
+after a generation is how the host knows to stand down. When the release
+that has the fix is the minimum version, the check can go.
 
 A generator fact the repair of
 #137 had to learn (not a gap, but nowhere in the YAML): once a virtual sequence is
