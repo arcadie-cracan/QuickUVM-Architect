@@ -14,7 +14,12 @@ import esbuild from "esbuild";
 const outDir = mkdtempSync(join(tmpdir(), "quickuvm-genstate-"));
 const outFile = join(outDir, "genstate.mjs");
 await esbuild.build({
-  entryPoints: ["src/genstate.ts"],
+  stdin: {
+    contents:
+      'export * from "./src/genstate.ts"; export { setGeneratorVersion } from "./src/quickuvm.ts";',
+    resolveDir: ".",
+    loader: "ts",
+  },
   outfile: outFile,
   bundle: true,
   format: "esm",
@@ -28,6 +33,7 @@ const {
   scopedFilesFor,
   primaryFile,
   ownedFilesFor,
+  setGeneratorVersion,
 } = await import(
   pathToFileURL(outFile)
 );
@@ -125,11 +131,13 @@ test("declaredElements: mirrors the tree's nodes, from the IN-MEMORY config", ()
   // OWNER ids, the vocabulary the manifest speaks
   assert.deepEqual(
     declaredElements({
+      dut: { name: "soc" },
       agents: [{ name: "cmd" }, { name: "rsp" }, {}],
       analysis: { scoreboards: [{ name: "sbd", source: "cmd" }, { source: "rsp" }] },
       probes: [{ name: "p" }],
     }).sort(),
-    ["agent:cmd", "agent:rsp", "scoreboard:sbd", "scoreboard:sbd", "probes", "vseq:auto"].sort()
+    // the automatic virtual sequence is the manifest's `vseq:<dut>_vseq`
+    ["agent:cmd", "agent:rsp", "scoreboard:sbd", "scoreboard:sbd", "probes", "vseq:soc_vseq"].sort()
   );
   // vsqr: an explicit vseq naming a real agent, else the auto vseq at >= 2 active
   const hasVseq = (cfg) => declaredElements(cfg).some((o) => o.startsWith("vseq:"));
@@ -145,9 +153,74 @@ test("declaredElements: mirrors the tree's nodes, from the IN-MEMORY config", ()
     virtual_sequences: [{ name: "v", body: [{ agent: "nope", sequence: "s" }] }],
   }), "a vseq that names no real agent coordinates nothing");
   assert.ok(!hasVseq({ agents: [{ name: "a" }, { name: "b" }], auto_virtual_sequences: false }));
-  assert.ok(hasVseq({ agents: [{ name: "a" }, { name: "b" }] }));
+  assert.ok(hasVseq({ dut: { name: "d" }, agents: [{ name: "a" }, { name: "b" }] }));
   assert.ok(!hasVseq({ agents: [{ name: "a" }, { name: "b", active: false }] }),
     "the auto vseq needs >= 2 ACTIVE agents");
+});
+
+// Probed on quick-uvm 1.3.0 and 1.4.0 (`quick-uvm manifest`): a flat bench with
+// two active agents reports `vseq:<dut>_vseq`; a composition reports NO owner for
+// its own (boundary) agents nor for `<top>_vseq` — both under `aggregate` — and a
+// declared virtual sequence as `vseq:<name>` on 1.4.0 only. Declared anyway, each
+// was ● ("not saved") for ever, on a saved file.
+test("declaredElements: only what the manifest can ever own (1.4.0 review)", () => {
+  const vsqrUnsaved = (cfg, owners) =>
+    classify(
+      manifest(owners.map((o) => el(o, [o]))),
+      new Set(owners),
+      new Map(),
+      "H",
+      declaredElements(cfg)
+    ).unsaved;
+  // flat, automatic: the saved, generated bench has no ●
+  const flat = { dut: { name: "duo" }, agents: [{ name: "a" }, { name: "b" }] };
+  assert.equal(
+    vsqrUnsaved(flat, ["agent:a", "agent:b", "vseq:duo_vseq"]).size,
+    0,
+    "the automatic vseq is `vseq:<dut>_vseq` in the manifest"
+  );
+  assert.deepEqual(
+    declaredElements({ agents: [{ name: "a" }, { name: "b" }] }),
+    ["agent:a", "agent:b"],
+    "no DUT name: no owner to name (and no bench to generate)"
+  );
+  // a composition: the boundary agent and the top's own sequence are aggregate
+  const comp = {
+    dut: { name: "sys_top" },
+    subenvs: [{ name: "p1", config: "p.yaml" }, { name: "c1", config: "c.yaml" }],
+    agents: [{ name: "edge" }, { name: "edge2" }],
+  };
+  try {
+    for (const ver of [null, "1.3.0", "1.4.0"]) {
+      setGeneratorVersion(ver);
+      assert.deepEqual(declaredElements(comp), [], `boundary agents are no owner (${ver})`);
+      assert.equal(
+        vsqrUnsaved(comp, ["agent:prod_agent", "agent:cons_agent"]).size,
+        0,
+        `the saved composition has no ● (${ver})`
+      );
+    }
+    const withVseq = {
+      ...comp,
+      virtual_sequences: [{ name: "go", body: [{ agent: "edge", sequence: "edge_seq" }] }],
+    };
+    setGeneratorVersion("1.3.0");
+    assert.deepEqual(declaredElements(withVseq), [], "1.3.0: a declared vseq gets no file there");
+    setGeneratorVersion("1.4.0");
+    assert.deepEqual(declaredElements(withVseq), ["vseq:go"], "1.4.0: it is an owner");
+    assert.equal(vsqrUnsaved(withVseq, ["vseq:go"]).size, 0);
+    assert.deepEqual([...vsqrUnsaved(withVseq, [])], ["vsqr"], "…and ● until it is saved");
+  } finally {
+    setGeneratorVersion(null);
+  }
+  // an agent consumed by reference: its files are the VIP's, not this bench's
+  assert.deepEqual(
+    declaredElements({
+      dut: { name: "d" },
+      agents: [{ name: "io", from_vip: "vip/x.qvip" }, { name: "cmd" }],
+    }).filter((o) => o.startsWith("agent:")),
+    ["agent:cmd"]
+  );
 });
 
 test("classify: a JUST-ADDED element is UNSAVED, its own state (● green)", () => {

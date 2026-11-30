@@ -22,7 +22,7 @@ None is fixed in a released quick-uvm at the time of writing.*
 | [#132](https://github.com/arcadie-cracan/QuickUVM/issues/132) | `tests[].num_items` has an effect on the FIRST test only — `<agent>_seq` is rendered once, with the first test's count | 0 | generated (the count read in `<agent>_seq.svh`, with the two tests in both orders) | the Tests section says it on the row: a later test's **Items** carries "no effect — the default sequences repeat the first test's count (…)", the first test's "the length of each agent's default sequence, whichever test starts it" (`testItemsNote` in `src/sequences.ts`; `test:yamlops`, a leg of scenario 18). No finding in Problems: the key is legal and harmless |
 | [#133](https://github.com/arcadie-cracan/QuickUVM/issues/133) | the refusal of a virtual-sequence step names the agent's default sequence `<agent>_sequence`; it is `<agent>_seq` | 1 | generated (the message, and the same file accepted with `<agent>_seq`) | "Add virtual sequence" offers the default by its real name; `renameAgent` carries it |
 | [#134](https://github.com/arcadie-cracan/QuickUVM/issues/134) | with `register_model:`, the generated driver never copies the DUT's outputs into the item, so a front-door `read` returns the request's own value (0) | 0 | simulated: three reads return 0 and the data-path scoreboard passes; with the driver's section filled in they return 2, 1, 1 | part 3 gives the driver's `drive_item_additional` section, locked as a seam by `test:e2e` scenario 18 |
-| [#135](https://github.com/arcadie-cracan/QuickUVM/issues/135) | `reference_model.language` switched to `c` over a generated bench is refused by the pragma guard even when the stub was never edited | 1 | generated (the refusal; then the file deleted and the same config accepted) | part 1 says to delete `<dut>_reference_model.svh` first; scenario 18 holds the refusal; the extension passes no `--allow-drop` |
+| [#135](https://github.com/arcadie-cracan/QuickUVM/issues/135) | `reference_model.language` switched to `c` over a generated bench is refused by the pragma guard even when the stub was never edited | 1 | generated (the refusal; then the file deleted and the same config accepted) | fixed in 1.4.0 for a stub never edited; part 1 still says to delete `<dut>_reference_model.svh` first (its reader has step 9's rule in it, refused by every generator) and says the untouched case changed; scenario 18 asks both cases; the extension passes no `--allow-drop` |
 | [#136](https://github.com/arcadie-cracan/QuickUVM/issues/136) | the real design copied over the DUT stub — what the stub's header suggests — is replaced by the stub at the next `generate`, kept as `.bak`, one `[~]` line | 0 | generated (the file read back after the second run) | the parts say to copy the RTL LAST, after each generation; `npm run sim:candy` copies it after generating |
 
 The first three are the ones that hurt: the generator exits 0 and the result
@@ -180,9 +180,11 @@ sends stimulus only — the other agents are not driven by that test.
 - **#134** — if the generator starts to write the read path, part 3's seam
   for `bus_driver.svh:drive_item_additional` will stop fitting and scenario 18
   will say so.
-- **#135** — scenario 18 runs the switch and has a branch for each answer;
-  when its line stops saying "is refused", part 1's "delete the file
-  first" goes.
+- **#135** — fixed in quick-uvm 1.4.0 (with #139): a section never edited no
+  longer blocks the switch. Part 1's "delete the file first" stays — the
+  reader has step 9's rule in that section, which no generator may drop
+  without `--allow-drop` — and its parenthesis says the untouched case
+  changed. Scenario 18 asks both cases of the installed generator.
 - **#136** — the "copy the RTL last" sentences of the three parts, and the
   order in `scripts/candy-sim.mjs`.
 

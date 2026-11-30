@@ -11,14 +11,20 @@ import esbuild from "esbuild";
 const outDir = mkdtempSync(join(tmpdir(), "quickuvm-tbscene-"));
 const outFile = join(outDir, "tbscene.mjs");
 await esbuild.build({
-  entryPoints: ["src/webview/tbscene.ts"],
+  // one bundle with the version setter: the version is the quickuvm module's state
+  stdin: {
+    contents:
+      'export * from "./src/webview/tbscene.ts"; export { setGeneratorVersion } from "./src/quickuvm.ts";',
+    resolveDir: ".",
+    loader: "ts",
+  },
   outfile: outFile,
   bundle: true,
   format: "esm",
   platform: "node",
   logLevel: "silent",
 });
-const { buildTbScene } = await import(pathToFileURL(outFile));
+const { buildTbScene, setGeneratorVersion } = await import(pathToFileURL(outFile));
 // the ONE scoreboard id scheme lives in the pure quickuvm module
 const outQ = join(outDir, "quickuvm.mjs");
 await esbuild.build({
@@ -585,6 +591,49 @@ test("composition: a scoreboard's pills are drawn only where their click is the 
   assert.deepEqual(pills({ ...top({}), subenvs: [] }), ["match", "max_latency"]);
   // an agent's `active` toggle is not a composition matter: it stays
   assert.equal(nodeById(buildTbScene(top({}), "env", "sys.quickuvm.yaml"), "agent:cmd").widgets.length, 1);
+});
+
+test("1.4.0 review: a composition's virtual sequencer is its `<top>_vseq`", () => {
+  // the flat rule (>= 2 active agents, none declared) drew NO sequencer for a
+  // composition with one boundary agent, and the declared ones in place of the
+  // top's own sequence — which every test runs (unless 1.4.0's auto off)
+  const comp = (extra = {}) => ({
+    dut: { name: "sys_top", combinational: true, reset: "" },
+    layout: "packaged",
+    subenvs: [{ name: "p1", config: "p.yaml" }, { name: "c1", config: "c.yaml" }],
+    agents: [{ name: "edge" }],
+    ...extra,
+  });
+  const vsqr = (cfg) => nodeById(buildTbScene(cfg, "env", "sys.quickuvm.yaml"), "vsqr");
+  const items = (cfg) => vsqr(cfg)?.compartments.flatMap((c) => c.items) ?? null;
+  const go = { virtual_sequences: [{ name: "go", body: [{ agent: "edge", sequence: "edge_seq" }] }] };
+  try {
+    for (const ver of [null, "1.3.0", "1.4.0"]) {
+      setGeneratorVersion(ver);
+      assert.deepEqual(items(comp()), ["sys_top_vseq"], `one boundary agent (${ver})`);
+      assert.deepEqual(vsqr(comp()).ports.map((p) => p.label), ["edge"]);
+      assert.equal(vsqr(comp({ agents: [{ name: "edge", active: false }] })), undefined,
+        "no active boundary agent: no sequencer at this level");
+    }
+    setGeneratorVersion("1.3.0");
+    assert.deepEqual(items(comp(go)), ["sys_top_vseq"], "1.3.0: the declared one gets no file");
+    assert.deepEqual(items(comp({ auto_virtual_sequences: false })), ["sys_top_vseq"],
+      "1.3.0: the setting is ignored on a composition");
+    assert.deepEqual(items(comp({ auto_vseq_mode: "sequential" })), ["sys_top_vseq"]);
+    setGeneratorVersion("1.4.0");
+    assert.deepEqual(items(comp(go)), ["sys_top_vseq", "go"], "1.4.0: next to the top's own");
+    assert.equal(vsqr(comp({ auto_virtual_sequences: false })), undefined,
+      "1.4.0, auto off: the test runs the boundary agent's own sequence");
+    assert.deepEqual(items(comp({ ...go, auto_virtual_sequences: false })), ["go"]);
+    assert.deepEqual(items(comp({ auto_vseq_mode: "sequential" })), ["sys_top_vseq (sequential)"]);
+  } finally {
+    setGeneratorVersion(null);
+  }
+  // a flat bench is unchanged: one active agent, no sequencer
+  assert.equal(
+    nodeById(buildTbScene({ dut: { name: "d" }, agents: [{ name: "a" }] }, "env", null), "vsqr"),
+    undefined
+  );
 });
 
 console.log(`\ntest-tbscene: ${passed} tests passed.`);

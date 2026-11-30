@@ -30,6 +30,7 @@ import {
   ignoredOnComposition,
   ownAgentNames,
   ownNamesBlocker,
+  replicasWherePackaged,
   sameFileName,
   type AgentFileName,
 } from "./quickuvm";
@@ -40,9 +41,22 @@ export {
   compositionBlockers,
   compositionForbids,
   compositionViolations,
+  autoVseqOffBlocker,
+  replicasForbids,
+  replicasWherePackaged,
+  replicatedAgents,
+  compositionClockUnitMismatch,
+  compositionGeneratedNames,
+  compositionIdleTests,
+  compositionStimulusNote,
+  compositionVseqNameClashes,
   cPredictorBlocker,
   describeComposition,
+  generatorAtLeast,
+  generatorVersion,
   ownNamesBlocker,
+  parseGeneratorVersion,
+  setGeneratorVersion,
   sharedAgentNames,
   soleScoreboardOffFirst,
 } from "./quickuvm";
@@ -1141,6 +1155,26 @@ function cGuarded(text: string, out: string): string {
   return out;
 }
 
+/**
+ * The result of an edit, once it puts no NEW replicated agent on a packaged
+ * bench (`replicasWherePackaged`; QuickUVM#125, refused by 1.4.0). Same rule as
+ * the other walls: what was already there (by hand) does not stop an edit, and
+ * the repair — `replicas` back to 1, `layout` back to flat — is never refused.
+ */
+function packagedReplicasGuarded(text: string, out: string): string {
+  if (out === text || !out.includes("replicas")) {
+    return out;
+  }
+  const had = new Set(replicasWherePackaged(configOf(parse(text))));
+  const fresh = replicasWherePackaged(configOf(parse(out))).filter((a) => !had.has(a));
+  if (fresh.length) {
+    throw new Error(
+      `\`replicas\` on agent${fresh.length > 1 ? "s" : ""} ${fresh.map((a) => `"${a}"`).join(", ")} needs the flat layout — the packaged env does not carry the per-replica components (quick-uvm 1.4.0 refuses it; 1.3.0 generated a bench that did not compile)`
+    );
+  }
+  return out;
+}
+
 /** the configuration a document holds, or `{}` when it cannot be read */
 function configOf(doc: Document): QuvmConfig {
   try {
@@ -1970,7 +2004,7 @@ export function setAgentField(
         }
       }
       // `replicas` is one of the C predictor's walls
-      return cGuarded(text, compGuarded(text, textOrOriginal(text, doc)));
+      return packagedReplicasGuarded(text, cGuarded(text, compGuarded(text, textOrOriginal(text, doc))));
     }
   }
   throw new Error(`agent "${name}" does not exist in the configuration`);
@@ -2793,7 +2827,7 @@ export function setBenchField(
       }
     }
   }
-  return compGuarded(text, textOrOriginal(text, doc));
+  return packagedReplicasGuarded(text, compGuarded(text, textOrOriginal(text, doc)));
 }
 
 export type ProjectField = "name" | "author" | "year" | "uvm_version" | "version";
@@ -2854,7 +2888,10 @@ export function addTest(text: string, name: string): string {
   if (!isSeq(existing)) {
     doc.setIn(["tests"], seq);
   }
-  return doc.toString(TO_STRING);
+  // on a composition a test named like a declared virtual sequence is that
+  // name taken twice, and a new test may be one with nothing to start
+  // (quick-uvm >= 1.4.0, `compositionViolations`)
+  return compGuarded(text, doc.toString(TO_STRING));
 }
 
 /**
@@ -2956,8 +2993,9 @@ export function addVipAgent(text: string, name: string, manifest: string): strin
   if (!isSeq(existing)) {
     doc.setIn(["agents"], seq);
   }
-  // a composition generates a boundary agent again instead of referencing it
-  return compGuarded(text, doc.toString(TO_STRING));
+  // a composition generates a boundary agent again instead of referencing it;
+  // the packaged layout it sets carries no replicated agent
+  return packagedReplicasGuarded(text, compGuarded(text, doc.toString(TO_STRING)));
 }
 
 /**
@@ -4457,5 +4495,58 @@ function flowPortMaps(agent: YAMLMap): void {
         }
       }
     }
+  }
+}
+
+/**
+ * The reset port a VIP agent's interface takes, or null — for a consumer that
+ * cannot connect one (a composition's top is a shell without a reset). From the
+ * manifest's `reset:` (quick-uvm >= 1.4.0 writes it), else from the header of
+ * the generated `<interface>.sv` next to the manifest (`interfaceText`): an
+ * OLDER manifest says nothing, and a VIP it describes may still take a reset —
+ * 1.4.0 lets that through ("is not judged"), the port floats, and every sequence
+ * on the agent waits for it forever (review of #91). Undefined when neither
+ * says: nothing is claimed.
+ */
+export function vipAgentReset(
+  manifestText: string,
+  agent: string,
+  interfaceText: string | null
+): string | null | undefined {
+  let entry: { reset?: unknown; interface?: unknown } | undefined;
+  try {
+    const m = parse(manifestText).toJS() as { agents?: Record<string, typeof entry> } | null;
+    entry = m?.agents?.[agent] ?? undefined;
+  } catch {
+    entry = undefined;
+  }
+  if (entry && typeof entry.reset === "string" && entry.reset !== "") {
+    return entry.reset;
+  }
+  if (interfaceText === null) {
+    return undefined;
+  }
+  // `interface <name> [#(…)] (input clk[, input rst_n]);`
+  const head = /\binterface\s+\w+\s*(?:#\s*\([^)]*\)\s*)?\(([^)]*)\)/.exec(
+    interfaceText.replace(/\/\/.*$/gm, "")
+  );
+  if (!head) {
+    return undefined;
+  }
+  const ports = head[1]
+    .split(",")
+    .map((p) => /(\w+)\s*$/.exec(p.trim())?.[1])
+    .filter((p): p is string => Boolean(p));
+  return ports.find((p) => p !== "clk") ?? null;
+}
+
+/** the `interface:` a VIP manifest gives an agent, or null */
+export function vipAgentInterface(manifestText: string, agent: string): string | null {
+  try {
+    const m = parse(manifestText).toJS() as { agents?: Record<string, { interface?: unknown }> } | null;
+    const i = m?.agents?.[agent]?.interface;
+    return typeof i === "string" && i !== "" ? i : null;
+  } catch {
+    return null;
   }
 }

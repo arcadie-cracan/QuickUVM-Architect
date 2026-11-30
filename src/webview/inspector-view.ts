@@ -42,6 +42,9 @@ import type {
   QuvmScoreboard,
 } from "../quickuvm";
 import {
+  autoVseqOffBlocker,
+  replicasForbids,
+  compositionStimulusNote,
   compositionForbids,
   cPredictorBlocker,
   constraintBody,
@@ -886,8 +889,16 @@ function tbTestsEditor(cfg: QuvmConfig): void {
   // would be written and not started (docs/03) — the choices are disabled, one
   // that is already made stays, to take it away
   const noOwnSequence = compositionForbids(cfg, "test-sequence");
+  // quick-uvm >= 1.4.0: a composition's own virtual sequence is always there, a
+  // test may name it, and a test that names another runs ONLY that (review of
+  // #91: with the wall gone, nothing said so)
+  const stimulus = compositionStimulusNote(cfg);
+  const topVseq = stimulus && cfg.dut?.name ? `${cfg.dut.name}_vseq` : null;
+  if (topVseq && !vseqs.includes(topVseq)) {
+    vseqs.push(topVseq);
+  }
   if (vseqs.length || library.length) {
-    compositionNote("Vseq / Sequence", noOwnSequence);
+    compositionNote("Vseq / Sequence", noOwnSequence ?? stimulus);
   }
   tests.forEach((t, index) => {
     const name = t.name;
@@ -1064,7 +1075,7 @@ function tbBenchIdentity(cfg: QuvmConfig): void {
         ],
         cfg.auto_virtual_sequences === false ? "false" : "true",
         (v) => send("auto_virtual_sequences", v),
-        (v) => (v === "false" ? noAuto : null)
+        (v) => (v === "false" ? (noAuto ?? autoVseqOffBlocker(cfg)) : null)
       )
     )
   );
@@ -1084,7 +1095,10 @@ function tbBenchIdentity(cfg: QuvmConfig): void {
       )
     );
   }
-  compositionNote("Auto vseq", noAuto);
+  compositionNote(
+    "Auto vseq",
+    noAuto ?? (cfg.auto_virtual_sequences !== false ? autoVseqOffBlocker(cfg) : null)
+  );
 
   for (const [label, field, cur, placeholder] of [
     ["Project", "project.name", cfg.project?.name ?? "", "required"],
@@ -1881,7 +1895,10 @@ function tbAgentEditor(agent: QuvmAgent): void {
         );
         // (a count that is already there keeps its field — to take it back to 1)
         const noReplicas =
-          (agent.replicas ?? 1) > 1 ? null : compositionForbids(ctx.state.config, "replicated");
+          (agent.replicas ?? 1) > 1
+            ? null
+            : (compositionForbids(ctx.state.config, "replicated") ??
+              replicasForbids(ctx.state.config));
         if (noReplicas) {
           repIn.disabled = true;
           repIn.title = noReplicas;

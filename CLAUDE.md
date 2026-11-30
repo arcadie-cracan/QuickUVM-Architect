@@ -470,7 +470,93 @@ designs — do not reintroduce the name collision.
   the host refuses — it is a "Remove the bound" button there); a section's
   early return can hide the only way back (a `reset:` list under "no reset
   port on the DUT"); a surface outside the panel reaches the same flow (the
-  Signals view's "+" asked for a domain's name, then refused). Still open:
+  Signals view's "+" asked for a domain's name, then refused). (h) **The
+  two rules of (a) and (b) describe a generator DEFECT, and quick-uvm 1.4.0
+  fixed it** (QuickUVM#144: the clock is declared, the left-out things are
+  rendered). A rule about a defect is right until the release that fixes it
+  and a false error — or a wall around something that works — from then on,
+  so both are limited to the generators before it: `generatorAtLeast(1, 4)`
+  in `src/quickuvm.ts` (`compositionViolations` drops the
+  `IGNORED_ON_COMPOSITION` kinds, `compositionForbids` answers null for
+  them, `boundaryClockUndriven` answers null). The version is not in the
+  YAML and the rules are pure, so whoever knows it SAYS it, once
+  (`setGeneratorVersion`): the host from `quick-uvm --version` at activation
+  and from the `version` of every `resolve` (`ResolveService.generator`; it
+  re-checks the configuration when the answer changes), each webview from
+  `config/full.generator` — a webview bundles its OWN copy of the module, and
+  `resolved.version` would not do (an invalid configuration has no
+  `resolved`). UNKNOWN is the oldest behaviour: a wall that stands where it
+  is no longer needed refuses something legal and says why; a wall that is
+  down where it is still needed writes a bench that silently does something
+  else. A test that sets the version restores "unknown" (`withGenerator` in
+  `test:yamlops`): the state is the module's, and the suite's other tests
+  are written for the oldest rules. Scenario 21 of `test:e2e` says the
+  installed generator's version at its top and asks each leg in the
+  direction that is true for it — run against 1.4.0 (installed) and against
+  a copy of the 1.3.0 tag (`PYTHONPATH`). Any new rule that describes a
+  generator defect gets its version limit WHEN the fix is released, in the
+  same commit as the lock that proves it on both generators. **A wall that
+  is lifted because the generator now DOES the thing must be replaced by
+  the generator's own refusals of that thing** (the adversarial review of
+  the limit: dropping the four kinds whole let the gestures walk into four
+  refusals of 1.4.0, one of them a silent hang). On >= 1.4.0
+  `compositionViolations` adds `idle-tests` (`auto_virtual_sequences:
+  false` and no boundary agent that sends — `compositionIdleTests`, which
+  counts a `from_vip` agent as sending: unknown is no refusal) and
+  `vseq-name` (a declared virtual sequence named like another generated
+  file — `compositionGeneratedNames`; the blocks' names only through the
+  host's `childConfigs`, and not for a block under a namespace, whose names
+  the generator prefixes). `addTest` returns through `compGuarded` for both.
+  `checkConfig` reports them, and the top's clock unit against its clocked
+  blocks' (`compositionClockUnitMismatch`, the successor of
+  `boundaryClockUndriven`), as `composition-refused` — a removal or a
+  passivation reaches them past every wall. The VIP's reset is in no YAML:
+  the host reads it (`vipAgentReset`: the manifest's `reset:` key, which
+  1.4.0 writes, else the header of the generated `<interface>.sv` — 1.4.0
+  lets an OLDER manifest through, and that bench hangs) in `addVipAgent`
+  and before "Create subenv", for a composition and for a flat bench
+  without a top-driven reset. The panel says on 1.4.0 what a test's own
+  sequence means there (`compositionStimulusNote`), offers `<top>_vseq` in
+  the Vseq row, and blocks Auto vseq "Off" where it would leave a test idle
+  (`autoVseqOffBlocker`). **The version itself**: read strictly
+  (`parseGeneratorVersion`: the word `version`, or the bare number; a
+  Python version or a number in a path is no version), a pre-release is
+  BEFORE its release (`1.4.0rc1` is not >= 1.4.0); the probe is
+  authoritative (a failed one makes it unknown, and logs why), runs at
+  activation, on a change of `quickuvm.quickUvm` / `quickuvm.python` and
+  after every generate, and has a 10 s timeout; the first configuration
+  check waits for it (`ConfigService.whenReady`) — without that it ran
+  unknown, showed a false error for a second, and the version's arrival
+  refreshed everything twice; a version that changes later refreshes only
+  once a check has published (`hasPublished`). **What a composition draws and
+  badges follows the generator too** (the gaps found around 1.4.0, each
+  probed on both generators): its virtual sequencer is `<top>_vseq`, which
+  starts every active boundary agent whatever their number (one is enough)
+  next to the declared virtual sequences (drawn from 1.4.0 only — before,
+  they got no file), and is gone on 1.4.0 with `auto_virtual_sequences:
+  false` (`topVseqRuns` / `drawnVseqs` in `src/webview/tbscene.ts`); the ●
+  badge is declared only for an owner the manifest can name
+  (`declaredElements`, `src/genstate.ts`): a composition's own agents and its
+  `<top>_vseq` are `aggregate`, a `from_vip` agent has no file in the bench,
+  and a flat bench's automatic sequence is `vseq:<dut>_vseq` — declared as
+  `vseq:auto`, which no manifest says, each was ● for ever on a saved file.
+  **`replicas` / `instances` need the FLAT env** (QuickUVM#125; 1.4.0
+  refuses, 1.3.0 exits 0 with an env package that includes the single
+  scoreboard's files it never wrote — a rule on every generator, so no
+  version limit): `packagedReplicasGuarded` refuses a NEW replicated agent on
+  `layout: packaged` (not `kind: vip`) from `setAgentField`, `setBenchField`
+  and `addVipAgent`; `layoutBlockers` names it; `replicas-packaged` reports
+  it, and a replicated agent in a block a parent composes (`composedChild`,
+  which the host now also computes for a file with a replicated agent);
+  scenario 23 of `test:e2e`. Still open, by decision: a stale local copy of
+  a VIP agent (refused by 1.4.0 at `generate`, with a message that names the
+  file) is not known to Architect — knowing it means comparing the copy with
+  the VIP's manifest, which the generator does authoritatively at the moment
+  it matters; `resolve`'s `tests[].starts` and `virtual_sequences[].mode` are
+  not read — `resolve` reads the DISK, the diagram and the panel follow the
+  live text (`compositionStimulusNote`, `topVseqRuns` state the same rule as
+  the generator's `subsystem_test_start`). The generator's file list is the
+  authority on names, and `compositionGeneratedNames` approximates it;
   a bench in implicit mode loses its inferred scoreboard and collector when
   composed, unannounced; the blocks' own configurations are not asked before
   the gesture writes (a block with a register model is refused when its
@@ -1831,10 +1917,12 @@ designs — do not reintroduce the name collision.
   field sent "" for a typo, which DELETED the key). Any new field the host
   may refuse needs the same: a control that keeps what was typed is a claim
   about the YAML. Switching the language
-  over an ALREADY GENERATED bench is refused by quick-uvm itself (the old
-  `…_reference_model.svh` has a `prediction_logic` section the bridge has no
-  place for; the extension passes no `--allow-drop`): part 1 says to delete
-  that file first, and scenario 18 holds the refusal. (10) The proposal strip
+  over an ALREADY GENERATED bench is refused by quick-uvm itself when the old
+  `…_reference_model.svh` has hand-written code in its `prediction_logic`
+  section (the bridge has no place for it; the extension passes no
+  `--allow-drop`) — part 1's reader has step 9's rule there, so part 1 says to
+  delete that file first; a section never edited is replaced from quick-uvm
+  1.4.0 on (refused by 1.3.0), and scenario 18 asks both cases. (10) The proposal strip
   groups pins by the name up to the LAST underscore, so `<prefix>_sugar_free`
   is not in the `<prefix>` group ("from 4 pins" on a five-pin stream), and a
   dismissed strip comes back when its set changes (after the first agent) —

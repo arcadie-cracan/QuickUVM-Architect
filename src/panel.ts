@@ -62,6 +62,10 @@ export interface PanelDeps {
     resolved?: ResolvedConfig | null;
     /** docs/08 R8 — the YAML does not parse: `config` is what could be read */
     parseError?: { message: string; line: number | null } | null;
+    /** docs/08 R18 — the composed children's parsed configs, by subenv name */
+    children?: Record<string, QuvmConfig>;
+    /** the installed generator's version, or null (src/quickuvm.ts) */
+    generator?: string | null;
   };
   /** the quick-uvm status decorations (docs/05): validations + the last generate;
    *  plus the generation-state element ids (docs/07 line 1) */

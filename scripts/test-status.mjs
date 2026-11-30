@@ -440,4 +440,33 @@ test("boundary-clock-undriven: on every agent of the top, with no one-click repa
   assert.deepEqual([...ids.keys()], ["agent:cmd", "agent:rsp"]);
 });
 
+test("composition-refused: on the Env box, the generator's reason in words, no repair", () => {
+  const decos = decosFromFindings([
+    F("composition-refused", "error", { what: "idle", names: "t1, t2" }),
+    F("composition-refused", "error", { what: "vseq-name", names: "vseq" }),
+    F("composition-refused", "error", { what: "clock-unit", names: "ns, ps" }),
+  ]);
+  assert.deepEqual(decos.map((d) => [d.scope, d.severity, d.fixes.length]), [
+    ["env", "error", 0],
+    ["env", "error", 0],
+    ["env", "error", 0],
+  ]);
+  assert.match(decos[0].message, /t1, t2 would have nothing to start/);
+  assert.match(decos[1].message, /the virtual sequence "vseq" is named like another generated file/);
+  assert.match(decos[2].message, /the top's clock is in ns and its clocked blocks' in ps — give the top its clock in ps/);
+});
+
+test("replicas-packaged: on the agent's box, packaged or composed, no repair", () => {
+  const decos = decosFromFindings([
+    F("replicas-packaged", "error", { agent: "cmd", where: "packaged" }),
+    F("replicas-packaged", "error", { agent: "ch", where: "composed" }),
+  ]);
+  assert.deepEqual(decos.map((d) => [d.scope, d.agent, d.severity, d.fixes.length]), [
+    ["agent", "cmd", "error", 0],
+    ["agent", "ch", "error", 0],
+  ]);
+  assert.match(decos[0].message, /packaged bench.*switch the layout to flat/);
+  assert.match(decos[1].message, /a block another bench composes/);
+});
+
 console.log(`\ntest-status: ${passed} tests passed.`);

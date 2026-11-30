@@ -12,6 +12,11 @@ import { coveredAgent } from "./coverage";
 import {
   agentFirstEffects,
   boundaryClockUndriven,
+  compositionClockUnitMismatch,
+  compositionIdleTests,
+  compositionVseqNameClashes,
+  replicasWherePackaged,
+  replicatedAgents,
   doubledSemicolon,
   enumClashes,
   isCrossBlockSb,
@@ -93,6 +98,22 @@ export type FindingKind =
    *  the ways out are outside the YAML (a hand-declared `clk` in the generated
    *  top) or change the bench (no agents on the top). */
   | "boundary-clock-undriven"
+  /** quick-uvm >= 1.4.0 refuses this composition's top — {what, names}: `idle`
+   *  (`auto_virtual_sequences: false` leaves tests with nothing to start; the
+   *  names are the tests), `vseq-name` (a declared virtual sequence named like
+   *  another generated file; the names are the virtual sequences, blocks
+   *  included through `opts.blocks`) or `clock-unit` (the top's `clock:` unit is
+   *  not its clocked blocks'; names: `top`, `blocks`). The mutations refuse to
+   *  WRITE the first two (`compGuarded`); this reports them where a removal,
+   *  a passivation or a hand edit put them (review of #91). No repair. */
+  | "composition-refused"
+  /** `replicas` > 1 / `instances` where the env is packaged — {agent, where}:
+   *  `packaged` (this bench's `layout: packaged`) or `composed` (a parent bench
+   *  composes this block: every composed block is an env package, whatever its
+   *  own layout — needs `opts.composedChild`). quick-uvm 1.4.0 refuses both
+   *  (QuickUVM#125); 1.3.0 generated a bench that did not compile. On the agent's
+   *  `replicas` / `instances` key. No repair: the way out is a choice. */
+  | "replicas-packaged"
   /** two agents name one `interface` or one `sequence_item` — {agent, field,
    *  name, otherAgent, repair? | blocked, otherName?, caseOnly?}, on the LATER
    *  agent. quick-uvm writes one file per name, the second agent's over the
@@ -513,6 +534,53 @@ export function checkConfig(
       severity: "error",
       params: { agents: noClock.agents.join(", "), blocks: noClock.blocks.join(", ") },
     });
+  }
+  // replicas / instances where the env is packaged (QuickUVM#125): this bench's
+  // layout, or a parent that composes it
+  if (!usesMerge) {
+    const packaged = new Set(replicasWherePackaged(cfg));
+    const composed = opts.composedChild ? replicatedAgents(cfg) : [];
+    for (const agent of new Set([...packaged, ...composed])) {
+      const at = (cfg.agents ?? []).findIndex((a) => a?.name === agent);
+      const node = ydoc.getIn(["agents", at, "replicas"], true) ?? ydoc.getIn(["agents", at, "instances"], true);
+      findings.push({
+        kind: "replicas-packaged",
+        span: spanOf(node) ?? spanOf(ydoc.getIn(["agents", at, "name"], true)),
+        severity: "error",
+        params: { agent, where: composed.includes(agent) ? "composed" : "packaged" },
+      });
+    }
+  }
+  // quick-uvm >= 1.4.0 refuses these on a composition's top; the walls of the
+  // mutations do not see a removal or a passivation (review of #91)
+  if (!usesMerge) {
+    const idle = compositionIdleTests(cfg);
+    if (idle.length) {
+      findings.push({
+        kind: "composition-refused",
+        span: spanOf(ydoc.getIn(["auto_virtual_sequences"], true)),
+        severity: "error",
+        params: { what: "idle", names: idle.join(", ") },
+      });
+    }
+    for (const name of compositionVseqNameClashes(cfg, opts.blocks)) {
+      const at = (cfg.virtual_sequences ?? []).findIndex((v) => v?.name === name);
+      findings.push({
+        kind: "composition-refused",
+        span: spanOf(ydoc.getIn(["virtual_sequences", at, "name"], true)),
+        severity: "error",
+        params: { what: "vseq-name", names: name },
+      });
+    }
+    const unit = compositionClockUnitMismatch(cfg, opts.blocks);
+    if (unit) {
+      findings.push({
+        kind: "composition-refused",
+        span: spanOf(ydoc.getIn(["clock"], true)),
+        severity: "error",
+        params: { what: "clock-unit", names: `${unit.top}, ${unit.blocks}` },
+      });
+    }
   }
   // two agents that name one interface / one sequence item: one file for the
   // two definitions (QuickUVM#138)

@@ -13,31 +13,65 @@ agent) and [#143](https://github.com/arcadie-cracan/QuickUVM/issues/143) (the
 are not filed.** Each item says how far it was taken: generated, compiled,
 simulated.*
 
-## Status — a fix is open, not released
+## Status — fixed in quick-uvm 1.4.0
 
-[arcadie-cracan/QuickUVM#144](https://github.com/arcadie-cracan/QuickUVM/pull/144)
-(open on 30 Nov 2026; not merged, in no release) fixes items 1 and 2 by DOING
+[arcadie-cracan/QuickUVM#144](https://github.com/arcadie-cracan/QuickUVM/pull/144),
+released in **quick-uvm 1.4.0** (30 Nov 2026), fixes items 1 and 2 by DOING
 what the configuration says rather than refusing it: the top declares and
 drives `clk` whenever it has boundary agents; a declared virtual sequence gets
 its file; a test starts its own `vseq:` / `sequence:`; the two
 automatic-sequence settings are read; a `from_vip` boundary agent is
-referenced; `sim:` generates its files. Everything below describes 1.3.0.
+referenced; `sim:` generates its files. Everything from "A hybrid
+composition" down describes 1.3.0 and older, and is kept as the record of why
+Architect's rules exist.
 
-What Architect has to do once that is in a release — **nothing of it is done**:
+**What Architect does about it** — the rules follow the installed generator's
+version (`setGeneratorVersion` / `generatorAtLeast` in `src/quickuvm.ts`; the
+host learns it from `quick-uvm --version` and from every `resolve`, the
+webviews from `config/full.generator`):
 
-- `boundary-clock-undriven` becomes a false error. It has to be limited to the
-  generators before the fix (scenario 21 of `npm run test:e2e` already prints
-  "fixed upstream" against that branch).
+- `boundary-clock-undriven` is reported on quick-uvm < 1.4.0 only.
 - The walls of `IGNORED_ON_COMPOSITION` (a virtual sequence, a test's own
-  sequence, the automatic-sequence settings, a VIP agent) refuse what then
-  works; the same limit. The panel's disabled choices follow them.
-- New refusals of the generator that Architect does not know: a declared
-  virtual sequence named like another generated file of the composition; a
-  top whose `clock:` unit differs from its clocked blocks'; a `from_vip` agent
-  whose VIP interface takes a reset, on a composition's top; a stale local
-  copy of a VIP agent in the output folder (at `generate`).
+  sequence, the automatic-sequence settings, a VIP agent) stand on quick-uvm <
+  1.4.0 only; from 1.4.0 the mutations write them and the panel offers them.
+- A version nobody has said (the generator did not answer) is treated as the
+  OLDEST: the walls stand.
+- Scenario 21 of `npm run test:e2e` asks the installed generator in the
+  direction that is true for it — on 1.4.0 the mutations must write each thing
+  and the generator must render it; on 1.3.0 the mutations must refuse and the
+  generator must leave it out. Run on both.
+
+- What 1.4.0 REFUSES of the same things is Architect's to refuse or report
+  (found by the adversarial review of the limit; each asked of 1.4.0 in
+  scenario 21): a test left with nothing to start (`auto_virtual_sequences:
+  false`, no boundary agent that sends), a declared virtual sequence named
+  like another generated file, the top's clock unit against its clocked
+  blocks', and a VIP agent whose interface takes a reset — the last also on a
+  flat bench without a top-driven reset, and also for a VIP from an OLDER
+  generator, which 1.4.0 lets through ("is not judged") and which then hangs.
+- On 1.4.0 the panel says that a test naming its own sequence runs only that,
+  and offers `<top>_vseq` in the Vseq row.
+
+- The verification view draws a composition's virtual sequencer as the
+  generator builds it: `<top>_vseq` for one active boundary agent or more,
+  the declared virtual sequences beside it from 1.4.0, nothing of it on
+  1.4.0 with `auto_virtual_sequences: false`. The ● ("not saved") badge is
+  no longer declared for a composition's own agents, its `<top>_vseq`, a
+  `from_vip` agent or a flat bench's automatic sequence (`vseq:<dut>_vseq`,
+  not `vseq:auto`): the manifest names none of them, on 1.3.0 or 1.4.0.
+- `replicas` on a packaged bench and a replicated block under `subenvs`
+  (#125, refused by 1.4.0; 1.3.0 wrote a packaged env that does not compile)
+  are refused by the mutations / reported (`replicas-packaged`), scenario 23.
+
+**Not done, by decision:**
+
+- A stale local copy of a VIP agent in the output folder (refused by 1.4.0 at
+  `generate`, naming the file) is not known to Architect: knowing it means
+  comparing the copy with the VIP's manifest, which the generator does
+  authoritatively at the moment it matters.
 - `resolve` on a composition reports what each test `starts`, and the top
-  sequence's `mode`; `parseResolved` ignores both.
+  sequence's `mode`; `parseResolved` ignores both — `resolve` reads the disk,
+  and the diagram and the panel follow the live text with the same rule.
 
 One gap that the fix does not close, and that decides how useful a hybrid
 composition over clocked blocks is: the boundary agents have **no reset** and

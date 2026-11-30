@@ -17,7 +17,14 @@ import { parseDocument } from "yaml";
 const outDir = mkdtempSync(join(tmpdir(), "quickuvm-configcheck-"));
 const outFile = join(outDir, "configcheck.mjs");
 await esbuild.build({
-  entryPoints: ["src/configcheck.ts"],
+  // one bundle for the checks AND the switch that tells them which generator is
+  // installed: the rules' module keeps that as its own state
+  stdin: {
+    contents:
+      'export * from "./src/configcheck"; export { setGeneratorVersion } from "./src/quickuvm";',
+    resolveDir: process.cwd(),
+    loader: "ts",
+  },
   outfile: outFile,
   bundle: true,
   format: "esm",
@@ -27,7 +34,9 @@ await esbuild.build({
     js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);",
   },
 });
-const { checkConfig, undrivenReset, RESET_CODE, WIDTH_CODE } = await import(pathToFileURL(outFile));
+const { checkConfig, undrivenReset, RESET_CODE, WIDTH_CODE, setGeneratorVersion } = await import(
+  pathToFileURL(outFile)
+);
 
 let passed = 0;
 function test(name, fn) {
@@ -949,6 +958,107 @@ ${subs.map((s) => `  - { name: ${s}, config: ${s}.quickuvm.yaml }`).join("\n")}
   // a half-typed file does not throw
   for (const junk of ["subenvs: 5\nagents: 5\n", "subenvs:\n  -\n  -\nagents:\n  -\n", "subenvs: [ { name: 7 }, { name: p1 } ]\nagents: [ { name: a } ]\n"]) {
     assert.doesNotThrow(() => check(junk, undefined, { blocks: { p1: clocked, 7: clocked } }), junk);
+  }
+});
+
+test("boundary-clock-undriven: reported on the generators before the fix only (quick-uvm < 1.4.0)", () => {
+  const top = `dut: { name: sys, clock: clk, reset: '', combinational: true }
+layout: packaged
+agents:
+  - name: cmd
+    interface: cmd_if
+    sequence_item: cmd_item
+    ports: { inputs: [ { name: x, width: 8 } ] }
+subenvs:
+  - { name: p1, config: p1.quickuvm.yaml }
+  - { name: c1, config: c1.quickuvm.yaml }
+`;
+  const clocked = { dut: { name: "blk", clock: "clk", reset: "rst_n" }, agents: [{ name: "a" }] };
+  const count = () =>
+    check(top, undefined, { blocks: { p1: clocked, c1: clocked } }).findings.filter(
+      (f) => f.kind === "boundary-clock-undriven"
+    ).length;
+  try {
+    // unknown is the oldest: the error is shown until the generator says it is fixed
+    assert.equal(count(), 1);
+    setGeneratorVersion("1.3.0");
+    assert.equal(count(), 1);
+    // 1.4.0 declares and drives the net (QuickUVM#140): a false error there
+    setGeneratorVersion("1.4.0");
+    assert.equal(count(), 0);
+    setGeneratorVersion("2.0.0");
+    assert.equal(count(), 0);
+  } finally {
+    setGeneratorVersion(null);
+  }
+});
+
+test("composition-refused: what quick-uvm >= 1.4.0 refuses on a composition's top, wherever it came from", () => {
+  const top = (extra = "", agents = true) => `dut: { name: sys, clock: clk, reset: '', combinational: true }
+layout: packaged
+tests: [ { name: t1 } ]
+${extra}${agents ? `agents:
+  - name: cmd
+    interface: cmd_if
+    sequence_item: cmd_item
+    active: false
+    ports: { inputs: [ { name: x, width: 8 } ] }
+` : ""}subenvs:
+  - { name: p1, config: p1.quickuvm.yaml }
+  - { name: c1, config: c1.quickuvm.yaml }
+`;
+  const ps = { dut: { name: "blk", clock: "clk", reset: "rst_n" }, clock: { period: 4000, unit: "ps" }, agents: [{ name: "a" }] };
+  const refused = (r) => r.findings.filter((f) => f.kind === "composition-refused").map((f) => [f.params.what, f.params.names]);
+  try {
+    setGeneratorVersion("1.4.0");
+    // a passivated agent (no wall sees it): the tests have nothing to start
+    const idle = check(top("auto_virtual_sequences: false\n"));
+    assert.deepEqual(refused(idle), [["idle", "t1"]]);
+    assert.equal(idle.text.slice(...idle.findings.find((f) => f.kind === "composition-refused").span), "false");
+    // a block's own virtual sequence taken by the top's
+    const vs = top("virtual_sequences:\n  - { name: vseq, body: [ { agent: cmd, sequence: cmd_seq } ] }\n");
+    assert.deepEqual(refused(check(vs, undefined, { blocks: { p1: { ...ps, virtual_sequences: [{ name: "vseq" }] }, c1: ps } })), [
+      ["vseq-name", "vseq"],
+      ["clock-unit", "ns, ps"],
+    ]);
+    assert.deepEqual(refused(check(vs, undefined, { blocks: { p1: { ...ps, clock: { period: 10, unit: "ns" } }, c1: { ...ps, clock: { period: 10, unit: "ns" } } } })), []);
+    // a half-typed file does not throw
+    for (const junk of ["subenvs: 5\nauto_virtual_sequences: false\n", "subenvs:\n  -\nvirtual_sequences:\n  -\n  - { name: 7 }\n", "subenvs: [ {name: p1} ]\nagents: 5\ntests: 5\n"]) {
+      assert.doesNotThrow(() => check(junk, undefined, { blocks: { p1: ps } }), junk);
+    }
+    // older generators: these are not refusals there (the walls of the left-out
+    // things stand instead), and nothing is reported
+    setGeneratorVersion("1.3.0");
+    assert.deepEqual(refused(check(top("auto_virtual_sequences: false\n"))), []);
+    assert.deepEqual(refused(check(vs, undefined, { blocks: { p1: ps, c1: ps } })), []);
+  } finally {
+    setGeneratorVersion(null);
+  }
+});
+
+test("replicas-packaged: a replicated agent where the env is packaged — this bench's layout, or a parent's composition", () => {
+  const bench = (layout, extra = "") => `dut: { name: d, clock: clk, reset: '' }
+${layout}tests: [ { name: t1 } ]
+agents:
+  - name: cmd
+    interface: cmd_if
+    sequence_item: cmd_item
+${extra}    ports: { inputs: [ { name: x, width: 8 } ] }
+`;
+  const found = (r) => r.findings.filter((f) => f.kind === "replicas-packaged");
+  const packaged = check(bench("layout: packaged\n", "    replicas: 2\n"));
+  assert.deepEqual(found(packaged).map((f) => [f.severity, f.params.agent, f.params.where]), [["error", "cmd", "packaged"]]);
+  assert.equal(packaged.text.slice(...found(packaged)[0].span), "2");
+  assert.deepEqual(found(check(bench("", "    replicas: 2\n"))), [], "flat: legal");
+  assert.deepEqual(found(check(bench("layout: packaged\nkind: vip\n", "    replicas: 2\n"))), [], "a VIP: legal");
+  assert.deepEqual(found(check(bench("layout: packaged\n", "    replicas: 1\n"))), []);
+  // a flat block another bench composes: every composed block is an env package
+  const composed = check(bench("", "    instances: [ { name: c0 }, { name: c1 } ]\n"), undefined, { composedChild: true });
+  assert.deepEqual(found(composed).map((f) => [f.params.agent, f.params.where]), [["cmd", "composed"]]);
+  assert.match(composed.text.slice(...found(composed)[0].span), /c0/);
+  // junk does not throw
+  for (const junk of ["layout: packaged\nagents: 5\n", "layout: packaged\nagents:\n  -\n  - { replicas: 2 }\n"]) {
+    assert.doesNotThrow(() => check(junk, undefined, { composedChild: true }), junk);
   }
 });
 

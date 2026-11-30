@@ -6,7 +6,7 @@
 // explicit error, so offering the switch unguarded would write a config that no
 // longer generates. The panel disables the option and shows the reason instead.
 
-import type { QuvmConfig } from "./quickuvm";
+import { replicatedAgents, type QuvmConfig } from "./quickuvm";
 
 /**
  * Why `layout: <target>` cannot be selected, as user-facing reasons (empty = it can).
@@ -44,6 +44,16 @@ export function layoutBlockers(
     if (withInstances.length) {
       out.push(
         `agent \`instances\` require the flat layout (${withInstances.join(", ")}) — packaged does not thread per-instance scoreboards yet`
+      );
+    }
+    // `replicas` too (QuickUVM#125: refused by quick-uvm 1.4.0, a bench that did
+    // not compile on 1.3.0) — a `kind: vip` is the exception, it has no env package
+    const withReplicas = replicatedAgents({ agents: cfg.agents }).filter(
+      (a) => a && !withInstances.includes(a)
+    );
+    if (withReplicas.length && cfg.kind !== "vip") {
+      out.push(
+        `agent \`replicas\` require the flat layout (${withReplicas.join(", ")}) — the packaged env does not carry the per-replica components`
       );
     }
   }

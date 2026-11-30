@@ -9,7 +9,7 @@
 // where the filename drops the element's name (a flat scoreboard `sbd` ->
 // `<dut>_scoreboard.svh`). We never re-derive the element->file map from filenames.
 
-import type { QuvmConfig } from "./quickuvm";
+import { generatorAtLeast, type QuvmConfig } from "./quickuvm";
 
 export interface ManifestFile {
   file: string;
@@ -146,8 +146,13 @@ export function classify(
  */
 export function declaredElements(cfg: QuvmConfig): string[] {
   const out: string[] = [];
+  // A composition's own (boundary) agents are no owner in the manifest — their
+  // files are under `aggregate` — and an agent consumed by reference has no file
+  // in this bench at all: declared here, both were ● ("not saved") for ever
+  // (probed on quick-uvm 1.3.0 and 1.4.0).
+  const composed = Array.isArray(cfg.subenvs) && cfg.subenvs.length > 0;
   for (const a of cfg.agents ?? []) {
-    if (a.name) {
+    if (a.name && !composed && (a.from_vip === undefined || a.from_vip === null)) {
       out.push(`agent:${a.name}`);
     }
   }
@@ -170,14 +175,27 @@ export function declaredElements(cfg: QuvmConfig): string[] {
       )
     : cfg.auto_virtual_sequences !== false &&
       named.filter((a) => a.active !== false).length >= 2;
+  if (composed) {
+    // a composition's own `<top>_vseq` is under `aggregate`; a declared virtual
+    // sequence is an owner of its own from quick-uvm 1.4.0 (before, it got no
+    // file — a wall of `compositionViolations`)
+    if (generatorAtLeast(1, 4)) {
+      for (const v of vseqs) {
+        out.push(`vseq:${v.name}`);
+      }
+    }
+    return out;
+  }
   if (coordinated) {
     // every declared vseq is its own owner; an auto vseq has none to name, so the
     // node itself stands in (it is unknown to the manifest until generated)
     for (const v of vseqs) {
       out.push(`vseq:${v.name}`);
     }
-    if (!vseqs.length) {
-      out.push("vseq:auto");
+    // the automatic one is the owner `vseq:<dut>_vseq` (it was declared as
+    // `vseq:auto`, which no manifest says: the vsqr's ● never went away)
+    if (!vseqs.length && cfg.dut?.name) {
+      out.push(`vseq:${cfg.dut.name}_vseq`);
     }
   }
   return out;

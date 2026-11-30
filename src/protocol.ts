@@ -449,6 +449,13 @@ export type HostMessage =
        *  message could interleave and pair ghosts with the wrong bench. Absent when
        *  quick-uvm is older or the config does not resolve — then nothing is ghosted. */
       resolved?: ResolvedConfig | null;
+      /** The installed generator's version (`1.4.0`), or null while the host does
+       *  not know it. The webview has its own copy of the rules (src/quickuvm.ts),
+       *  and a few of them hold only for the generators before a fix: it says the
+       *  version to them (`setGeneratorVersion`) before it draws. Not taken from
+       *  `resolved.version`: a config that does not resolve has no `resolved`,
+       *  and its panel must still offer what this generator does. */
+      generator?: string | null;
       /** docs/07 P3c — the agents of each composed child, keyed by subenv name. A
        *  cross-block scoreboard's endpoints are `<subenv>.<agent>`, and the child's
        *  agents live in another file, so they cannot come from `config`. */

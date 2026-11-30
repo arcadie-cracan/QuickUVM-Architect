@@ -3673,6 +3673,268 @@ test("composition (review): a scoreboard or bench edit that changes nothing retu
   assert.equal(ops.setScoreboardField(whole, "s1", "window.length", ""), whole);
 });
 
+// --------------------------------------- the rules follow the installed generator
+
+/** runs `fn` with the generator said to be `version`, and says "unknown" again
+ *  afterwards — the suite's other tests are written for the oldest rules */
+function withGenerator(version, fn) {
+  ops.setGeneratorVersion(version);
+  try {
+    return fn();
+  } finally {
+    ops.setGeneratorVersion(null);
+  }
+}
+
+test("generator version: read from what quick-uvm prints, compared as numbers, unknown is the oldest", () => {
+  assert.equal(ops.parseGeneratorVersion("quick-uvm, version 1.4.0"), "1.4.0");
+  assert.equal(ops.parseGeneratorVersion("-c, version 1.10.2\r\n"), "1.10.2");
+  assert.equal(ops.parseGeneratorVersion("1.3.0"), "1.3.0");
+  for (const junk of ["", "version", "1.4", null, undefined, 14, {}]) {
+    assert.equal(ops.parseGeneratorVersion(junk), null, String(junk));
+  }
+  assert.equal(ops.generatorVersion(), null);
+  assert.equal(ops.generatorAtLeast(1, 0), false, "unknown is not `at least` anything");
+  withGenerator("1.4.0", () => {
+    assert.equal(ops.generatorVersion(), "1.4.0");
+    assert.ok(ops.generatorAtLeast(1, 4) && ops.generatorAtLeast(1, 3, 9) && ops.generatorAtLeast(0, 9));
+    assert.ok(!ops.generatorAtLeast(1, 4, 1) && !ops.generatorAtLeast(1, 5) && !ops.generatorAtLeast(2, 0));
+  });
+  // 1.10 is after 1.4: numbers, not text
+  withGenerator("1.10.0", () => assert.ok(ops.generatorAtLeast(1, 4)));
+  withGenerator("2.0.0", () => assert.ok(ops.generatorAtLeast(1, 4)));
+  // it says whether what is KNOWN changed — the host re-checks only then
+  assert.equal(ops.setGeneratorVersion("1.4.0"), true);
+  assert.equal(ops.setGeneratorVersion("quick-uvm, version 1.4.0"), false);
+  assert.equal(ops.setGeneratorVersion("garbage"), true, "unreadable is unknown");
+  assert.equal(ops.setGeneratorVersion(null), false);
+});
+
+test("generator version: from 1.4.0 a composition's top may have what it used to leave out", () => {
+  const bench = benchWithAgents();
+  const vseq = { name: "both", mode: "parallel", steps: [{ agent: "cmd", sequence: "cmd_seq" }] };
+  const ran = ops.setTestField(ops.addVirtualSequence(bench, vseq), "sys_test", "vseq", "both");
+  const composed = ops.createSubenvs(bench, COMP_SUBS);
+  const IGNORED = ["vseq", "test-sequence", "auto-vseq", "vip-agent"];
+  const REFUSED = ["coverage", "single-stream", "option", "probe", "regress", "register-model", "clock-list", "reset-list", "responder", "replicated", "parameterized", "vip", "agent-reset"];
+  const forbids = (kind) => ops.compositionForbids(ops.parseQuvm(composed), kind);
+
+  // 1.3.0, and a generator nobody has heard from: the walls stand
+  for (const old of ["1.3.0", "1.2.0", null]) {
+    withGenerator(old, () => {
+      assert.match(ops.compositionRefusal(ran), /leaves out, without a word/, String(old));
+      assert.throws(() => ops.addVirtualSequence(composed, vseq), /leaves out, without a word/, String(old));
+      for (const kind of IGNORED) {
+        assert.match(forbids(kind), /^not on a composition/, `${old} ${kind}`);
+      }
+    });
+  }
+
+  withGenerator("1.4.0", () => {
+    // making a composition of a bench that has them
+    assert.equal(ops.compositionRefusal(ran), null);
+    const made = ops.parseQuvm(ops.createSubenvs(ran, COMP_SUBS));
+    assert.deepEqual(made.virtual_sequences.map((v) => v.name), ["both"]);
+    assert.equal(made.tests[0].vseq, "both");
+    assert.equal(made.dut.combinational, true, "the shell is not a matter of version");
+    // adding them to one
+    let t = ops.addVirtualSequence(composed, vseq);
+    t = ops.setTestField(t, "sys_test", "vseq", "both");
+    assert.equal(ops.parseQuvm(t).tests[0].vseq, "both");
+    const lib = ops.addAgentSequence(composed, "cmd", { name: "burst", kind: "random", count: 4 });
+    assert.deepEqual(ops.parseQuvm(ops.setTestSequence(lib, "sys_test", { agent: "cmd", name: "burst" })).tests[0].sequence, { agent: "cmd", name: "burst" });
+    assert.ok(ops.addVipAgent(composed, "io", "vip/io.qvip").includes("from_vip"));
+    assert.equal(ops.parseQuvm(ops.setBenchField(composed, "auto_vseq_mode", "sequential")).auto_vseq_mode, "sequential");
+    assert.equal(ops.parseQuvm(ops.setBenchField(composed, "auto_virtual_sequences", false)).auto_virtual_sequences, false);
+    // the panel offers them
+    for (const kind of IGNORED) {
+      assert.equal(forbids(kind), null, kind);
+    }
+    assert.deepEqual(ops.compositionBlockers(ops.parseQuvm(t)), []);
+
+    // what the generator REFUSES is refused by 1.4.0 as well: those walls stay
+    for (const kind of REFUSED) {
+      assert.match(forbids(kind), /^not on a composition/, kind);
+    }
+    assert.throws(() => ops.addCoverage(composed, "cmd"), /coverage on cmd/);
+    assert.throws(() => ops.addScoreboard(composed, { name: "s", source: "cmd" }), /single-stream scoreboard "s"/);
+    assert.throws(() => ops.addProbe(composed, { name: "pr", path: "u.x" }), /the probe "pr"/);
+    assert.throws(() => ops.setAgentField(composed, "rsp", "mode", "responder"), /the responder agent "rsp"/);
+    assert.match(ops.compositionBlockers({ agents: [{ name: "a", reset: "rst_n" }] })[0], /with its own `reset:`/);
+    // a refusal names only what is still refused
+    const both = ops.compositionRefusal(ops.addCoverage(ran, "cmd"));
+    assert.match(both, /^QuickUVM generates no composition \(subenvs\) on a bench with coverage on cmd/);
+    assert.doesNotMatch(both, /leaves out|virtual sequence/);
+  });
+  // and the suite's other tests are back on the oldest rules
+  assert.throws(() => ops.addVirtualSequence(composed, vseq), /leaves out, without a word/);
+});
+
+test("generator version: from 1.4.0 the boundary agents have their clock", () => {
+  const top = ops.parseQuvm(ops.createSubenvs(benchWithAgents(), COMP_SUBS));
+  const clocked = { dut: { name: "blk", clock: "clk", reset: "rst_n" }, agents: [{ name: "a" }] };
+  const blocks = { p1: clocked, c1: clocked };
+  assert.deepEqual(ops.boundaryClockUndriven(top, blocks), { agents: ["cmd", "rsp"], blocks: ["p1", "c1"] });
+  withGenerator("1.3.0", () => assert.notEqual(ops.boundaryClockUndriven(top, blocks), null));
+  withGenerator("1.4.0", () => assert.equal(ops.boundaryClockUndriven(top, blocks), null));
+  withGenerator("1.4.1", () => assert.equal(ops.boundaryClockUndriven(top, blocks), null));
+});
+
+test("generator version (review): strict reading — the word `version`, or the bare number; a pre-release is before its release", () => {
+  // what the review found the first cut taking: a Python version, a number in a name
+  assert.equal(ops.parseGeneratorVersion("Python 3.11.2"), null);
+  assert.equal(ops.parseGeneratorVersion("Python 3.11.2 (venv activated)\nquick-uvm, version 1.3.0"), "1.3.0");
+  assert.equal(ops.parseGeneratorVersion("quick-uvm-1.3.0.exe, version 1.4.0"), "1.4.0");
+  assert.equal(ops.parseGeneratorVersion("C:/tools/quick-uvm-1.3.0/bin"), null);
+  assert.equal(ops.parseGeneratorVersion("  1.4.0\r\n"), "1.4.0"); // resolve's JSON field
+  assert.equal(ops.parseGeneratorVersion("v1.4.0"), "1.4.0");
+  // pre-releases come BEFORE their release: they may not have the fix
+  for (const pre of ["1.4.0rc1", "1.4.0.dev3", "1.4.0-beta", "1.4.0a1", "quick-uvm, version 1.4.0rc2"]) {
+    withGenerator(pre, () => {
+      assert.ok(ops.generatorVersion().startsWith("1.4.0"), pre);
+      assert.equal(ops.generatorAtLeast(1, 4), false, pre);
+      assert.equal(ops.generatorAtLeast(1, 3, 9), true, pre);
+    });
+  }
+  // local and post builds are the release
+  for (const rel of ["1.4.0+g12ab", "1.4.0.post1", "1.4.0"]) {
+    withGenerator(rel, () => assert.equal(ops.generatorAtLeast(1, 4), true, rel));
+  }
+  // the patch number counts, both ways
+  withGenerator("1.4.2", () => {
+    assert.ok(ops.generatorAtLeast(1, 4, 2) && ops.generatorAtLeast(1, 4, 1));
+    assert.ok(!ops.generatorAtLeast(1, 4, 3));
+  });
+  withGenerator("1.3.9", () => assert.equal(ops.generatorAtLeast(1, 4), false));
+  // a changed suffix is a changed version
+  ops.setGeneratorVersion("1.4.0rc1");
+  assert.equal(ops.setGeneratorVersion("1.4.0"), true);
+  ops.setGeneratorVersion(null);
+});
+
+test("generator version (review): on 1.4.0 the walls that are left are the generator's own refusals", () => {
+  const bench = benchWithAgents();
+  const composed = ops.createSubenvs(bench, COMP_SUBS);
+  const pure = ops.createSubenvs(ops.setDut(ops.newConfigText("sys"), DUT), COMP_SUBS); // no agent of its own
+  const vseq = (name) => ({ name, mode: "parallel", steps: [{ agent: "cmd", sequence: "cmd_seq" }] });
+  withGenerator("1.4.0", () => {
+    // `auto_virtual_sequences: false` and no agent that sends: tests with nothing to start
+    assert.throws(() => ops.setBenchField(pure, "auto_virtual_sequences", false), /test "sys_test" with nothing to start/);
+    assert.match(ops.autoVseqOffBlocker(ops.parseQuvm(pure)), /^not on this composition — /);
+    const passive = ops.setAgentActive(ops.setAgentActive(composed, "cmd", false), "rsp", false);
+    assert.throws(() => ops.setBenchField(passive, "auto_virtual_sequences", false), /nothing to start/);
+    // ...with an agent that sends, it is what it means on a flat bench
+    assert.equal(ops.autoVseqOffBlocker(ops.parseQuvm(composed)), null);
+    const off = ops.setBenchField(composed, "auto_virtual_sequences", false);
+    assert.equal(ops.parseQuvm(off).auto_virtual_sequences, false);
+    // ...and a test that names its own sequence is not idle
+    const named = ops.setTestField(pure, "sys_test", "vseq", "soc_top_vseq");
+    assert.equal(ops.compositionIdleTests(ops.parseQuvm(ops.setBenchField(named, "auto_virtual_sequences", false))).length, 0);
+    // a new test on an idle top is one more test with nothing to start
+    const idle = `${pure}auto_virtual_sequences: false\n`;
+    assert.throws(() => ops.addTest(idle, "t2"), /test "t2" with nothing to start/);
+
+    // a declared virtual sequence named like another generated file
+    // (the DUT of `benchWithAgents` is `soc_top`; its test, `sys_test`)
+    for (const name of ["sys_test", "soc_top_env", "soc_top_vseq", "soc_top_base_vseq", "cmd_seq", "cmd_driver", "tb_top"]) {
+      assert.throws(() => ops.addVirtualSequence(composed, vseq(name)), /named like another generated file/, name);
+    }
+    assert.ok(ops.addVirtualSequence(composed, vseq("smoke")).includes("smoke"));
+    // the other way round: a test named like a declared virtual sequence
+    const withSmoke = ops.addVirtualSequence(composed, vseq("smoke"));
+    assert.throws(() => ops.addTest(withSmoke, "smoke"), /"smoke", named like another generated file/);
+    // the blocks' names, which only the host knows
+    const blocks = {
+      p1: { dut: { name: "producer" }, agents: [{ name: "prod_agent" }], virtual_sequences: [{ name: "vseq" }] },
+      c1: { dut: { name: "consumer" }, agents: [{ name: "cons_agent" }] },
+    };
+    const names = ops.compositionGeneratedNames(ops.parseQuvm(composed), blocks);
+    for (const n of ["vseq", "producer_env", "prod_agent_seq", "cons_agent_driver", "soc_top_vseq", "sys_test"]) {
+      assert.ok(names.has(n), n);
+    }
+    assert.deepEqual(ops.compositionVseqNameClashes(ops.parseQuvm(ops.addVirtualSequence(composed, vseq("vseq"))), blocks), ["vseq"]);
+    // a block composed under a namespace has prefixed names: not claimed
+    const twice = { ...ops.parseQuvm(composed), subenvs: [{ name: "p1", config: "a.yaml" }, { name: "c1", config: "a.yaml" }] };
+    assert.ok(!ops.compositionGeneratedNames(twice, blocks).has("producer_env"));
+
+    // what a test's own sequence MEANS on a composition, said
+    assert.match(ops.compositionStimulusNote(ops.parseQuvm(composed)), /runs only that — the composed blocks get no stimulus; `soc_top_vseq`/);
+    assert.equal(ops.compositionStimulusNote(ops.parseQuvm(bench)), null);
+  });
+  // on 1.3.0 these are the older walls' business, and none of the new rules speaks
+  withGenerator("1.3.0", () => {
+    assert.equal(ops.autoVseqOffBlocker(ops.parseQuvm(pure)), null);
+    assert.equal(ops.compositionStimulusNote(ops.parseQuvm(composed)), null);
+    assert.throws(() => ops.addVirtualSequence(composed, vseq("smoke")), /leaves out, without a word/);
+    assert.ok(ops.addTest(composed, "t2").includes("t2"));
+  });
+});
+
+test("generator version (review): the clock units of a composition's top and its clocked blocks (quick-uvm >= 1.4.0)", () => {
+  const top = ops.parseQuvm(ops.createSubenvs(benchWithAgents(), COMP_SUBS)); // clock 10 ns
+  const ps = { dut: { name: "blk", clock: "clk", reset: "rst_n" }, clock: { period: 4000, unit: "ps" }, agents: [{ name: "a" }] };
+  const ns = { ...ps, clock: { period: 10, unit: "ns" } };
+  const comb = { dut: { name: "c", combinational: true }, agents: [{ name: "b" }] };
+  withGenerator("1.4.0", () => {
+    assert.deepEqual(ops.compositionClockUnitMismatch(top, { p1: ps, c1: ps }), { top: "ns", blocks: "ps" });
+    assert.equal(ops.compositionClockUnitMismatch(top, { p1: ns, c1: ns }), null);
+    // a block with no `clock:` is in ns (the default)
+    assert.equal(ops.compositionClockUnitMismatch(top, { p1: { ...ps, clock: undefined }, c1: ns }), null);
+    // nothing on the top's clk (no agent, every block clocked): its unit is not used
+    assert.equal(ops.compositionClockUnitMismatch({ ...top, agents: [] }, { p1: ps, c1: ps }), null);
+    // ...but a combinational block is on it
+    assert.deepEqual(ops.compositionClockUnitMismatch({ ...top, agents: [] }, { p1: ps, c1: comb }), { top: "ns", blocks: "ps" });
+    // unknown or nested blocks: nothing is claimed
+    assert.equal(ops.compositionClockUnitMismatch(top, { p1: ps }), null);
+    assert.equal(ops.compositionClockUnitMismatch(top, { p1: ps, c1: { ...ps, subenvs: [{ name: "x" }] } }), null);
+  });
+  withGenerator("1.3.0", () => assert.equal(ops.compositionClockUnitMismatch(top, { p1: ps, c1: ps }), null));
+});
+
+test("vipAgentReset: from the manifest of a 1.4.0 VIP, from the interface of an older one, nothing claimed otherwise", () => {
+  const manifest = (reset) => `qvip_version: 1\nagents:\n  io:\n    package: io_pkg\n    filelist: io_pkg.f\n    interface: io_if\n${reset ? `    reset: ${reset}\n` : ""}    config: {name: io}\n`;
+  assert.equal(ops.vipAgentInterface(manifest(), "io"), "io_if");
+  assert.equal(ops.vipAgentInterface(manifest(), "nope"), null);
+  // 1.4.0 writes the key
+  assert.equal(ops.vipAgentReset(manifest("rst_n"), "io", null), "rst_n");
+  // an older manifest says nothing: the generated interface does
+  const iface = (ports) => `// header\n// interface io_if (input clk, input fake);\ninterface io_if ${ports};\n  logic x;\nendinterface\n`;
+  assert.equal(ops.vipAgentReset(manifest(), "io", iface("(input clk, input rst_n)")), "rst_n");
+  assert.equal(ops.vipAgentReset(manifest(), "io", iface("(input clk)")), null, "no reset");
+  assert.equal(ops.vipAgentReset(manifest(), "io", iface("#(parameter W = 8) (input clk, input arst_ni)")), "arst_ni");
+  assert.equal(ops.vipAgentReset(manifest(), "io", null), undefined, "neither says");
+  assert.equal(ops.vipAgentReset(manifest(), "io", "not an interface"), undefined);
+  assert.equal(ops.vipAgentReset("agents: [", "io", null), undefined, "an unreadable manifest");
+});
+
+test("replicas need the flat layout: the wall, both ways in, and the repair (QuickUVM#125)", () => {
+  // quick-uvm 1.4.0: "`replicas` (agent 'cmd') is supported on the default
+  // `layout: flat` only"; 1.3.0 generated a packaged env that did not compile
+  const flat = benchWithAgents();
+  const packaged = ops.setBenchField(flat, "layout", "packaged");
+  assert.throws(() => ops.setAgentField(packaged, "cmd", "replicas", 2), /"cmd" needs the flat layout/);
+  assert.throws(() => ops.setAgentField(packaged, "cmd", "replicas", "2"), /needs the flat layout/, "a count is read as the generator reads it");
+  const replicated = ops.setAgentField(flat, "cmd", "replicas", 2);
+  assert.throws(() => ops.setBenchField(replicated, "layout", "packaged"), /needs the flat layout/);
+  // a VIP emits agent packages, no env package: not refused
+  const vip = ops.setBenchField(ops.setBenchField(flat, "kind", "vip"), "layout", "packaged");
+  assert.equal(ops.parseQuvm(ops.setAgentField(vip, "cmd", "replicas", 2)).agents[0].replicas, 2);
+  // by hand: another edit goes through, and so does each way out
+  const hand = byHand(packaged, "    interface: cmd_if\n", "    interface: cmd_if\n    replicas: 3   # mine\n");
+  assert.equal(ops.parseQuvm(ops.setAgentField(hand, "rsp", "active", false)).agents[1].active, false);
+  assert.equal(ops.parseQuvm(ops.setAgentField(hand, "cmd", "replicas", 4)).agents[0].replicas, 4, "the agent was already replicated");
+  assert.equal(ops.parseQuvm(ops.setAgentField(hand, "cmd", "replicas", 1)).agents[0].replicas, undefined);
+  assert.equal(ops.parseQuvm(ops.setBenchField(hand, "layout", "flat")).layout, undefined);
+  assert.equal(ops.setAgentField(hand, "cmd", "replicas", 3), hand, "the value it has: the original text");
+  assert.throws(() => ops.setAgentField(hand, "rsp", "replicas", 2), /"rsp" needs the flat layout/, "a SECOND agent is new");
+  // the panel's reason, and what the finding reads
+  assert.match(ops.replicasForbids(ops.parseQuvm(packaged)), /switch the layout to flat/);
+  assert.equal(ops.replicasForbids(ops.parseQuvm(flat)), null);
+  assert.equal(ops.replicasForbids(ops.parseQuvm(vip)), null);
+  assert.deepEqual(ops.replicasWherePackaged(ops.parseQuvm(hand)), ["cmd"]);
+  assert.deepEqual(ops.replicatedAgents({ agents: [{ name: "a", replicas: "2" }, { name: "b", instances: [{ name: "b0" }] }, { name: "c", replicas: 1 }, null, 5] }), ["a", "b"]);
+});
+
 if (failures) {
   console.error(`\n${failures} tests failed`);
   process.exit(1);
