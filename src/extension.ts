@@ -57,6 +57,9 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.languages.createDiagnosticCollection("quickuvm-config");
   const generateDiags =
     vscode.languages.createDiagnosticCollection("quickuvm-generate");
+  // on the GENERATED files: the marked sections a regeneration left behind
+  const sectionDiags =
+    vscode.languages.createDiagnosticCollection("quickuvm-sections");
   const tree = new HierarchyProvider();
   // the generation state feeds the row actions (Generate / Regenerate / none)
   const vtree = new VerificationProvider(
@@ -78,7 +81,7 @@ export function activate(context: vscode.ExtensionContext): void {
     config,
     log,
     generateDiags,
-    new StaleSections(log, context.workspaceState)
+    new StaleSections(log, context.workspaceState, sectionDiags)
   );
   const layout = new LayoutStore(log);
   // docs/07 line 1 — the "not generated" star on the verification tree, driven by
@@ -217,7 +220,7 @@ export function activate(context: vscode.ExtensionContext): void {
     DiagramPanel.current?.postStatus();
   });
   context.subscriptions.push(
-    log, slangDiags, configDiags, generateDiags, tree, vtree, backend, config,
+    log, slangDiags, configDiags, generateDiags, sectionDiags, tree, vtree, backend, config,
     layout, genState, genDeco, resolve, findDeco, yamlLink, trace,
     onGestureApplied((e) => void yamlLink.afterGesture(e.uri, e.span, e.version)),
     vscode.window.registerFileDecorationProvider(genDeco),
