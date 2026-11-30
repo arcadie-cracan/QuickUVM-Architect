@@ -28,7 +28,13 @@ import { confirmGesture, PreviewProvider } from "./previewdiff";
 import { probeCoverageAllowed, proposeProbe } from "./probe";
 import { connectedIface } from "./proposals";
 import type { ProposalApply } from "./protocol";
-import { scoreboardNodeIds, type QuvmAgent, type QuvmConfig } from "./quickuvm";
+import {
+  boundaryClockUndriven,
+  compositionForbids,
+  scoreboardNodeIds,
+  type QuvmAgent,
+  type QuvmConfig,
+} from "./quickuvm";
 import type { SignalField } from "./signals";
 import {
   configFileOf,
@@ -220,6 +226,17 @@ export class Actions {
     const created = this.config.justCreated;
     if (await this.config.apply((t) => ops.setDut(t, spec))) {
       this.log.appendLine(`[actions] setDut ${inst.module} -> ${uri.fsPath}`);
+      if ((this.config.current.subenvs?.length ?? 0) >= 2) {
+        // the clock and the reset just picked were NOT written: the top of a
+        // composition stays the shell (`setDut`), and a gesture that drops an
+        // answer says so
+        void vscode.window.showInformationMessage(
+          vscode.l10n.t(
+            "QuickUVM Architect: “{0}” is the top of a composition — it stays a combinational shell (no clock or reset of its own: the blocks carry theirs).",
+            inst.module
+          )
+        );
+      }
       if (created) {
         // The skeleton reached DISK the moment the file was created, but the `dut:`
         // only reached the buffer. Losing that buffer leaves a config that is not
@@ -902,6 +919,16 @@ export class Actions {
     if (!topUri) {
       return;
     }
+    // what QuickUVM refuses on a composition's top (coverage, a single-stream
+    // scoreboard, a probe, …): said BEFORE the block list is shown and anything
+    // is created — the mutation below is the wall, this is the same answer early
+    const refusal = ops.compositionRefusal(await this.config.readText());
+    if (refusal) {
+      void vscode.window.showErrorMessage(
+        vscode.l10n.t("QuickUVM Architect: {0}", refusal)
+      );
+      return;
+    }
 
     // the selection -> child instances: the folds are unfolded, the interfaces are skipped
     const rels = [...new Set(nodeIds.flatMap(expandFold))];
@@ -1119,13 +1146,30 @@ export class Actions {
 
     // A bench that keeps its own agents AND composes subenvs is VALID in
     // QuickUVM 1.0 (assumption A9 lifted): the own agents become boundary agents
-    // (H2), wired at the subsystem boundary — `createSubenvs` already preserves
-    // them (it keeps the top clock only in this hybrid case). So there is no
-    // rejection to guard against: we compose directly, no blocking modal.
+    // (H2), wired at the subsystem boundary — `createSubenvs` preserves them.
+    // The top itself becomes a combinational shell, with agents or without
+    // (quick-uvm refuses a clocked top on a composition), and what a
+    // composition's top cannot have was refused above.
 
     // 2. the subenvs entries into the top config (a single WorkspaceEdit)
     if (await this.config.apply((t) => ops.createSubenvs(t, specs))) {
       const notes: string[] = [];
+      // (the shell comes with the second block: one block changes nothing yet)
+      if (
+        ops.parseQuvm(topOld).dut?.combinational !== true &&
+        this.config.current.dut?.combinational === true
+      ) {
+        notes.push(
+          vscode.l10n.t(
+            "the top is now a combinational shell — a composition instantiates the blocks' DUTs, not its own"
+          )
+        );
+      }
+      // said here too, not only in Problems: the gesture just made the state
+      const noClock = boundaryClockUndriven(this.config.current, this.config.childConfigs);
+      if (noClock) {
+        notes.push(vscode.l10n.t("its own agents ({0}) get no clock from quick-uvm while every block is clocked — the bench would generate and its test never end (see Problems)", noClock.agents.join(", ")));
+      }
       if (creations.length) {
         notes.push(
           vscode.l10n.t(
@@ -1475,24 +1519,49 @@ export class Actions {
     const src = source;
     const others = agents.filter((a) => a !== src);
     const NONE = vscode.l10n.t("None — single-stream");
+    // On a composition a scoreboard compares two streams, in order (docs/03):
+    // what the mutation would refuse is not asked — no "None", no strategy.
+    const twoStreamOnly = compositionForbids(cfg.current, "single-stream");
+    if (twoStreamOnly && others.length === 0) {
+      // The blocks' agents (`<subenv>.<agent>`) are known only for the ACTIVE
+      // configuration: a per-file editor on another file sees the top's own
+      // agents alone, and "no second agent" was false there whenever the
+      // blocks have agents (review).
+      void vscode.window.showErrorMessage(
+        cfg === this.config
+          ? vscode.l10n.t(
+              "QuickUVM Architect: a composition's scoreboard compares two streams, and no second agent was found — the top has one of its own, and no block's configuration with an agent could be read."
+            )
+          : vscode.l10n.t(
+              "QuickUVM Architect: a composition's scoreboard compares two streams, and this editor sees one agent. The agents of the blocks (<subenv>.<agent>) are offered from the diagram panel, when this file is the active configuration."
+            )
+      );
+      return;
+    }
     let monitor: string | undefined;
     if (others.length) {
       const monPick = await vscode.window.showQuickPick(
         [
-          {
-            label: NONE,
-            description: vscode.l10n.t(
-              "check {0}'s own outputs against the prediction",
-              src
-            ),
-          },
+          ...(twoStreamOnly
+            ? []
+            : [
+                {
+                  label: NONE,
+                  description: vscode.l10n.t(
+                    "check {0}'s own outputs against the prediction",
+                    src
+                  ),
+                },
+              ]),
           ...others.map(item),
         ],
         {
           title: vscode.l10n.t("Scoreboard — compare the prediction from “{0}” AGAINST?", src),
-          placeHolder: vscode.l10n.t(
-            "a second agent whose observed stream is compared, or None"
-          ),
+          placeHolder: twoStreamOnly
+            ? vscode.l10n.t(
+                "the agent whose observed stream is compared (a composition's scoreboard has two streams)"
+              )
+            : vscode.l10n.t("a second agent whose observed stream is compared, or None"),
         }
       );
       if (monPick === undefined) {
@@ -1506,7 +1575,7 @@ export class Actions {
 
     let match: "in_order" | "out_of_order" = "in_order";
     let matchKey: string | undefined;
-    if (monitor) {
+    if (monitor && !twoStreamOnly) {
       const IN = vscode.l10n.t("In order (FIFO pair)");
       const OOO = vscode.l10n.t("Out of order (keyed pool — a reordering DUT)");
       const mPick = await vscode.window.showQuickPick([IN, OOO], {
@@ -1843,6 +1912,16 @@ export class Actions {
               .filter(Boolean)
           );
           taken.add(cfg.current.dut?.clock || "clk");
+          // asked BEFORE the name: the Signals view's "+" and the command reach
+          // this on a composition too (the panel's button is disabled there)
+          const noList =
+            Array.isArray(cfg.current.clock) && cfg.current.clock.length
+              ? null
+              : compositionForbids(cfg.current, "clock-list");
+          if (noList) {
+            void vscode.window.showErrorMessage(vscode.l10n.t("QuickUVM Architect: {0}", `a clock domain — ${noList}`));
+            return;
+          }
           const name = await vscode.window.showInputBox({
             title: vscode.l10n.t("New clock domain"),
             value: "sck",
@@ -2116,6 +2195,14 @@ export class Actions {
               .filter(Boolean)
           );
           taken.add(cfg.current.dut?.reset || "rst_n");
+          const noList =
+            Array.isArray(cfg.current.reset) && cfg.current.reset.length
+              ? null
+              : compositionForbids(cfg.current, "reset-list");
+          if (noList) {
+            void vscode.window.showErrorMessage(vscode.l10n.t("QuickUVM Architect: {0}", `a reset domain — ${noList}`));
+            return;
+          }
           const name = await vscode.window.showInputBox({
             title: vscode.l10n.t("New reset domain"),
             value: "srst_n",

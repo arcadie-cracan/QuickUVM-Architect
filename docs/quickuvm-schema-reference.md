@@ -631,12 +631,80 @@ generated trees on this commit.
 2. **≥2 subenvs** per level (wall, §2-A10). Nesting OK; the ≥2 rule applies per
    level (§2-A12).
 3. **Hybrid is legal (new)**: the top may declare its own `agents` (boundary
-   agents). A pure subsystem (no agents) remains the common case; the container
-   `dut` there is a combinational shell (`combinational: true, reset: ''`).
-   Note: a synthetic top with a clocked `dut` and no boundary agents fails
-   generation's phantom-clock self-check
-   (`tb_top.sv: clock 'clk' is not connected to the DUT …` — a *generation-time*
-   error, after validation).
+   agents). The container `dut` is a combinational shell (`combinational:
+   true, reset: ''`) — **with boundary agents too** (re-probed on 1.3.0, Nov
+   2026): a clocked top fails generation's phantom-clock self-check
+   (`tb_top.sv: clock 'clk' is not connected to the DUT …` — a
+   *generation-time* error, after validation) whether it has agents or not,
+   and whether the blocks are clocked or combinational. (This note used to
+   say "a clocked `dut` and no boundary agents": the case with agents had not
+   been probed, and Architect kept the clock of such a top.) Architect's
+   `createSubenvs` makes the top a shell, agents or not, with the second
+   block; `setDut` keeps it.
+   **The boundary agents' clock** (simulated on Xcelium 25.09, Nov 2026): the
+   subsystem top instantiates their interfaces on `clk`
+   (`cmd_if cmd_if_inst (clk);`) and declares and drives that net only when
+   no leaf is clocked, or when at least one leaf is combinational
+   (`subenv_top.sv.j2`). With EVERY leaf clocked each has its own
+   `<leaf>_clk`, and `clk` is an implicit wire: exit 0, `*W,CSINFI implicit
+   wire has no fanin (tb_top.clk)` at elaboration, `z` for the whole run, no
+   `$finish` after 5 ms. An earlier version of this note said the interfaces
+   "take the shell's pacing clock" — true with a combinational block, and the
+   only case that had been generated. Architect reports it
+   (`boundary-clock-undriven`); the note for the generator is
+   `docs/upstream-quickuvm-composition-findings.md` (QuickUVM#140).
+   **What the top of a composition cannot have** — each probed on 1.3.0 (a
+   combinational top with two boundary agents and two blocks, then the one
+   change); Architect holds them in `compositionViolations`
+   (`src/quickuvm.ts`) and refuses both to MAKE a composition of such a bench
+   and to ADD one of them to a bench that already is a composition
+   (`test:e2e` scenario 21):
+   `analysis.coverage`, bare or rich (``a `subenvs` top does not wire
+   `analysis.coverage` (this slice) — coverage belongs on the child blocks.``;
+   a rich entry: `a `subenvs` top must not set register_model/coverage_models`);
+   a single-stream scoreboard (`a composition scoreboard is two-stream — name
+   a `monitor:` endpoint`); a scoreboard with `match: out_of_order`,
+   `match_key`, `max_latency`, `window` or `reference_model: {language: c}`
+   (`match/match_key/max_latency/window/reference_model are not supported on
+   a composition scoreboard yet (cross-block sets are in-order two-stream SV
+   this slice).`); `probes` (``whitebox `probes` are not yet supported on a
+   subsystem bench (`subenvs`)``); `regress`, an empty mapping included
+   (`` `regress` is not yet supported on a subsystem bench (`subenvs`)``);
+   `register_model`; a `clock:` or `reset:` LIST (``a subsystem (`subenvs`)
+   bench must not declare top-level `clock:`/`resets:` lists``); a boundary
+   agent with `mode: responder` (``boundary agent 't2': `mode: responder` is
+   not supported at a subsystem top yet``), with `parameters`
+   (`parameters/instances/replicas are not supported at a subsystem top yet`)
+   or with `replicas` > 1 (refused earlier, by the replicas rules: `must be
+   the SOLE agent for now`, or `needs `reset: {external: true}`` on a sole
+   agent); `kind: vip` (`these sections would be silently dropped from the
+   output: ['connections', 'subenvs']`). `instances` was not probed on its
+   own (it requires `parameters`).
+   **Accepted on the top** (each generates): a two-stream scoreboard between
+   two boundary agents, or from a boundary agent to a block's agent, also
+   with `match: in_order` / `reference_model: {language: sv}` spelled out and
+   without a name; `analysis: {}` and empty lists (`clock: []`, `reset: []`
+   and `probes: []` included: the generator tests truthiness); `tests` with
+   `num_items`, an agent's sequence library; a passive boundary agent, one
+   with an inout, an enum, a constraint, `seq_item_style: field_macros` or
+   its own `clock:` key; `dut.unverified_ports`; a `clock:` mapping;
+   `kind: selftest`; `dut.reset` left on a combinational top (ignored), but
+   not `reset: {external: true}` without a reset port (`requires dut.reset to
+   name the reset port`), nor an agent's own `reset:` key (`agent 'cmd' names
+   reset 'rst_n', which is not a declared reset (none).`), nor `layout: flat`
+   (`` `subenvs` require `layout: packaged` ``).
+   **Accepted and LEFT OUT** (exit 0, nothing said; each read in the
+   generated files — an earlier version of this list had them under
+   "Accepted"): a declared virtual sequence gets no file and a test's `vseq:`
+   is not started; a test's `sequence:` is not started (the library
+   sequence's file is generated); `auto_virtual_sequences: false` and
+   `auto_vseq_mode: sequential` change nothing — the test always starts
+   `<top>_vseq`, every default sequence in a `fork … join`; a `from_vip`
+   boundary agent is generated again in the bench (`-f <agent>_pkg.f`)
+   instead of being referenced; a top-level `sim:` block loses `compile.f`.
+   `resolve` reports `wired: false` for the virtual sequence. Architect
+   treats the first five as walls, said apart from the refused ones
+   (`ignoredOnComposition`, `test:e2e` scenario 21 with a control each).
 4. **Namespace**: `dut.name`s unique across blocks and vs the top;
    agent/interface/transaction/sequence names unique across **distinct**
    configs (both walls verbatim in §2-A11). Same-config reuse is auto-namespaced

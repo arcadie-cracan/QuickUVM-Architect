@@ -156,6 +156,75 @@ Implementation (Jul 2026, the `createSubenv` action):
 - the mutation ensures `layout: packaged` on the top config (composition
   requires it: every child block is a reusable env package; validated by
   QuickUVM);
+- the top becomes a **combinational shell** (`dut: {combinational: true,
+  reset: ''}`, the single `reset:` mapping removed) — **with agents of its own
+  too**, which stay as the composition's boundary agents (Nov 2026): the
+  subsystem's tb_top instantiates the blocks' DUTs, never the top's, and
+  quick-uvm refuses a clocked top there (`clock 'clk' is not connected to the
+  DUT`; probed on 1.3.0 with and without boundary agents, with combinational
+  and with clocked blocks). The first implementation kept the clock of a top
+  that had agents, and "Create subenv" on any clocked bench with an agent wrote
+  a bench that did not generate. The success message says that the top is now a
+  shell when it was not one before. The shell comes with the SECOND block: one
+  block is no composition yet (QuickUVM refuses fewer than two), and the top
+  keeps its clock and reset until then. **"Set as DUT" on a composed top keeps
+  the shell** (`setDut`): it sets the name, and says that the clock and the
+  reset it asked about were not written;
+- **the shell does not give the top's own agents a clock when every block is
+  clocked** (found by the adversarial review; simulated): quick-uvm 1.3.0
+  puts their interfaces on `clk` and declares that net only when a composed
+  block is combinational. Over sequential blocks — what the skeletons of
+  "Create subenv" are — the bench generates, elaborates with a warning, and
+  its test never ends. No shape of the top avoids it; Architect reports it
+  (`boundary-clock-undriven`, an error on the top's agents, and a line in the
+  gesture's closing message) and names the two ways out: a `clk` declared by
+  hand in a marked section of the generated top, or a top without agents.
+  `docs/upstream-quickuvm-composition-findings.md` has the run and the note
+  for the generator (QuickUVM#140);
+- what QuickUVM refuses on a composition's top is refused by the gesture
+  BEFORE the block list is shown and before any block config is created, all
+  of it named in one message (`compositionBlockers` in `src/quickuvm.ts`, held
+  by the `createSubenvs` mutation; the host asks through
+  `compositionRefusal`): coverage (`analysis.coverage`, bare or rich), a
+  single-stream scoreboard, a scoreboard with `match: out_of_order` /
+  `match_key` / `max_latency` / a window / a C predictor, a probe, a
+  `regress:` block, a register model, a `clock:` or `reset:` list, a
+  responder, replicated or parameterized agent, `kind: vip`, an agent that
+  names a `reset:` (the shell declares none). Nothing is
+  removed for the user (decided Nov 2026: refuse and name, not a cascade):
+  coverage and probes belong to the blocks' configurations, a scoreboard is
+  given a monitor first;
+- a second family is refused by the gesture although the generator accepts it:
+  what a composition **leaves out without a word** (exit 0; the review's
+  finding — the first cut listed virtual sequences as accepted). A
+  composition's test always runs the generated top sequence, every block's
+  and boundary agent's default sequence in a `fork … join`: a declared
+  virtual sequence gets no file, a test's `vseq:` / `sequence:` is not
+  started, `auto_virtual_sequences: false` and `auto_vseq_mode: sequential`
+  change nothing, and a `from_vip` agent is generated again in the bench
+  instead of being referenced. A bench that silently runs other stimulus is
+  worse than a refusal; the message says them apart from the refused things
+  ("On a composition QuickUVM leaves out, without a word, …"). What the
+  BLOCKS' own configurations may not have (a register model, two clocks) is
+  not asked: the gesture reads the top;
+- the same walls hold from the other side: a gesture that would ADD one of
+  those things to a bench that already is a composition is refused with the
+  same message, and writes nothing — "Coverage collector", a single-stream
+  scoreboard, a scoreboard's monitor taken away or `match: out_of_order` /
+  `max_latency` / a window / a C predictor set on it, "Create probe", the
+  regression and register-model sections, a second clock or reset domain, an
+  agent made a responder or replicated, `kind: vip` (the mutations return
+  through `compGuarded` in `src/yamlops.ts`; the list is in docs/05), and
+  the panel does not offer it there: the choice is disabled, with the reason
+  under it (`compositionForbids`). A
+  two-stream scoreboard — between boundary agents, to a block's agent, or
+  cross-block — is what a composition has, and is written;
+- only what an edit INTRODUCES is refused, judged per violation
+  (`CompositionViolation.key` — one per covered agent, per scoreboard option,
+  per probe): a composition that already has such a thing (written by hand, or
+  by a gesture before these walls) takes one more block, and is repaired one
+  step at a time — taking one covered agent or one scoreboard option away
+  changes the phrase of what is left, which is not a new violation;
 - the block configs that are created do not disturb the active config:
   discovery is stable (the active file stays active as long as it exists), and
   the initial choice among several files excludes those referenced as

@@ -455,6 +455,9 @@ export class ConfigService implements vscode.Disposable {
       }
       res = checkConfig(ydoc, this.current, this.model, {
         composedChild,
+        // read just above (`loadChildAgents`): what a composition's own agents
+        // get from the generator depends on the blocks
+        blocks: this.childConfigs,
         // quick-uvm runs on this machine: names that differ only by letter
         // case are one generated file where the file system ignores case
         caseInsensitiveFs: process.platform === "win32" || process.platform === "darwin",
@@ -858,6 +861,12 @@ function findingMessage(f: Finding): string {
         String(p.sb),
         String(p.agent),
         String(p.first)
+      );
+    case "boundary-clock-undriven":
+      return vscode.l10n.t(
+        "The agents of this top ({0}) get no clock from quick-uvm: it instantiates the interfaces of a composition's own agents on `clk`, and declares and drives that net only when at least one composed block is combinational — here every block ({1}) is clocked. The bench would generate and elaborate with a warning, the clock would stay undriven, and the test would never end. Until the generator declares it: declare and drive `clk` by hand in a marked section of the generated top that comes before the interfaces (`logic clk; clkgen #(10) ck (clk);` in the first `reset_generator_…` section — kept across regeneration), or keep the top without agents of its own.",
+        String(p.agents),
+        String(p.blocks)
       );
     case "constraint-semicolon":
       return p.port !== undefined

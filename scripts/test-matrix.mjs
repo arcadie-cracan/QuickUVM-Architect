@@ -234,4 +234,51 @@ test("worth offering: from about 4x4 upwards", () => {
   assert.equal(worthOffering(connectionsMatrix(TOP, CHILDREN)), true, "3 x 6 = 18");
 });
 
+test("analysis on a composition: no collector is offered, a monitor is moved but not cleared — the host would refuse both", () => {
+  // the top of a composition (docs/03): a boundary agent pair, its two-stream
+  // scoreboard, and a collector written by hand on cmd
+  const top = {
+    agents: [{ name: "cmd" }, { name: "rsp" }, { name: "aux" }],
+    subenvs: [{ name: "p1", config: "p.quickuvm.yaml" }, { name: "c1", config: "c.quickuvm.yaml" }],
+    analysis: { coverage: ["cmd"], scoreboards: [{ name: "sb1", source: "cmd", monitor: "rsp" }] },
+  };
+  const m = analysisMatrix(top);
+  // coverage: adding is not offered, with the reason; what is there can still go
+  assert.match(at(m, "rsp", "coverage").disabled, /not on a composition .* wires no collector/);
+  assert.equal(at(m, "rsp", "coverage").click, undefined);
+  assert.equal(at(m, "rsp", "coverage").title, at(m, "rsp", "coverage").disabled);
+  assert.equal(at(m, "cmd", "coverage").click.action, "deleteComponent");
+  // the monitor: clearing it would leave a single-stream scoreboard
+  assert.match(at(m, "rsp", "sb0.monitor").disabled, /compares two streams.*click another agent to move the monitor/);
+  assert.equal(at(m, "rsp", "sb0.monitor").click, undefined);
+  assert.deepEqual(at(m, "aux", "sb0.monitor").click.args, { name: "sb1", field: "monitor", value: "aux" });
+  assert.deepEqual(at(m, "aux", "sb0.source").click.args, { name: "sb1", field: "source", value: "aux" });
+  // a single-stream scoreboard that is there (by hand) can be GIVEN a monitor
+  const single = { ...top, analysis: { scoreboards: [{ name: "sb1", source: "cmd" }] } };
+  assert.deepEqual(at(analysisMatrix(single), "rsp", "sb0.monitor").click.args, { name: "sb1", field: "monitor", value: "rsp" });
+  // the same bench without blocks: every one of these cells is live
+  const flat = { ...top, subenvs: [] };
+  assert.equal(at(analysisMatrix(flat), "rsp", "coverage").click.action, "addCoverage");
+  assert.deepEqual(at(analysisMatrix(flat), "rsp", "sb0.monitor").click.args, { name: "sb1", field: "monitor", value: "" });
+});
+
+test("analysis on a composition with no `analysis:` key: the composition's reason, not implicit mode's", () => {
+  // nothing is inferred on a composition, so there is no inferred set to
+  // materialise: the cells say what is true there
+  const top = {
+    agents: [{ name: "cmd" }, { name: "rsp" }],
+    subenvs: [{ name: "p1", config: "p.quickuvm.yaml" }, { name: "c1", config: "c.quickuvm.yaml" }],
+  };
+  for (const cfg of [top, { ...top, analysis: null }]) {
+    const m = analysisMatrix(cfg);
+    assert.equal(m.note, undefined);
+    assert.match(at(m, "cmd", "coverage").disabled, /not on a composition .* wires no collector/);
+    assert.doesNotMatch(at(m, "cmd", "coverage").disabled, /implicit mode/);
+  }
+  // the same bench without blocks is in implicit mode, as before
+  const flat = analysisMatrix({ agents: top.agents });
+  assert.match(flat.note, /implicit mode/);
+  assert.match(at(flat, "cmd", "coverage").disabled, /implicit mode/);
+});
+
 console.log(`\ntest-matrix: ${passed} tests passed.`);

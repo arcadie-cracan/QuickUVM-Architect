@@ -30,7 +30,12 @@
 // reason it is not, which the canvas shows as a hint.
 
 import type { ActionKind } from "../protocol";
-import { scoreboardNodeIds, type QuvmConfig, type QuvmScoreboard } from "../quickuvm";
+import {
+  compositionForbids,
+  scoreboardNodeIds,
+  type QuvmConfig,
+  type QuvmScoreboard,
+} from "../quickuvm";
 import type { TbNode, TbScene } from "./tbscene";
 
 export type WireOrigin =
@@ -450,7 +455,9 @@ export function wireChoicesOnCanvas(
     const covered = scene.nodes.some(
       (n) => n.id === `cov:${origin.agent}` && !n.inferred
     );
-    if (!covered) {
+    // ... and never on a composition, whose top wires no collector (the host
+    // would refuse it; the scoreboard stays — the host asks for its monitor)
+    if (!covered && compositionForbids(config, "coverage") === null) {
       out.push({
         label: `Coverage on ${origin.agent}`,
         action: "addCoverage",

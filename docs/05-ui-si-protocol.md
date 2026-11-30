@@ -1067,7 +1067,59 @@ confirmation) adds its messages here as well, at implementation time.
    schematic view — instances or folds, expanded into their members — or the
    `quickuvm.createSubenv` command in the palette); a multi-select
    confirmation with the summary of the new block configs and of the H1
-   constraints (docs/03).
+   constraints (docs/03). A top that has something a composition's top cannot
+   have (coverage, a single-stream or customised scoreboard, a probe, a
+   regression, a register model, clock / reset lists, a responder, replicated
+   or parameterized agent — docs/03) is refused with all of it named, before
+   the list is shown — and so is what a composition would leave out without a
+   word (a virtual sequence, a test's own sequence, the automatic-sequence
+   settings, a VIP agent), said apart; with the second block a top with a
+   clock becomes a combinational shell, its agents kept as boundary agents,
+   and the success message says so — and says, when every block is clocked,
+   that those agents get no clock from quick-uvm (`boundary-clock-undriven`,
+   docs/03). "Set as DUT" on a composed top keeps the shell and says that the
+   clock and reset it asked about were not written. On a
+   bench that already is a composition the gestures that would add one of
+   those things are refused the same way, by the mutation, with the reason in
+   the error message and nothing written: `addCoverage` (and the keeping /
+   materialise variants), `addScoreboard` single-stream or with a match key,
+   `setScoreboardField` (the monitor taken away, `match: out_of_order`,
+   `max_latency`, a window, a C predictor), `addProbe`, `addRegress`,
+   `addRegisterModel`, `addClockDomain`, `addResetDomain` / `resetAsList`,
+   `setAgentField` (`mode: responder`, `replicas`), `setBenchField`
+   (`kind: vip`, the automatic-sequence settings; `layout: flat` by a rule of
+   its own), `addVirtualSequence`, `setTestField` (`vseq`),
+   `setTestSequence`, `addVipAgent`. **The panel does not offer them** (`compositionForbids` in
+   `src/quickuvm.ts`, the same reasons as the refusal): on a composition the
+   Properties panel disables "Coverage collector", "Add register model…",
+   "Add regression", "Add clock domain…" / "Add reset domain…", the agent's
+   **Responder** mode and **Replicas** field, the scoreboard's "None
+   (single-stream)", "Out of order", **Max latency** and window rows, and
+   "Create probe" — each with the reason in a note under the row (a tooltip is
+   not shown on every disabled control). A choice is disabled, never the
+   value a control already shows: a hand-written composition that has an
+   out-of-order scoreboard or a responder keeps the way back. Elsewhere: the
+   "+ coverage" node tool and the wire's "Coverage on X" choice are not drawn,
+   a scoreboard's `match` / `latency` pills are drawn only where they show
+   such a value, the matrix editor's cells for a new collector and for
+   clearing a monitor are disabled with the reason, the palette lists what
+   the panel enables, and "Scoreboard" asks for the monitor without "None" and
+   without the comparison strategy. `kind: vip` was already disabled by the
+   Identity section's own rule (`kindBlockers`). From the adversarial review:
+   "Virtual sequence" and "VIP agent (by reference)…" are disabled, and so
+   are the choices of a test's **Vseq** / **Sequence** rows and of **Auto
+   vseq** / **Auto mode** (one that is already made stays, to take it away);
+   the scoreboard's **Monitor** row has no ⟲ on a composition (it was the one
+   reset INTO a refusal); with several scoreboards selected of which some have
+   a latency bound, the field is a "Remove the bound" button (a number would
+   be refused, and an empty field cannot be cleared); a `reset:` LIST on a
+   shell is shown with its "Remove" rows (the section used to stop at "no
+   reset port on the DUT"); the matrix editor of a composition with no
+   `analysis:` key gives the composition's reason, not implicit mode's; and
+   the host asks `compositionForbids` BEFORE the name of a new clock or reset
+   domain — the Signals view's "+" and the two commands reach that flow on a
+   composition, where the panel's button is disabled. Not done: a cross-block
+   scoreboard (`xsb:`) still has no editor and no delete in the panel.
 5. **The coverage indicator** (permanent in the inspector): "N/M ports mapped",
    with the list of the unmapped ports as a checklist; the states per port:
    agent X / clock-reset / explicitly ignored / unmapped.

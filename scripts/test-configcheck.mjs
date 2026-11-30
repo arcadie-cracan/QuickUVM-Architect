@@ -903,4 +903,53 @@ agents:
   assert.equal(r.text.slice(...byName[0].span), "A");
 });
 
+test("boundary-clock-undriven: a composition's own agents over blocks that are all clocked", () => {
+  // quick-uvm 1.3.0 puts their interfaces on a `clk` it declares only when a
+  // block is combinational (simulated: the net stays z, the test never ends)
+  const top = (agents = true, subs = ["p1", "c1"]) => `dut: { name: sys, clock: clk, reset: '', combinational: true }
+layout: packaged
+${agents ? `agents:
+  - name: cmd
+    interface: cmd_if
+    sequence_item: cmd_item
+    ports: { inputs: [ { name: x, width: 8 } ] }
+  - name: rsp
+    interface: rsp_if
+    sequence_item: rsp_item
+    ports: { outputs: [ { name: y, width: 8 } ] }
+` : ""}subenvs:
+${subs.map((s) => `  - { name: ${s}, config: ${s}.quickuvm.yaml }`).join("\n")}
+`;
+  const clocked = { dut: { name: "blk", clock: "clk", reset: "rst_n" }, agents: [{ name: "a" }] };
+  const comb = { dut: { name: "blk", clock: "clk", reset: "", combinational: true }, agents: [{ name: "a" }] };
+  const only = (r) => r.findings.filter((f) => f.kind === "boundary-clock-undriven");
+  const bad = check(top(), undefined, { blocks: { p1: clocked, c1: clocked } });
+  const [f] = only(bad);
+  assert.equal(only(bad).length, 1, "one finding for the bench, not one per agent");
+  assert.equal(f.severity, "error");
+  assert.deepEqual(f.params, { agents: "cmd, rsp", blocks: "p1, c1" });
+  assert.equal(f.code, undefined, "no repair inside the YAML");
+  assert.equal(bad.text.slice(...f.span), "cmd");
+
+  const silent = (text, blocks, why) => assert.equal(only(check(text, undefined, blocks === undefined ? {} : { blocks })).length, 0, why);
+  // one combinational block brings the shared `clk` (compiled: declared and driven)
+  silent(top(), { p1: clocked, c1: comb }, "a combinational block");
+  silent(top(), { p1: comb, c1: comb }, "no clocked block");
+  // YAML 1.1: `combinational: yes` is true to the generator
+  silent(top(), { p1: clocked, c1: { dut: { name: "blk", combinational: "yes" } } }, "combinational: yes");
+  // a top without agents has no interface on that net
+  silent(top(false), { p1: clocked, c1: clocked }, "a pure composition");
+  // a block that was not read, or is itself a composition: nothing is claimed
+  silent(top(), { p1: clocked }, "an unread block");
+  silent(top(), { p1: clocked, c1: null }, "an unreadable block");
+  silent(top(), { p1: clocked, c1: { ...clocked, subenvs: [{ name: "x" }, { name: "y" }] } }, "a nested composition");
+  silent(top(), undefined, "the host gave no blocks");
+  // one block is no composition the generator takes
+  silent(top(true, ["p1"]), { p1: clocked }, "one block");
+  // a half-typed file does not throw
+  for (const junk of ["subenvs: 5\nagents: 5\n", "subenvs:\n  -\n  -\nagents:\n  -\n", "subenvs: [ { name: 7 }, { name: p1 } ]\nagents: [ { name: a } ]\n"]) {
+    assert.doesNotThrow(() => check(junk, undefined, { blocks: { p1: clocked, 7: clocked } }), junk);
+  }
+});
+
 console.log(`\ntest-configcheck: ${passed} tests passed.`);

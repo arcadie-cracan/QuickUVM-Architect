@@ -41,7 +41,12 @@ import type {
   QuvmPort,
   QuvmScoreboard,
 } from "../quickuvm";
-import { cPredictorBlocker, constraintBody, scoreboardNodeIds } from "../quickuvm";
+import {
+  compositionForbids,
+  cPredictorBlocker,
+  constraintBody,
+  scoreboardNodeIds,
+} from "../quickuvm";
 import type { Instance } from "../model";
 import type { SchematicScene } from "./scene";
 import { canCollapse, type TbScene } from "./tbscene";
@@ -402,10 +407,18 @@ function tbRegisterModel(cfg: QuvmConfig): void {
 
   const rm = cfg.register_model;
   if (!rm) {
+    const why = compositionForbids(cfg, "register-model");
     ctx.root.append(
       h("div", "dim", "no register model (RAL)"),
-      button("Add register model…", true, () => ctx.postAction("addRegisterModel", {}), true)
+      button(
+        "Add register model…",
+        !why,
+        () => ctx.postAction("addRegisterModel", {}),
+        true,
+        why ?? undefined
+      )
     );
+    compositionNote("Register model", why);
   } else {
     const send = (field: string, value: string): void =>
       ctx.postAction("editRegisterModel", { field, value });
@@ -536,11 +549,13 @@ function tbRegress(cfg: QuvmConfig): void {
   const rg = cfg.regress;
   const seeded = (cfg.tests ?? []).filter((t) => t.seeds !== undefined).length;
   if (!rg) {
+    const why = compositionForbids(cfg, "regress");
     ctx.root.append(
       h("div", "dim", "no regression (Makefile)"),
-      button("Add regression", true,
-        () => ctx.postAction("toggleRegress", { value: "true" }), true)
+      button("Add regression", !why,
+        () => ctx.postAction("toggleRegress", { value: "true" }), true, why ?? undefined)
     );
+    compositionNote("Regression", why);
   } else {
     const send = (field: string, value: string): void =>
       ctx.postAction("editRegress", { field, value });
@@ -617,7 +632,10 @@ function tbResetDomains(cfg: QuvmConfig): void {
 
   // an ABSENT `dut.reset` is the generator's default `rst_n`, not "no reset" —
   // only the empty string (or no dut at all) means there is none
-  if (!cfg.dut || cfg.dut.reset === "") {
+  // — a LIST is shown whatever `dut.reset` says: on a composition's shell
+  // (`reset: ''`) a hand-written list is refused, and its rows, "Remove" and
+  // "Back to a single reset" are the way out of it
+  if (!cfg.dut || (cfg.dut.reset === "" && !isList)) {
     ctx.root.append(h("div", "dim", "no reset port on the DUT"));
     return;
   }
@@ -722,9 +740,18 @@ function tbResetDomains(cfg: QuvmConfig): void {
     }
   }
 
+  // (a list that is already there takes one more domain: nothing new is introduced)
+  const noDomains = isList ? null : compositionForbids(cfg, "reset-list");
   ctx.root.append(
-    button("Add reset domain…", true, () => ctx.postAction("editReset", { op: "add" }), true)
+    button(
+      "Add reset domain…",
+      !noDomains,
+      () => ctx.postAction("editReset", { op: "add" }),
+      true,
+      noDomains ?? undefined
+    )
   );
+  compositionNote("Reset domains", noDomains);
   if (isList && domains.length === 1) {
     ctx.root.append(
       button("Back to a single reset", true, () => ctx.postAction("editReset", { op: "collapse" }), true)
@@ -808,9 +835,18 @@ function tbClockDomains(cfg: QuvmConfig): void {
     }
   }
 
+  // (a list that is already there takes one more domain: nothing new is introduced)
+  const noDomains = isList ? null : compositionForbids(cfg, "clock-list");
   ctx.root.append(
-    button("Add clock domain…", true, () => ctx.postAction("editClock", { op: "add" }), true)
+    button(
+      "Add clock domain…",
+      !noDomains,
+      () => ctx.postAction("editClock", { op: "add" }),
+      true,
+      noDomains ?? undefined
+    )
   );
+  compositionNote("Clock domains", noDomains);
   if (isList && domains.length === 1) {
     ctx.root.append(
       button("Back to a single clock", true, () => ctx.postAction("editClock", { op: "collapse" }), true)
@@ -846,6 +882,13 @@ function tbTestsEditor(cfg: QuvmConfig): void {
       }
     }
   }
+  // on a composition every test runs the generated top sequence: a choice here
+  // would be written and not started (docs/03) — the choices are disabled, one
+  // that is already made stays, to take it away
+  const noOwnSequence = compositionForbids(cfg, "test-sequence");
+  if (vseqs.length || library.length) {
+    compositionNote("Vseq / Sequence", noOwnSequence);
+  }
   tests.forEach((t, index) => {
     const name = t.name;
     if (!name) {
@@ -877,7 +920,8 @@ function tbTestsEditor(cfg: QuvmConfig): void {
           tbSelect(
             [["", "— none —"], ...vseqs.map((v) => [v, v] as const)],
             t.vseq ?? "",
-            (v) => send("vseq", v)
+            (v) => send("vseq", v),
+            (v) => (v === "" ? null : noOwnSequence)
           )
         )
       );
@@ -900,7 +944,10 @@ function tbTestsEditor(cfg: QuvmConfig): void {
         );
         options.push([selected, vip ? `${selected} (VIP)` : `${selected} (not available)`] as const);
       }
-      const seqRow = tbPropRow("Sequence", tbSelect(options, selected, (v) => send("sequence", v)));
+      const seqRow = tbPropRow(
+        "Sequence",
+        tbSelect(options, selected, (v) => send("sequence", v), (v) => (v === "" ? null : noOwnSequence))
+      );
       seqRow.title =
         "one sequence of an agent's library, run instead of the default — a test runs this OR a virtual sequence";
       ctx.root.append(seqRow);
@@ -1005,6 +1052,8 @@ function tbBenchIdentity(cfg: QuvmConfig): void {
   topIn.addEventListener("change", () => send("top_name", topIn.value));
   ctx.root.append(tbPropRow("Top name", topIn));
 
+  // a composition's top sequence is always generated, and always parallel
+  const noAuto = compositionForbids(cfg, "auto-vseq");
   ctx.root.append(
     tbPropRow(
       "Auto vseq",
@@ -1014,7 +1063,8 @@ function tbBenchIdentity(cfg: QuvmConfig): void {
           ["false", "Off"],
         ],
         cfg.auto_virtual_sequences === false ? "false" : "true",
-        (v) => send("auto_virtual_sequences", v)
+        (v) => send("auto_virtual_sequences", v),
+        (v) => (v === "false" ? noAuto : null)
       )
     )
   );
@@ -1028,11 +1078,13 @@ function tbBenchIdentity(cfg: QuvmConfig): void {
             ["sequential", "Sequential"],
           ],
           cfg.auto_vseq_mode ?? "parallel",
-          (v) => send("auto_vseq_mode", v)
+          (v) => send("auto_vseq_mode", v),
+          (v) => (v === "sequential" ? noAuto : null)
         )
       )
     );
   }
+  compositionNote("Auto vseq", noAuto);
 
   for (const [label, field, cur, placeholder] of [
     ["Project", "project.name", cfg.project?.name ?? "", "required"],
@@ -1163,21 +1215,42 @@ const SEQ_STYLE_OPTIONS = [
   ["field_macros", "Field macros"],
 ] as const;
 
-/** A `<select>` bound to one agent field: options `[value, label]`, `cur` preselected. */
+/** A `<select>` bound to one agent field: options `[value, label]`, `cur` preselected.
+ *  `blocked` gives the reason a choice is not offered (the host would refuse
+ *  it): that option is disabled — never the one the control shows, which must
+ *  stay a way back for a hand-written file. */
 function tbSelect(
   options: readonly (readonly [string, string])[],
   cur: string,
-  onChange: (v: string) => void
+  onChange: (v: string) => void,
+  blocked?: (v: string) => string | null
 ): HTMLSelectElement {
   const sel = h("select", "prop");
   for (const [v, lbl] of options) {
     const o = h("option", "", lbl);
     o.value = v;
     o.selected = v === cur;
+    const why = v === cur ? null : (blocked?.(v) ?? null);
+    if (why) {
+      o.disabled = true;
+      o.title = why;
+    }
     sel.append(o);
   }
   sel.addEventListener("change", () => onChange(sel.value));
   return sel;
+}
+
+/**
+ * docs/03 — the reason a choice is not offered on a composition's top
+ * (`compositionForbids`), written under the row that has it: a tooltip is not
+ * shown on every disabled control, and a control that is greyed out with no
+ * word reads as broken. Nothing is appended on a bench without blocks.
+ */
+function compositionNote(what: string, why: string | null): void {
+  if (why) {
+    ctx.root.append(h("div", "note", `${what}: ${why}`));
+  }
 }
 
 /**
@@ -1628,10 +1701,14 @@ function tbAgentEditor(agent: QuvmAgent): void {
                 ) {
                   send("request_valid", oneBitSampled[0].name as string);
                 }
-              }
+              },
+              (v) => (v === "responder" ? compositionForbids(ctx.state.config, "responder") : null)
             )
           )
         );
+        if (agent.mode !== "responder") {
+          compositionNote("Responder", compositionForbids(ctx.state.config, "responder"));
+        }
         break;
       case "seq_item_style":
         ctx.root.append(
@@ -1802,7 +1879,15 @@ function tbAgentEditor(agent: QuvmAgent): void {
           (v) => send("replicas", v),
           true
         );
+        // (a count that is already there keeps its field — to take it back to 1)
+        const noReplicas =
+          (agent.replicas ?? 1) > 1 ? null : compositionForbids(ctx.state.config, "replicated");
+        if (noReplicas) {
+          repIn.disabled = true;
+          repIn.title = noReplicas;
+        }
         ctx.root.append(prow("Replicas", repIn));
+        compositionNote("Replicas", noReplicas);
         if ((agent.replicas ?? 1) > 1) {
           ctx.root.append(
             h("div", "note", "replicas needs reset: {external: true} — a shared vectored DUT binds the top reset")
@@ -1946,12 +2031,19 @@ function tbScoreboardEditor(sb: QuvmScoreboard): void {
     .map((p: QuvmPort) => p.name)
     .filter((n): n is string => Boolean(n));
   const rows = scoreboardRows(sb);
+  // a composition's scoreboard compares two streams, in order, in SystemVerilog:
+  // the choices the host would refuse are disabled (never the value shown)
+  const noSingle = compositionForbids(ctx.state.config, "single-stream");
+  const noOption = compositionForbids(ctx.state.config, "option");
   // docs/08 R16 — the PROVENANCE rule: declared / common / all
   const groups = fieldGroups(rows, sb as unknown as Record<string, unknown>, SCOREBOARD_SPEC);
   let cur: FieldInfo | undefined;
   const prow = (label: string, control: HTMLElement): HTMLElement => {
     const info = cur;
-    const reset = info?.resettable ? (): void => send(info.id, "") : undefined;
+    // on a composition the monitor's reset is the one reset INTO a refusal (a
+    // single-stream scoreboard): no glyph, as for a key another key requires
+    const resets = info?.resettable && !(info.id === "monitor" && noSingle);
+    const reset = info && resets ? (): void => send(info.id, "") : undefined;
     return tbPropRow(label, control, info, reset);
   };
 
@@ -1981,6 +2073,10 @@ function tbScoreboardEditor(sb: QuvmScoreboard): void {
         const none = h("option", "", "None (single-stream)");
         none.value = "";
         none.selected = !sb.monitor;
+        if (sb.monitor && noSingle) {
+          none.disabled = true; // a composition's scoreboard keeps a monitor
+          none.title = noSingle;
+        }
         monSel.append(none);
         for (const a of agents) {
           if (a === sb.source) {
@@ -2005,7 +2101,8 @@ function tbScoreboardEditor(sb: QuvmScoreboard): void {
                 ["out_of_order", "Out of order"],
               ],
               sb.match ?? "in_order",
-              (v) => send("match", v)
+              (v) => send("match", v),
+              (v) => (v === "out_of_order" ? noOption : null)
             )
           )
         );
@@ -2024,6 +2121,10 @@ function tbScoreboardEditor(sb: QuvmScoreboard): void {
         latIn.min = "1"; // quick-uvm: max_latency >= 1 cycle
         latIn.value = sb.max_latency != null ? String(sb.max_latency) : "";
         latIn.placeholder = "unbounded";
+        if (noOption && sb.max_latency == null) {
+          latIn.disabled = true; // (a bound that is there keeps its field — to remove it)
+          latIn.title = noOption;
+        }
         latIn.addEventListener("change", () => {
           // unparsable text reads as "" — a typo must not RESET (delete) the key
           if (!latIn.validity.badInput) {
@@ -2042,7 +2143,8 @@ function tbScoreboardEditor(sb: QuvmScoreboard): void {
             tbSelect(
               [["", "— none —"], ...sampled.map((p) => [p, p] as const)],
               sb.window?.boundary ?? "",
-              (v) => send("window.boundary", v)
+              (v) => send("window.boundary", v),
+              (v) => (v !== "" ? noOption : null)
             )
           )
         );
@@ -2052,6 +2154,10 @@ function tbScoreboardEditor(sb: QuvmScoreboard): void {
         lenIn.type = "number";
         lenIn.min = "1";
         lenIn.value = sb.window?.length != null ? String(sb.window.length) : "";
+        if (noOption && sb.window == null) {
+          lenIn.disabled = true;
+          lenIn.title = noOption;
+        }
         lenIn.addEventListener("change", () => send("window.length", lenIn.value));
         ctx.root.append(prow("Samples", lenIn));
         break;
@@ -2087,6 +2193,15 @@ function tbScoreboardEditor(sb: QuvmScoreboard): void {
   };
 
   ctx.root.append(h("h3", "", "Scoreboard properties"));
+  if (noSingle) {
+    ctx.root.append(
+      h(
+        "div",
+        "note",
+        "On a composition (a bench with subenvs) a scoreboard compares two streams, in order, and predicts in SystemVerilog — the other choices are not offered."
+      )
+    );
+  }
   if (groups.declared.length || groups.other.length) {
     tbGroupHead("Declared", groups.declared.length + groups.other.length);
     for (const f of groups.declared) {
@@ -2293,6 +2408,31 @@ function tbMultiEditor(
           if (mixed) {
             latIn.classList.add("prop-mixed");
           }
+          // on a composition no scoreboard takes a bound. All of them having
+          // one keeps the field (to change or clear it); SOME having one leaves
+          // one thing to do — take it off: a number would put a bound on those
+          // that have none (refused), and an empty field cannot be cleared
+          const forbidden = compositionForbids(ctx.state.config, "option");
+          if (forbidden && mixed) {
+            row(
+              "Max latency",
+              button(
+                "Remove the bound",
+                true,
+                () => send("max_latency", ""),
+                true,
+                "some of these scoreboards have a latency bound: this takes it off all of them"
+              ),
+              mixed
+            );
+            compositionNote("Max latency", forbidden);
+            break;
+          }
+          const noBound = f.value ? null : forbidden;
+          if (noBound) {
+            latIn.disabled = true;
+            latIn.title = noBound;
+          }
           latIn.addEventListener("change", () => {
             // text the browser cannot parse reads as "" — which would RESET the
             // key on every selected scoreboard: a typo is not a reset
@@ -2301,6 +2441,7 @@ function tbMultiEditor(
             }
           });
           row("Max latency", latIn, mixed);
+          compositionNote("Max latency", noBound);
           break;
         }
         default:
@@ -2604,13 +2745,18 @@ export function renderInspector(c: InspectorCtx): void {
     const hasActive = Boolean(
       ctx.state.config?.agents?.some((a) => a.active !== false)
     );
+    const noCoverage = compositionForbids(ctx.state.config, "coverage");
+    // not refused by the generator: left out without a word (docs/03)
+    const noVseq = compositionForbids(ctx.state.config, "vseq");
+    const noVip = compositionForbids(ctx.state.config, "vip-agent");
     ctx.root.append(h("h3", "", "Add component"));
     ctx.root.append(
       button(
         selAgent ? `Coverage for ${selAgent}` : "Coverage collector",
-        hasAgents,
+        hasAgents && !noCoverage,
         () => ctx.postAction("addCoverage", selAgent ? { agent: selAgent } : {}),
-        true
+        true,
+        noCoverage ?? undefined
       ),
       button(
         selAgent ? `Scoreboard from ${selAgent}` : "Scoreboard",
@@ -2618,13 +2764,16 @@ export function renderInspector(c: InspectorCtx): void {
         () => ctx.postAction("addScoreboard", selAgent ? { source: selAgent } : {}),
         true
       ),
-      button("Virtual sequence", hasActive,
-        () => ctx.postAction("addVirtualSequence", {}), true),
+      button("Virtual sequence", hasActive && !noVseq,
+        () => ctx.postAction("addVirtualSequence", {}), true, noVseq ?? undefined),
       // docs/07 P5 — consume an agent BY REFERENCE from a generated VIP (F2'):
       // its source is never regenerated, the VIP's filelist is chained instead
-      button("VIP agent (by reference)…", true,
-        () => ctx.postAction("addVipAgent", {}), true)
+      button("VIP agent (by reference)…", !noVip,
+        () => ctx.postAction("addVipAgent", {}), true, noVip ?? undefined)
     );
+    compositionNote("Coverage collector", noCoverage);
+    compositionNote("Virtual sequence", noVseq);
+    compositionNote("VIP agent", noVip);
     // The bench-level sections belong to the BENCH, not to a component, so they show
     // only in bench scope — no component selected, which is exactly what selecting the
     // verification tree's root node produces (its selectId is null). Previously they
@@ -2688,15 +2837,17 @@ export function renderInspector(c: InspectorCtx): void {
       // refuses with a reason if the net is not probeable (unpacked, interface, subsystem
       // bench, port already mapped to an agent).
       // `ov` is shadowed here by the net override: the DUT is taken from the overlay
+      const noProbe = compositionForbids(ctx.state.config, "probe");
       ctx.root.append(
         button(
           "Create probe",
-          Boolean(ctx.state.overlay?.dut),
+          Boolean(ctx.state.overlay?.dut) && !noProbe,
           () => ctx.postAction("createProbe", { net: selNet.name }),
           true,
-          "set the DUT first — a probe path is relative to the DUT instance"
+          noProbe ?? "set the DUT first — a probe path is relative to the DUT instance"
         )
       );
+      compositionNote("Probe", noProbe);
     }
   }
 
