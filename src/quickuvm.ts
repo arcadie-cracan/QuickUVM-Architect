@@ -708,48 +708,80 @@ export const ownAgentNames = (agent: string): Record<AgentFileName, string> => (
   sequence_item: `${agent}_seq_item`,
 });
 
-/** the agents of a configuration that name their own files: mappings with a
- *  name, a VIP reference left out (its interface and item are the VIP's) */
-function namingAgents(config: QuvmConfig): { agent: QuvmAgent; name: string; index: number }[] {
+/** Two names that are ONE file where the file system ignores letter case
+ *  (Windows, macOS): quick-uvm names its files after them, and `Bus_if.sv`
+ *  written after `bus_if.sv` replaces it (generated on Windows: "1 updated",
+ *  a `.bak.0`, and a tb_top that instantiates an interface defined nowhere). */
+export const sameFileName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+
+/** a plain word YAML 1.1 reads as a boolean or null: the generator (a 1.1
+ *  loader) refuses it as a name, so nothing is said about it here */
+const YAML11_WORD = /^(y|n|yes|no|on|off|true|false|null|~)$/i;
+
+interface NamedAgent {
+  agent: QuvmAgent;
+  name: string;
+  index: number;
+}
+
+/** the entries of `agents` that are mappings with a name, by index */
+function namedAgents(config: QuvmConfig): NamedAgent[] {
   const all: unknown[] = Array.isArray(config.agents) ? config.agents : [];
-  const out: { agent: QuvmAgent; name: string; index: number }[] = [];
+  const out: NamedAgent[] = [];
   all.forEach((a, index) => {
     const agent = a as QuvmAgent | null;
-    if (
-      agent &&
-      typeof agent === "object" &&
-      typeof agent.name === "string" &&
-      agent.name &&
-      (agent as { from_vip?: unknown }).from_vip === undefined
-    ) {
+    if (agent && typeof agent === "object" && typeof agent.name === "string" && agent.name) {
       out.push({ agent, name: agent.name, index });
     }
   });
   return out;
 }
 
-/** the agent, other than `except`, that names `name` as its `field` — or null */
+/** ... those that name their own files: a VIP reference left out (its
+ *  interface and item are in the VIP's manifest, another file) */
+const namingAgents = (config: QuvmConfig): NamedAgent[] =>
+  namedAgents(config).filter((a) => (a.agent as { from_vip?: unknown }).from_vip === undefined);
+
+/** the usable value of an agent's `interface` / `sequence_item`, or null */
+function fileNameOf(agent: QuvmAgent, field: AgentFileName): string | null {
+  const v = agent[field];
+  return typeof v === "string" && v && !YAML11_WORD.test(v) ? v : null;
+}
+
+/** The agent, other than `except`, whose `field` is the same FILE as `name`
+ *  (letter case apart) — with its own spelling — or null. */
 export function agentNaming(
   config: QuvmConfig,
   field: AgentFileName,
   name: string,
   except?: string
-): string | null {
-  const hit = namingAgents(config).find((a) => a.name !== except && a.agent[field] === name);
-  return hit ? hit.name : null;
+): { agent: string; name: string } | null {
+  for (const a of namingAgents(config)) {
+    const value = fileNameOf(a.agent, field);
+    if (a.name !== except && value !== null && sameFileName(value, name)) {
+      return { agent: a.name, name: value };
+    }
+  }
+  return null;
 }
 
-/** two agents that name one interface or one sequence item */
+/** two agents whose names are one generated file */
 export interface SharedAgentName {
   /** the LATER agent — the one whose file replaces the earlier agent's */
   agent: string;
   /** its index in `agents` */
   agentIndex: number;
-  field: AgentFileName;
-  /** the shared name */
+  /** `name`: the AGENTS' names themselves, which differ only by letter case */
+  field: AgentFileName | "name";
+  /** the later agent's spelling */
   name: string;
-  /** the earlier agent that names it too */
+  /** the earlier agent that has it too ... */
   otherAgent: string;
+  /** ... in its own spelling */
+  otherName: string;
+  /** the two spellings differ by letter case only: one file on Windows and
+   *  macOS, two files (and legal SystemVerilog) where case matters */
+  caseOnly: boolean;
 }
 
 /**
@@ -760,30 +792,83 @@ export interface SharedAgentName {
  * compile (QuickUVM#138; probed on quick-uvm 1.3.0 and elaborated with
  * Xcelium: the item shared in the flat layout `*E,DUPIDN`, packaged
  * `*E,NOTCLM`; the interface shared `*E,DUPIDN` in both). The way into it by
- * hand is an agent entry copied with only its `name` changed.
+ * hand is an agent entry copied, its name and ports changed, the two names
+ * below them forgotten (with the ports left alike the generator refuses the
+ * file for the ports, which `port-claimed` reports).
+ *
+ * Letter case: names that differ only by it are one file where the file
+ * system ignores case — generated on Windows — and two elsewhere (`caseOnly`:
+ * the caller decides the severity by platform). The same holds for two
+ * AGENTS named `Tx` and `tx` (`field: "name"`): nine files of one written
+ * over the other's.
  *
  * Read per KIND: an item named like another agent's INTERFACE is two files
  * (`.svh`, `.sv`) and elaborates, as does a name that is the DUT's — compiled
- * too, and not reported. Not read: an item named like another agent's
- * component class (`<agent>_driver`: one file again, compiled), which nobody
- * types by accident. Agents of the same NAME are the generator's own refusal.
+ * too, and not reported. On a composition top two boundary agents with the
+ * SAME ports and one item compile (each package includes the one, identical
+ * file) and are left alone.
+ *
+ * Silent where the generator refuses the file before it writes anything, so
+ * that "generates and does not compile" is not said of it: agents of one
+ * name, a replicated or multi-instance agent beside another agent, a name
+ * YAML 1.1 reads as a boolean (`on`). Not read: a VIP agent's names (they are
+ * in its manifest — a local agent that takes one of them generates two
+ * definitions and nothing here can see it), an item named like another
+ * agent's component class (`<agent>_driver`: one file again, compiled).
  * One entry per later agent and field, against the first agent of that name.
  */
 export function sharedAgentNames(config: QuvmConfig): SharedAgentName[] {
+  const named = namedAgents(config);
+  if (new Set(named.map((a) => a.name)).size !== named.length) {
+    return [];
+  }
+  if (
+    named.length > 1 &&
+    named.some((a) => Number(a.agent.replicas ?? 1) > 1 || (Array.isArray(a.agent.instances) && a.agent.instances.length > 0))
+  ) {
+    return [];
+  }
   const out: SharedAgentName[] = [];
-  const agents = namingAgents(config);
+  const byName = new Map<string, string>();
+  for (const a of named) {
+    const key = a.name.toLowerCase();
+    const owner = byName.get(key);
+    if (owner === undefined) {
+      byName.set(key, a.name);
+    } else {
+      out.push({
+        agent: a.name,
+        agentIndex: a.index,
+        field: "name",
+        name: a.name,
+        otherAgent: owner,
+        otherName: owner,
+        caseOnly: true,
+      });
+    }
+  }
+  const composition = Array.isArray(config.subenvs) && config.subenvs.length > 0;
   for (const field of AGENT_FILE_NAMES) {
-    const first = new Map<string, string>();
-    for (const a of agents) {
-      const value = a.agent[field];
-      if (typeof value !== "string" || !value) {
+    const first = new Map<string, { agent: string; value: string; ports: string }>();
+    for (const a of namingAgents(config)) {
+      const value = fileNameOf(a.agent, field);
+      if (value === null) {
         continue;
       }
-      const owner = first.get(value);
+      const ports = JSON.stringify(a.agent.ports ?? null);
+      const owner = first.get(value.toLowerCase());
       if (owner === undefined) {
-        first.set(value, a.name);
-      } else if (owner !== a.name) {
-        out.push({ agent: a.name, agentIndex: a.index, field, name: value, otherAgent: owner });
+        first.set(value.toLowerCase(), { agent: a.name, value, ports });
+      } else if (!(composition && field === "sequence_item" && value === owner.value && ports === owner.ports)) {
+        out.push({
+          agent: a.name,
+          agentIndex: a.index,
+          field,
+          name: value,
+          otherAgent: owner.agent,
+          otherName: owner.value,
+          caseOnly: value !== owner.value,
+        });
       }
     }
   }
@@ -794,34 +879,56 @@ export function sharedAgentNames(config: QuvmConfig): SharedAgentName[] {
  * Why `agent` cannot be given `createAgent`'s names (`<agent>_if`,
  * `<agent>_seq_item`) in place of the ones it shares with another agent — or
  * null (also when it shares nothing). The repair of `agent-name-shared` must
- * not move the clash: the name it would write may itself be another agent's,
- * or a library sequence's (one `.svh` for two classes, QuickUVM#129).
+ * not trade one clash for another, so the name it would write is checked
+ * against what else lands in that FILE namespace, each probed on quick-uvm
+ * 1.3.0: for the interface (`.sv`) another agent's interface, the DUT's name,
+ * a probe's name (the generator's own refusal); for the item (`.svh`) another
+ * agent's item, a library sequence, a test, a virtual sequence (QuickUVM#129:
+ * one file for two classes, or the pragma guard's baffling refusal). Not the
+ * whole list of generated names — the ones a configuration can plausibly hold.
  */
 export function ownNamesBlocker(config: QuvmConfig, agent: string): string | null {
-  const agents = namingAgents(config);
-  const mine = agents.find((a) => a.name === agent);
+  const mine = namingAgents(config).find((a) => a.name === agent);
   if (!mine) {
     return null;
   }
+  const names = (list: unknown): string[] =>
+    (Array.isArray(list) ? list : [])
+      .map((e) => (e && typeof e === "object" ? (e as { name?: unknown }).name : undefined))
+      .filter((n): n is string => typeof n === "string" && n !== "");
   for (const field of AGENT_FILE_NAMES) {
-    const value = mine.agent[field];
-    if (typeof value !== "string" || !value || agentNaming(config, field, value, agent) === null) {
+    const value = fileNameOf(mine.agent, field);
+    if (value === null || agentNaming(config, field, value, agent) === null) {
       continue;
     }
     const own = ownAgentNames(agent)[field];
     const taken = agentNaming(config, field, own, agent);
     if (taken) {
-      return `"${own}" is already the ${field === "interface" ? "interface" : "sequence item"} of agent "${taken}"`;
+      return `"${taken.name}" is already the ${field === "interface" ? "interface" : "sequence item"} of agent "${taken.agent}"`;
     }
-    if (field === "sequence_item") {
-      const all: unknown[] = Array.isArray(config.agents) ? config.agents : [];
-      for (const a of all) {
-        const lib = (a as { sequences?: unknown } | null)?.sequences;
-        const owner = (a as { name?: unknown } | null)?.name;
-        for (const s of Array.isArray(lib) ? lib : []) {
-          if (s && typeof s === "object" && (s as { name?: unknown }).name === own) {
-            return `"${own}" is already a sequence of agent "${typeof owner === "string" ? owner : "?"}"`;
-          }
+    const is = (n: string): boolean => sameFileName(n, own);
+    if (field === "interface") {
+      const dut = (config.dut as { name?: unknown } | undefined)?.name;
+      if (typeof dut === "string" && is(dut)) {
+        return `"${dut}" is the DUT's name`;
+      }
+      const probe = names((config as { probes?: unknown }).probes).find(is);
+      if (probe) {
+        return `"${probe}" is already a probe`;
+      }
+    } else {
+      const test = names(config.tests).find(is);
+      if (test) {
+        return `"${test}" is already a test`;
+      }
+      const vseq = names(config.virtual_sequences).find(is);
+      if (vseq) {
+        return `"${vseq}" is already a virtual sequence`;
+      }
+      for (const a of namedAgents(config)) {
+        const seq = names((a.agent as { sequences?: unknown }).sequences).find(is);
+        if (seq) {
+          return `"${seq}" is already a sequence of agent "${a.name}"`;
         }
       }
     }

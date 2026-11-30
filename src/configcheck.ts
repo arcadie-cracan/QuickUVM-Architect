@@ -83,11 +83,16 @@ export type FindingKind =
    *  YAML-internal rule. */
   | "sb-source-not-first"
   /** two agents name one `interface` or one `sequence_item` — {agent, field,
-   *  name, otherAgent, blocked?}, on the LATER agent. quick-uvm writes one file
-   *  per name, the second agent's over the first's: exit 0, does not compile
-   *  (QuickUVM#138). The repair gives the later agent `createAgent`'s names
-   *  (`giveAgentOwnNames`) and travels in `code`; where those are taken too
-   *  (`blocked: 1`) there is no `code`. A YAML-internal rule. */
+   *  name, otherAgent, repair? | blocked, otherName?, caseOnly?}, on the LATER
+   *  agent. quick-uvm writes one file per name, the second agent's over the
+   *  first's: exit 0, does not compile (QuickUVM#138). `repair` is the agent
+   *  `giveAgentOwnNames` can rename — the later one, or the EARLIER where the
+   *  later's conventional names are taken (an entry copied ABOVE the original)
+   *  — and travels in `code`; `blocked: 1` where neither can. `caseOnly`: the
+   *  two spellings (`name`, `otherName`) differ by letter case — one file
+   *  only where the file system ignores case, so an error there and a warning
+   *  elsewhere (`opts.caseInsensitiveFs`); `field: "name"` is that for the
+   *  agents' own names, with no repair. A YAML-internal rule. */
   | "agent-name-shared"
   /** a constraint that ends with `;` — {agent, port} for a port's `constraint:`,
    *  {agent, index} for an entry of the agent's `constraints:` list. quick-uvm
@@ -259,7 +264,12 @@ export function checkConfig(
   model: ProjectModel | undefined,
   /** `composedChild`: the file is a block config another bench composes
    *  (`subenvs[].config`) — the host knows, the file does not say */
-  opts: { composedChild?: boolean } = {}
+  opts: {
+    composedChild?: boolean;
+    /** the generator runs where letter case does not tell two files apart
+     *  (Windows, macOS): names that differ only by case are an error there */
+    caseInsensitiveFs?: boolean;
+  } = {}
 ): CheckResult {
   const cfg = shaped(rawCfg);
   const findings: Finding[] = [];
@@ -482,19 +492,25 @@ export function checkConfig(
   for (const s of usesMerge ? [] : sharedAgentNames(cfg)) {
     const node =
       ydoc.getIn(["agents", s.agentIndex, s.field], true) ?? ydoc.getIn(["agents", s.agentIndex], true);
-    const blocked = ownNamesBlocker(cfg, s.agent) !== null;
+    // the repair renames ONE agent's shared names: the later one, or the
+    // earlier where the later's conventional names are taken
+    const repair =
+      s.field === "name"
+        ? undefined
+        : [s.agent, s.otherAgent].find((a) => ownNamesBlocker(cfg, a) === null);
     findings.push({
       kind: "agent-name-shared",
       span: spanOf(node),
-      severity: "error",
+      severity: s.caseOnly && !opts.caseInsensitiveFs ? "warning" : "error",
       params: {
         agent: s.agent,
         field: s.field,
         name: s.name,
         otherAgent: s.otherAgent,
-        ...(blocked ? { blocked: 1 } : {}),
+        ...(s.caseOnly ? { otherName: s.otherName, caseOnly: 1 } : {}),
+        ...(repair ? { repair } : { blocked: 1 }),
       },
-      ...(blocked ? {} : { code: `${AGENT_NAMES_CODE}:${s.agent}` }),
+      ...(repair ? { code: `${AGENT_NAMES_CODE}:${repair}` } : {}),
     });
   }
   // a constraint with its own closing `;` — rendered `;;` (QuickUVM#131). Not

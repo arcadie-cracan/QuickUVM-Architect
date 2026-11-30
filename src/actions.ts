@@ -3780,7 +3780,12 @@ export class Actions {
    * The repair of the `agent-name-shared` finding — the badge's fix on the
    * agents' boxes and the Problems quick-fix are this one gesture: the agent
    * gets `<agent>_if` / `<agent>_seq_item` for the interface / sequence item
-   * it shares with another agent. (`apply` shows a refusal itself.)
+   * it shares with another agent. (`apply` shows a refusal itself.) The message
+   * says what the next generation over an EXISTING output folder does — read
+   * on quick-uvm 1.3.0: the files of the shared name are written again as the
+   * other agent's and keep whatever was typed in their marked sections, the
+   * renamed agent's files are new, and tb_top's DUT connections are a marked
+   * section the generator does not touch.
    */
   async giveAgentOwnNames(agent: string, cfg: TbEditTarget = this.config): Promise<void> {
     if (!agent) {
@@ -3790,7 +3795,7 @@ export class Actions {
       this.log.appendLine(`[actions] giveAgentOwnNames: ${agent}`);
       void vscode.window.showInformationMessage(
         vscode.l10n.t(
-          'QuickUVM Architect: "{0}" has an interface and a sequence item of its own now. Files already generated under the shared name stay in the output folder.',
+          'QuickUVM Architect: "{0}" has an interface and a sequence item of its own now. If the bench was already generated, review it after the next generation: the new files of "{0}" start with empty marked sections, the files of the shared name keep the code typed into theirs, and the DUT connections in tb_top are kept as they were.',
           agent
         )
       );

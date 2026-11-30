@@ -827,24 +827,21 @@ agents:
   const only = (r) => r.findings.filter((f) => f.kind === "agent-name-shared");
   const r = check(text, MODEL);
   assert.deepEqual(only(r).map((f) => [f.severity, f.params, f.code]), [
-    ["error", { agent: "b", field: "interface", name: "bus_if", otherAgent: "a" }, "quickuvm.agent-name-shared:b"],
-    ["error", { agent: "b", field: "sequence_item", name: "bus_item", otherAgent: "a" }, "quickuvm.agent-name-shared:b"],
+    ["error", { agent: "b", field: "interface", name: "bus_if", otherAgent: "a", repair: "b" }, "quickuvm.agent-name-shared:b"],
+    ["error", { agent: "b", field: "sequence_item", name: "bus_item", otherAgent: "a", repair: "b" }, "quickuvm.agent-name-shared:b"],
   ]);
   // each on the LATER agent's value of that key
   const [iface, item] = only(r);
   assert.equal(text.slice(...iface.span), "bus_if");
   assert.equal(text.slice(...item.span), "bus_item");
   assert.ok(iface.span[0] > text.indexOf("- name: b"));
-  // where the agent's own names are taken too there is no repair to offer
-  const taken = `${text}  - name: c\n    interface: b_if\n    sequence_item: c_item\n`;
-  const blocked = only(check(taken, MODEL)).filter((f) => f.params.agent === "b");
-  assert.deepEqual(blocked.map((f) => [f.params.blocked, f.code]), [[1, undefined], [1, undefined]]);
   // distinct names, a merge key, junk: nothing, and no throw
   assert.deepEqual(only(check(text.replace("interface: bus_if\n    sequence_item: bus_item\n    ports: { outputs", "interface: b_if\n    sequence_item: b_item\n    ports: { outputs"), MODEL)), []);
   assert.deepEqual(only(check(`x: &p { active: false }\n${text}`.replace("  - name: b\n", "  - <<: *p\n    name: b\n"), MODEL)), []);
   for (const junk of [
     text.replace("interface: bus_if\n    sequence_item: bus_item\n    ports: { outputs", "interface: 7\n    sequence_item: [ x ]\n    ports: { outputs"),
     text.replace("  - name: b\n", "  -\n  - name: b\n"), `${text}  - name: c\n    interface: { x: 1`,
+    `${text}tests: 5\nvirtual_sequences: x\nprobes:\n  -\n`, text.replace("ports: { inputs", "sequences: 5\n    ports: { inputs"),
   ]) {
     assert.doesNotThrow(() => check(junk, MODEL), junk);
   }
@@ -852,6 +849,58 @@ agents:
   const gap = check(text.replace("  - name: b\n", "  -\n  - name: b\n"), MODEL);
   assert.equal(gap.text.slice(...only(gap)[0].span), "bus_if");
   assert.ok(only(gap)[0].span[0] > gap.text.indexOf("- name: b"));
+  // an agent entry that is an alias has no key of its own: the span is the entry
+  const aliased = check("defs:\n  e: &e { name: b, interface: bus_if }\nagents:\n  - { name: a, interface: bus_if }\n  - *e\n", MODEL);
+  assert.equal(only(aliased).length, 1);
+  assert.equal(aliased.text.slice(...only(aliased)[0].span), "*e");
+});
+
+test("agent-name-shared: the repair names the agent that CAN be renamed, or nobody", () => {
+  const bench = (...rows) => `dut: { name: soc_top, clock: clk, reset: '' }\nagents:\n${rows
+    .map(([n, i, s], k) => `  - name: ${n}\n    interface: ${i}\n    sequence_item: ${s}\n    ports: { inputs: [ { name: p${k} } ] }\n`).join("")}`;
+  const only = (text) => check(text, MODEL).findings.filter((f) => f.kind === "agent-name-shared");
+  // an entry copied ABOVE the original: the later agent already has the
+  // conventional names, so it is the EARLIER one that the repair renames
+  const above = only(bench(["b", "a_if", "a_seq_item"], ["a", "a_if", "a_seq_item"]));
+  assert.deepEqual(above.map((f) => [f.params.agent, f.params.otherAgent, f.params.repair, f.params.blocked, f.code]), [
+    ["a", "b", "b", undefined, "quickuvm.agent-name-shared:b"],
+    ["a", "b", "b", undefined, "quickuvm.agent-name-shared:b"],
+  ]);
+  // neither can be: b_if is c's, a_if is d's — no repair, no code
+  const stuck = only(bench(["a", "x_if", "a_item"], ["b", "x_if", "b_item"], ["c", "b_if", "c_item"], ["d", "a_if", "d_item"]));
+  assert.deepEqual(stuck.map((f) => [f.params.agent, f.params.repair, f.params.blocked, f.code]), [["b", undefined, 1, undefined]]);
+  // the later one is stuck, the earlier is not
+  const earlier = only(bench(["a", "x_if", "a_item"], ["b", "x_if", "b_item"], ["c", "b_if", "c_item"]));
+  assert.deepEqual(earlier.map((f) => [f.params.repair, f.code]), [["a", "quickuvm.agent-name-shared:a"]]);
+});
+
+test("agent-name-shared: letter case — an error where the file system ignores it, a warning elsewhere", () => {
+  const text = `dut: { name: soc_top, clock: clk, reset: '' }
+agents:
+  - name: a
+    interface: Bus_if
+    sequence_item: a_item
+    ports: { inputs: [ { name: din, width: 8 } ] }
+  - name: b
+    interface: bus_if
+    sequence_item: b_item
+    ports: { outputs: [ { name: dout, width: 16 } ] }
+`;
+  const only = (r) => r.findings.filter((f) => f.kind === "agent-name-shared");
+  const [here] = only(check(text, MODEL));
+  assert.equal(here.severity, "warning");
+  assert.deepEqual(here.params, { agent: "b", field: "interface", name: "bus_if", otherAgent: "a", otherName: "Bus_if", caseOnly: 1, repair: "b" });
+  assert.equal(here.code, "quickuvm.agent-name-shared:b");
+  const [windows] = only(check(text, MODEL, { caseInsensitiveFs: true }));
+  assert.equal(windows.severity, "error");
+  // an exact share is an error on every platform
+  assert.equal(only(check(text.replace("Bus_if", "bus_if"), MODEL))[0].severity, "error");
+  // the agents' own names: reported on the name, with no repair to offer
+  const names = text.replace("interface: Bus_if", "interface: a_if").replace("interface: bus_if", "interface: b_if").replace("- name: b\n", "- name: A\n");
+  const r = check(names, MODEL, { caseInsensitiveFs: true });
+  const byName = only(r).filter((f) => f.params.field === "name");
+  assert.deepEqual(byName.map((f) => [f.severity, f.params.agent, f.params.otherAgent, f.params.blocked, f.code]), [["error", "A", "a", 1, undefined]]);
+  assert.equal(r.text.slice(...byName[0].span), "A");
 });
 
 console.log(`\ntest-configcheck: ${passed} tests passed.`);
