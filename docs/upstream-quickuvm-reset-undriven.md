@@ -242,14 +242,30 @@ passing — that needs the user's reference model in the `prediction_logic` seam
   means the same on 1.1.0 and on a generator with the inference;
 - existing configs get a `reset-undriven` error with a one-click repair
   (`external: true`, or `dut.reset: ''` where the top cannot drive the reset).
-  quick-uvm 1.2.0 is the first release with the inference. Once it is the
-  minimum version, the `external` half of that finding is moot (the generator
-  resolves it) and should be gated on the version; the `reset_port` half
-  becomes the generator's own error. The minimum is 1.4.0 since 30 Nov 2026
-  (decision D29) and the finding is still reported whole: limiting it waits
-  for a probe of each half on 1.4.0;
+  quick-uvm 1.2.0 is the first release with the inference. The minimum is
+  1.4.0 since 30 Nov 2026 (decision D29), and each half was probed on it (1
+  Dec 2026, every shape through `quick-uvm generate`): an UNSET `external`
+  (the key absent, or a mapping with only `active_low`) with no agent declaring
+  the port generates byte for byte the `external: true` bench, under a clock
+  list too — so it is no longer reported; an explicit `external: false` that
+  no agent backs is REFUSED ("driven by nobody"), and so is a `reset_port`
+  next to a `dut.reset` no agent declares — those two are still reported,
+  with their repairs (`external: true`, `dut.reset: ''`), so the user meets
+  the refusal in the editor and not at `generate`; and a top-driven reset —
+  `external: true` written (the RTL reset renamed after "Set as DUT") or
+  inferred — on a `dut.reset` the model's DUT does not have is reported
+  (repair `clear`: the bench cannot connect it — tb_top would, and the bench
+  would not elaborate). The rule is the generator's, mirrored once
+  (`resetDriver` in `src/quickuvm.ts`, from 1.4.0's `_reset_has_no_driver` /
+  `_infer_reset_driver`); it is silent on any subsystem top and on a bench
+  with no agent yet, where the generator neither infers nor refuses. A bare
+  `reset:` and `external: null` are value errors of the generator itself and
+  are left to it;
 - a `kind: selftest` bench never carries `external: true` (the kind switch
-  drops it) — needed on 1.1.0, harmless after;
+  drops it) — needed on 1.1.0, harmless after: on 1.4.0 a selftest WITH a
+  `dut:` and the flag generates byte for byte the bench without it, and a
+  selftest with no `dut:` and a `reset:` is refused by the generator itself
+  ("`reset:` requires `dut:` as a mapping");
 - `npm run test:e2e` lints every generated top (each signal connected to a DUT
   port must be declared in the top or in the interface it is taken from), and
   keeps the reproductions above as mutation proofs that tell the generators
@@ -257,4 +273,7 @@ passing — that needs the user's reference model in the `prediction_logic` seam
   the prototype ("the generator INFERS the top-driven reset (fixed upstream)"),
   checked with `PYTHONPATH=<QuickUVM checkout> npm run test:e2e` — and, since
   the release, on an installed quick-uvm 1.2.0 with no `PYTHONPATH` (91 checks,
-  the "fixed upstream" lines).
+  the "fixed upstream" lines). Since the 1.4.0 minimum the suite refuses an
+  older generator, and scenario 15 asserts the 1.4.0 behaviour strictly: the
+  old shape gets the top-driven reset (lint clean, the net declared and
+  driven), and an explicit `external: false` nobody backs is refused.

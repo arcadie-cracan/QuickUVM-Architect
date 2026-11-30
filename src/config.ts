@@ -916,16 +916,16 @@ function findingMessage(f: Finding): string {
       if (p.repair === "clear") {
         return p.why === "reset-port"
           ? vscode.l10n.t(
-              'dut.reset names "{0}", which nobody drives: an agent drives the reset through `reset_port`, so quick-uvm would generate a tb_top that references a signal that does not exist. Clear dut.reset (quick fix), or name the port that agent drives.',
+              'dut.reset names "{0}", which nobody drives: an agent drives the reset through `reset_port`, and quick-uvm refuses the configuration. Clear dut.reset (quick fix), or name the port that agent drives.',
               String(p.port)
             )
           : vscode.l10n.t(
-              'dut.reset names "{0}", which is not a port of the DUT and which nobody drives — quick-uvm would generate a tb_top that references a signal that does not exist. Clear dut.reset (quick fix) if the DUT has no reset port, or correct the name.',
+              'dut.reset names "{0}", which is not a port of the DUT — the bench cannot connect it (tb_top would, and the bench would not elaborate). Clear dut.reset (quick fix) if the DUT has no reset port, or correct the name.',
               String(p.port)
             );
       }
       return vscode.l10n.t(
-        'Reset "{0}" is driven by nobody: no agent declares it and `reset: {external: true}` is not set — quick-uvm would generate a tb_top that references a signal that does not exist. Let the testbench top drive it (quick fix), or clear dut.reset if the DUT has no reset port.',
+        'Reset "{0}" is driven by nobody: `reset: {external: false}` says an agent drives it, but no agent declares it — quick-uvm refuses the configuration. Let the testbench top drive it (quick fix), or clear dut.reset if the DUT has no reset port.',
         String(p.port)
       );
   }

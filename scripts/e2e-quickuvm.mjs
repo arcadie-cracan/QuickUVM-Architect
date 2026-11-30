@@ -1486,32 +1486,29 @@ endpackage
     "the active-high reset is not asserted high / released low");
   console.log("  ok    reset: the active-high polarity reaches tb_top's reset generator");
 
-  // MUTATION PROOF — the lint is what catches the old shape. The same bench
-  // without `reset: {external: true}` (what every earlier Architect wrote):
-  // quick-uvm 1.1.0 still exits 0 and the lint names the dangling reference. The
-  // fix released in quick-uvm 1.2.0 (arcadie-cracan/QuickUVM#119) INFERS the
-  // top-driven reset for this shape — then the bench is the same as the one
-  // above and the lint is clean; a generator that refuses the config instead is
-  // accepted too. All three are told apart here, so this test says which
-  // generator it ran against.
+  // THE OLD SHAPE — the same bench without `reset: {external: true}` (what every
+  // earlier Architect wrote). quick-uvm 1.1.0 exited 0 with a dangling reference
+  // (the lint named it); 1.2.0 (arcadie-cracan/QuickUVM#119) INFERS the
+  // top-driven reset for this shape, and 1.4.0 is the minimum: the bench is the
+  // one above, and the `reset-undriven` finding is silent on it (test:configcheck).
+  // An explicit `external: false` with no agent declaring the port is REFUSED —
+  // the shape the finding reports, with the `external` repair.
   const oldShape = ops.setResetDomainField(text, "rst_n", "external", false);
   assert.equal(ops.parseQuvm(oldShape).reset, undefined, "the old shape has no `reset:` block");
   const od = mkdtempSync(join(tmpdir(), "quickuvm-e2e-oldreset-"));
   writeFileSync(join(od, "m.quickuvm.yaml"), oldShape);
   const r = quickUvm(["generate", "-c", join(od, "m.quickuvm.yaml"), "-o", join(od, "tb")], od);
-  const bad = r.status === 0 ? lintDutConnections(join(od, "tb")).problems : [];
-  if (r.status === 0 && bad.length === 0) {
-    const inferred = readFileSync(join(od, "tb", "tb_top.sv"), "utf8");
-    assert.match(inferred, /^\s*logic rst_n;/m, "clean, but nobody declares the reset net");
-    assert.match(inferred, /rst_n = 1'b1;\s*\/\/ deassert/, "clean, but nobody drives the reset");
-    console.log("  ok    reset: the old shape (no external) — the generator INFERS the top-driven reset (fixed upstream)");
-  } else if (r.status === 0) {
-    assert.equal(bad.length, 1, `the lint should name exactly the reset:\n${bad.join("\n")}`);
-    assert.match(bad[0], /\.rst_n\(cmd_if_inst\.rst_n\).*cmd_if\.sv declares no signal `rst_n`/);
-    console.log("  ok    reset: the old shape (no external) — the generator exits 0, the lint names the dangling reference");
-  } else {
-    console.log("  ok    reset: the old shape (no external) is REFUSED by the generator (fixed upstream)");
-  }
+  assert.equal(r.status, 0, `the old shape no longer generates:\n${(r.stdout ?? "") + (r.stderr ?? "")}`);
+  assert.deepEqual(lintDutConnections(join(od, "tb")).problems, [], "the old shape's top has a dangling reference again (1.1.0's)");
+  const inferred = readFileSync(join(od, "tb", "tb_top.sv"), "utf8");
+  assert.match(inferred, /^\s*logic rst_n;/m, "clean, but nobody declares the reset net");
+  assert.match(inferred, /rst_n = 1'b1;\s*\/\/ deassert/, "clean, but nobody drives the reset");
+  const fd = mkdtempSync(join(tmpdir(), "quickuvm-e2e-falsereset-"));
+  writeFileSync(join(fd, "m.quickuvm.yaml"), `${oldShape}reset: { external: false }\n`);
+  const fr = quickUvm(["generate", "-c", join(fd, "m.quickuvm.yaml"), "-o", join(fd, "tb")], fd);
+  assert.notEqual(fr.status, 0, "an explicit `external: false` nobody backs is generated now — the reset-undriven finding must go");
+  assert.match((fr.stdout ?? "") + (fr.stderr ?? ""), /driven by nobody/);
+  console.log("  ok    reset: the old shape (no external) — the generator INFERS the top-driven reset; an explicit `external: false` nobody backs is refused");
 
   // the AGENT-DRIVEN shape stays legal: the port among an agent's inputs, no
   // `external` (setDut derives that), and the interface then has the signal
@@ -1705,19 +1702,15 @@ endpackage
   const mappedTop = tbTop(generate("tpl_shared_reset_mapping", mapped, ["tb_top.sv"]));
   assert.match(dutOf(mappedTop), /\.rst_n\(rst_n\)/,
     "a top-driven single reset under a clock list is not connected to the DUT");
-  // the hazard itself, locked: the same bench with the PLAIN mapping (no
-  // `external` — a hand-written or pre-D25 config) has no reset on quick-uvm
-  // 1.1.0. A generator that infers the top-driven reset wires it; both are told
-  // apart, so this says which generator it ran against.
+  // the old hazard: the same bench with the PLAIN mapping (no `external` — a
+  // hand-written or pre-D25 config) had no reset on quick-uvm 1.1.0; 1.4.0, the
+  // minimum, infers the top-driven reset, and the Signals view says so
   const plain = ops.setResetDomainField(mapped, "rst_n", "external", false);
   assert.equal(ops.parseQuvm(plain).reset, undefined);
   const plainTop = tbTop(generate("tpl_shared_reset_plain", plain, ["tb_top.sv"]));
-  if (/\.rst_n\(rst_n\)/.test(dutOf(plainTop))) {
-    console.log("  ok    templates: a plain reset mapping under a clock list — the generator INFERS the top-driven reset (fixed upstream)");
-  } else {
-    assert.doesNotMatch(dutOf(plainTop), /rst_n/, "the DUT's reset is connected to something else");
-    console.log("  ok    templates: a plain reset mapping under a clock list — NO reset is generated (resetAsList and the Signals view's warning stay)");
-  }
+  assert.match(dutOf(plainTop), /\.rst_n\(rst_n\)/,
+    "a plain reset mapping under a clock list generates no reset again (1.1.0's hazard) — the Signals view says it is driven by the testbench top");
+  console.log("  ok    templates: a plain reset mapping under a clock list — the generator INFERS the top-driven reset");
 
   // composition from the sub-blocks, on the regression design: 5 subenvs, 3 block
   // configs with a boundary agent each

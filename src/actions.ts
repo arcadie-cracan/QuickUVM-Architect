@@ -2112,12 +2112,10 @@ export class Actions {
       return null;
     }
     const composed = (config.subenvs?.length ?? 0) > 0;
-    const r: unknown = config.reset;
-    const drives =
-      !composed &&
-      config.dut?.combinational !== true &&
-      ((Array.isArray(r) && r.length > 0) ||
-        (r !== null && typeof r === "object" && (r as { external?: unknown }).external === true));
+    // the generator's own rule (`resetDriver`): an `external` left unset is the
+    // top's reset too (quick-uvm >= 1.2.0) — the check used to want it written
+    const driver = ops.resetDriver(config);
+    const drives = !composed && (driver === "top" || driver === "list");
     if (drives) {
       return null;
     }

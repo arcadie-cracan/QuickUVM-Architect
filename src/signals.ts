@@ -10,12 +10,15 @@
 // Dragging an agent onto a domain writes that key; onto "Unconnected", removes
 // it. With a single clock or reset (a mapping) there is nothing to assign —
 // and an agent that names one anyway is refused by the generator, so it is
-// flagged. A clock list with a plain reset MAPPING generates no reset at all:
-// that is said on the reset's row.
+// flagged. Who drives a single reset is `resetDriver`, the generator's rule:
+// the row says "driven by the testbench top" when the top does (written, or an
+// `external` left unset — under a clock list too, since quick-uvm 1.2.0; 1.1.0
+// generated no reset there and the row said so).
 //
 // Tested in `npm run test:signals`.
 
 import type { QuvmAgent, QuvmConfig } from "./quickuvm";
+import { resetDriver } from "./quickuvm";
 
 export type SignalField = "clock" | "reset";
 
@@ -101,23 +104,20 @@ function resetDomains(cfg: QuvmConfig): Domains {
     return { listed: false, domains: [] };
   }
   const map = isObj(raw) ? raw : {};
-  // quick-uvm's multi-domain path (a clock LIST) reads only a reset list, or
-  // `external: true`: with the plain mapping no reset is generated and the
-  // DUT's reset port stays unconnected, exit 0 (probed on 1.1.0).
   // `external: true` is external to the AGENTS — the testbench top generates
-  // the reset (D25); it does not mean "not driven by the bench"
-  const unwired = Array.isArray(cfg.clock) && map.external !== true;
+  // the reset (D25); it does not mean "not driven by the bench". Left unset with
+  // no agent declaring the port, it is the same to quick-uvm >= 1.2.0, under a
+  // clock list too (re-probed on 1.4.0, the minimum: 1.1.0 generated NO reset
+  // there, and this row said "NOT GENERATED")
+  // the generator's own rule (`resetDriver`): not next to a `reset_port`, not on
+  // a combinational DUT or a subsystem top (review)
+  const topDriven = resetDriver(cfg) === "top";
   return {
     listed: false,
     domains: [
       {
         name,
-        description:
-          polarity(map) +
-          (map.external === true ? ", driven by the testbench top" : "") +
-          (unwired
-            ? " — NOT GENERATED: with a clock list quick-uvm needs the reset driven by the testbench top (external: true) or declared as a domain (Add Reset Domain)"
-            : ""),
+        description: polarity(map) + (topDriven ? ", driven by the testbench top" : ""),
       },
     ],
     declared: "", // an agent `reset:` under a single reset is refused ("not a declared reset")

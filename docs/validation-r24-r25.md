@@ -176,15 +176,17 @@ Continue in the common_cells window, with the bench of A2.2 active.
   with the per-interface bench of A1.11 (one clock, a reset mapping), drag
   `bus` onto `clk`: the message says "the bench has one clock: every agent is
   on it — add a clock domain first".
-- [ ] **B11 The hazard is named.** In that same bench, use **Add Clock
-  Domain** (accept `sck`). The clock becomes a list, `bus` moves to *Clocks ›
-  Unconnected* with `→ clk`, and the reset stays a mapping: its row reads
-  `rst_n — active low, driven by the testbench top` and must **not** say "NOT
-  GENERATED". Then, in the YAML, delete the `external: true` line: the row
-  gains **NOT GENERATED: with a clock list quick-uvm needs the reset driven by
-  the testbench top (external: true) or declared as a domain (Add Reset
-  Domain)**, and Problems reports the undriven reset with its quick-fix. Undo
-  both edits.
+- [ ] **B11 The reset under a clock list.** In that same bench, use **Add
+  Clock Domain** (accept `sck`). The clock becomes a list, `bus` moves to
+  *Clocks › Unconnected* with `→ clk`, and the reset stays a mapping: its row
+  reads `rst_n — active low, driven by the testbench top`. Then, in the YAML,
+  delete the `external: true` line: the row still says "driven by the
+  testbench top" and Problems reports nothing (quick-uvm 1.4.0 infers the
+  top-driven reset there). Write `external: false` instead: the row loses
+  "driven by the testbench top", and Problems reports the undriven reset
+  (quick-uvm refuses that configuration) with its quick-fix. Undo the edits.
+  (Until Dec 2026 this step expected a "NOT GENERATED" row — quick-uvm 1.1.0
+  generated no reset there.)
 
 ---
 

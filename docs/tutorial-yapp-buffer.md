@@ -88,12 +88,15 @@ Hierarchy**, **Signals** (collapsed) and **Properties**.
    > extension writes `reset: {external: true}`: the generated `tb_top.sv`
    > declares `rst_n`, holds it asserted for 5 clocks, releases it, and passes it
    > into every interface (drivers and monitors wait for the release). There is
-   > no checkbox for it — the other answer (`external` off, no agent declaring
-   > the port) is a bench that generates cleanly and then **fails to elaborate**:
-   > `tb_top` connects the DUT to `cmd_if_inst.rst_n`, a signal `cmd_if` does not
-   > have. That is exactly what this tutorial produced until Nov 2026; a config
-   > from back then now shows the `reset-undriven` error, with the repair on the
-   > badge and in the Problems panel.
+   > no checkbox for it. On quick-uvm 1.1.0 the other answer (`external` unset,
+   > no agent declaring the port) was a bench that generated cleanly and then
+   > **failed to elaborate**: `tb_top` connected the DUT to `cmd_if_inst.rst_n`,
+   > a signal `cmd_if` does not have — exactly what this tutorial produced until
+   > Nov 2026. quick-uvm 1.4.0, which the extension needs, infers the top-driven
+   > reset there, so a config from back then generates the same bench; an
+   > explicit `external: false` is refused, and the extension shows it as the
+   > `reset-undriven` error, with the repair on the badge and in the Problems
+   > panel.
 
 ---
 

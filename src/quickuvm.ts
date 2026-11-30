@@ -1051,6 +1051,87 @@ export function autoVseqOffBlocker(config: QuvmConfig | null | undefined): strin
     : null;
 }
 
+/**
+ * Who drives the DUT's single reset, the generator's way — quick-uvm 1.4.0's
+ * `_reset_has_no_driver` and `_infer_reset_driver` (quick_uvm/models.py), the
+ * one rule behind the `reset-undriven` finding, the Signals view, the
+ * inspector's "Driven by" row and the VIP-reset check:
+ *
+ *   - `none`: no reset is wired — `dut.reset: ''`, a combinational DUT, or no DUT;
+ *   - `list`: a `reset:` LIST — the top drives every domain;
+ *   - `agent`: an agent declares the port (inputs / outputs / inouts);
+ *   - `top`: `external` true, or UNSET and nobody else can drive it (since
+ *     1.2.0, QuickUVM#119): not next to a `reset_port`, not on a subsystem top;
+ *   - `undriven`: nobody — `external` written false, or a `reset_port` agent
+ *     drives another port, or a subsystem top (whose leaves carry their own).
+ *
+ * A value is read the generator's way (`yes` / `no`: pydantic's lax booleans;
+ * `dut.reset` absent is `rst_n`). `external: null` and a bare `reset:` are
+ * REFUSED by the generator (a value error); they read as unset here, and the
+ * generator says the rest.
+ */
+export function resetDriver(
+  config: QuvmConfig | null | undefined
+): "none" | "list" | "agent" | "top" | "undriven" {
+  const dut = config?.dut;
+  if (!config || !dut || typeof dut !== "object") {
+    return "none";
+  }
+  const port = dut.reset === undefined || dut.reset === null ? "rst_n" : dut.reset;
+  if (typeof port !== "string" || port === "" || yes((dut as { combinational?: unknown }).combinational)) {
+    return "none";
+  }
+  const reset: unknown = config.reset;
+  if (Array.isArray(reset) && reset.length > 0) {
+    return "list";
+  }
+  const external =
+    reset !== null && typeof reset === "object" && !Array.isArray(reset)
+      ? (reset as { external?: unknown }).external
+      : undefined;
+  if (yes(external)) {
+    return "top";
+  }
+  const agents = mappings<QuvmAgent>(config.agents);
+  const declared = agents.some((a) =>
+    [a.ports?.inputs, a.ports?.outputs, a.ports?.inouts].some(
+      (list) => Array.isArray(list) && list.some((p) => p !== null && typeof p === "object" && p.name === port)
+    )
+  );
+  if (declared) {
+    return "agent";
+  }
+  const unset = external === undefined || external === null;
+  const viaPort = agents.some((a) => typeof a.reset_port === "string" && a.reset_port !== "");
+  return unset && !viaPort && !isComposition(config) ? "top" : "undriven";
+}
+
+/** Why taking a test's own choice (`vseq:` or `sequence:`) away is not offered
+ *  on this configuration, or null: on a composition with
+ *  `auto_virtual_sequences: false` and no boundary agent that sends, the test
+ *  would have nothing to start (`compositionIdleTests`) — the mutation refuses
+ *  it, and the panel offered "— none —" anyway */
+export function testChoiceRemovalBlocker(
+  config: QuvmConfig | null | undefined,
+  test: string,
+  field: "vseq" | "sequence"
+): string | null {
+  if (!config || !Array.isArray(config.tests)) {
+    return null;
+  }
+  const tests = config.tests.map((t) => {
+    if (!t || typeof t !== "object" || t.name !== test) {
+      return t;
+    }
+    const rest = { ...t };
+    delete rest[field];
+    return rest;
+  });
+  return compositionIdleTests({ ...config, tests }).includes(test)
+    ? `not on this composition — ${COMPOSITION_WHY["idle-tests"]}`
+    : null;
+}
+
 /** On quick-uvm >= 1.4.0, what a test's own sequence MEANS on a composition, or
  *  null: it runs that and nothing else, so the composed blocks get no stimulus.
  *  The panel says it under the rows that choose one (review of #91: with the

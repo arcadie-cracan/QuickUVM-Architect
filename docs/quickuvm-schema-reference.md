@@ -179,18 +179,47 @@ So a single-reset bench has two working shapes — the top drives the reset
 validates and does not elaborate. **Architect writes `external: true`** whenever
 no agent declares the reset port (`resetNeedsExternal` in `src/yamlops.ts`;
 never on a combinational DUT, a `kind: selftest` bench or next to a
-`reset_port`) and reports the third shape (`reset-undriven`,
-`src/configcheck.ts`). The two exit-0 gaps — the dangling reference and the
+`reset_port`). The two exit-0 gaps — the dangling reference and the
 selftest that hangs — are written up for upstream in
 `docs/upstream-quickuvm-reset-undriven.md`.
 
-**Since quick-uvm 1.2.0** (the table above is 1.1.0): an unset `external`
-resolves to the top-driven reset when no agent declares the port, so the first
-two rows and the non-external composition leaf generate what the
-`external: true` rows do; an explicit `external: false` in that shape, and a
-`reset_port` next to a `dut.reset` naming a different undeclared port, are
-validation errors; a `kind: selftest` top generates its reset. Not re-probed row
-by row on 1.2.0 — the source is the generator's changelog and the upstream note.
+**Since quick-uvm 1.2.0** (the table above is 1.1.0; QuickUVM#119): an unset
+`external` resolves to the top-driven reset when no agent declares the port,
+so the first two rows and the non-external composition leaf generate what the
+`external: true` rows do; a `kind: selftest` top generates its reset.
+**Re-probed on 1.4.0**, the minimum Architect supports (D29), on 1 Dec 2026,
+each shape through `quick-uvm generate`: an UNSET `external` (the key absent,
+or a mapping with only `active_low`) with no agent declaring the port
+generates byte for byte the `external: true` bench — under a clock LIST too,
+where 1.1.0 generated no reset at all. The two shapes that are now refused:
+
+| shape | 1.4.0 |
+|---|---|
+| explicit `external: false` (YAML 1.1 falsy too), no agent declares the port | 1: `dut.reset 'rst_n' is driven by nobody: `reset: {external: false}` says an agent drives it…` |
+| an agent's `reset_port`, `dut.reset` naming a port no agent declares | 1: `…drives the reset through reset_port, but dut.reset names a different port…` |
+| `kind: selftest` + `reset: {external: true}` with no `dut:` | 1: `` `reset:` requires `dut:` as a mapping `` |
+
+(The messages are quoted as far as they were recorded; the ellipses are the
+generator's longer text.) Also on 1.4.0: a `kind: selftest` WITH a `dut:`
+and `external: true` generates byte for byte the bench without the key (the
+top declares and drives `rst_n`, the interface takes it, the driver waits on
+it) — the 1.1.0 hang above is gone; a bare `reset:` and `external: null` /
+`~` are value errors ("reset Extra inputs are not permitted", "dut.external_reset
+Input should be a valid boolean").
+
+Architect mirrors the generator's rule once — `resetDriver` in
+`src/quickuvm.ts`, from 1.4.0's `_reset_has_no_driver` /
+`_infer_reset_driver`: the top drives the reset when `external` is truthy,
+or unset and not next to a `reset_port` agent and not on a subsystem top;
+nobody does when `external` is written falsy, next to a `reset_port` agent,
+or on a subsystem top with `external` unset or false. It still writes
+`external: true` (explicit, the same on every generator), and
+`reset-undriven` (`src/configcheck.ts`) reports only the first two rows of
+this table (on a bench with agents, not on a subsystem top) and a top-driven
+reset — written or inferred — on a `dut.reset` that the model's DUT does not
+have (the bench cannot connect it: tb_top would, and the bench would not
+elaborate). A bare `reset:` / `external: null` reads as unset and is left
+to the generator's own error.
 
 `reset:` list entries (`ResetConfig`): `{name: str (required), active_low: bool = true, clock: str|null}`.
 Under a list, `dut.reset` must name one of the domains:
