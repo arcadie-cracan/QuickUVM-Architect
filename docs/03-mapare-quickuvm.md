@@ -274,3 +274,40 @@ Validations at edit time:
 the Pydantic/CLI errors are parsed into Problems. Post-MVP: `quick-uvm status`
 feeds decorations on the generated files (user-modified / orphaned /
 out-of-band), making QuickUVM's fail-closed contract visible.
+
+**What a regeneration leaves behind** (Nov 2026). Some marked sections are
+not empty hooks: the generator writes a body there from the configuration
+— the DUT instance in `tb_top.sv` (`dut_connections`), the DUT stub
+(`dut_logic`), the predictor (`prediction_logic`), the clock and reset
+generators. quick-uvm 1.3.0 and older keep ANY body that differs from the
+one they render now, and a body rendered for the previous configuration
+differs exactly as a hand edit does: add an agent, generate again, and
+`tb_top` still instantiates the DUT without that agent's ports — exit 0. The
+generator that writes `quickuvm_sections.json` next to the files
+(arcadie-cracan/QuickUVM#139) refreshes an untouched body itself. For the
+ones before it, after every successful generation over an existing bench the
+host generates the same configuration once more into a temporary folder
+outside the workspace and compares the marked sections
+(`src/sections-service.ts`; the rule is the pure `src/sections.ts`,
+`test:sections`, and `test:e2e` scenario 22 holds it against the generator):
+
+- a body that still has the fingerprint it was generated with, where the
+  configuration now generates another, was **left behind** — a warning names
+  it (`tb_top.sv: dut_connections`) and says what to do: delete the lines
+  between the section's two markers and generate again (the generator takes
+  the fresh body for an empty section). The message says "an earlier
+  generation", not "an earlier configuration": a body rendered by another
+  quick-uvm version is left behind the same way;
+- a body that was edited since it was generated, and code typed into a
+  section the generator leaves empty, are the user's: never reported;
+- a body nothing is known about (a bench generated before this check, or
+  on another machine) that differs from a generated one is asked about
+  **once**, as a question — nobody can tell an old body from an edit there.
+
+The fingerprints are remembered per output folder in the workspace state
+(not in the workspace: no file is added to the bench, and nothing is written
+into it). The check runs after the generator has answered and never delays
+it; with `--only` files it looks at those files only. A generator that
+keeps its own record makes the host stand down and forget what it
+remembered. The check is feature-detected (the record file), not tied to a
+version number.

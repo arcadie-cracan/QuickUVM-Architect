@@ -227,24 +227,43 @@ confirmation) adds its messages here as well, at implementation time.
   QuickUVM#138): quick-uvm writes one file per name (`<interface>.sv`,
   `<sequence_item>.svh`), the second agent's over the first's — exit 0, and
   the bench does not compile (compiled with Xcelium in both layouts). The
-  way into it is an agent entry copied by hand with only its `name`
-  changed; the gestures write `<agent>_if` / `<agent>_seq_item` and never
-  share. The finding `agent-name-shared` (`sharedAgentNames` in
-  `src/quickuvm.ts`): an error in Problems on the LATER agent's key and on
-  both agents' boxes, one finding per shared name. Its repair is the action
-  `giveAgentOwnNames {agent}` (`giveAgentOwnNames` in `src/yamlops.ts`; the
-  badge's fix and the Problems quick-fix, command
-  `quickuvm.giveAgentOwnNames`): that agent gets `createAgent`'s names for
-  what it shares, and only for that — a hand-written name that is its own
-  stays. Where those names are taken too (another agent's, or a library
-  sequence named `<agent>_seq_item`) the finding carries `blocked` and
-  offers no fix. The same rule is a WALL in the gestures that write the
-  conventional names: `createAgent` and a `renameAgent` that carries them
-  refuse a name another agent already has. Read per KIND: an item named
-  like another agent's interface is two files and elaborates — not
-  reported. Not read: an item named like another agent's component class
-  (`<agent>_driver`), a VIP agent's names (they are the VIP's), a file with
-  a merge key.
+  way into it is an agent entry copied by hand, its name and ports
+  changed, the two names below them forgotten; the gestures write
+  `<agent>_if` / `<agent>_seq_item` and never share. The finding
+  `agent-name-shared` (`sharedAgentNames` in `src/quickuvm.ts`): in
+  Problems on the LATER agent's key, and on both agents' boxes; one
+  finding per shared name. Names that differ by LETTER CASE only
+  (`Bus_if`, `bus_if`) are one file where the file system ignores case:
+  the same finding with `caseOnly`, an error on Windows and macOS (where
+  the host runs the generator: `checkConfig`'s `caseInsensitiveFs`) and a
+  warning elsewhere; so are two agents NAMED `Tx` and `tx` (`field:
+  "name"`, no repair).
+  Its repair is the action `giveAgentOwnNames {agent}`
+  (`giveAgentOwnNames` in `src/yamlops.ts`; the badge's fix and the
+  Problems quick-fix, command `quickuvm.giveAgentOwnNames`): that agent
+  gets `createAgent`'s names for what it shares, and only for that — a
+  hand-written name that is its own stays. The agent is the finding's
+  `repair`: the later one, or the EARLIER where the later's conventional
+  names are taken (an entry copied ABOVE the original); where neither can
+  be renamed (`ownNamesBlocker`: the name is another agent's, the DUT's or
+  a probe's for the interface; another agent's, a library sequence's, a
+  test's or a virtual sequence's for the item) the finding carries
+  `blocked` and offers no fix. A name shared THROUGH a YAML anchor is
+  replaced by the agent's own scalar; where other entries use that anchor
+  too the repair is refused (the result's data must be the input's, that
+  agent's keys apart). The message after it says what the next generation
+  over an existing output folder leaves to review. The same rule is a
+  WALL in the gestures that write the conventional names: `createAgent`
+  and a `renameAgent` that carries them refuse a name another agent
+  already has, and an agent name that differs from another's by letter
+  case only. Read per KIND: an item named like another agent's interface
+  is two files and elaborates — not reported; nor are a composition's
+  boundary agents with the same ports and one item. Silent where the
+  generator refuses the file anyway (agents of one name, replicas beside
+  another agent, a name YAML 1.1 reads as a boolean). Not read: a VIP
+  agent's names (they are in its manifest: a local agent that takes one
+  generates two definitions unseen), an item named like another agent's
+  component class (`<agent>_driver`), a file with a merge key.
 - **A constraint that ends with `;`** (Nov 2026; QuickUVM#131): quick-uvm
   appends the semicolon when it renders the item's constraint block, so the
   file's own gives `;;` — exit 0, a class that does not compile. The port

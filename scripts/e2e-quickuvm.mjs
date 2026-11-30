@@ -2850,6 +2850,9 @@ endpackage
         `${label}: ${file} was not written twice — the gap may be closed another way:\n${r.files.join(" ")}`);
       met.push(`${label}: exit 0, ${file} written twice`);
     } else {
+      // a refusal counts as the fix only if it is ABOUT the shared name
+      assert.match(r.out, new RegExp(file.replace(/\.svh?$/, "")),
+        `${label}: refused for another reason:\n${r.out.slice(-500)}`);
       met.push(`${label}: REFUSED by the generator (fixed upstream)`);
     }
     // the repair: names of its own, a file each, no backup, nothing reported
@@ -2869,7 +2872,140 @@ endpackage
   assert.throws(() => ops.createAgent(taken, { name: "c", inputs: [{ name: "cx", width: 2 }], outputs: [] }),
     /agent "b" already names the interface "c_if"/);
   assert.throws(() => ops.renameAgent(taken, "a", "c"), /agent "b" already names the interface "c_if"/);
-  console.log(`  ok    two agents that name ${met.join("; ")} (QuickUVM#138) — agent-name-shared reports both, giveAgentOwnNames repairs them, createAgent / renameAgent refuse a taken name; an item named like another agent's interface is two files and is left alone`);
+  console.log(`  ok    two agents that name ${met.join("; ")} (QuickUVM#138) — sharedAgentNames reports both, giveAgentOwnNames repairs them, createAgent / renameAgent refuse a taken name; an item named like another agent's interface is two files and is left alone`);
+
+  // the repair must not trade one clash for another: with a probe named
+  // `b_if` the name it would write is refused by the generator itself, so
+  // `ownNamesBlocker` refuses first (and the finding then offers no fix)
+  const probed = `${hand("interface: b_if", "interface: a_if")}probes:\n  - { name: b_if, path: u.x, width: 1 }\n`;
+  assert.match(ops.ownNamesBlocker(ops.parseQuvm(probed), "b"), /already a probe/);
+  assert.throws(() => ops.giveAgentOwnNames(probed, "b"), /already a probe/);
+  const written = gen(`${two}probes:\n  - { name: b_if, path: u.x, width: 1 }\n`);
+  if (written.status !== 0) {
+    assert.match(written.out, /probe 'b_if' collides/, written.out.slice(-400));
+    console.log("  ok    giveAgentOwnNames refuses the name a probe has (the generator refuses that bench: \"probe 'b_if' collides with agent 'b' interface\")");
+  } else {
+    console.log("  ok    quick-uvm now GENERATES an interface named like a probe (changed upstream) — that line of ownNamesBlocker refuses for nothing");
+  }
+
+  // letter case: names that differ only by it are ONE file where the file
+  // system ignores case — this machine, when it is Windows or macOS
+  const cased = hand("interface: b_if", "interface: A_if");
+  assert.deepEqual(ops.sharedAgentNames(ops.parseQuvm(cased)).map((x) => [x.field, x.name, x.otherName, x.caseOnly]),
+    [["interface", "A_if", "a_if", true]]);
+  const cr2 = gen(cased);
+  assert.equal(cr2.status, 0, `names that differ by case should generate:\n${cr2.out.slice(-400)}`);
+  const twice = cr2.files.some((f) => /^a_if\.sv\.bak/i.test(f));
+  if (process.platform === "win32" || process.platform === "darwin") {
+    assert.ok(twice, `on ${process.platform} A_if.sv and a_if.sv should be one file, written twice:\n${cr2.files.join(" ")}`);
+    console.log(`  ok    interfaces a_if and A_if are ONE file on ${process.platform} (written twice, exit 0): the case-only finding is an error here`);
+  } else {
+    assert.ok(!twice, "on a case-sensitive file system the two are two files");
+    console.log(`  ok    interfaces a_if and A_if are two files on ${process.platform}: the case-only finding is a warning here`);
+  }
+}
+
+// --- scenario 22 (Nov 2026): THE GENERATED BODIES A REGENERATION LEAVES BEHIND.
+// quick-uvm 1.3.0 keeps any marked section whose body differs from the freshly
+// rendered one — and a body rendered for the PREVIOUS configuration differs
+// exactly as a hand edit does: one agent, generate, a second agent, generate
+// again, and tb_top still instantiates the DUT without the new agent's ports
+// (exit 0). The generator that writes `quickuvm_sections.json`
+// (arcadie-cracan/QuickUVM#139) refreshes such a body itself. For the ones
+// before it the host compares the output folder with a fresh generation
+// (`src/sections-service.ts`); this leg holds what that comparison rests on —
+// what is kept, that `judgeSections` names exactly that and nothing the user
+// wrote, and that the warning's advice (empty the section, generate again)
+// gives the bench a fresh folder gets.
+{
+  await esbuild.build({
+    entryPoints: ["src/sections.ts"],
+    outfile: join(outDir, "sections.mjs"),
+    bundle: true,
+    format: "esm",
+    platform: "node",
+    logLevel: "silent",
+  });
+  const sec = await import(pathToFileURL(join(outDir, "sections.mjs")));
+  const dut = { module: "cbox", clock: "clk", reset: "rst_n", resetActiveLow: true, combinational: false };
+  let one = ops.setDut(ops.newConfigText("cbox"), dut);
+  one = ops.createAgent(one, { name: "a", inputs: [{ name: "ax", width: 4 }], outputs: [{ name: "ay", width: 4 }] });
+  const two = ops.createAgent(one, { name: "b", inputs: [{ name: "bx", width: 12 }], outputs: [{ name: "by", width: 12 }] });
+
+  const d = mkdtempSync(join(tmpdir(), "quickuvm-e2e-sections-"));
+  const gen = (text, out) => {
+    writeFileSync(join(d, "b.quickuvm.yaml"), text);
+    const r = quickUvm(["generate", "-c", join(d, "b.quickuvm.yaml"), "-o", join(d, out)], d);
+    assert.equal(r.status, 0, `${out}:\n${((r.stdout ?? "") + (r.stderr ?? "")).slice(-600)}`);
+  };
+  const rels = (out) => listFiles(join(d, out)).map((p) => p.slice(join(d, out).length + 1).replace(/\\/g, "/"));
+  const pairs = (fresh) => sec.sectionPairs(rels(fresh).map((file) => ({
+    file,
+    disk: existsSync(join(d, "tb", file)) ? readFileSync(join(d, "tb", file), "utf8") : null,
+    fresh: readFileSync(join(d, fresh, file), "utf8"),
+  })));
+  const names = (refs) => refs.map((r) => `${r.file}:${r.section}`).sort();
+  const setBody = (file, section, body) => {
+    const p = join(d, "tb", file);
+    const text = readFileSync(p, "utf8");
+    const re = new RegExp(`(pragma quickuvm custom ${section} begin\\r?\\n)[\\s\\S]*?([ \\t]*(?://|#) pragma quickuvm custom ${section} end)`);
+    assert.match(text, re, `no section ${section} in ${file}`);
+    writeFileSync(p, text.replace(re, (_m, begin, end) => `${begin}${body}${end}`));
+  };
+
+  // 1. a fresh folder is in step with itself: this is what the host remembers
+  gen(one, "tb");
+  const seeded = sec.judgeSections(pairs("tb"), undefined, true);
+  assert.deepEqual([seeded.stale, seeded.unknown], [[], []]);
+  const generated = pairs("tb").filter((p) => sec.fingerprint(p.fresh) !== "");
+  assert.ok(generated.some((p) => p.file === "tb_top.sv" && p.section === "dut_connections"),
+    `tb_top's DUT instance is no longer a generated section body:\n${names(generated).join(" ")}`);
+
+  // 2. the user writes the predictor and fills a hook; then a second agent
+  setBody("cbox_reference_model.svh", "prediction_logic", "  extr.ay = extr.ax;\n");
+  setBody("a_driver.svh", "initialize_additional", "    // my reset values\n");
+  gen(two, "tb");
+  gen(two, "fresh");
+  const mine = ["a_driver.svh:initialize_additional", "cbox_reference_model.svh:prediction_logic"];
+  const differ = names(pairs("fresh").filter((p) => sec.fingerprint(p.disk) !== sec.fingerprint(p.fresh)));
+  const verdict = sec.judgeSections(pairs("fresh"), seeded.memory, true);
+  const record = existsSync(join(d, "tb", sec.SECTIONS_RECORD));
+  if (record) {
+    // the fixed generator: nothing is left behind, and the host stands down
+    assert.deepEqual(differ, mine, "with its own record the generator should refresh every untouched body");
+    assert.deepEqual([verdict.stale, verdict.unknown], [[], []]);
+    console.log(`  ok    this quick-uvm keeps ${sec.SECTIONS_RECORD} and refreshes an untouched generated body itself (QuickUVM#139): after a second agent only the user's two sections differ from a fresh generation — the host's check stands down`);
+  } else {
+    const left = differ.filter((n) => !mine.includes(n));
+    assert.ok(left.includes("tb_top.sv:dut_connections"),
+      `a second agent no longer leaves tb_top's DUT instance behind, and no ${sec.SECTIONS_RECORD} was written — how does this generator refresh it?\n${differ.join(" ")}`);
+    // exactly the bodies left behind are named; what the user wrote is not
+    assert.deepEqual(names(verdict.stale), left);
+    assert.deepEqual(verdict.unknown, []);
+    // without a memory nobody can tell: the left-behind bodies AND the edited
+    // generated one are asked about, once; code in an empty hook never is
+    const blind = sec.judgeSections(pairs("fresh"), undefined, true);
+    assert.deepEqual(blind.stale, []);
+    assert.deepEqual(names(blind.unknown), [...left, "cbox_reference_model.svh:prediction_logic"].sort());
+    assert.deepEqual(sec.judgeSections(pairs("fresh"), blind.memory, true).unknown, []);
+
+    // 3. the warning's advice: empty each such section, generate again
+    for (const s of verdict.stale) {
+      setBody(s.file, s.section, "");
+    }
+    gen(two, "tb");
+    const after = sec.judgeSections(pairs("fresh"), verdict.memory, true);
+    assert.deepEqual([after.stale, after.unknown], [[], []]);
+    assert.deepEqual(names(pairs("fresh").filter((p) => sec.fingerprint(p.disk) !== sec.fingerprint(p.fresh))), mine,
+      "emptied sections should take the body a fresh generation writes");
+    const lf = (p) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
+    assert.deepEqual(
+      rels("fresh").filter((f) => lf(join(d, "fresh", f)) !== lf(join(d, "tb", f))).sort(),
+      ["a_driver.svh", "cbox_reference_model.svh"],
+      "apart from the user's two files the bench should be the one a fresh folder gets"
+    );
+    console.log(`  ok    a second agent, generated over the first bench: quick-uvm keeps ${left.join(", ")} as generated for ONE agent (exit 0, no ${sec.SECTIONS_RECORD}) — judgeSections names exactly those, not the user's predictor or hook; emptied and generated again, the bench is the one a fresh folder gets`);
+  }
 }
 
 // --- scenario 21 (Nov 2026): "CREATE SUBENV" ON A BENCH THAT IS MORE THAN A SHELL.

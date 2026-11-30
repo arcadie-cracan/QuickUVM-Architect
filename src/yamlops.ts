@@ -29,6 +29,7 @@ import {
   enumClashes,
   ownAgentNames,
   ownNamesBlocker,
+  sameFileName,
   type AgentFileName,
 } from "./quickuvm";
 // the rule is quickuvm.ts's (the panel uses it too); re-exported for the host and the tests
@@ -425,6 +426,7 @@ export function createAgent(text: string, spec: AgentSpec): string {
       if (isMap(item) && item.get("name") === spec.name) {
         throw new Error(`agent "${spec.name}" already exists in the configuration`);
       }
+      assertNotSameByCase(isMap(item) ? item.get("name") : undefined, spec.name);
     }
   }
   // the names this agent's FILES take may already be another agent's, written
@@ -687,12 +689,25 @@ export function setAgentActive(
   throw new Error(`agent "${agentName}" does not exist in the configuration`);
 }
 
+/** Throws when `existing` (an agent of the file) and `name` (a new or renamed
+ *  one) differ by letter case only: every file of one would be the other's
+ *  where the file system ignores case (generated on Windows: nine files
+ *  written twice). Refused everywhere — a configuration travels. */
+function assertNotSameByCase(existing: unknown, name: string): void {
+  if (typeof existing === "string" && existing !== name && sameFileName(existing, name)) {
+    throw new Error(
+      `agent "${existing}" exists, and "${name}" differs from it only by letter case — where the file system ignores case (Windows, macOS) their generated files are the same files`
+    );
+  }
+}
+
 /**
  * Throws when another agent already names the interface / sequence item that
  * an agent `agent` gets by `createAgent`'s convention (`<agent>_if`,
  * `<agent>_seq_item`): QuickUVM would write one file for the two definitions
  * and exit 0 (QuickUVM#138). The wall of the gestures that WRITE those names —
- * a new agent, a rename that carries them. `except` is the agent being renamed.
+ * a new agent, a rename that carries them. Letter case apart: one file on
+ * Windows and macOS. `except` is the agent being renamed.
  */
 function assertAgentNamesFree(
   text: string,
@@ -704,9 +719,11 @@ function assertAgentNamesFree(
   for (const field of fields) {
     const own = ownAgentNames(agent)[field];
     const by = agentNaming(cfg, field, own, except);
-    if (by && by !== agent) {
+    if (by && by.agent !== agent) {
       throw new Error(
-        `agent "${by}" already names the ${field === "interface" ? "interface" : "sequence item"} "${own}", which an agent "${agent}" would name too — QuickUVM writes one file for both; rename it in the YAML first`
+        `agent "${by.agent}" already names the ${field === "interface" ? "interface" : "sequence item"} "${by.name}", which an agent "${agent}" would name too${
+          by.name === own ? "" : ` ("${own}": the same file where letter case is ignored)`
+        } — QuickUVM writes one file for both; rename it in the YAML first`
       );
     }
   }
@@ -720,6 +737,14 @@ function assertAgentNamesFree(
  * refers to either name. Refused where the new name would be a clash of its
  * own (`ownNamesBlocker`); an agent that shares nothing returns the ORIGINAL
  * text; a missing one throws.
+ *
+ * Anchors: a shared name is often shared THROUGH one (`interface: &bus
+ * bus_if` … `interface: *bus`). An alias is replaced by the agent's own
+ * scalar. A value that carries the anchor cannot be: renamed, every agent
+ * that aliases it is renamed with it and the clash only moves. What decides
+ * is the RESULT — its data must be the input's with THIS agent's shared keys
+ * changed and nothing else, or the repair is refused (so an anchor nobody
+ * aliases is no obstacle, and one that others use is).
  */
 export function giveAgentOwnNames(text: string, agent: string): string {
   const cfg = parseQuvm(text);
@@ -731,22 +756,70 @@ export function giveAgentOwnNames(text: string, agent: string): string {
   }
   const doc = parse(text);
   const agents = doc.getIn(["agents"]);
-  const entry = isSeq(agents)
-    ? agents.items.find((item) => isMap(item) && item.get("name") === agent)
-    : undefined;
+  const at = isSeq(agents)
+    ? agents.items.findIndex((item) => {
+        const node = isAlias(item) ? item.resolve(doc) : item;
+        return isMap(node) && node.get("name") === agent;
+      })
+    : -1;
+  const found = isSeq(agents) && at >= 0 ? agents.items[at] : undefined;
+  const entry = isAlias(found) ? found.resolve(doc) : found;
   if (!isMap(entry)) {
     throw new Error(`agent "${agent}" does not exist in the configuration`);
   }
-  let changed = false;
+  const mine = (cfg.agents ?? [])[at] as QuvmAgent | undefined;
+  const wanted: Partial<Record<AgentFileName, string>> = {};
   for (const field of AGENT_FILE_NAMES) {
-    const cur = entry.get(field);
+    const cur = mine?.[field];
     const own = ownAgentNames(agent)[field];
     if (typeof cur === "string" && cur !== own && agentNaming(cfg, field, cur, agent) !== null) {
-      entry.set(field, own);
-      changed = true;
+      wanted[field] = own;
+      const node = entry.get(field, true);
+      if (isScalar(node)) {
+        node.value = own; // in place: its comment, quoting and anchor stay
+      } else {
+        entry.set(field, new Scalar(own)); // an alias: this agent's OWN scalar
+      }
     }
   }
-  return changed ? doc.toString(TO_STRING) : text;
+  if (!Object.keys(wanted).length) {
+    return text;
+  }
+  const shared = new Error(
+    `agent "${agent}" cannot be given names of its own by this gesture: the names are shared through YAML anchors (&name / *name) that other entries use too — name them apart in the YAML`
+  );
+  let out: string;
+  try {
+    out = doc.toString(TO_STRING);
+  } catch (e) {
+    if (/alias|anchor/i.test(String((e as Error).message))) {
+      throw shared;
+    }
+    throw e;
+  }
+  // the data of the result: the input's, this agent's shared keys changed
+  const data = (t: string): Record<string, unknown> | null => {
+    try {
+      return (parse(t).toJS() ?? {}) as Record<string, unknown>;
+    } catch {
+      return null;
+    }
+  };
+  const before = data(text);
+  const after = data(out);
+  const expected =
+    before && Array.isArray(before.agents)
+      ? {
+          ...before,
+          agents: before.agents.map((a, i) =>
+            i === at && a && typeof a === "object" ? { ...(a as object), ...wanted } : a
+          ),
+        }
+      : null;
+  if (!expected || !after || JSON.stringify(expected) !== JSON.stringify(after)) {
+    throw shared;
+  }
+  return out;
 }
 
 /**
@@ -1515,6 +1588,9 @@ export function renameAgent(text: string, oldName: string, newName: string): str
     }
     if (a.get("name") === newName) {
       throw new Error(`agent "${newName}" already exists in the configuration`);
+    }
+    if (a.get("name") !== oldName) {
+      assertNotSameByCase(a.get("name"), newName);
     }
     if (a.get("name") === oldName && !target) {
       target = a;

@@ -375,8 +375,8 @@ test("sb-source-not-first: on the scoreboard's box, with the move as its repair"
 
 test("agent-name-shared: on both agents' boxes, one repair however many names are shared", () => {
   const decos = decosFromFindings([
-    F("agent-name-shared", "error", { agent: "b", field: "interface", name: "bus_if", otherAgent: "a" }),
-    F("agent-name-shared", "error", { agent: "b", field: "sequence_item", name: "bus_item", otherAgent: "a" }),
+    F("agent-name-shared", "error", { agent: "b", field: "interface", name: "bus_if", otherAgent: "a", repair: "b" }),
+    F("agent-name-shared", "error", { agent: "b", field: "sequence_item", name: "bus_item", otherAgent: "a", repair: "b" }),
   ]);
   assert.deepEqual(decos.map((d) => [d.scope, d.agent]), [["agent", "b"], ["agent", "a"], ["agent", "b"], ["agent", "a"]]);
   assert.match(decos[0].message, /agents "a" and "b" both name the interface "bus_if"/);
@@ -392,11 +392,35 @@ test("agent-name-shared: on both agents' boxes, one repair however many names ar
   }
   // at the root the agents are not drawn: Env carries it
   assert.ok(statusIdsTb(decos, new Set(["dut", "env"])).has("env"));
-  // blocked: the text, no fix
+});
+
+test("agent-name-shared: the fix names the agent it renames; no fix where neither can be; letter case", () => {
+  // the EARLIER agent is the one that can be renamed: the label and the argument say so, on both boxes
+  const earlier = decosFromFindings([
+    F("agent-name-shared", "error", { agent: "a", field: "interface", name: "a_if", otherAgent: "b", repair: "b" }),
+  ]);
+  assert.deepEqual(earlier.map((d) => d.fixes), Array(2).fill([
+    { label: 'Give "b" an interface and a sequence item of its own', action: "giveAgentOwnNames", args: { agent: "b" } },
+  ]));
+  // blocked: no fix, and the text says why there is none
   const blocked = decosFromFindings([
     F("agent-name-shared", "error", { agent: "b", field: "interface", name: "bus_if", otherAgent: "a", blocked: 1 }),
   ]);
   assert.deepEqual(blocked.map((d) => d.fixes), [[], []]);
+  assert.match(blocked[0].message, /name them apart in the YAML \(the names a new agent would get are taken too\)/);
+  // names that differ by letter case: both spellings, the platforms; the repair still offered
+  const cased = decosFromFindings([
+    F("agent-name-shared", "warning", { agent: "b", field: "interface", name: "bus_if", otherAgent: "a", otherName: "Bus_if", caseOnly: 1, repair: "b" }),
+  ]);
+  assert.match(cased[0].message, /name the interface "Bus_if" and "bus_if", which differ only by letter case .*Windows, macOS/);
+  assert.equal(cased[0].severity, "warning");
+  assert.equal(cased[0].fixes.length, 1);
+  // the agents' own names: no repair (a rename is the user's)
+  const names = decosFromFindings([
+    F("agent-name-shared", "error", { agent: "A", field: "name", name: "A", otherAgent: "a", otherName: "a", caseOnly: 1, blocked: 1 }),
+  ]);
+  assert.match(names[0].message, /agents "a" and "A" have names that differ only by letter case/);
+  assert.deepEqual(names.map((d) => [d.agent, d.fixes.length]), [["A", 0], ["a", 0]]);
 });
 
 console.log(`\ntest-status: ${passed} tests passed.`);
