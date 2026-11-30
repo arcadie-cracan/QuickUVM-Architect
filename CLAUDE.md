@@ -65,7 +65,9 @@ them without a new reason.
 - **The extension's UI: English** (decision D19), localized through
   `package.nls.json` (+`package.nls.ro.json`) and `vscode.l10n.t()` +
   `l10n/bundle.l10n.ro.json`; every new user-visible string in the host is
-  wrapped in `l10n.t()` and gets its translation in the ro bundle; the webview
+  wrapped in `l10n.t()` and gets its translation in the ro bundle (locked by
+  `test:l10n` since Nov 2026 — before it, 46 strings added feature by feature
+  had none, and nothing failed); the webview
   is monolingual English in the MVP; the logs (Output) are not localized. The
   **Symbol view / Schematic view** terminology (D18) is adopted throughout: UI,
   protocol (`ViewMode: symbol|schematic`), commands
@@ -154,6 +156,7 @@ npm run test:proposals   # designer assistance (docs/08 R12): interfaces/pin gro
 npm run test:preview     # the diff preview (docs/08 R19): the +/- line summary of a gesture, the files that change
 npm run test:trace       # diagram <-> generated code (docs/08 R20): file owner, identifier pattern, lit lines, lenses, report
 npm run test:sections    # what a regeneration leaves behind (docs/03): marked sections, a body left from an earlier generation vs the user's code, one check of a folder against a fresh generation
+npm run test:l10n        # every l10n.t string of the host has its Romanian translation, placeholders kept; package.nls keys in both languages
 npm run test:e2e         # yamlops -> real quick-uvm generate + the elaboration lint of every generated top (needs quick-uvm)
 npm run shots            # the tutorials' figures: the real webview, captured (docs/tutorial-shots/); `-- --arrange` to place the blocks by hand first
 npm run sim:candy -- <dir>  # the "Candy Lovers" benches READY TO SIMULATE (real RTL, the tutorials' code in the marked sections); no simulator is run
@@ -2188,11 +2191,13 @@ designs — do not reintroduce the name collision.
   does NOT connect the new agent's ports to the DUT (exit 0; reproduced on
   1.3.0). The DUT stub, the predictor and the clock / reset generators
   are such bodies too. FIXED in the generator, not here:
-  arcadie-cracan/QuickUVM#139 (open on 30 Nov 2026, in no release) —
+  arcadie-cracan/QuickUVM#139 (released in quick-uvm 1.4.0) —
   `quickuvm_sections.json` in the output folder records what was
   generated in each such section, so an untouched body follows the
   configuration and an edited one is kept and reported; `test:e2e` is
-  green on both generators. On 1.3.0 and older the HOST reports it: after
+  green on both generators (scenario 22 was run against the 1.4.0
+  release: the check stands down there). On 1.3.0 and older the HOST
+  reports it: after
   a generation over an existing bench it generates once more into a
   temporary folder and names the sections left behind (`src/sections.ts`
   pure, `src/sections-check.ts` the steps without VS Code — both in
@@ -2235,8 +2240,8 @@ designs — do not reintroduce the name collision.
   doubles the generator's time (`quickuvm.checkRegeneratedSections`
   turns it off). The service — the queue of checks, the diagnostics, the
   notification, the workspace state — has no test and was not run in a VS
-  Code window. "Generates" after an edit is still a claim about a FRESH
-  folder until that release is the minimum. Known and left: a VIP agent's names
+  Code window. On 1.3.0 and older, "generates" after an edit is still a
+  claim about a FRESH folder; the check can go once 1.4.0 is the minimum. Known and left: a VIP agent's names
   are in its manifest, so a local agent that takes a VIP agent's
   interface name generates two definitions that nothing here sees (and no
   file is written twice to give it away); a merge key (`<<: *base` — the

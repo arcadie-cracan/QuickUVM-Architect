@@ -118,7 +118,7 @@ it exactly as a hand edit does.
 
 This one was FIXED in the generator rather than reported:
 [arcadie-cracan/QuickUVM#139](https://github.com/arcadie-cracan/QuickUVM/pull/139)
-(30 Nov 2026; open, in no released quick-uvm at the time of writing). The
+(merged 30 Nov 2026, released in quick-uvm 1.4.0). The
 generator keeps `quickuvm_sections.json` next to the generated files — a
 fingerprint of the body it wrote in each such section: a body that still
 carries it was never edited and follows the configuration; an edited one is
@@ -126,7 +126,9 @@ kept, and reported when what is generated there has changed; a folder
 without the record (1.3.0 or older) behaves as before, and says what it
 kept. It also closes #135 (an untouched stub no longer blocks the language
 switch). `test:e2e` passes on both generators — run against that branch,
-126 checks, with scenario 18's line reading "now regenerates as it is".
+126 checks, with scenario 18's line reading "now regenerates as it is" —
+and scenario 22, the extension's own check, run against the 1.4.0 release
+takes its "stands down" line.
 On this side, for the generators without the fix (1.3.0 and older): after a
 generation over an existing bench — one that succeeded, or one refused over a
 marked section, which is #135's form of the same thing — the extension
@@ -139,8 +141,8 @@ fingerprint of what was generated — but keeps the fingerprints in the
 workspace state and only REPORTS: the remedy (empty the section, generate
 again) is the user's. With the fix, the output folder gains
 `quickuvm_sections.json`; the extension reads nothing from it — a fresh
-generation that writes one is how the host knows to stand down. When the
-release that has the fix is the minimum version, the check can go.
+generation that writes one is how the host knows to stand down. When 1.4.0
+is the minimum version, the check can go.
 
 A generator fact the repair of
 #137 had to learn (not a gap, but nowhere in the YAML): once a virtual sequence is
