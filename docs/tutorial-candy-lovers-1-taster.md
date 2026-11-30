@@ -588,10 +588,10 @@ listed in `run.f`; `…_reference_model.svh` becomes the bridge that calls it.
 > it has no such section. quick-uvm does not overwrite a file when a marked
 > section the user wrote would be lost. Keep the rule elsewhere if you want it,
 > delete `tb/jelly_bean_taster_reference_model.svh`, and generate again. (A
-> section you never edited is no obstacle from quick-uvm 1.4.0 on — the file is
-> simply replaced; 1.3.0 and older refuse that case too. Going back to
-> SystemVerilog needs no such step; the `.c` file is left behind, no longer
-> listed.) The rule of step 9 is then written in the C file's
+> section you never edited is no obstacle: quick-uvm 1.4.0, the oldest the
+> extension supports, simply replaces the file — 1.3.0 refused that case too.
+> Going back to SystemVerilog needs no such step; the `.c` file is left behind,
+> no longer listed.) The rule of step 9 is then written in the C file's
 `reference_model` section instead:
 
 <!-- seam: jelly_bean_taster_reference_model.c:reference_model -->

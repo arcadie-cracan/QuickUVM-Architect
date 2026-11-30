@@ -885,20 +885,15 @@ function tbTestsEditor(cfg: QuvmConfig): void {
       }
     }
   }
-  // on a composition every test runs the generated top sequence: a choice here
-  // would be written and not started (docs/03) — the choices are disabled, one
-  // that is already made stays, to take it away
-  const noOwnSequence = compositionForbids(cfg, "test-sequence");
-  // quick-uvm >= 1.4.0: a composition's own virtual sequence is always there, a
-  // test may name it, and a test that names another runs ONLY that (review of
-  // #91: with the wall gone, nothing said so)
+  // a composition's own virtual sequence is always there, a test may name it,
+  // and a test that names another runs ONLY that (review of #91)
   const stimulus = compositionStimulusNote(cfg);
   const topVseq = stimulus && cfg.dut?.name ? `${cfg.dut.name}_vseq` : null;
   if (topVseq && !vseqs.includes(topVseq)) {
     vseqs.push(topVseq);
   }
   if (vseqs.length || library.length) {
-    compositionNote("Vseq / Sequence", noOwnSequence ?? stimulus);
+    compositionNote("Vseq / Sequence", stimulus);
   }
   tests.forEach((t, index) => {
     const name = t.name;
@@ -931,8 +926,7 @@ function tbTestsEditor(cfg: QuvmConfig): void {
           tbSelect(
             [["", "— none —"], ...vseqs.map((v) => [v, v] as const)],
             t.vseq ?? "",
-            (v) => send("vseq", v),
-            (v) => (v === "" ? null : noOwnSequence)
+            (v) => send("vseq", v)
           )
         )
       );
@@ -957,7 +951,7 @@ function tbTestsEditor(cfg: QuvmConfig): void {
       }
       const seqRow = tbPropRow(
         "Sequence",
-        tbSelect(options, selected, (v) => send("sequence", v), (v) => (v === "" ? null : noOwnSequence))
+        tbSelect(options, selected, (v) => send("sequence", v))
       );
       seqRow.title =
         "one sequence of an agent's library, run instead of the default — a test runs this OR a virtual sequence";
@@ -1063,8 +1057,6 @@ function tbBenchIdentity(cfg: QuvmConfig): void {
   topIn.addEventListener("change", () => send("top_name", topIn.value));
   ctx.root.append(tbPropRow("Top name", topIn));
 
-  // a composition's top sequence is always generated, and always parallel
-  const noAuto = compositionForbids(cfg, "auto-vseq");
   ctx.root.append(
     tbPropRow(
       "Auto vseq",
@@ -1075,7 +1067,7 @@ function tbBenchIdentity(cfg: QuvmConfig): void {
         ],
         cfg.auto_virtual_sequences === false ? "false" : "true",
         (v) => send("auto_virtual_sequences", v),
-        (v) => (v === "false" ? (noAuto ?? autoVseqOffBlocker(cfg)) : null)
+        (v) => (v === "false" ? autoVseqOffBlocker(cfg) : null)
       )
     )
   );
@@ -1089,15 +1081,14 @@ function tbBenchIdentity(cfg: QuvmConfig): void {
             ["sequential", "Sequential"],
           ],
           cfg.auto_vseq_mode ?? "parallel",
-          (v) => send("auto_vseq_mode", v),
-          (v) => (v === "sequential" ? noAuto : null)
+          (v) => send("auto_vseq_mode", v)
         )
       )
     );
   }
   compositionNote(
     "Auto vseq",
-    noAuto ?? (cfg.auto_virtual_sequences !== false ? autoVseqOffBlocker(cfg) : null)
+    cfg.auto_virtual_sequences !== false ? autoVseqOffBlocker(cfg) : null
   );
 
   for (const [label, field, cur, placeholder] of [
@@ -2763,9 +2754,6 @@ export function renderInspector(c: InspectorCtx): void {
       ctx.state.config?.agents?.some((a) => a.active !== false)
     );
     const noCoverage = compositionForbids(ctx.state.config, "coverage");
-    // not refused by the generator: left out without a word (docs/03)
-    const noVseq = compositionForbids(ctx.state.config, "vseq");
-    const noVip = compositionForbids(ctx.state.config, "vip-agent");
     ctx.root.append(h("h3", "", "Add component"));
     ctx.root.append(
       button(
@@ -2781,16 +2769,14 @@ export function renderInspector(c: InspectorCtx): void {
         () => ctx.postAction("addScoreboard", selAgent ? { source: selAgent } : {}),
         true
       ),
-      button("Virtual sequence", hasActive && !noVseq,
-        () => ctx.postAction("addVirtualSequence", {}), true, noVseq ?? undefined),
+      button("Virtual sequence", hasActive,
+        () => ctx.postAction("addVirtualSequence", {}), true),
       // docs/07 P5 — consume an agent BY REFERENCE from a generated VIP (F2'):
       // its source is never regenerated, the VIP's filelist is chained instead
-      button("VIP agent (by reference)…", !noVip,
-        () => ctx.postAction("addVipAgent", {}), true, noVip ?? undefined)
+      button("VIP agent (by reference)…", true,
+        () => ctx.postAction("addVipAgent", {}), true)
     );
     compositionNote("Coverage collector", noCoverage);
-    compositionNote("Virtual sequence", noVseq);
-    compositionNote("VIP agent", noVip);
     // The bench-level sections belong to the BENCH, not to a component, so they show
     // only in bench scope — no component selected, which is exactly what selecting the
     // verification tree's root node produces (its selectId is null). Previously they

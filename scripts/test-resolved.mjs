@@ -231,9 +231,12 @@ test("keepOnFirstAnalysis: the resolved entries are copied verbatim, defaults an
 });
 
 // ------------------------------------------------- where inference is real
-// `resolve` (1.2.0) reports sbd + a collector on agents[0] whenever `analysis:`
-// is absent; on these shapes the generator generates neither and refuses both
-// once declared. The generator-side locks are in test:e2e, scenario 17.
+// On these shapes the generator generates neither sbd nor a collector, and
+// refuses both once declared; `resolve` 1.2.0 reported them anyway, and 1.4.0
+// (the minimum) reports nothing. The rule stays for the LIVE text: `resolve`
+// reads the disk, which an unsaved edit has left another shape (an implicit
+// bench made a composition, `replicas` typed). The generator-side locks are in
+// test:e2e, scenario 17.
 
 test("inferenceIsReal: a plain bench and a selftest infer; a composition, a VIP, a replicated agent do not", () => {
   const agents = [{ name: "pkt" }];

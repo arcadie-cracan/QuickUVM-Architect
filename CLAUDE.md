@@ -155,7 +155,6 @@ npm run test:filters     # per-view filter rules (docs/08 R23): matching, first-
 npm run test:proposals   # designer assistance (docs/08 R12): interfaces/pin groups without an agent, unwired subsystems, inferred ghosts
 npm run test:preview     # the diff preview (docs/08 R19): the +/- line summary of a gesture, the files that change
 npm run test:trace       # diagram <-> generated code (docs/08 R20): file owner, identifier pattern, lit lines, lenses, report
-npm run test:sections    # what a regeneration leaves behind (docs/03): marked sections, a body left from an earlier generation vs the user's code, one check of a folder against a fresh generation
 npm run test:l10n        # every l10n.t string of the host has its Romanian translation, placeholders kept; package.nls keys in both languages
 npm run test:e2e         # yamlops -> real quick-uvm generate + the elaboration lint of every generated top (needs quick-uvm)
 npm run shots            # the tutorials' figures: the real webview, captured (docs/tutorial-shots/); `-- --arrange` to place the blocks by hand first
@@ -190,9 +189,14 @@ designs — do not reintroduce the name collision.
 > **The authoritative schema reference is `docs/quickuvm-schema-reference.md`**
 > (probed empirically on quick-uvm 1.0.0: verdicts A1–A26, key tables, the
 > error messages verbatim). The notes below mark locally what changed at 1.0;
-> on a conflict, the reference wins. The extension may condition on
-> `quick-uvm --version` >= 1.0.0 (the schema is frozen, the deprecations come
-> with teaching errors).
+> on a conflict, the reference wins. **The minimum supported quick-uvm is
+> 1.4.0** (D29, 30 Nov 2026; `MIN_GENERATOR` in `src/quickuvm.ts`): the
+> rules that existed only for older generators went with the decision — the
+> composition walls of what 1.3.0 left out, `boundary-clock-undriven`, the
+> regeneration sections check (each pitfall below says where). A generator KNOWN to be older gets a warning once per version, and
+> "Generate testbench" (the per-element generate too) refuses to run it, after
+> asking for its version again; an UNKNOWN version is judged as 1.4.0 and
+> not refused (the generator gives its own error).
 
 - **The port waiver (D15) is the SCHEMA key `dut.unverified_ports`**
   (quick-uvm >= 1.0.0): 1.0 rejects ANY unknown key (extra="forbid", the `x_`
@@ -425,32 +429,29 @@ designs — do not reintroduce the name collision.
   adversarial review of that work** (three reviewers, each item reproduced,
   then locked): (a) **"generates" was written about a shape that had been
   generated with combinational blocks only.** With every block CLOCKED — the
-  skeletons "Create subenv" makes over sequential RTL — quick-uvm 1.3.0 puts
-  the boundary agents' interfaces on a `clk` it does not declare (it declares
-  the shared `clk` only when a leaf is combinational): exit 0, `*W,CSINFI
+  skeletons "Create subenv" makes over sequential RTL — quick-uvm 1.3.0 put
+  the boundary agents' interfaces on a `clk` it did not declare (it declared
+  the shared `clk` only when a leaf was combinational): exit 0, `*W,CSINFI
   implicit wire has no fanin (tb_top.clk)`, `z` for the whole run, no
-  `$finish` after 5 ms (Xcelium 25.09). No shape of the top avoids it; it is
-  the `boundary-clock-undriven` ERROR (`boundaryClockUndriven`,
-  `src/quickuvm.ts`; needs the blocks' configs — `checkConfig`'s
-  `opts.blocks`, which ConfigService fills from `childConfigs` — and is
-  silent when any block is unread or nested), with no repair in the YAML: a
-  `logic clk; clkgen #(10) ck (clk);` by hand in the first
-  `reset_generator_…` section of the generated top (simulated: ends at 1065
-  ns, kept across regeneration), or a top without agents. When the generator
-  declares the net the finding is a FALSE error — limit it, as #137's
-  (QuickUVM#140; `docs/upstream-quickuvm-composition-findings.md`). A claim
-  about the generator is as wide as what was fed to it: vary the BLOCKS, not
-  only the top. (b) **Accepted is not rendered.** The first cut listed virtual
-  sequences as "accepted … each generates"; a composition's test always runs
-  the generated top sequence, so a declared virtual sequence gets no file, a
-  test's `vseq:` / `sequence:` is not started, the two automatic-sequence
-  settings change nothing, and a `from_vip` agent is generated again in the
-  bench (QuickUVM#126 and #141, #142; a top-level `sim:` block left out is
-  #143). These are walls too (`IGNORED_ON_COMPOSITION`), said apart from the
-  refused things in the message, guarded in `addVirtualSequence`,
-  `setTestField`, `setTestSequence`, `addVipAgent`, `setBenchField`, and each
-  has a CONTROL in scenario 21 (generated on the bench, absent on the
-  composition): a check that cannot see the thing proves nothing. (c) **The
+  `$finish` after 5 ms (Xcelium 25.09). quick-uvm 1.4.0 declares the net
+  (QuickUVM#140; `docs/upstream-quickuvm-composition-findings.md`); the
+  `boundary-clock-undriven` error that reported it on the older generators
+  went with the 1.4.0 minimum, and scenario 21 (5) asserts that the generated
+  top declares the boundary agents' `clk` over clocked blocks, next to a
+  combinational control. A claim about the generator is as wide as what was
+  fed to it: vary the BLOCKS, not only the top. (b) **Accepted is not
+  rendered.** The first cut listed virtual sequences as "accepted … each
+  generates"; on 1.3.0 a composition's test always ran the generated top
+  sequence, so a declared virtual sequence got no file, a test's `vseq:` /
+  `sequence:` was not started, the two automatic-sequence settings changed
+  nothing, and a `from_vip` agent was generated again in the bench
+  (QuickUVM#126 and #141, #142; a top-level `sim:` block left out is #143).
+  They were walls too (`IGNORED_ON_COMPOSITION`) until the 1.4.0 minimum:
+  1.4.0 renders them (QuickUVM#144), so the walls, their half of the refusal
+  message and the panel's notes went; the mutations write each thing on a
+  composition, and scenario 21 (3) asserts that the generator renders what
+  they wrote, each leg with a CONTROL (the thing generated on the ordinary
+  bench): a check that cannot see the thing proves nothing. (c) **The
   shell has more than one way out**: `setDut` wrote the clock and the reset
   back on a composed top (it keeps the shell now, and the host says the
   answers were not written); `setBenchField("layout", "flat")` passed the
@@ -473,59 +474,63 @@ designs — do not reintroduce the name collision.
   the host refuses — it is a "Remove the bound" button there); a section's
   early return can hide the only way back (a `reset:` list under "no reset
   port on the DUT"); a surface outside the panel reaches the same flow (the
-  Signals view's "+" asked for a domain's name, then refused). (h) **The
-  two rules of (a) and (b) describe a generator DEFECT, and quick-uvm 1.4.0
-  fixed it** (QuickUVM#144: the clock is declared, the left-out things are
-  rendered). A rule about a defect is right until the release that fixes it
-  and a false error — or a wall around something that works — from then on,
-  so both are limited to the generators before it: `generatorAtLeast(1, 4)`
-  in `src/quickuvm.ts` (`compositionViolations` drops the
-  `IGNORED_ON_COMPOSITION` kinds, `compositionForbids` answers null for
-  them, `boundaryClockUndriven` answers null). The version is not in the
-  YAML and the rules are pure, so whoever knows it SAYS it, once
+  Signals view's "+" asked for a domain's name, then refused). (h) **A rule
+  about a generator DEFECT is right until the release that fixes it**, and a
+  false error — or a wall around something that works — from then on. The
+  rules of (a) and (b) were limited to the generators before 1.4.0
+  (`generatorAtLeast(1, 4)`) when 1.4.0 fixed them, and removed when 1.4.0
+  became the minimum (30 Nov 2026). The version machinery stays for the
+  next such rule (QuickUVM#137's, when it is fixed). The version is not in
+  the YAML and the rules are pure, so whoever knows it SAYS it, once
   (`setGeneratorVersion`): the host from `quick-uvm --version` at activation
   and from the `version` of every `resolve` (`ResolveService.generator`; it
   re-checks the configuration when the answer changes), each webview from
   `config/full.generator` — a webview bundles its OWN copy of the module, and
   `resolved.version` would not do (an invalid configuration has no
-  `resolved`). UNKNOWN is the oldest behaviour: a wall that stands where it
-  is no longer needed refuses something legal and says why; a wall that is
-  down where it is still needed writes a bench that silently does something
-  else. A test that sets the version restores "unknown" (`withGenerator` in
-  `test:yamlops`): the state is the module's, and the suite's other tests
-  are written for the oldest rules. Scenario 21 of `test:e2e` says the
-  installed generator's version at its top and asks each leg in the
-  direction that is true for it — run against 1.4.0 (installed) and against
-  a copy of the 1.3.0 tag (`PYTHONPATH`). Any new rule that describes a
-  generator defect gets its version limit WHEN the fix is released, in the
-  same commit as the lock that proves it on both generators. **A wall that
-  is lifted because the generator now DOES the thing must be replaced by
-  the generator's own refusals of that thing** (the adversarial review of
-  the limit: dropping the four kinds whole let the gestures walk into four
-  refusals of 1.4.0, one of them a silent hang). On >= 1.4.0
-  `compositionViolations` adds `idle-tests` (`auto_virtual_sequences:
-  false` and no boundary agent that sends — `compositionIdleTests`, which
-  counts a `from_vip` agent as sending: unknown is no refusal) and
-  `vseq-name` (a declared virtual sequence named like another generated
-  file — `compositionGeneratedNames`; the blocks' names only through the
-  host's `childConfigs`, and not for a block under a namespace, whose names
-  the generator prefixes). `addTest` returns through `compGuarded` for both.
-  `checkConfig` reports them, and the top's clock unit against its clocked
-  blocks' (`compositionClockUnitMismatch`, the successor of
-  `boundaryClockUndriven`), as `composition-refused` — a removal or a
-  passivation reaches them past every wall. The VIP's reset is in no YAML:
+  `resolved`). UNKNOWN is the minimum: `generatorAtLeast` judges an unknown
+  version, and a KNOWN older one, as `MIN_GENERATOR` (1.4.0) — the extension
+  has no rules for the older ones, and a known older one is the host's to
+  refuse (`generatorBelowMinimum`: the warning, the refused generate — the
+  note at the top of this list). Until the minimum, unknown was the OLDEST
+  behaviour (a wall that stands where it is no longer needed refuses
+  something legal and says why; a wall that is down where it is still needed
+  writes a bench that silently does something else); a rule limited to the
+  generators before a fix released AFTER 1.4.0 still stands for an unknown
+  version, so that safe side is kept. A test that sets the version restores
+  "unknown" (`withGenerator` in `test:yamlops`): the state is the module's.
+  `test:e2e` refuses to run on a quick-uvm older than 1.4.0 or of an
+  unreadable version. Any new rule that describes a generator defect gets
+  its version limit WHEN the fix is released, in the same commit as the
+  lock that proves it on both generators (the fixed release installed, the
+  previous tag through `PYTHONPATH` — how scenario 21 was run against 1.4.0
+  and 1.3.0 while the limit existed). **A wall that is lifted because the
+  generator now DOES the thing must be replaced by the generator's own
+  refusals of that thing** (the adversarial review of the limit: dropping
+  the four kinds whole let the gestures walk into four refusals of 1.4.0,
+  one of them a silent hang). `compositionViolations` adds `idle-tests`
+  (`auto_virtual_sequences: false` and no boundary agent that sends —
+  `compositionIdleTests`, which counts a `from_vip` agent as sending:
+  unknown is no refusal) and `vseq-name` (a declared virtual sequence named
+  like another generated file — `compositionGeneratedNames`; the blocks'
+  names only through the host's `childConfigs`, and not for a block under a
+  namespace, whose names the generator prefixes). `addTest` returns through
+  `compGuarded` for both. `checkConfig` reports them, and the top's clock
+  unit against its clocked blocks' (`compositionClockUnitMismatch`, which
+  1.4.0 refuses), as `composition-refused` — a removal or a passivation
+  reaches them past every wall. The VIP's reset is in no YAML:
   the host reads it (`vipAgentReset`: the manifest's `reset:` key, which
   1.4.0 writes, else the header of the generated `<interface>.sv` — 1.4.0
   lets an OLDER manifest through, and that bench hangs) in `addVipAgent`
   and before "Create subenv", for a composition and for a flat bench
-  without a top-driven reset. The panel says on 1.4.0 what a test's own
-  sequence means there (`compositionStimulusNote`), offers `<top>_vseq` in
+  without a top-driven reset. The panel says what a test's own sequence
+  means on a composition (`compositionStimulusNote`), offers `<top>_vseq` in
   the Vseq row, and blocks Auto vseq "Off" where it would leave a test idle
   (`autoVseqOffBlocker`). **The version itself**: read strictly
   (`parseGeneratorVersion`: the word `version`, or the bare number; a
   Python version or a number in a path is no version), a pre-release is
-  BEFORE its release (`1.4.0rc1` is not >= 1.4.0); the probe is
-  authoritative (a failed one makes it unknown, and logs why), runs at
+  BEFORE its release (`1.4.0rc1` is not >= 1.4.0, so it is below the
+  minimum); the probe is authoritative (a failed one makes it unknown, and
+  logs why — and that the rules are 1.4.0's), runs at
   activation, on a change of `quickuvm.quickUvm` / `quickuvm.python` and
   after every generate, and has a 10 s timeout; the first configuration
   check waits for it (`ConfigService.whenReady`) — without that it ran
@@ -535,9 +540,10 @@ designs — do not reintroduce the name collision.
   badges follows the generator too** (the gaps found around 1.4.0, each
   probed on both generators): its virtual sequencer is `<top>_vseq`, which
   starts every active boundary agent whatever their number (one is enough)
-  next to the declared virtual sequences (drawn from 1.4.0 only — before,
-  they got no file), and is gone on 1.4.0 with `auto_virtual_sequences:
-  false` (`topVseqRuns` / `drawnVseqs` in `src/webview/tbscene.ts`); the ●
+  next to the declared virtual sequences (always drawn now; 1.3.0 gave them
+  no file, and the scene drew them from 1.4.0 only until the minimum), and
+  is gone with `auto_virtual_sequences: false` (`topVseqRuns` /
+  `drawnVseqs` in `src/webview/tbscene.ts`); the ●
   badge is declared only for an owner the manifest can name
   (`declaredElements`, `src/genstate.ts`): a composition's own agents and its
   `<top>_vseq` are `aggregate`, a `from_vip` agent has no file in the bench,
@@ -563,9 +569,9 @@ designs — do not reintroduce the name collision.
   a bench in implicit mode loses its inferred scoreboard and collector when
   composed, unannounced; the blocks' own configurations are not asked before
   the gesture writes (a block with a register model is refused when its
-  parent is generated); a top-level `sim:` block is left out by a composition
-  and not reported; `inferenceIsReal` still takes `replicas: "2"` for no
-  count (a test of the base says so); a cross-block scoreboard has no editor.
+  parent is generated); a cross-block scoreboard has no editor. (A top-level
+  `sim:` block left out by a composition, QuickUVM#143, is generated by 1.4.0
+  per the upstream note — not locked by a test.)
   **Nesting
   WORKS**: a subenv whose config is itself a subsystem is accepted
   (composition on several levels is valid, but every level requires ≥2). A
@@ -1754,23 +1760,31 @@ designs — do not reintroduce the name collision.
   `analysis:`, but on a composition (`subenvs`, pure or hybrid), on `kind:
   vip` and on an agent with `replicas` > 1 / `instances` the generator
   generates neither and REFUSES both once declared; the first cut "kept" them
-  and turned benches that generated into benches that do not.
-  `inferenceIsReal` (`src/resolved.ts`) fences those shapes: the plain gesture
-  there, and — the same lie, older — no ghost in the scene, no materialise
-  row in the proposal strip (`inferredComponents(resolved, config)`: pass the
-  live config wherever there is one). It is the ONE place the extension knows
-  where inference happens (the gap was the generator's: QuickUVM#121, FIXED in
-  quick-uvm 1.3.0 — `docs/upstream-quickuvm-resolve-overreports.md`); each
-  shape has a four-leg lock in scenario 17
-  (what resolve answers, the implicit bench generates WITHOUT the components,
-  the plain gesture generates, the pair 1.2.0 reported is refused once
-  declared, with that shape's wall), so a quick-uvm that wires a shape fails a
-  leg that says which. Leg 2 accepts BOTH generators: the old over-report, or
-  nothing inferred (1.3.0) — and the lock's own line says which it met;
-  the first cut failed on the fixed generator with "the fence may go", which
-  is wrong while 1.2.0 is supported: the fence STAYS, needed there and
-  harmless after. What 1.2.0 reported is a constant of the test (`legacy`),
-  so leg 4 is checked whatever the installed generator answers. On 1.3.0
+  and turned benches that generated into benches that do not. The gap was
+  the generator's (QuickUVM#121, FIXED in quick-uvm 1.3.0 —
+  `docs/upstream-quickuvm-resolve-overreports.md`), and with 1.4.0 the
+  minimum, `resolve` on a SAVED file reports nothing inferred there. The rule
+  STAYS anyway, and is not a version fence: `inferenceIsReal`
+  (`src/resolved.ts`) is the ONE place the extension knows where inference
+  happens, and the LIVE text decides — `resolve` reads the DISK, and the
+  live text is often another shape ("Create subenv" on an implicit bench,
+  `replicas: 2` typed, `kind: vip` chosen, unsaved: `autoSaveConfig` is off
+  by default). Without it the disk's `sbd` + collector were drawn as ghosts
+  on the unsaved composition, offered for materialising (then refused by
+  the composition walls), and the first analysis gesture asked `resolve`
+  about a temporary copy whose block paths do not resolve — a modal quoting
+  that error (the review of the 1.4.0 minimum, which had removed the rule as
+  a fence; reproduced, then restored). The plain gesture there, no ghost, no
+  materialise row: `inferredComponents(resolved, config)` — pass the live
+  config wherever there is one (the scene, the proposal strip,
+  `firstAnalysisKeep`, `materializeInferred`, the results' `benchNames`).
+  `test:tbscene` feeds both a non-empty and an empty resolve on the three
+  shapes, and scenario 17 locks both halves per shape (the rule refuses the
+  shape AND `resolve` reports nothing inferred there; the implicit bench
+  generates WITHOUT the components; the plain gesture generates; the pair
+  1.2.0 reported — a constant of the test, `legacy` — is refused once
+  declared, with that shape's wall), so a quick-uvm that wires a shape, or
+  reports it again, fails a leg that says which. On 1.3.0 and later
   `analysis.mode: implicit` no longer implies the pair (both lists are empty
   on the three shapes), and the JSON has two keys the extension does NOT read
   (`parseResolved` ignores them): `instances` — the per-instance scoreboards
@@ -1924,8 +1938,9 @@ designs — do not reintroduce the name collision.
   `…_reference_model.svh` has hand-written code in its `prediction_logic`
   section (the bridge has no place for it; the extension passes no
   `--allow-drop`) — part 1's reader has step 9's rule there, so part 1 says to
-  delete that file first; a section never edited is replaced from quick-uvm
-  1.4.0 on (refused by 1.3.0), and scenario 18 asks both cases. (10) The proposal strip
+  delete that file first; a section never edited is replaced (quick-uvm
+  1.4.0, the minimum; 1.3.0 refused it too), and scenario 18 asserts both:
+  the edited section refused, the untouched one replaced. (10) The proposal strip
   groups pins by the name up to the LAST underscore, so `<prefix>_sugar_free`
   is not in the `<prefix>` group ("from 4 pins" on a five-pin stream), and a
   dismissed strip comes back when its set changes (after the first agent) —
@@ -2029,7 +2044,7 @@ designs — do not reintroduce the name collision.
   `docs/upstream-quickuvm-candy-findings.md` says how far each was taken
   (generated / compiled / simulated) and what changes here when one is
   fixed; the Architect-side walls stay, as the reset's and the resolve
-  fence's did.
+  rule's did (the latter for a reason of its own now: the live text).
 
 - **A bench's only single-stream scoreboard follows the FIRST agent, not its
   `source`** (QuickUVM#137, found 29 Nov 2026 while a shape another session
@@ -2185,64 +2200,33 @@ designs — do not reintroduce the name collision.
   are written again as the OTHER agent's and keep the code typed into
   their marked sections (written for this agent), the renamed agent's
   files are new and empty, and **tb_top's DUT instance is the marked
-  section `dut_connections`, which regeneration keeps verbatim**. That
-  last one is the generator's, and larger than this finding: a bench
-  generated with one agent and generated again after a second is added
-  does NOT connect the new agent's ports to the DUT (exit 0; reproduced on
-  1.3.0). The DUT stub, the predictor and the clock / reset generators
-  are such bodies too. FIXED in the generator, not here:
-  arcadie-cracan/QuickUVM#139 (released in quick-uvm 1.4.0) —
-  `quickuvm_sections.json` in the output folder records what was
-  generated in each such section, so an untouched body follows the
-  configuration and an edited one is kept and reported; `test:e2e` is
-  green on both generators (scenario 22 was run against the 1.4.0
-  release: the check stands down there). On 1.3.0 and older the HOST
-  reports it: after
-  a generation over an existing bench it generates once more into a
-  temporary folder and names the sections left behind (`src/sections.ts`
-  pure, `src/sections-check.ts` the steps without VS Code — both in
-  `test:sections` —, `src/sections-service.ts`, `test:e2e` scenario 22,
-  docs/03). What its adversarial review established, each locked by a
-  test: (a) a difference from a fresh generation says NOTHING by itself
-  (the filled-in predictor differs too): a body is LEFT BEHIND, stated as
-  a fact, only while it has the fingerprint it was generated with,
-  remembered per output folder in the workspace state. (b) The other half
-  is not "the user's, nothing to say": an edited body under which the
-  generated content CHANGED (one comment typed into the DUT instance, then
-  a new agent) and a body that changed out of sight (a generation in a
-  terminal, a checkout, a failed check) are PUT TO THE USER, once per
-  generated content — the first cut was silent on both, and asked about
-  the user's own predictor again after every edit of it. A memory may be
-  out of date; that can turn a fact into a question, never the reverse.
-  (c) The same kept body is a REFUSAL where the new configuration has no
-  such section (a second clock domain, a reset list, `kind: selftest`:
-  "hand edits … no home", exit 1, over code nobody wrote) — the check
-  runs after such a refusal too and says the code is not hand-written;
-  the first cut ran only on exit 0. (d) A `quickuvm_sections.json` in
-  the folder does not prove the generator writes one (a downgrade, a
-  colleague's commit): the FRESH generation decides, and a folder with a
-  memory is judged one last time before the host stands down. (e) The
-  signal is a diagnostic on the generated file at the section's marker —
-  a notification with a button leaves after 12 s, under a generation that
-  has just reported success. (f) The fresh run is stopped for real after
-  its time limit (`taskkill /T` on Windows: `quick-uvm.exe` is a launcher
-  with Python as its child) and old `quickuvm-fresh-*` folders are swept
-  at activation; a check that did not judge claims nothing. (g) The
-  generator's section body runs up to the end MARKER (it ends with the
-  marker's indentation), it reads with universal newlines and tests
-  blankness with Python's `strip()` — the bodies are read its way, or
-  nothing ever matches; an escape such as U+2028 written as the character
-  inside a regular-expression literal ends the line (the editing tool did
-  exactly that: code points in a set, not an expression). Known and left:
-  one silence (the bench changed out of sight and the configuration is
-  back to what it generated then); the fresh run cannot succeed for a
-  `from_vip` bench on another drive than the temporary folder; the check
-  doubles the generator's time (`quickuvm.checkRegeneratedSections`
-  turns it off). The service — the queue of checks, the diagnostics, the
-  notification, the workspace state — has no test and was not run in a VS
-  Code window. On 1.3.0 and older, "generates" after an edit is still a
-  claim about a FRESH folder; the check can go once 1.4.0 is the minimum. Known and left: a VIP agent's names
-  are in its manifest, so a local agent that takes a VIP agent's
+  section `dut_connections`**, which quick-uvm 1.3.0 kept verbatim at
+  regeneration. That last one was the generator's, and larger than this
+  finding: a bench generated with one agent and generated again after a
+  second was added did NOT connect the new agent's ports to the DUT (exit
+  0; reproduced on 1.3.0); the DUT stub, the predictor and the clock /
+  reset generators are such bodies too. FIXED in the generator:
+  arcadie-cracan/QuickUVM#139, released in quick-uvm 1.4.0 —
+  `quickuvm_sections.json` in the output folder records what was generated
+  in each marked section, so an untouched body follows the configuration
+  and an edited one is kept and named in the generator's output. The
+  extension relies on it and does nothing of its own there (docs/03 "What
+  a regeneration leaves behind"); the message after the repair says what
+  the next generation does to the files of the shared name and to a
+  hand-edited DUT connection. `test:e2e` scenario 22 locks #139 directly:
+  an untouched DUT instance follows a second agent, the user's predictor
+  and hook are kept, the bench equals a fresh folder apart from the
+  user's files; a touched instance is kept and named; a second clock
+  domain over an untouched bench generates (1.3.0 refused it: "hand
+  edits … no home"). History: until the 1.4.0 minimum the HOST checked
+  every generation on the older generators against a fresh one in a
+  temporary folder and named the sections left behind (`src/sections.ts`,
+  `src/sections-check.ts`, `src/sections-service.ts`, `test:sections`,
+  the setting `quickuvm.checkRegeneratedSections`), and its review left a
+  general lesson: a difference from a fresh generation says nothing by
+  itself (the filled-in predictor differs too), and a remembered state may
+  turn a fact into a question, never the reverse. Known and left: a VIP
+  agent's names are in its manifest, so a local agent that takes a VIP agent's
   interface name generates two definitions that nothing here sees (and no
   file is written twice to give it away); a merge key (`<<: *base` — the
   copied entry in its YAML-native form) silences the finding, as it

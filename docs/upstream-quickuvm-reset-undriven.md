@@ -245,7 +245,9 @@ passing — that needs the user's reference model in the `prediction_logic` seam
   quick-uvm 1.2.0 is the first release with the inference. Once it is the
   minimum version, the `external` half of that finding is moot (the generator
   resolves it) and should be gated on the version; the `reset_port` half
-  becomes the generator's own error;
+  becomes the generator's own error. The minimum is 1.4.0 since 30 Nov 2026
+  (decision D29) and the finding is still reported whole: limiting it waits
+  for a probe of each half on 1.4.0;
 - a `kind: selftest` bench never carries `external: true` (the kind switch
   drops it) — needed on 1.1.0, harmless after;
 - `npm run test:e2e` lints every generated top (each signal connected to a DUT

@@ -23,7 +23,11 @@ verbatim. Anything not verified is listed at the end under
 > follow-up commits bump to `0.10.0` (`feat/unverified-ports`) and then
 > `1.0.0` (the stable release, schema frozen with a teaching-error deprecation
 > policy).** Architect can gate on `quick-uvm --version` ≥ 1.0.0 for
-> everything in this document, including `dut.unverified_ports`.
+> everything in this document, including `dut.unverified_ports`. **Architect
+> itself requires 1.4.0** (decided 30 Nov 2026, `MIN_GENERATOR` in
+> `src/quickuvm.ts`): it warns about an older generator and refuses to run it
+> for "Generate testbench", and the rules it kept only for the generators
+> before 1.4.0 are gone (the notes in §4 say which).
 
 Changes that break or invalidate an Architect assumption, most impactful first:
 
@@ -644,7 +648,8 @@ generated trees on this commit.
    **Both notes below describe quick-uvm 1.3.0 and older.** 1.4.0 (QuickUVM#144)
    declares and drives the boundary agents' `clk` whatever the blocks are, and
    renders what is listed under "Accepted and LEFT OUT"; Architect's rules for
-   the two are limited to the generators before it (`generatorAtLeast(1, 4)`).
+   the two were limited to the generators before it (`generatorAtLeast(1, 4)`)
+   and were removed when 1.4.0 became its minimum (30 Nov 2026).
    What 1.4.0 newly REFUSES on a subsystem top, each with a teaching message:
    a declared virtual sequence named like another generated file of the
    composition; `auto_virtual_sequences: false` with no active boundary agent
@@ -662,9 +667,10 @@ generated trees on this commit.
    wire has no fanin (tb_top.clk)` at elaboration, `z` for the whole run, no
    `$finish` after 5 ms. An earlier version of this note said the interfaces
    "take the shell's pacing clock" — true with a combinational block, and the
-   only case that had been generated. Architect reports it
-   (`boundary-clock-undriven`); the note for the generator is
-   `docs/upstream-quickuvm-composition-findings.md` (QuickUVM#140).
+   only case that had been generated. Architect reported it
+   (`boundary-clock-undriven`) until the 1.4.0 minimum; the note for the
+   generator is `docs/upstream-quickuvm-composition-findings.md`
+   (QuickUVM#140).
    **What the top of a composition cannot have** — each probed on 1.3.0 (a
    combinational top with two boundary agents and two blocks, then the one
    change); Architect holds them in `compositionViolations`
@@ -715,8 +721,9 @@ generated trees on this commit.
    boundary agent is generated again in the bench (`-f <agent>_pkg.f`)
    instead of being referenced; a top-level `sim:` block loses `compile.f`.
    `resolve` reports `wired: false` for the virtual sequence. Architect
-   treats the first five as walls, said apart from the refused ones
-   (`ignoredOnComposition`, `test:e2e` scenario 21 with a control each).
+   treated the first five as walls, said apart from the refused ones
+   (`ignoredOnComposition`), until the 1.4.0 minimum; `test:e2e` scenario 21
+   now asserts, with a control each, that 1.4.0 renders the first five.
 4. **Namespace**: `dut.name`s unique across blocks and vs the top;
    agent/interface/transaction/sequence names unique across **distinct**
    configs (both walls verbatim in §2-A11). Same-config reuse is auto-namespaced

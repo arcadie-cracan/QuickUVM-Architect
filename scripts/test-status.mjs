@@ -423,23 +423,6 @@ test("agent-name-shared: the fix names the agent it renames; no fix where neithe
   assert.deepEqual(names.map((d) => [d.agent, d.fixes.length]), [["A", 0], ["a", 0]]);
 });
 
-test("boundary-clock-undriven: on every agent of the top, with no one-click repair", () => {
-  const decos = decosFromFindings([
-    F("boundary-clock-undriven", "error", { agents: "cmd, rsp", blocks: "p1, c1" }),
-  ]);
-  assert.deepEqual(decos.map((d) => [d.scope, d.agent, d.severity, d.fixes.length]), [
-    ["agent", "cmd", "error", 0],
-    ["agent", "rsp", "error", 0],
-  ]);
-  assert.match(decos[0].message, /no clock while every composed block is clocked/);
-  assert.match(decos[0].message, /its test would never end/);
-  // both ways out are named, as in Problems
-  assert.match(decos[0].message, /declare and drive `clk` by hand in the generated top, or keep the top without agents/);
-  // drawn on the boxes of the Env level
-  const ids = statusIdsTb(decos, new Set(["agent:cmd", "agent:rsp", "sub:p1"]));
-  assert.deepEqual([...ids.keys()], ["agent:cmd", "agent:rsp"]);
-});
-
 test("composition-refused: on the Env box, the generator's reason in words, no repair", () => {
   const decos = decosFromFindings([
     F("composition-refused", "error", { what: "idle", names: "t1, t2" }),

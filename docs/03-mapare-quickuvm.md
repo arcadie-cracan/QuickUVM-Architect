@@ -170,19 +170,20 @@ Implementation (Jul 2026, the `createSubenv` action):
   keeps its clock and reset until then. **"Set as DUT" on a composed top keeps
   the shell** (`setDut`): it sets the name, and says that the clock and the
   reset it asked about were not written;
-- **the shell does not give the top's own agents a clock when every block is
-  clocked — on quick-uvm < 1.4.0** (found by the adversarial review;
-  simulated; fixed in 1.4.0, and the finding below is reported only for the
-  generators before it): quick-uvm 1.3.0
-  puts their interfaces on `clk` and declares that net only when a composed
-  block is combinational. Over sequential blocks — what the skeletons of
-  "Create subenv" are — the bench generates, elaborates with a warning, and
-  its test never ends. No shape of the top avoids it; Architect reports it
-  (`boundary-clock-undriven`, an error on the top's agents, and a line in the
-  gesture's closing message) and names the two ways out: a `clk` declared by
-  hand in a marked section of the generated top, or a top without agents.
-  `docs/upstream-quickuvm-composition-findings.md` has the run and the note
-  for the generator (QuickUVM#140);
+- **the shell gives the top's own agents a clock** over clocked blocks too:
+  quick-uvm 1.4.0 — the minimum the extension supports — declares the
+  boundary agents' `clk` in the generated top (QuickUVM#140). quick-uvm 1.3.0
+  declared that net only when a composed block was combinational, and over
+  sequential blocks — what the skeletons of "Create subenv" are — the bench
+  generated, elaborated with a warning, and its test never ended (found by
+  the adversarial review, simulated). Architect reported it as
+  `boundary-clock-undriven` until 1.4.0 became the minimum (30 Nov 2026);
+  `test:e2e` scenario 21 now holds the fixed behaviour.
+  `docs/upstream-quickuvm-composition-findings.md` has the run. What 1.4.0
+  refuses in its place — the top's clock given in another unit than its
+  clocked blocks' while something is on the top's `clk` — is reported
+  (`composition-refused`, `compositionClockUnitMismatch` in
+  `src/quickuvm.ts`);
 - what QuickUVM refuses on a composition's top is refused by the gesture
   BEFORE the block list is shown and before any block config is created, all
   of it named in one message (`compositionBlockers` in `src/quickuvm.ts`, held
@@ -196,23 +197,20 @@ Implementation (Jul 2026, the `createSubenv` action):
   removed for the user (decided Nov 2026: refuse and name, not a cascade):
   coverage and probes belong to the blocks' configurations, a scoreboard is
   given a monitor first;
-- a second family is refused by the gesture although the generator accepts it
-  — **on quick-uvm < 1.4.0 only**; from 1.4.0 the generator renders each of
-  them, the walls are down and the panel offers them (the rules follow the
-  installed generator's version, `generatorAtLeast` in `src/quickuvm.ts`; an
-  unknown version is the oldest) —:
-  what a composition **leaves out without a word** (exit 0; the review's
-  finding — the first cut listed virtual sequences as accepted). A
-  composition's test always runs the generated top sequence, every block's
-  and boundary agent's default sequence in a `fork … join`: a declared
-  virtual sequence gets no file, a test's `vseq:` / `sequence:` is not
-  started, `auto_virtual_sequences: false` and `auto_vseq_mode: sequential`
-  change nothing, and a `from_vip` agent is generated again in the bench
-  instead of being referenced. A bench that silently runs other stimulus is
-  worse than a refusal; the message says them apart from the refused things
-  ("On a composition QuickUVM leaves out, without a word, …"). What the
-  BLOCKS' own configurations may not have (a register model, two clocks) is
-  not asked: the gesture reads the top;
+- a composition's top MAY have declared virtual sequences, a test's own
+  `vseq:` / `sequence:`, `auto_virtual_sequences` / `auto_vseq_mode`, and
+  `from_vip` agents: quick-uvm 1.4.0 renders each of them (QuickUVM#144), and
+  the gestures write them and the panel offers them there. quick-uvm 1.3.0
+  accepted them and **left them out without a word** (exit 0: the test
+  always ran the generated top sequence, a `from_vip` agent was generated
+  again in the bench), so Architect walled them off as a second family of
+  the message ("On a composition QuickUVM leaves out, without a word, …")
+  until 1.4.0 became the minimum (30 Nov 2026). What 1.4.0 refuses in their
+  place is refused here too (`composition-refused`, and by the mutations):
+  tests that would be idle (`auto_virtual_sequences: false` with no boundary
+  agent that sends) and a declared virtual sequence named like another
+  generated file. What the BLOCKS' own configurations may not have (a
+  register model, two clocks) is not asked: the gesture reads the top;
 - the same walls hold from the other side: a gesture that would ADD one of
   those things to a bench that already is a composition is refused with the
   same message, and writes nothing — "Coverage collector", a single-stream
@@ -314,84 +312,26 @@ out-of-band), making QuickUVM's fail-closed contract visible.
 not empty hooks: the generator writes a body there from the configuration
 — the DUT instance in `tb_top.sv` (`dut_connections`), the DUT stub
 (`dut_logic`), the predictor (`prediction_logic`), the clock and reset
-generators. quick-uvm 1.3.0 and older keep ANY body that differs from the
-one they render now, and a body rendered for the previous configuration
-differs exactly as a hand edit does. It shows in two forms, both probed:
+generators. quick-uvm 1.4.0 — the minimum the extension supports — records
+what it generated in each such section (`quickuvm_sections.json` next to the
+files, arcadie-cracan/QuickUVM#139): a body still as it was generated follows
+the configuration at the next generation, an edited one is kept and named in
+the generator's output. The extension does nothing of its own there; what
+it relies on is held by `test:e2e` scenario 22 (an untouched DUT instance
+follows a second agent, the user's predictor and hook are kept, the bench
+equals a fresh folder apart from the user's files; a touched instance is
+kept and named; a second clock domain over an untouched bench generates).
 
-- **exit 0**: add an agent, generate again, and `tb_top` still instantiates
-  the DUT without that agent's ports;
-- **a refusal**: where the new configuration has no such section at all (a
-  second clock domain, a reset list, `kind: selftest`), the kept body is
-  "hand edits … no home in the regenerated file" and quick-uvm exits 1 — over
-  code nobody wrote. Its next message may then tell the user to type a
-  connection into `dut_connections`, which makes that body an edit.
-
-The generator that writes `quickuvm_sections.json` next to the files
-(arcadie-cracan/QuickUVM#139, released in quick-uvm 1.4.0) refreshes an
-untouched body itself. For the ones before it, after a generation over an
-existing bench — one that
-succeeded, or one refused with a message about a marked section — the host
-generates the same configuration once more, into the system's temporary
-folder, and compares the marked sections. The steps
-are `checkSections` in `src/sections-check.ts` (no VS Code in it), the rule
-is the pure `src/sections.ts` — both in `test:sections` —, the host is
-`src/sections-service.ts`; `test:e2e` scenario 22 runs `checkSections`
-against the generator.
-
-A difference alone means nothing (the filled-in predictor differs too). The
-rule works from a memory kept per output folder in the workspace state: the
-fingerprint of the GENERATED body each section carried when it was last in
-step.
-
-- **Left behind** — a fact. The body still has that fingerprint and the
-  configuration generates something else. A warning diagnostic on the
-  generated file, at the section's begin marker (source
-  `quickuvm/sections`), a line in the Output channel, and one notification
-  when the set is new. The diagnostic is what stays: the generation has just
-  reported success, and a notification leaves after seconds. After a refusal
-  the notification says the code is not hand-written. The remedy is in the
-  text: delete the lines between the section's two markers and generate again
-  (quick-uvm takes the fresh body for a section with no code in it — probed
-  on every way of emptying one). The texts say "an earlier generation", not
-  "an earlier configuration": another quick-uvm version leaves bodies the
-  same way.
-- **To look at** — a question: an information diagnostic and a notification,
-  once per generated content. The body is something else AND what the
-  configuration generates there has changed since the section was in step —
-  or nothing is remembered about the section. It is the user's code that may
-  need the change (one comment line typed into the DUT instance, then a new
-  agent: the instance lacks the new ports), or a body left behind out of the
-  extension's sight (a generation in a terminal, a checkout, a bench older
-  than the check, another machine). Nobody can tell which.
-- **Nothing**: an edit of a body the configuration still generates as it
-  did; code in a section the generator leaves empty.
-
-Which generator this is: with no record after a run that succeeded, an older
-one. WITH a record it is not known — the file may be left by a newer
-generator (a downgrade, a bench committed by a colleague) — so the fresh
-generation decides, once per session: it has the record or it does not. A
-generator that keeps its own record makes the check stand down; a folder the
-host has a memory of is judged one last time first (the fixed generator's
-first run over an older bench keeps what it finds).
-
-Known limits:
-
-- One silence: the bench changed out of sight AND the configuration is back
-  to exactly what it generated when the section was last in step. The kept
-  body then reads as an edit.
-- The left-behind diagnostic returns at every generation until the section is
-  emptied or edited; the notification is not repeated for the same set.
-- Nothing is judged — and what was remembered is dropped, so that the next
-  check asks instead of stating — when the fresh generation fails after one
-  that succeeded. One known way: a `from_vip` bench whose workspace is on
-  another drive than the temporary folder (quick-uvm computes a relative path
-  between the two). Nothing is judged either when the configuration was saved
-  between the two runs, or when the fresh run left no file.
-- Each check is a second run of quick-uvm: "Generate testbench" over an
-  existing bench costs about twice the generator's time, after its answer is
-  shown. `quickuvm.checkRegeneratedSections: false` turns the check off.
-- The memory is the workspace's and this machine's: a clone, a second
-  checkout or a bench generated before the check starts with questions, not
-  facts.
-
-Nothing in the check writes into the generated bench.
+quick-uvm 1.3.0 and older kept ANY body that differed from the one they
+rendered, and a body rendered for the previous configuration differs exactly
+as a hand edit does: an agent added and the bench generated again, `tb_top`
+still instantiated the DUT without its ports (exit 0), and where the new
+configuration had no such section (a second clock domain, a reset list,
+`kind: selftest`) the kept body was "hand edits … no home" (exit 1, over code
+nobody wrote). Until 1.4.0 became the minimum (30 Nov 2026) the host checked
+every generation over an existing bench against a fresh one in a temporary
+folder and named the sections left behind (`src/sections.ts`,
+`src/sections-check.ts`, `src/sections-service.ts`, the setting
+`quickuvm.checkRegeneratedSections`); all of it went with the decision. A
+lesson of that check stays: a difference from a fresh generation says
+nothing by itself (the filled-in predictor differs too).

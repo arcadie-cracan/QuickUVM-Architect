@@ -19,7 +19,6 @@
 import { coveredAgent } from "../coverage";
 import {
   compositionForbids,
-  generatorAtLeast,
   isCrossBlockSb,
   scoreboardNodeIds,
 } from "../quickuvm";
@@ -334,19 +333,16 @@ const isComposed = (config: QuvmConfig): boolean =>
  * every active boundary agent with the blocks, whatever their number and next to
  * any declared virtual sequence (the flat rule — two active agents, none
  * declared — drew no sequencer for one boundary agent, and the declared ones in
- * its place). From quick-uvm 1.4.0 `auto_virtual_sequences: false` replaces it
- * with the first boundary agent's own sequence; before, the setting was ignored
- * on a composition.
+ * its place). `auto_virtual_sequences: false` replaces it with the first
+ * boundary agent's own sequence.
  */
 function topVseqRuns(config: QuvmConfig): boolean {
-  return !generatorAtLeast(1, 4) || config.auto_virtual_sequences !== false;
+  return config.auto_virtual_sequences !== false;
 }
 
-/** the declared virtual sequences that are generated: on a composition only
- *  from quick-uvm 1.4.0 (before, they got no file — a wall of the mutations) */
+/** the declared virtual sequences (each is generated, on a composition too) */
 function drawnVseqs(config: QuvmConfig): NonNullable<QuvmConfig["virtual_sequences"]> {
-  const vseqs = (config.virtual_sequences ?? []).filter((v) => v.name);
-  return isComposed(config) && !generatorAtLeast(1, 4) ? [] : vseqs;
+  return (config.virtual_sequences ?? []).filter((v) => v.name);
 }
 
 function probeNote(p: NonNullable<QuvmConfig["probes"]>[number]): string | null {
@@ -734,8 +730,9 @@ function levelEnv(
   // quick-uvm cannot produce. The guard only ever HIDES ghosts, never invents them.
   const drawn = new Set(nodes.map((n) => n.id));
   const liveMode = config.analysis === undefined || config.analysis === null;
-  // ... and the SHAPE decides whether what `resolve` reports is generated at
-  // all (`inferenceIsReal`: a composition, a VIP, a replicated agent are not)
+  // ... and the live SHAPE decides whether what `resolve` reports is generated
+  // at all (`inferenceIsReal`: a composition, a VIP, a replicated agent are
+  // not — `resolve` reads the disk, which may still be another shape)
   for (const inf of liveMode ? inferredComponents(resolved, config) : []) {
     if (drawn.has(inf.id)) {
       // declared wins, never doubled. Defensive: with `liveMode` true the config
@@ -780,11 +777,11 @@ function levelEnv(
   // virtual sequencer
   const vseqs = drawnVseqs(config);
   // a composition's own sequence, when its tests run it (`auto_vseq_mode` is
-  // honoured there from quick-uvm 1.4.0)
+  // honoured there)
   const topVseq =
     isComposed(config) && topVseqRuns(config)
       ? `${config.dut?.name ?? "top"}_vseq` +
-        (config.auto_vseq_mode === "sequential" && generatorAtLeast(1, 4) ? " (sequential)" : "")
+        (config.auto_vseq_mode === "sequential" ? " (sequential)" : "")
       : null;
   if (coordinated.size) {
     const activeCoord = [...coordinated]

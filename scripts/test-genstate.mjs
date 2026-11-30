@@ -204,10 +204,11 @@ test("declaredElements: only what the manifest can ever own (1.4.0 review)", () 
       ...comp,
       virtual_sequences: [{ name: "go", body: [{ agent: "edge", sequence: "edge_seq" }] }],
     };
-    setGeneratorVersion("1.3.0");
-    assert.deepEqual(declaredElements(withVseq), [], "1.3.0: a declared vseq gets no file there");
-    setGeneratorVersion("1.4.0");
-    assert.deepEqual(declaredElements(withVseq), ["vseq:go"], "1.4.0: it is an owner");
+    // the same on every version said (unknown and older are judged as the minimum)
+    for (const ver of [null, "1.3.0", "1.4.0"]) {
+      setGeneratorVersion(ver);
+      assert.deepEqual(declaredElements(withVseq), ["vseq:go"], `a declared vseq is an owner (${ver})`);
+    }
     assert.equal(vsqrUnsaved(withVseq, ["vseq:go"]).size, 0);
     assert.deepEqual([...vsqrUnsaved(withVseq, [])], ["vsqr"], "…and ● until it is saved");
   } finally {

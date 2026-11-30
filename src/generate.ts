@@ -8,8 +8,7 @@ import * as path from "path";
 import * as vscode from "vscode";
 import { ConfigService } from "./config";
 import { GenerateStatus } from "./protocol";
-import { refusalAboutSections } from "./sections";
-import type { StaleSections } from "./sections-service";
+import { MIN_GENERATOR, generatorBelowMinimum, generatorVersion } from "./quickuvm";
 
 export class Generator {
   /** the result of the last run, for the status chip in the diagram
@@ -24,10 +23,40 @@ export class Generator {
     private readonly config: ConfigService,
     private readonly log: vscode.OutputChannel,
     private readonly diagnostics: vscode.DiagnosticCollection,
-    /** what a regeneration left behind in the marked sections, on a
-     *  quick-uvm that does not refresh them itself (`src/sections.ts`) */
-    private readonly sections?: StaleSections
+    /** asks the installed quick-uvm for its version again (`ResolveService`) */
+    private readonly reprobe?: () => Promise<void>
   ) {}
+
+  /**
+   * Refuses to run a quick-uvm KNOWN to be older than `MIN_GENERATOR`: the
+   * extension's rules are those of 1.4.0 and newer, and an older generator
+   * writes benches they no longer guard against. Asked again first — the user
+   * may have upgraded in a terminal since the last probe — and lifted only by
+   * an answer: a re-probe that fails (a timeout, a launcher that does not
+   * start) makes the version unknown, and must not let the old generator run
+   * (review). A version unknown from the start is not refused: the generator
+   * gives its own error if it cannot run. No status is set: nothing ran, and
+   * the chip would say "generate failed".
+   */
+  private async refuseOldGenerator(): Promise<boolean> {
+    const before = generatorBelowMinimum();
+    if (!before) {
+      return false;
+    }
+    await this.reprobe?.();
+    if (generatorVersion() && !generatorBelowMinimum()) {
+      return false;
+    }
+    const old = generatorBelowMinimum() ?? before;
+    void vscode.window.showErrorMessage(
+      vscode.l10n.t(
+        "QuickUVM Architect: quick-uvm {0} is installed, and the extension needs {1} or newer — upgrade quick-uvm, then generate again.",
+        old,
+        MIN_GENERATOR
+      )
+    );
+    return true;
+  }
 
   private setStatus(ok: boolean, code: number, detail: string): void {
     this.status = { ok, code, detail, at: new Date().toISOString() };
@@ -44,6 +73,9 @@ export class Generator {
           "QuickUVM Architect: there is no QuickUVM configuration — set the DUT first."
         )
       );
+      return false;
+    }
+    if (await this.refuseOldGenerator()) {
       return false;
     }
 
@@ -84,11 +116,6 @@ export class Generator {
     const cwd = root?.uri.fsPath ?? path.dirname(uri.fsPath);
     const args = ["generate", "-c", uri.fsPath, "-o", outDir];
     const abs = path.isAbsolute(outDir) ? outDir : path.join(cwd, outDir);
-    // asked BEFORE the run: a bench generated over an existing one may keep
-    // bodies generated for an earlier configuration
-    const existed = this.sections?.hadBench(abs) ?? false;
-    // saved above: this is the text quick-uvm reads
-    const configText = doc.getText();
 
     const command = cfg.get<string>("quickUvm", "quick-uvm");
     this.log.appendLine(`[generate] ${command} ${args.join(" ")}`);
@@ -121,9 +148,6 @@ export class Generator {
     this.setStatus(r.code === 0, r.code, detail);
 
     if (r.code === 0) {
-      // returns at once: the comparison with a fresh generation runs after
-      // the answer below is on screen
-      this.sections?.check({ configPath: uri.fsPath, configText, outAbs: abs, cwd, existed });
       const pick = await vscode.window.showInformationMessage(
         vscode.l10n.t("QuickUVM Architect: testbench generated in {0}.", abs),
         vscode.l10n.t("Show Files")
@@ -135,18 +159,6 @@ export class Generator {
         );
       }
     } else {
-      if (existed && refusalAboutSections(r.err)) {
-        // refused over a marked section of the existing bench: the code
-        // quick-uvm takes for "hand edits" may be a body it generated
-        this.sections?.check({
-          configPath: uri.fsPath,
-          configText,
-          outAbs: abs,
-          cwd,
-          existed,
-          refused: true,
-        });
-      }
       void vscode.window.showErrorMessage(
         vscode.l10n.t(
           "QuickUVM Architect: quick-uvm failed (code {0}) — details in the Problems panel and in the QuickUVM Architect output channel.",
@@ -167,6 +179,9 @@ export class Generator {
     if (!uri || files.length === 0) {
       return false;
     }
+    if (await this.refuseOldGenerator()) {
+      return false;
+    }
     // quick-uvm reads from disk: save the dirty document first
     const doc = await vscode.workspace.openTextDocument(uri);
     if (doc.isDirty && !(await doc.save())) {
@@ -184,9 +199,6 @@ export class Generator {
       outDir,
       ...files.flatMap((f) => ["--only", f]),
     ];
-    const abs = path.isAbsolute(outDir) ? outDir : path.join(cwd, outDir);
-    const existed = this.sections?.hadBench(abs) ?? false;
-    const configText = doc.getText();
     this.log.appendLine(`[generate-item] ${label}: ${files.length} file(s)`);
     const r = await invokeQuickUvm(args, cwd, cfg);
     if (r.enoent) {
@@ -207,29 +219,10 @@ export class Generator {
     const detail = this.publishDiagnostics(uri, r.code, r.err);
     this.setStatus(r.code === 0, r.code, detail);
     if (r.code === 0) {
-      this.sections?.check({
-        configPath: uri.fsPath,
-        configText,
-        outAbs: abs,
-        cwd,
-        existed,
-        only: files,
-      });
       void vscode.window.showInformationMessage(
         vscode.l10n.t("QuickUVM Architect: generated {0}.", label)
       );
     } else {
-      if (existed && refusalAboutSections(r.err)) {
-        this.sections?.check({
-          configPath: uri.fsPath,
-          configText,
-          outAbs: abs,
-          cwd,
-          existed,
-          only: files,
-          refused: true,
-        });
-      }
       void vscode.window.showErrorMessage(
         vscode.l10n.t(
           "QuickUVM Architect: quick-uvm failed (code {0}) — see the Problems panel.",

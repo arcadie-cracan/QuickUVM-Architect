@@ -29,10 +29,8 @@ import { probeCoverageAllowed, proposeProbe } from "./probe";
 import { connectedIface } from "./proposals";
 import type { ProposalApply } from "./protocol";
 import {
-  boundaryClockUndriven,
   compositionForbids,
   compositionGeneratedNames,
-  generatorAtLeast,
   scoreboardNodeIds,
   type QuvmAgent,
   type QuvmConfig,
@@ -932,7 +930,7 @@ export class Actions {
       return;
     }
     // a VIP agent the bench consumes, whose interface takes a reset: the top of
-    // a composition has none (quick-uvm < 1.4.0 refuses the VIP agent above)
+    // a composition has none
     for (const a of this.config.current.agents ?? []) {
       if (!a?.name || typeof a.from_vip !== "string") {
         continue;
@@ -1183,11 +1181,6 @@ export class Actions {
           )
         );
       }
-      // said here too, not only in Problems: the gesture just made the state
-      const noClock = boundaryClockUndriven(this.config.current, this.config.childConfigs);
-      if (noClock) {
-        notes.push(vscode.l10n.t("its own agents ({0}) get no clock from quick-uvm while every block is clocked — the bench would generate and its test never end (see Problems)", noClock.agents.join(", ")));
-      }
       if (creations.length) {
         notes.push(
           vscode.l10n.t(
@@ -1284,9 +1277,11 @@ export class Actions {
     if ((a !== undefined && a !== null) || !cfg.configUri) {
       return null;
     }
-    // a composition, a VIP, a replicated agent: `resolve` reports an inferred
-    // set there that the generator does not generate and refuses once declared
-    // (`inferenceIsReal`) — nothing to keep, nothing to ask: the plain gesture
+    // a composition, a VIP, a replicated agent: quick-uvm infers nothing there
+    // (`inferenceIsReal`) — nothing to keep, nothing to ask: the plain gesture.
+    // Judged on the LIVE text: asked of `resolve`, an unsaved composition's
+    // block paths do not resolve from the temporary copy, and the answer was a
+    // refusal put to the user as a modal
     if (!inferenceIsReal(cfg.current)) {
       return null;
     }
@@ -1683,7 +1678,7 @@ export class Actions {
     // the active configuration's service has read (review of #91: the default
     // `vseq` collided with a block's own)
     const generated =
-      (cfg.current.subenvs?.length ?? 0) > 0 && generatorAtLeast(1, 4)
+      (cfg.current.subenvs?.length ?? 0) > 0
         ? compositionGeneratedNames(
             cfg.current,
             cfg === this.config ? this.config.childConfigs : undefined
@@ -3963,11 +3958,12 @@ export class Actions {
    * agents' boxes and the Problems quick-fix are this one gesture: the agent
    * gets `<agent>_if` / `<agent>_seq_item` for the interface / sequence item
    * it shares with another agent. (`apply` shows a refusal itself.) The message
-   * says what the next generation over an EXISTING output folder does — read
-   * on quick-uvm 1.3.0: the files of the shared name are written again as the
-   * other agent's and keep whatever was typed in their marked sections, the
-   * renamed agent's files are new, and tb_top's DUT connections are a marked
-   * section the generator does not touch.
+   * says what the next generation over an EXISTING output folder does: the
+   * files of the shared name are written again as the other agent's and keep
+   * whatever was typed in their marked sections, the renamed agent's files are
+   * new, and an untouched marked section follows the configuration while an
+   * edited one is kept (quick-uvm 1.4.0, QuickUVM#139 — up to 1.3.0 tb_top's
+   * DUT connections were kept even untouched).
    */
   async giveAgentOwnNames(agent: string, cfg: TbEditTarget = this.config): Promise<void> {
     if (!agent) {
@@ -3977,7 +3973,7 @@ export class Actions {
       this.log.appendLine(`[actions] giveAgentOwnNames: ${agent}`);
       void vscode.window.showInformationMessage(
         vscode.l10n.t(
-          'QuickUVM Architect: "{0}" has an interface and a sequence item of its own now. If the bench was already generated, review it after the next generation: the new files of "{0}" start with empty marked sections, the files of the shared name keep the code typed into theirs, and the DUT connections in tb_top are kept as they were.',
+          'QuickUVM Architect: "{0}" has an interface and a sequence item of its own now. If the bench was already generated, review it after the next generation: the new files of "{0}" start with empty marked sections, the files of the shared name keep the code typed into theirs (now the files of another agent), and a DUT connection edited by hand in tb_top is kept as it was.',
           agent
         )
       );

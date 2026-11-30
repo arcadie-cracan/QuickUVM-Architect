@@ -1071,14 +1071,11 @@ confirmation) adds its messages here as well, at implementation time.
    have (coverage, a single-stream or customised scoreboard, a probe, a
    regression, a register model, clock / reset lists, a responder, replicated
    or parameterized agent — docs/03) is refused with all of it named, before
-   the list is shown — and so is what a composition would leave out without a
-   word (a virtual sequence, a test's own sequence, the automatic-sequence
-   settings, a VIP agent), said apart; with the second block a top with a
-   clock becomes a combinational shell, its agents kept as boundary agents,
-   and the success message says so — and says, when every block is clocked,
-   that those agents get no clock from quick-uvm (`boundary-clock-undriven`,
-   docs/03). "Set as DUT" on a composed top keeps the shell and says that the
-   clock and reset it asked about were not written. On a
+   the list is shown; with the second block a top with a clock becomes a
+   combinational shell, its agents kept as boundary agents, and the success
+   message says so (quick-uvm 1.4.0 gives those agents their clock over
+   clocked blocks too — docs/03). "Set as DUT" on a composed top keeps the
+   shell and says that the clock and reset it asked about were not written. On a
    bench that already is a composition the gestures that would add one of
    those things are refused the same way, by the mutation, with the reason in
    the error message and nothing written: `addCoverage` (and the keeping /
@@ -1087,9 +1084,12 @@ confirmation) adds its messages here as well, at implementation time.
    `max_latency`, a window, a C predictor), `addProbe`, `addRegress`,
    `addRegisterModel`, `addClockDomain`, `addResetDomain` / `resetAsList`,
    `setAgentField` (`mode: responder`, `replicas`), `setBenchField`
-   (`kind: vip`, the automatic-sequence settings; `layout: flat` by a rule of
-   its own), `addVirtualSequence`, `setTestField` (`vseq`),
-   `setTestSequence`, `addVipAgent`. **The panel does not offer them** (`compositionForbids` in
+   (`kind: vip`; `layout: flat` by a rule of its own), and — what quick-uvm
+   1.4.0 refuses on a composition — a test, a virtual sequence, a VIP agent or
+   an automatic-sequence setting that would leave the tests idle or name a
+   virtual sequence like a generated file (`addTest`, `addVirtualSequence`,
+   `setTestField`, `setTestSequence`, `addVipAgent`, `setBenchField`).
+   **The panel does not offer them** (`compositionForbids` in
    `src/quickuvm.ts`, the same reasons as the refusal): on a composition the
    Properties panel disables "Coverage collector", "Add register model…",
    "Add regression", "Add clock domain…" / "Add reset domain…", the agent's
@@ -1105,10 +1105,13 @@ confirmation) adds its messages here as well, at implementation time.
    clearing a monitor are disabled with the reason, the palette lists what
    the panel enables, and "Scoreboard" asks for the monitor without "None" and
    without the comparison strategy. `kind: vip` was already disabled by the
-   Identity section's own rule (`kindBlockers`). From the adversarial review:
-   "Virtual sequence" and "VIP agent (by reference)…" are disabled, and so
-   are the choices of a test's **Vseq** / **Sequence** rows and of **Auto
-   vseq** / **Auto mode** (one that is already made stays, to take it away);
+   Identity section's own rule (`kindBlockers`). "Virtual sequence", "VIP
+   agent (by reference)…" and a test's **Vseq** / **Sequence** / **Auto
+   vseq** / **Auto mode** choices are offered on a composition (quick-uvm
+   1.4.0 renders them); the panel says what a test's own sequence means there
+   (`compositionStimulusNote`), offers `<top>_vseq` in the Vseq row, and
+   disables Auto vseq "Off" where it would leave a test idle
+   (`autoVseqOffBlocker`). From the adversarial review:
    the scoreboard's **Monitor** row has no ⟲ on a composition (it was the one
    reset INTO a refusal); with several scoreboards selected of which some have
    a latency bound, the field is a "Remove the bound" button (a number would
@@ -1120,20 +1123,25 @@ confirmation) adds its messages here as well, at implementation time.
    domain — the Signals view's "+" and the two commands reach that flow on a
    composition, where the panel's button is disabled. Not done: a cross-block
    scoreboard (`xsb:`) still has no editor and no delete in the panel.
-   **The rules follow the installed generator** (Nov 2026): what a composition
-   left out without a word — a virtual sequence, a test's own sequence, the
-   automatic-sequence settings, a VIP agent — is generated from quick-uvm
-   1.4.0 on, so those walls and their disabled choices exist on quick-uvm <
-   1.4.0 only, and so does the `boundary-clock-undriven` error. The host
-   learns the version from `quick-uvm --version` at activation and from every
-   `resolve` (`ResolveService.generator`), tells its own copy of the rules
-   (`setGeneratorVersion`, `src/quickuvm.ts`), re-checks the configuration
-   when it changes, and sends it to the webviews as **`config/full.generator`**
-   (`string | null`) — they have their own copy of the rules and say it to
-   them before they draw. Null (the generator has not answered) is the oldest
-   behaviour: the walls stand. Not taken from `resolved.version`: a
-   configuration that does not resolve has no `resolved`, and its panel must
-   still offer what this generator does.
+   **The rules follow the installed generator** (Nov 2026). The minimum
+   supported quick-uvm is **1.4.0** (decided 30 Nov 2026, `MIN_GENERATOR` in
+   `src/quickuvm.ts`): the walls that existed for the generators before it —
+   what a composition left out without a word (a virtual sequence, a test's
+   own sequence, the automatic-sequence settings, a VIP agent) and the
+   `boundary-clock-undriven` error — went with the decision. The version
+   machinery stays, for a future rule about a generator defect that is
+   limited to the generators before its fix. The host learns the version from
+   `quick-uvm --version` at activation and from every `resolve`
+   (`ResolveService.generator`), tells its own copy of the rules
+   (`setGeneratorVersion`), re-checks the configuration when it changes, and
+   sends it to the webviews as **`config/full.generator`** (`string | null`)
+   — they have their own copy of the rules and say it to them before they
+   draw. Null (the generator has not answered) is judged as the minimum, and
+   so is a version KNOWN to be older: the host warns about such a generator
+   once per version and refuses to run it for "Generate testbench" and the
+   per-element generate (after asking for its version again). Not taken from
+   `resolved.version`: a configuration that does not resolve has no
+   `resolved`, and its panel must still follow this generator.
 5. **The coverage indicator** (permanent in the inspector): "N/M ports mapped",
    with the list of the unmapped ports as a checklist; the states per port:
    agent X / clock-reset / explicitly ignored / unmapped.

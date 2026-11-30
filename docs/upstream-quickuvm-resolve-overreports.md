@@ -5,7 +5,8 @@ Filed upstream on 28 Nov 2026 as [arcadie-cracan/QuickUVM#121](https://github.co
 the issue's text is at the end of this note. **Fixed in quick-uvm 1.3.0**
 (released 28 Nov 2026) — the next section says what changed. Everything from
 "Summary" to "Why it matters to a consumer" describes 1.2.0 and older, and is
-kept as the record of why Architect's fence exists.*
+kept as the record of why Architect's rule on these shapes was first written
+(it stays, for another reason: see "What Architect does").*
 
 ## Status — fixed in quick-uvm 1.3.0
 
@@ -38,9 +39,10 @@ on each shape with the same message as before (leg 4 of the lock below passes
 on 1.3.0).
 
 Architect needed no change for 1.3.0. `parseResolved` reads `analysis` and
-ignores the keys it does not know; every gate passes on the installed 1.3.0,
-and the shape lock of `test:e2e` prints "this quick-uvm reports nothing
-inferred there (QuickUVM#121 fixed)". Two things the extension does NOT do with the new
+ignores the keys it does not know; every gate passed on the installed 1.3.0,
+and the shape lock of `test:e2e` printed "this quick-uvm reports nothing
+inferred there (QuickUVM#121 fixed)" (it now ASSERTS that, see below). Two
+things the extension does NOT do with the new
 answer — neither is a regression, both are what it did before:
 
 - it does not read `instances`: the per-instance scoreboards of a replicated
@@ -180,24 +182,37 @@ Architect did exactly that, and on these shapes:
 
 ## What Architect does — before and after the fix
 
-`inferenceIsReal(config)` in `src/resolved.ts` fences the three shapes
-(`subenvs` non-empty, `kind: vip`, an agent with `replicas` > 1 or
-`instances`): no ghost, no materialise offer, and the plain add gesture. It is
-the one place the extension knows something about *where* inference happens —
-the kind of knowledge `resolve` was meant to make unnecessary.
+**Before** (while 1.2.0 was supported): `inferenceIsReal(config)` in
+`src/resolved.ts` fenced the three shapes (`subenvs` non-empty, `kind: vip`,
+an agent with `replicas` > 1 or `instances`): no ghost, no materialise offer,
+and the plain add gesture. It was the one place the extension knew something
+about *where* inference happens — the kind of knowledge `resolve` was meant
+to make unnecessary. The fence stayed after the fix was released, because
+1.2.0 and older kept over-reporting and were supported; it was harmless on
+1.3.0.
 
-`test:e2e` scenario 17 locks each shape with four legs against the generator
-(what resolve answers · the bench as written generates without the components
-· the plain gesture generates · the pair 1.2.0 reported, declared, is refused
-with that shape's message). The second leg accepts both answers — the
-over-report, or nothing inferred — and the lock's line in the suite's output
-says which generator it met.
+**Now**: 1.3.0 fixed the report and 1.4.0 is the minimum supported quick-uvm
+(decided 30 Nov 2026), so on a SAVED file `resolve` itself reports nothing
+inferred on these shapes. The rule stays all the same — no longer as a
+version fence. `resolve` reads the file on DISK, and the LIVE text is often
+another shape: an implicit bench made a composition by "Create subenv",
+`replicas: 2` typed, `kind: vip` chosen, all unsaved
+(`quickuvm.autoSaveConfig` is off by default). The disk's answer (`sbd` + a
+collector) would then be drawn as ghosts on the unsaved composition, offered
+for materialising (and refused by the composition walls), and the first
+analysis gesture would ask `resolve` about a temporary copy whose block paths
+do not resolve — a modal quoting that error. The minimum's first cut removed
+the rule as a fence; its adversarial review reproduced exactly that, and the
+rule was restored. The scene, the proposal strip, the first-analysis keep,
+the materialise row and the results' names pass the live config to
+`inferredComponents` as before.
 
-The fence does NOT go now that the fix is released: quick-uvm 1.2.0 and older
-keep over-reporting, and Architect supports them. It is needed there and
-harmless on 1.3.0 (which reports nothing on these shapes anyway). It can be
-deleted — with the callers that pass the live config to `inferredComponents`
-for its sake — only when the minimum supported quick-uvm is 1.3.0 or newer.
+`test:e2e` scenario 17 locks both halves, per shape: the rule refuses the
+shape AND `resolve` reports nothing inferred there · the bench as written
+generates without the components · the plain gesture generates · the pair
+1.2.0 reported (a constant of the test), declared, is refused with that
+shape's message. There is no "accepts both answers" leg any more: a generator
+that over-reports again fails the first leg and says which shape.
 
 ---
 

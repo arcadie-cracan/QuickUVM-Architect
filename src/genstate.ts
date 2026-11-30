@@ -9,7 +9,7 @@
 // where the filename drops the element's name (a flat scoreboard `sbd` ->
 // `<dut>_scoreboard.svh`). We never re-derive the element->file map from filenames.
 
-import { generatorAtLeast, type QuvmConfig } from "./quickuvm";
+import type { QuvmConfig } from "./quickuvm";
 
 export interface ManifestFile {
   file: string;
@@ -177,12 +177,9 @@ export function declaredElements(cfg: QuvmConfig): string[] {
       named.filter((a) => a.active !== false).length >= 2;
   if (composed) {
     // a composition's own `<top>_vseq` is under `aggregate`; a declared virtual
-    // sequence is an owner of its own from quick-uvm 1.4.0 (before, it got no
-    // file — a wall of `compositionViolations`)
-    if (generatorAtLeast(1, 4)) {
-      for (const v of vseqs) {
-        out.push(`vseq:${v.name}`);
-      }
+    // sequence is an owner of its own
+    for (const v of vseqs) {
+      out.push(`vseq:${v.name}`);
     }
     return out;
   }

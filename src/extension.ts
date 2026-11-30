@@ -22,7 +22,6 @@ import { QuvmConfigEditor, reopenConfigAs } from "./customeditor";
 const PANEL_ORIGIN = "panel";
 import { codeFollowSetting, TraceService } from "./trace-service";
 import { Generator } from "./generate";
-import { StaleSections } from "./sections-service";
 import { resolveLocPath } from "./filelistops";
 import { buildLocIndex, LocEntry, resolveLoc } from "./locmap";
 import { ProjectModel } from "./model";
@@ -40,7 +39,7 @@ import { SignalsProvider } from "./signals-view";
 import { VerificationProvider } from "./tbtree";
 import { GenStateService } from "./genstate-service";
 import { ResolveService } from "./resolve-service";
-import { setGeneratorVersion } from "./quickuvm";
+import { MIN_GENERATOR, generatorBelowMinimum, setGeneratorVersion } from "./quickuvm";
 import { inferredComponents } from "./resolved";
 import { benchNames } from "./results";
 import { ResultsService, type ResultsState } from "./results-service";
@@ -58,9 +57,6 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.languages.createDiagnosticCollection("quickuvm-config");
   const generateDiags =
     vscode.languages.createDiagnosticCollection("quickuvm-generate");
-  // on the GENERATED files: the marked sections a regeneration left behind
-  const sectionDiags =
-    vscode.languages.createDiagnosticCollection("quickuvm-sections");
   const tree = new HierarchyProvider();
   // the generation state feeds the row actions (Generate / Regenerate / none)
   const vtree = new VerificationProvider(
@@ -78,12 +74,8 @@ export function activate(context: vscode.ExtensionContext): void {
   const actions = new Actions(() => model, config, log, preview, (text, uri) =>
     resolve.resolveText(text, uri)
   );
-  const generator = new Generator(
-    config,
-    log,
-    generateDiags,
-    new StaleSections(log, context.workspaceState, sectionDiags)
-  );
+  // `resolve` is created further down: the callback binds late
+  const generator = new Generator(config, log, generateDiags, () => resolve.probeGenerator());
   const layout = new LayoutStore(log);
   // docs/07 line 1 — the "not generated" star on the verification tree, driven by
   // `quick-uvm manifest` (which elements have no generated code behind them yet).
@@ -221,7 +213,7 @@ export function activate(context: vscode.ExtensionContext): void {
     DiagramPanel.current?.postStatus();
   });
   context.subscriptions.push(
-    log, slangDiags, configDiags, generateDiags, sectionDiags, tree, vtree, backend, config,
+    log, slangDiags, configDiags, generateDiags, tree, vtree, backend, config,
     layout, genState, genDeco, resolve, findDeco, yamlLink, trace,
     onGestureApplied((e) => void yamlLink.afterGesture(e.uri, e.span, e.version)),
     vscode.window.registerFileDecorationProvider(genDeco),
@@ -800,16 +792,35 @@ export function activate(context: vscode.ExtensionContext): void {
     }
   });
 
-  // The generator's version decides a few rules (src/quickuvm.ts: what a
-  // composition's top may have, the boundary agents' clock). The host's copy of
-  // the rules is told HERE, before anything is re-checked; the webviews get it
-  // on `config/full`, which the refresh below posts.
+  // The generator's version may decide a rule (src/quickuvm.ts: a rule about a
+  // generator defect is limited to the releases before its fix). The host's
+  // copy of the rules is told HERE, before anything is re-checked; the webviews
+  // get it on `config/full`, which the refresh below posts.
+  // A quick-uvm older than the minimum is said once per version: the rules are
+  // 1.4.0's, and "Generate testbench" refuses to run it (src/generate.ts).
+  let warnedOld: string | null = null;
+  const warnOldGenerator = (): void => {
+    const old = generatorBelowMinimum();
+    if (old && old !== warnedOld) {
+      warnedOld = old;
+      log.appendLine(`[resolve] quick-uvm ${old} is older than ${MIN_GENERATOR}, the oldest the extension supports`);
+      void vscode.window.showWarningMessage(
+        vscode.l10n.t(
+          "QuickUVM Architect: quick-uvm {0} is installed, and the extension needs {1} or newer. The diagram and the configuration still work; generating a testbench is refused until quick-uvm is upgraded.",
+          old,
+          MIN_GENERATOR
+        )
+      );
+    }
+  };
   setGeneratorVersion(resolve.generator);
   context.subscriptions.push(
     resolve.onDidChangeGenerator((version) => {
+      const changed = setGeneratorVersion(version);
+      warnOldGenerator();
       // only after a first check: one that has not run yet waits for the probe
       // (`whenReady`) and reads this version itself
-      if (setGeneratorVersion(version) && config.hasPublished) {
+      if (changed && config.hasPublished) {
         // the diagnostics, the status decorations and every panel were computed
         // by the rules of a generator this is not
         void config.refresh();

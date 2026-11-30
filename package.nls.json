@@ -39,7 +39,6 @@
   "config.previewEdits.ask": "The confirmation offers a 'Preview changes' button.",
   "config.previewEdits.always": "Open the diff preview first; a notification confirms.",
   "config.previewEdits.never": "No preview: destructive gestures keep their confirmation, multi-file gestures apply directly.",
-  "config.checkRegeneratedSections": "After a generation over an existing testbench, compare its marked sections with a fresh generation of the same configuration (a second run of quick-uvm, into a temporary folder) and report the generated code that was left from an earlier generation. Only for a quick-uvm that does not refresh such code itself (1.3.0 and older); 1.4.0 and newer are recognised and not checked.",
   "config.codeFollowsSelection": "Selecting a component in the verification view opens its generated file in a preview tab beside the diagram (the next selection replaces it). The lines of the selected component are highlighted in the visible generated files either way.",
   "config.lodZoomThreshold": "Zoom factor below which the schematic and verification views switch to the overview level of detail: pin labels, compartment text and inline widgets are hidden and the block titles are enlarged. 1 = 100%. Set to 0 to always draw full detail.",
   "config.hoverCrossProbe": "Hovering a pin in the diagram briefly highlights its declaration in already-visible editors (never opens tabs or steals focus).",

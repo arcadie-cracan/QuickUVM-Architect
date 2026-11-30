@@ -23,23 +23,27 @@ its file; a test starts its own `vseq:` / `sequence:`; the two
 automatic-sequence settings are read; a `from_vip` boundary agent is
 referenced; `sim:` generates its files. Everything from "A hybrid
 composition" down describes 1.3.0 and older, and is kept as the record of why
-Architect's rules exist.
+Architect's rules existed.
 
-**What Architect does about it** — the rules follow the installed generator's
-version (`setGeneratorVersion` / `generatorAtLeast` in `src/quickuvm.ts`; the
-host learns it from `quick-uvm --version` and from every `resolve`, the
-webviews from `config/full.generator`):
+**What Architect does about it.** At first the rules followed the installed
+generator's version (`generatorAtLeast(1, 4)`): `boundary-clock-undriven` and
+the walls of `IGNORED_ON_COMPOSITION` (a virtual sequence, a test's own
+sequence, the automatic-sequence settings, a VIP agent) stood on quick-uvm <
+1.4.0 only, and scenario 21 was run against both generators. Since 30 Nov
+2026 the minimum supported quick-uvm is **1.4.0** (`MIN_GENERATOR` in
+`src/quickuvm.ts`; an older generator is warned about and refused for
+"Generate testbench"), so both went:
 
-- `boundary-clock-undriven` is reported on quick-uvm < 1.4.0 only.
-- The walls of `IGNORED_ON_COMPOSITION` (a virtual sequence, a test's own
-  sequence, the automatic-sequence settings, a VIP agent) stand on quick-uvm <
-  1.4.0 only; from 1.4.0 the mutations write them and the panel offers them.
-- A version nobody has said (the generator did not answer) is treated as the
-  OLDEST: the walls stand.
-- Scenario 21 of `npm run test:e2e` asks the installed generator in the
-  direction that is true for it — on 1.4.0 the mutations must write each thing
-  and the generator must render it; on 1.3.0 the mutations must refuse and the
-  generator must leave it out. Run on both.
+- there is no `boundary-clock-undriven` finding; scenario 21 of
+  `npm run test:e2e` asserts that the generated top declares the boundary
+  agents' `clk` over clocked blocks (QuickUVM#140 fixed);
+- the mutations write a virtual sequence, a test's own sequence, the
+  automatic-sequence settings and a VIP agent on a composition, and the panel
+  offers them; scenario 21 asserts that 1.4.0 renders each, with a control
+  on an ordinary bench;
+- the version machinery (`setGeneratorVersion` / `generatorAtLeast`, the
+  host's probe, `config/full.generator`) stays for a future rule about a
+  generator defect; an unknown version is judged as 1.4.0.
 
 - What 1.4.0 REFUSES of the same things is Architect's to refuse or report
   (found by the adversarial review of the limit; each asked of 1.4.0 in
@@ -49,13 +53,13 @@ webviews from `config/full.generator`):
   blocks', and a VIP agent whose interface takes a reset — the last also on a
   flat bench without a top-driven reset, and also for a VIP from an OLDER
   generator, which 1.4.0 lets through ("is not judged") and which then hangs.
-- On 1.4.0 the panel says that a test naming its own sequence runs only that,
-  and offers `<top>_vseq` in the Vseq row.
+- The panel says that a test naming its own sequence runs only that, and
+  offers `<top>_vseq` in the Vseq row.
 
 - The verification view draws a composition's virtual sequencer as the
   generator builds it: `<top>_vseq` for one active boundary agent or more,
-  the declared virtual sequences beside it from 1.4.0, nothing of it on
-  1.4.0 with `auto_virtual_sequences: false`. The ● ("not saved") badge is
+  the declared virtual sequences beside it, nothing of it with
+  `auto_virtual_sequences: false`. The ● ("not saved") badge is
   no longer declared for a composition's own agents, its `<top>_vseq`, a
   `from_vip` agent or a flat bench's automatic sequence (`vseq:<dut>_vseq`,
   not `vseq:auto`): the manifest names none of them, on 1.3.0 or 1.4.0.
@@ -141,14 +145,14 @@ with a reset (otherwise there is no such section above the interfaces).
 empty, whatever the leaves are — or give the boundary agents one of the
 blocks' clocks, chosen in the configuration.
 
-**What Architect does meanwhile.** The `boundary-clock-undriven` finding
+**What Architect did meanwhile.** The `boundary-clock-undriven` finding
 (`boundaryClockUndriven` in `src/quickuvm.ts`): an error on the top's agents
-when every composed block is a clocked leaf, silent when any block could not
-be read or is itself a composition. "Create subenv" says it in its closing
-message. **When this is fixed the finding becomes a false error** — it is to be
-limited to the generators before the fix, not dropped; scenario 21 of
-`npm run test:e2e` prints another line the day the generated top declares the
-net.
+when every composed block was a clocked leaf, silent when any block could not
+be read or was itself a composition, and a line in the closing message of
+"Create subenv". When 1.4.0 fixed it the finding was limited to the
+generators before the fix, and it was removed when 1.4.0 became Architect's
+minimum (30 Nov 2026); scenario 21 of `npm run test:e2e` now asserts that the
+generated top declares the net.
 
 ## 2. What a composition's top accepts and leaves out
 

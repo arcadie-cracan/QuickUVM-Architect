@@ -262,16 +262,6 @@ export function decosFromFindings(
         });
         break;
       }
-      case "boundary-clock-undriven": {
-        // on every agent of the top: each one's interface is on the missing clock
-        const msg = text(
-          "quick-uvm gives this agent's interface no clock while every composed block is clocked — the bench would generate and its test would never end; declare and drive `clk` by hand in the generated top, or keep the top without agents of its own"
-        );
-        for (const box of String(f.params.agents ?? "").split(", ").filter(Boolean)) {
-          out.push({ scope: "agent", agent: box, severity: f.severity, message: msg, fixes: [] });
-        }
-        break;
-      }
       case "replicas-packaged": {
         const msg = text(
           f.params.where === "composed"

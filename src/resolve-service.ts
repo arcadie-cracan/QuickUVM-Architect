@@ -48,8 +48,10 @@ export class ResolveService implements vscode.Disposable {
   /** The installed generator's version, as it last reported it — `quick-uvm
    *  --version` at activation (`probeGenerator`), then the `version` of every
    *  `resolve` (the user may install another quick-uvm while the window is
-   *  open). Null until one of them answers. A few rules hold only for the
-   *  generators before a fix (`setGeneratorVersion` in src/quickuvm.ts). */
+   *  open). Null until one of them answers. A rule that holds only for the
+   *  generators before a fix is limited by it (`setGeneratorVersion` in
+   *  src/quickuvm.ts), and "Generate testbench" refuses one older than the
+   *  minimum (`generatorBelowMinimum`). */
   private generatorNow: string | null = null;
   private readonly generatorEmitter = new vscode.EventEmitter<string | null>();
   /** fires when the generator's version becomes known, or changes */
@@ -71,7 +73,7 @@ export class ResolveService implements vscode.Disposable {
    * while the window is open must not leave the rules on the old one's answer
    * (review of #91: that was the dangerous direction, walls down on a generator
    * that still needs them). The answer is AUTHORITATIVE: a probe that fails
-   * makes the version unknown again — the oldest rules — and says why.
+   * makes the version unknown again — the minimum's rules — and says why.
    */
   async probeGenerator(): Promise<void> {
     const root = vscode.workspace.workspaceFolders?.[0];
@@ -102,7 +104,7 @@ export class ResolveService implements vscode.Disposable {
     }
     if (!version) {
       this.log.appendLine(
-        `[resolve] quick-uvm --version: ${why} — the version is unknown, and the rules of the generators before every fix apply`
+        `[resolve] quick-uvm --version: ${why} — the version is unknown, and the rules are those of quick-uvm 1.4.0, the oldest the extension supports`
       );
     }
     this.noteGenerator(version, true);
