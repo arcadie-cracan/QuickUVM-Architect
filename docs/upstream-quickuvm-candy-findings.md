@@ -128,17 +128,19 @@ kept. It also closes #135 (an untouched stub no longer blocks the language
 switch). `test:e2e` passes on both generators — run against that branch,
 126 checks, with scenario 18's line reading "now regenerates as it is".
 On this side, for the generators without the fix (1.3.0 and older): after a
-generation over an existing bench the extension compares the output folder
-with a fresh generation of the same configuration and names the sections
-that were left behind (`src/sections.ts`, `src/sections-service.ts`,
-docs/03 "What a regeneration leaves behind"; `test:sections`, `test:e2e`
-scenario 22). It tells a body left behind from an edit the way the fix
-does — by the fingerprint of what was generated — but keeps the fingerprints
-in the workspace state and only WARNS: the remedy (empty the section,
-generate again) is the user's. With the fix, the output folder gains
-`quickuvm_sections.json`; the extension reads nothing from it — its presence
-after a generation is how the host knows to stand down. When the release
-that has the fix is the minimum version, the check can go.
+generation over an existing bench — one that succeeded, or one refused over a
+marked section, which is #135's form of the same thing — the extension
+compares the output folder with a fresh generation of the same configuration
+and names the sections that were left behind (`src/sections.ts`,
+`src/sections-check.ts`, `src/sections-service.ts`; docs/03 "What a
+regeneration leaves behind"; `test:sections`, `test:e2e` scenario 22). It
+tells a body left behind from an edit the way the fix does — by the
+fingerprint of what was generated — but keeps the fingerprints in the
+workspace state and only REPORTS: the remedy (empty the section, generate
+again) is the user's. With the fix, the output folder gains
+`quickuvm_sections.json`; the extension reads nothing from it — a fresh
+generation that writes one is how the host knows to stand down. When the
+release that has the fix is the minimum version, the check can go.
 
 A generator fact the repair of
 #137 had to learn (not a gap, but nowhere in the YAML): once a virtual sequence is

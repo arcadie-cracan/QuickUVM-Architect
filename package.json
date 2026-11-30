@@ -555,6 +555,11 @@
             "%config.previewEdits.never%"
           ]
         },
+        "quickuvm.checkRegeneratedSections": {
+          "type": "boolean",
+          "default": true,
+          "description": "%config.checkRegeneratedSections%"
+        },
         "quickuvm.codeFollowsSelection": {
           "type": "boolean",
           "default": false,

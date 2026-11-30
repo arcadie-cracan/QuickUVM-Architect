@@ -153,7 +153,7 @@ npm run test:filters     # per-view filter rules (docs/08 R23): matching, first-
 npm run test:proposals   # designer assistance (docs/08 R12): interfaces/pin groups without an agent, unwired subsystems, inferred ghosts
 npm run test:preview     # the diff preview (docs/08 R19): the +/- line summary of a gesture, the files that change
 npm run test:trace       # diagram <-> generated code (docs/08 R20): file owner, identifier pattern, lit lines, lenses, report
-npm run test:sections    # what a regeneration leaves behind (docs/03): marked sections, a generated body left from an earlier configuration vs the user's code
+npm run test:sections    # what a regeneration leaves behind (docs/03): marked sections, a body left from an earlier generation vs the user's code, one check of a folder against a fresh generation
 npm run test:e2e         # yamlops -> real quick-uvm generate + the elaboration lint of every generated top (needs quick-uvm)
 npm run shots            # the tutorials' figures: the real webview, captured (docs/tutorial-shots/); `-- --arrange` to place the blocks by hand first
 npm run sim:candy -- <dir>  # the "Candy Lovers" benches READY TO SIMULATE (real RTL, the tutorials' code in the marked sections); no simulator is run
@@ -1967,24 +1967,51 @@ designs — do not reintroduce the name collision.
   `quickuvm_sections.json` in the output folder records what was
   generated in each such section, so an untouched body follows the
   configuration and an edited one is kept and reported; `test:e2e` is
-  green on both generators. On 1.3.0 and older the HOST warns: after a
-  generation over an existing bench it generates once more into a
+  green on both generators. On 1.3.0 and older the HOST reports it: after
+  a generation over an existing bench it generates once more into a
   temporary folder and names the sections left behind (`src/sections.ts`
-  pure, `test:sections`; `src/sections-service.ts`; `test:e2e` scenario
-  22; docs/03). Three things about it that are not obvious: a difference
-  from a fresh generation says NOTHING by itself (the filled-in predictor
-  differs too) — a body is called left behind only while it has the
-  fingerprint it was generated with, remembered per output folder in the
-  workspace state, and without that memory the difference is ASKED about
-  once, never stated; the generator's section body runs up to the end
-  MARKER, so it ends with that marker's indentation, and a file written
-  on Windows has `\r\n` on disk while the generator reads `\n` (the
-  bodies are read the generator's way, or nothing ever matches); the
-  check is feature-detected by `quickuvm_sections.json` in the output
-  folder, not by a version number (the fix is in no release yet). It
-  only warns — nothing in the extension writes into the generated bench.
-  Not exercised in a VS Code window. "Generates" after an edit is
-  still a claim about a FRESH folder until that release is the minimum. Known and left: a VIP agent's names
+  pure, `src/sections-check.ts` the steps without VS Code — both in
+  `test:sections` —, `src/sections-service.ts`, `test:e2e` scenario 22,
+  docs/03). What its adversarial review established, each locked by a
+  test: (a) a difference from a fresh generation says NOTHING by itself
+  (the filled-in predictor differs too): a body is LEFT BEHIND, stated as
+  a fact, only while it has the fingerprint it was generated with,
+  remembered per output folder in the workspace state. (b) The other half
+  is not "the user's, nothing to say": an edited body under which the
+  generated content CHANGED (one comment typed into the DUT instance, then
+  a new agent) and a body that changed out of sight (a generation in a
+  terminal, a checkout, a failed check) are PUT TO THE USER, once per
+  generated content — the first cut was silent on both, and asked about
+  the user's own predictor again after every edit of it. A memory may be
+  out of date; that can turn a fact into a question, never the reverse.
+  (c) The same kept body is a REFUSAL where the new configuration has no
+  such section (a second clock domain, a reset list, `kind: selftest`:
+  "hand edits … no home", exit 1, over code nobody wrote) — the check
+  runs after such a refusal too and says the code is not hand-written;
+  the first cut ran only on exit 0. (d) A `quickuvm_sections.json` in
+  the folder does not prove the generator writes one (a downgrade, a
+  colleague's commit): the FRESH generation decides, and a folder with a
+  memory is judged one last time before the host stands down. (e) The
+  signal is a diagnostic on the generated file at the section's marker —
+  a notification with a button leaves after 12 s, under a generation that
+  has just reported success. (f) The fresh run is stopped for real after
+  its time limit (`taskkill /T` on Windows: `quick-uvm.exe` is a launcher
+  with Python as its child) and old `quickuvm-fresh-*` folders are swept
+  at activation; a check that did not judge claims nothing. (g) The
+  generator's section body runs up to the end MARKER (it ends with the
+  marker's indentation), it reads with universal newlines and tests
+  blankness with Python's `strip()` — the bodies are read its way, or
+  nothing ever matches; an escape such as U+2028 written as the character
+  inside a regular-expression literal ends the line (the editing tool did
+  exactly that: code points in a set, not an expression). Known and left:
+  one silence (the bench changed out of sight and the configuration is
+  back to what it generated then); the fresh run cannot succeed for a
+  `from_vip` bench on another drive than the temporary folder; the check
+  doubles the generator's time (`quickuvm.checkRegeneratedSections`
+  turns it off). The service — the queue of checks, the diagnostics, the
+  notification, the workspace state — has no test and was not run in a VS
+  Code window. "Generates" after an edit is still a claim about a FRESH
+  folder until that release is the minimum. Known and left: a VIP agent's names
   are in its manifest, so a local agent that takes a VIP agent's
   interface name generates two definitions that nothing here sees (and no
   file is written twice to give it away); a merge key (`<<: *base` — the
