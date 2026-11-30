@@ -2100,11 +2100,13 @@ designs — do not reintroduce the name collision.
   does NOT connect the new agent's ports to the DUT (exit 0; reproduced on
   1.3.0). The DUT stub, the predictor and the clock / reset generators
   are such bodies too. FIXED in the generator, not here:
-  arcadie-cracan/QuickUVM#139 (open on 30 Nov 2026, in no release) —
+  arcadie-cracan/QuickUVM#139 (released in quick-uvm 1.4.0) —
   `quickuvm_sections.json` in the output folder records what was
   generated in each such section, so an untouched body follows the
   configuration and an edited one is kept and reported; `test:e2e` is
-  green on both generators. On 1.3.0 and older the HOST reports it: after
+  green on both generators (scenario 22 was run against the 1.4.0
+  release: the check stands down there). On 1.3.0 and older the HOST
+  reports it: after
   a generation over an existing bench it generates once more into a
   temporary folder and names the sections left behind (`src/sections.ts`
   pure, `src/sections-check.ts` the steps without VS Code — both in
@@ -2147,8 +2149,8 @@ designs — do not reintroduce the name collision.
   doubles the generator's time (`quickuvm.checkRegeneratedSections`
   turns it off). The service — the queue of checks, the diagnostics, the
   notification, the workspace state — has no test and was not run in a VS
-  Code window. "Generates" after an edit is still a claim about a FRESH
-  folder until that release is the minimum. Known and left: a VIP agent's names
+  Code window. On 1.3.0 and older, "generates" after an edit is still a
+  claim about a FRESH folder; the check can go once 1.4.0 is the minimum. Known and left: a VIP agent's names
   are in its manifest, so a local agent that takes a VIP agent's
   interface name generates two definitions that nothing here sees (and no
   file is written twice to give it away); a merge key (`<<: *base` — the

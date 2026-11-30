@@ -321,8 +321,9 @@ differs exactly as a hand edit does. It shows in two forms, both probed:
   connection into `dut_connections`, which makes that body an edit.
 
 The generator that writes `quickuvm_sections.json` next to the files
-(arcadie-cracan/QuickUVM#139) refreshes an untouched body itself. For the
-ones before it, after a generation over an existing bench — one that
+(arcadie-cracan/QuickUVM#139, released in quick-uvm 1.4.0) refreshes an
+untouched body itself. For the ones before it, after a generation over an
+existing bench — one that
 succeeded, or one refused with a message about a marked section — the host
 generates the same configuration once more, into the system's temporary
 folder, and compares the marked sections. The steps

@@ -70,6 +70,7 @@
   "QuickUVM Architect: open the schematic of the subsystem DUT to wire its connections.": "QuickUVM Architect: deschide schema DUT-ului subsistemului ca să-i cablezi conexiunile.",
   "QuickUVM Architect: open the symbol view of an instance first.": "QuickUVM Architect: deschide întâi vederea-simbol a unei instanțe.",
   "QuickUVM Architect: quick-uvm failed (code {0}) — details in the Problems panel and in the QuickUVM Architect output channel.": "QuickUVM Architect: quick-uvm a eșuat (cod {0}) — detalii în panoul Problems și în canalul de ieșire QuickUVM Architect.",
+  "QuickUVM Architect: quick-uvm failed (code {0}) — see the Problems panel.": "QuickUVM Architect: quick-uvm a eșuat (cod {0}) — vezi panoul Problems.",
   "QuickUVM Architect: select a net in the schematic view first.": "QuickUVM Architect: selectează întâi un net în vederea-schemă.",
   "QuickUVM Architect: select one or more child blocks in the schematic view first.": "QuickUVM Architect: selectează întâi unul sau mai multe blocuri-copil în vederea-schemă.",
   "QuickUVM Architect: select the DUT pins for the agent first.": "QuickUVM Architect: selectează întâi pinii DUT-ului pentru agent.",
