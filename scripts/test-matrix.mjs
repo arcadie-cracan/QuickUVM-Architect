@@ -262,4 +262,23 @@ test("analysis on a composition: no collector is offered, a monitor is moved but
   assert.deepEqual(at(analysisMatrix(flat), "rsp", "sb0.monitor").click.args, { name: "sb1", field: "monitor", value: "" });
 });
 
+test("analysis on a composition with no `analysis:` key: the composition's reason, not implicit mode's", () => {
+  // nothing is inferred on a composition, so there is no inferred set to
+  // materialise: the cells say what is true there
+  const top = {
+    agents: [{ name: "cmd" }, { name: "rsp" }],
+    subenvs: [{ name: "p1", config: "p.quickuvm.yaml" }, { name: "c1", config: "c.quickuvm.yaml" }],
+  };
+  for (const cfg of [top, { ...top, analysis: null }]) {
+    const m = analysisMatrix(cfg);
+    assert.equal(m.note, undefined);
+    assert.match(at(m, "cmd", "coverage").disabled, /not on a composition .* wires no collector/);
+    assert.doesNotMatch(at(m, "cmd", "coverage").disabled, /implicit mode/);
+  }
+  // the same bench without blocks is in implicit mode, as before
+  const flat = analysisMatrix({ agents: top.agents });
+  assert.match(flat.note, /implicit mode/);
+  assert.match(at(flat, "cmd", "coverage").disabled, /implicit mode/);
+});
+
 console.log(`\ntest-matrix: ${passed} tests passed.`);

@@ -500,16 +500,32 @@ export function cPredictorBlocker(config: QuvmConfig, name: string): string | nu
  * subsystem top yet`, `parameters/instances/replicas are not supported at a
  * subsystem top yet`, and `kind: vip`, which drops `subenvs`.
  *
+ * A second family is NOT refused by the generator: it exits 0 and leaves the
+ * thing out (`IGNORED_ON_COMPOSITION`, found by the adversarial review of the
+ * first cut, which had listed virtual sequences as "accepted"; each read in
+ * the generated files). A composition's test always runs the generated top
+ * sequence — every block's and every boundary agent's default sequence, in a
+ * `fork … join` — so a declared virtual sequence gets no file, a test's
+ * `vseq:` / `sequence:` is not started, `auto_vseq_mode: sequential` and
+ * `auto_virtual_sequences: false` change nothing; and a `from_vip` boundary
+ * agent is generated again, locally, instead of being referenced. A bench that
+ * silently runs other stimulus is worse than a refusal, so these are walls too.
+ * One more is refused only AFTER the shell: an agent that names a `reset:`,
+ * which the shell no longer declares.
+ *
  * What is NOT here, probed the same way (each generates): a two-stream
  * scoreboard on two boundary agents, or from a boundary agent to a block's;
  * `match: in_order` and `reference_model: {language: sv}` spelled out; an
- * empty `analysis: {}`; tests, a sequence library, virtual sequences; a
- * passive boundary agent, one with an inout, an enum or a constraint;
- * `dut.unverified_ports`; a `clock:` mapping; `kind: selftest`. A CLOCKED top
- * is refused too (`clock 'clk' is not connected to the DUT`, with or without
- * boundary agents), but that is not a reason to refuse: `createSubenvs` makes
- * the top the combinational shell a composition needs. Fewer than two subenvs
- * is refused as well and is left to the user (the blocks are added one by one).
+ * empty `analysis: {}`, an empty `clock: []` / `reset: []` / `probes: []`;
+ * tests, a sequence library; a passive boundary agent, one with an inout, an
+ * enum or a constraint, one with its own `clock:` key; `dut.unverified_ports`;
+ * a `clock:` mapping; `kind: selftest`. A CLOCKED top is refused too (`clock
+ * 'clk' is not connected to the DUT`, with or without boundary agents), but
+ * that is not a reason to refuse: `createSubenvs` makes the top the
+ * combinational shell a composition needs. Fewer than two subenvs is refused
+ * as well and is left to the user (the blocks are added one by one). What the
+ * BLOCKS' own configurations may not have (a register model, more than one
+ * clock, …) is not asked here: this reads the top alone.
  */
 export function compositionBlockers(config: QuvmConfig): string[] {
   return describeComposition(compositionViolations(config));
@@ -537,19 +553,47 @@ export interface CompositionViolation {
     | "option"
     | "probe"
     | "regress"
-    | "register-model";
-  /** the agent, scoreboard or probe; "" where the violation is the bench's */
+    | "register-model"
+    | "vseq"
+    | "test-sequence"
+    | "auto-vseq"
+    | "vip-agent"
+    | "agent-reset";
+  /** the agent, scoreboard, probe, virtual sequence or test; the setting as
+   *  written for `auto-vseq`; "" where the violation is the bench's */
   name: string;
-  /** `option`: which one (`match: out_of_order`, `max_latency`, …) */
+  /** `option`: which one (`match: out_of_order`, `max_latency`, …);
+   *  `test-sequence`: the test's key (`vseq` or `sequence`) */
   option?: string;
+}
+
+/** the kinds QuickUVM does not REFUSE on a composition: it exits 0 and leaves
+ *  the thing out (see `compositionBlockers`) */
+const IGNORED_ON_COMPOSITION = new Set<CompositionViolation["kind"]>([
+  "vseq",
+  "test-sequence",
+  "auto-vseq",
+  "vip-agent",
+]);
+
+/** is this one of the things a composition silently leaves out (true), or one
+ *  the generator refuses (false)? */
+export function ignoredOnComposition(v: CompositionViolation): boolean {
+  return IGNORED_ON_COMPOSITION.has(v.kind);
 }
 
 /** `compositionBlockers`, one entry per violation (see `CompositionViolation`) */
 export function compositionViolations(config: QuvmConfig): CompositionViolation[] {
   const out: CompositionViolation[] = [];
-  const add = (kind: CompositionViolation["kind"], name = "", option?: string): void => {
+  // `ref` is what the KEY is made of when the name does not identify the thing
+  const add = (
+    kind: CompositionViolation["kind"],
+    name = "",
+    option?: string,
+    ref: string = name
+  ): void => {
     out.push({
-      key: [kind, name, option === undefined ? "" : option.split(":")[0]].join("\0"),
+      key: [kind, ref, option === undefined ? "" : option.split(":")[0]].join("\0"),
       kind,
       name,
       ...(option === undefined ? {} : { option }),
@@ -557,22 +601,32 @@ export function compositionViolations(config: QuvmConfig): CompositionViolation[
   };
   const objects = <T>(v: unknown): T[] =>
     Array.isArray(v) ? (v.filter((x) => x !== null && typeof x === "object") as T[]) : [];
+  // a count as the generator reads it: pydantic takes `replicas: "2"` for 2
+  const count = (v: unknown): number =>
+    typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
 
   if (config.kind === "vip") {
     add("vip");
   }
-  if (Array.isArray(config.clock)) {
+  // an EMPTY list is no list to the generator (it tests truthiness)
+  if (Array.isArray(config.clock) && config.clock.length > 0) {
     add("clock-list");
   }
-  if (Array.isArray(config.reset)) {
+  if (Array.isArray(config.reset) && config.reset.length > 0) {
     add("reset-list");
   }
   for (const a of objects<QuvmAgent>(config.agents)) {
     const name = a.name ?? "";
+    if (a.from_vip !== undefined && a.from_vip !== null) {
+      add("vip-agent", name);
+    }
+    if (typeof a.reset === "string" && a.reset !== "") {
+      add("agent-reset", name);
+    }
     if (a.mode === "responder") {
       add("responder", name);
     }
-    if (typeof a.replicas === "number" && a.replicas > 1) {
+    if (count(a.replicas) > 1) {
       add("replicated", name);
     }
     const parameters = (a as { parameters?: unknown }).parameters;
@@ -595,20 +649,33 @@ export function compositionViolations(config: QuvmConfig): CompositionViolation[
       add("coverage", agent);
     }
   }
+  // A scoreboard is keyed by its name AND its place among the entries of that
+  // name: an unnamed entry is not the one named `sbd` (the generator's name for
+  // it, and the name prompt's default), and of two entries named alike each is
+  // its own. Keyed by name alone, a new violation on a second one read as the
+  // first one's, already there (review). The place is counted per name, so an
+  // entry of another name written in front (the keeping folds write the new
+  // one FIRST) moves nothing.
+  const seen = new Map<string, number>();
   for (const sb of objects<QuvmScoreboard>(analysis?.scoreboards)) {
     const name = sb.name ?? "sbd";
+    const slot = typeof sb.name === "string" ? `n:${sb.name}` : "unnamed";
+    const nth = (seen.get(slot) ?? 0) + 1;
+    seen.set(slot, nth);
+    const ref = nth > 1 ? `${slot}#${nth}` : slot;
     if (!sb.monitor) {
-      add("single-stream", name);
+      add("single-stream", name, undefined, ref);
     }
     for (const option of [
       sb.match && sb.match !== "in_order" ? `match: ${sb.match}` : "",
       sb.match_key ? "match_key" : "",
-      sb.max_latency ? "max_latency" : "",
+      // a bound of 0 is still a bound written in the file (the panel shows it)
+      sb.max_latency !== undefined && sb.max_latency !== null ? "max_latency" : "",
       sb.window ? "a window" : "",
       sb.reference_model?.language === "c" ? "a C predictor" : "",
     ]) {
       if (option !== "") {
-        add("option", name, option);
+        add("option", name, option, ref);
       }
     }
   }
@@ -622,6 +689,27 @@ export function compositionViolations(config: QuvmConfig): CompositionViolation[
   }
   if (config.register_model !== undefined && config.register_model !== null) {
     add("register-model");
+  }
+  // --- what a composition leaves out without a word (`IGNORED_ON_COMPOSITION`)
+  for (const v of objects<QuvmVseq>(config.virtual_sequences)) {
+    if (typeof v.name === "string" && v.name !== "") {
+      add("vseq", v.name);
+    }
+  }
+  for (const t of objects<QuvmTest>(config.tests)) {
+    const name = typeof t.name === "string" ? t.name : "";
+    if (typeof t.vseq === "string" && t.vseq !== "") {
+      add("test-sequence", name, "vseq");
+    }
+    if (t.sequence !== undefined && t.sequence !== null) {
+      add("test-sequence", name, "sequence");
+    }
+  }
+  if (config.auto_vseq_mode === "sequential") {
+    add("auto-vseq", "auto_vseq_mode: sequential", undefined, "auto_vseq_mode");
+  }
+  if (config.auto_virtual_sequences === false) {
+    add("auto-vseq", "auto_virtual_sequences: false", undefined, "auto_virtual_sequences");
   }
   return out;
 }
@@ -642,6 +730,14 @@ const COMPOSITION_WHY: Record<CompositionViolation["kind"], string> = {
     "a probe's path is relative to one DUT, and a composition has one per block: probe the block's own configuration",
   regress: "QuickUVM generates no regression for a composition",
   "register-model": "it belongs to a block's configuration",
+  vseq: "a composition's tests run the generated top sequence, every default sequence in parallel: a declared virtual sequence gets no file",
+  "test-sequence":
+    "a composition's tests run the generated top sequence, every default sequence in parallel: a test's own choice is not started",
+  "auto-vseq":
+    "a composition's tests run the generated top sequence, every default sequence in parallel: the setting changes nothing",
+  "vip-agent":
+    "a composition generates a boundary agent again, in the bench: the VIP is not referenced",
+  "agent-reset": "a composition's top declares no reset: its blocks carry their own",
 };
 
 /**
@@ -732,9 +828,100 @@ export function describeComposition(violations: CompositionViolation[]): string[
       case "register-model":
         out.push(`a register model (${COMPOSITION_WHY[v.kind]})`);
         break;
+      case "vseq": {
+        if (done.has("vseq")) {
+          break;
+        }
+        done.add("vseq");
+        const names = violations.filter((x) => x.kind === "vseq").map((x) => x.name);
+        out.push(
+          `the virtual sequence${names.length > 1 ? "s" : ""} ${quoted(names)} (${COMPOSITION_WHY[v.kind]})`
+        );
+        break;
+      }
+      case "test-sequence": {
+        if (done.has("test-sequence")) {
+          break;
+        }
+        done.add("test-sequence");
+        const tests = [
+          ...new Set(violations.filter((x) => x.kind === "test-sequence").map((x) => x.name)),
+        ];
+        out.push(
+          `the sequence chosen for test${tests.length > 1 ? "s" : ""} ${quoted(tests)} (${COMPOSITION_WHY[v.kind]})`
+        );
+        break;
+      }
+      case "auto-vseq":
+        out.push(`\`${v.name}\` (${COMPOSITION_WHY[v.kind]})`);
+        break;
+      case "vip-agent":
+        out.push(`the VIP agent "${v.name}" (${COMPOSITION_WHY[v.kind]})`);
+        break;
+      case "agent-reset":
+        out.push(`agent "${v.name}" with its own \`reset:\` (${COMPOSITION_WHY[v.kind]})`);
+        break;
     }
   }
   return out;
+}
+
+/**
+ * The agents of a composition's top that get NO CLOCK from the generator, or
+ * `[]` (found by the adversarial review of the shell, compiled and simulated
+ * on Xcelium 25.09: `*W,CSINFI implicit wire has no fanin (tb_top.clk)`, the
+ * net stays `z`, the test has not ended after 5 ms).
+ *
+ * quick-uvm 1.3.0 instantiates every boundary agent's interface on `clk`
+ * (`cmd_if cmd_if_inst (clk);`) and declares and drives that net only when no
+ * block is clocked, or when at least one block is combinational — the shared
+ * cadence of the combinational leaves (`templates/subenv_top.sv.j2`). With
+ * every block clocked each has its own `<block>_clk`, and `clk` is an implicit
+ * wire nobody drives: exit 0, elaborates with a warning, never ends. That is
+ * the default outcome of "Create subenv" on a bench with agents over
+ * sequential blocks — and no shape of the TOP avoids it (a clocked top is
+ * refused, `compositionBlockers`).
+ *
+ * `blocks`: the composed blocks' configurations by subenv name, as far as the
+ * host could read them. Silent unless EVERY block is known to be a clocked
+ * leaf: an unreadable block, or one that is itself a composition (its leaves
+ * are in files this does not have), may bring the shared clock.
+ *
+ * When the generator declares the net, this becomes a false error: it is to be
+ * limited to the generators before the fix, not dropped (docs/upstream-
+ * quickuvm-composition-findings.md).
+ */
+export function boundaryClockUndriven(
+  config: QuvmConfig | null | undefined,
+  blocks: Record<string, QuvmConfig | null | undefined> | null | undefined
+): { agents: string[]; blocks: string[] } | null {
+  const subenvs: unknown = config?.subenvs;
+  if (!config || !Array.isArray(subenvs) || subenvs.length < 2) {
+    return null; // fewer than two blocks is no composition the generator takes
+  }
+  const agents = (Array.isArray(config.agents) ? (config.agents as unknown[]) : [])
+    .map((a) => (a !== null && typeof a === "object" ? (a as { name?: unknown }).name : undefined))
+    .filter((n): n is string => typeof n === "string" && n !== "");
+  if (agents.length === 0) {
+    return null;
+  }
+  const names: string[] = [];
+  for (const s of subenvs as unknown[]) {
+    const name = s !== null && typeof s === "object" ? (s as { name?: unknown }).name : undefined;
+    const block = typeof name === "string" ? blocks?.[name] : undefined;
+    if (typeof name !== "string" || !block || typeof block !== "object") {
+      return null; // not read: nothing is claimed about it
+    }
+    if (Array.isArray(block.subenvs) && block.subenvs.length > 0) {
+      return null; // a nested composition: its leaves decide, and are elsewhere
+    }
+    const dut: unknown = block.dut;
+    if (dut === null || typeof dut !== "object" || yes((dut as { combinational?: unknown }).combinational)) {
+      return null; // a combinational leaf brings the shared `clk`
+    }
+    names.push(name);
+  }
+  return { agents, blocks: names };
 }
 
 /** the number of bits of a port as QuickUVM counts them: packed dimensions

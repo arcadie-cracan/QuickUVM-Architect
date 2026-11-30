@@ -632,7 +632,10 @@ function tbResetDomains(cfg: QuvmConfig): void {
 
   // an ABSENT `dut.reset` is the generator's default `rst_n`, not "no reset" —
   // only the empty string (or no dut at all) means there is none
-  if (!cfg.dut || cfg.dut.reset === "") {
+  // — a LIST is shown whatever `dut.reset` says: on a composition's shell
+  // (`reset: ''`) a hand-written list is refused, and its rows, "Remove" and
+  // "Back to a single reset" are the way out of it
+  if (!cfg.dut || (cfg.dut.reset === "" && !isList)) {
     ctx.root.append(h("div", "dim", "no reset port on the DUT"));
     return;
   }
@@ -879,6 +882,13 @@ function tbTestsEditor(cfg: QuvmConfig): void {
       }
     }
   }
+  // on a composition every test runs the generated top sequence: a choice here
+  // would be written and not started (docs/03) — the choices are disabled, one
+  // that is already made stays, to take it away
+  const noOwnSequence = compositionForbids(cfg, "test-sequence");
+  if (vseqs.length || library.length) {
+    compositionNote("Vseq / Sequence", noOwnSequence);
+  }
   tests.forEach((t, index) => {
     const name = t.name;
     if (!name) {
@@ -910,7 +920,8 @@ function tbTestsEditor(cfg: QuvmConfig): void {
           tbSelect(
             [["", "— none —"], ...vseqs.map((v) => [v, v] as const)],
             t.vseq ?? "",
-            (v) => send("vseq", v)
+            (v) => send("vseq", v),
+            (v) => (v === "" ? null : noOwnSequence)
           )
         )
       );
@@ -933,7 +944,10 @@ function tbTestsEditor(cfg: QuvmConfig): void {
         );
         options.push([selected, vip ? `${selected} (VIP)` : `${selected} (not available)`] as const);
       }
-      const seqRow = tbPropRow("Sequence", tbSelect(options, selected, (v) => send("sequence", v)));
+      const seqRow = tbPropRow(
+        "Sequence",
+        tbSelect(options, selected, (v) => send("sequence", v), (v) => (v === "" ? null : noOwnSequence))
+      );
       seqRow.title =
         "one sequence of an agent's library, run instead of the default — a test runs this OR a virtual sequence";
       ctx.root.append(seqRow);
@@ -1038,6 +1052,8 @@ function tbBenchIdentity(cfg: QuvmConfig): void {
   topIn.addEventListener("change", () => send("top_name", topIn.value));
   ctx.root.append(tbPropRow("Top name", topIn));
 
+  // a composition's top sequence is always generated, and always parallel
+  const noAuto = compositionForbids(cfg, "auto-vseq");
   ctx.root.append(
     tbPropRow(
       "Auto vseq",
@@ -1047,7 +1063,8 @@ function tbBenchIdentity(cfg: QuvmConfig): void {
           ["false", "Off"],
         ],
         cfg.auto_virtual_sequences === false ? "false" : "true",
-        (v) => send("auto_virtual_sequences", v)
+        (v) => send("auto_virtual_sequences", v),
+        (v) => (v === "false" ? noAuto : null)
       )
     )
   );
@@ -1061,11 +1078,13 @@ function tbBenchIdentity(cfg: QuvmConfig): void {
             ["sequential", "Sequential"],
           ],
           cfg.auto_vseq_mode ?? "parallel",
-          (v) => send("auto_vseq_mode", v)
+          (v) => send("auto_vseq_mode", v),
+          (v) => (v === "sequential" ? noAuto : null)
         )
       )
     );
   }
+  compositionNote("Auto vseq", noAuto);
 
   for (const [label, field, cur, placeholder] of [
     ["Project", "project.name", cfg.project?.name ?? "", "required"],
@@ -2021,7 +2040,10 @@ function tbScoreboardEditor(sb: QuvmScoreboard): void {
   let cur: FieldInfo | undefined;
   const prow = (label: string, control: HTMLElement): HTMLElement => {
     const info = cur;
-    const reset = info?.resettable ? (): void => send(info.id, "") : undefined;
+    // on a composition the monitor's reset is the one reset INTO a refusal (a
+    // single-stream scoreboard): no glyph, as for a key another key requires
+    const resets = info?.resettable && !(info.id === "monitor" && noSingle);
+    const reset = info && resets ? (): void => send(info.id, "") : undefined;
     return tbPropRow(label, control, info, reset);
   };
 
@@ -2386,10 +2408,27 @@ function tbMultiEditor(
           if (mixed) {
             latIn.classList.add("prop-mixed");
           }
-          // on a composition no scoreboard takes a bound; one of them having
-          // it (mixed, or all) keeps the field — to remove it
-          const noBound =
-            mixed || f.value ? null : compositionForbids(ctx.state.config, "option");
+          // on a composition no scoreboard takes a bound. All of them having
+          // one keeps the field (to change or clear it); SOME having one leaves
+          // one thing to do — take it off: a number would put a bound on those
+          // that have none (refused), and an empty field cannot be cleared
+          const forbidden = compositionForbids(ctx.state.config, "option");
+          if (forbidden && mixed) {
+            row(
+              "Max latency",
+              button(
+                "Remove the bound",
+                true,
+                () => send("max_latency", ""),
+                true,
+                "some of these scoreboards have a latency bound: this takes it off all of them"
+              ),
+              mixed
+            );
+            compositionNote("Max latency", forbidden);
+            break;
+          }
+          const noBound = f.value ? null : forbidden;
           if (noBound) {
             latIn.disabled = true;
             latIn.title = noBound;
@@ -2402,6 +2441,7 @@ function tbMultiEditor(
             }
           });
           row("Max latency", latIn, mixed);
+          compositionNote("Max latency", noBound);
           break;
         }
         default:
@@ -2706,6 +2746,9 @@ export function renderInspector(c: InspectorCtx): void {
       ctx.state.config?.agents?.some((a) => a.active !== false)
     );
     const noCoverage = compositionForbids(ctx.state.config, "coverage");
+    // not refused by the generator: left out without a word (docs/03)
+    const noVseq = compositionForbids(ctx.state.config, "vseq");
+    const noVip = compositionForbids(ctx.state.config, "vip-agent");
     ctx.root.append(h("h3", "", "Add component"));
     ctx.root.append(
       button(
@@ -2721,14 +2764,16 @@ export function renderInspector(c: InspectorCtx): void {
         () => ctx.postAction("addScoreboard", selAgent ? { source: selAgent } : {}),
         true
       ),
-      button("Virtual sequence", hasActive,
-        () => ctx.postAction("addVirtualSequence", {}), true),
+      button("Virtual sequence", hasActive && !noVseq,
+        () => ctx.postAction("addVirtualSequence", {}), true, noVseq ?? undefined),
       // docs/07 P5 — consume an agent BY REFERENCE from a generated VIP (F2'):
       // its source is never regenerated, the VIP's filelist is chained instead
-      button("VIP agent (by reference)…", true,
-        () => ctx.postAction("addVipAgent", {}), true)
+      button("VIP agent (by reference)…", !noVip,
+        () => ctx.postAction("addVipAgent", {}), true, noVip ?? undefined)
     );
     compositionNote("Coverage collector", noCoverage);
+    compositionNote("Virtual sequence", noVseq);
+    compositionNote("VIP agent", noVip);
     // The bench-level sections belong to the BENCH, not to a component, so they show
     // only in bench scope — no component selected, which is exactly what selecting the
     // verification tree's root node produces (its selectId is null). Previously they

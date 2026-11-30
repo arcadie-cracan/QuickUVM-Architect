@@ -98,8 +98,13 @@ export function analysisMatrix(
     label: id,
     group: id.includes(".") ? id.split(".")[0] : "",
   }));
-  // `analysis:` absent, or present with no value, is implicit mode
-  const implicit = cfg.analysis === undefined || cfg.analysis === null;
+  // `analysis:` absent, or present with no value, is implicit mode — but not on
+  // a composition, where quick-uvm infers nothing (`inferenceIsReal`): there is
+  // no inferred set to materialise there, and the cells follow the
+  // composition's own rules (the first cut sent the user to a proposal strip
+  // that has no such row)
+  const composed = Array.isArray(cfg.subenvs) && cfg.subenvs.length > 0;
+  const implicit = (cfg.analysis === undefined || cfg.analysis === null) && !composed;
   const sbs = list<QuvmScoreboard>(cfg.analysis?.scoreboards).filter((s) => s);
   const names = sbs.map((s) => s.name);
   const cols: MatrixColumn[] = [];

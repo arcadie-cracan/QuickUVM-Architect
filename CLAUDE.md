@@ -367,7 +367,8 @@ designs — do not reintroduce the name collision.
   generator forbade it again, the composition gesture with agents at the top
   would die silently). **The top of a composition is a combinational SHELL**
   (`dut: {combinational: true, reset: ''}`), **with boundary agents too** —
-  `createSubenvs` sets it so on every top, otherwise the phantom-clock guard
+  `createSubenvs` sets it so on every top (with the second block; `setDut`
+  keeps it), otherwise the phantom-clock guard
   refuses the generation (`clock 'clk' is not connected to the DUT`: the
   subsystem's tb_top instantiates the blocks' DUTs, never the top's). Until Nov
   2026 the mutation kept the clock of a top that had agents ("the agents wire
@@ -417,9 +418,65 @@ designs — do not reintroduce the name collision.
   selectable and its pill drawn) — disabling the row would take the repair
   away. The reason is written in a note under the row, as the C predictor's
   is: a tooltip is not shown on every disabled control. A new surface that
-  adds one of these things asks `compositionForbids` first. Still open: fewer
-  than two subenvs is written, and a bench in implicit mode loses its inferred
-  scoreboard and collector when composed, unannounced. **Nesting
+  adds one of these things asks `compositionForbids` first. **From the
+  adversarial review of that work** (three reviewers, each item reproduced,
+  then locked): (a) **"generates" was written about a shape that had been
+  generated with combinational blocks only.** With every block CLOCKED — the
+  skeletons "Create subenv" makes over sequential RTL — quick-uvm 1.3.0 puts
+  the boundary agents' interfaces on a `clk` it does not declare (it declares
+  the shared `clk` only when a leaf is combinational): exit 0, `*W,CSINFI
+  implicit wire has no fanin (tb_top.clk)`, `z` for the whole run, no
+  `$finish` after 5 ms (Xcelium 25.09). No shape of the top avoids it; it is
+  the `boundary-clock-undriven` ERROR (`boundaryClockUndriven`,
+  `src/quickuvm.ts`; needs the blocks' configs — `checkConfig`'s
+  `opts.blocks`, which ConfigService fills from `childConfigs` — and is
+  silent when any block is unread or nested), with no repair in the YAML: a
+  `logic clk; clkgen #(10) ck (clk);` by hand in the first
+  `reset_generator_…` section of the generated top (simulated: ends at 1065
+  ns, kept across regeneration), or a top without agents. When the generator
+  declares the net the finding is a FALSE error — limit it, as #137's
+  (`docs/upstream-quickuvm-composition-findings.md`, not filed yet). A claim
+  about the generator is as wide as what was fed to it: vary the BLOCKS, not
+  only the top. (b) **Accepted is not rendered.** The first cut listed virtual
+  sequences as "accepted … each generates"; a composition's test always runs
+  the generated top sequence, so a declared virtual sequence gets no file, a
+  test's `vseq:` / `sequence:` is not started, the two automatic-sequence
+  settings change nothing, and a `from_vip` agent is generated again in the
+  bench. These are walls too (`IGNORED_ON_COMPOSITION`), said apart from the
+  refused things in the message, guarded in `addVirtualSequence`,
+  `setTestField`, `setTestSequence`, `addVipAgent`, `setBenchField`, and each
+  has a CONTROL in scenario 21 (generated on the bench, absent on the
+  composition): a check that cannot see the thing proves nothing. (c) **The
+  shell has more than one way out**: `setDut` wrote the clock and the reset
+  back on a composed top (it keeps the shell now, and the host says the
+  answers were not written); `setBenchField("layout", "flat")` passed the
+  mutation. A wall around a SHAPE lists every mutation that writes any key of
+  the shape, not only those that add the forbidden things. (d) The shell comes
+  with the SECOND block (`shellTop`): at one block it threw the reset and its
+  polarity away for a bench that does not generate either way, with no
+  gesture back; no block at all returns the original text; a `dut` that is
+  not a mapping is left alone (a selftest without a DUT got a nameless
+  `dut:`, refused). (e) A scoreboard's violation key is its name AND its
+  place among the entries of that name — an unnamed entry is not the one
+  named `sbd` (the name prompt's default), and the place is counted PER NAME
+  because the keeping folds write the new entry first. (f) `replicas: "2"`
+  is 2 to the generator, an empty `clock: []` is no list, `max_latency: 0`
+  is a bound the panel shows: read values the generator's way in a rule the
+  panel mirrors. (g) In the panel: a reset glyph is a gesture too (the
+  Monitor row's ⟲ reset INTO a single-stream scoreboard); a control left
+  enabled "for the repair" must be able to MAKE the repair (a mixed
+  multi-selection latency field could only be cleared after typing a number
+  the host refuses — it is a "Remove the bound" button there); a section's
+  early return can hide the only way back (a `reset:` list under "no reset
+  port on the DUT"); a surface outside the panel reaches the same flow (the
+  Signals view's "+" asked for a domain's name, then refused). Still open:
+  a bench in implicit mode loses its inferred scoreboard and collector when
+  composed, unannounced; the blocks' own configurations are not asked before
+  the gesture writes (a block with a register model is refused when its
+  parent is generated); a top-level `sim:` block is left out by a composition
+  and not reported; `inferenceIsReal` still takes `replicas: "2"` for no
+  count (a test of the base says so); a cross-block scoreboard has no editor.
+  **Nesting
   WORKS**: a subenv whose config is itself a subsystem is accepted
   (composition on several levels is valid, but every level requires ≥2). A
   corollary for "Compose into parent bench" (`composeIntoParent` → the pure

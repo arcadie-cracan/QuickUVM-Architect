@@ -27,6 +27,7 @@ import {
   describeComposition,
   doubledSemicolon,
   enumClashes,
+  ignoredOnComposition,
   ownAgentNames,
   ownNamesBlocker,
   sameFileName,
@@ -35,6 +36,7 @@ import {
 // the rule is quickuvm.ts's (the panel uses it too); re-exported for the host and the tests
 export {
   agentFirstEffects,
+  boundaryClockUndriven,
   compositionBlockers,
   compositionForbids,
   compositionViolations,
@@ -372,6 +374,15 @@ export function setDut(text: string, spec: DutSpec): string {
   doc.setIn(["dut", "name"], spec.module);
   // the clock cadence exists even for a combinational DUT (QuickUVM docs / examples)
   doc.setIn(["dut", "clock"], spec.clock ?? "clk");
+  if (subenvCount(doc) >= 2) {
+    // The top of a composition stays the combinational shell `createSubenvs`
+    // made it, whatever the module's pins say: its tb_top instantiates the
+    // blocks' DUTs, and a clocked top is refused at generate (the phantom-clock
+    // guard). "Set as DUT" on a composed top used to write the clock and the
+    // reset back — the bench "Create subenv" had just repaired (review).
+    shellTop(doc);
+    return doc.toString(TO_STRING);
+  }
   doc.setIn(["dut", "reset"], spec.reset ?? "");
   setOrDelete(doc, ["dut", "combinational"],
     spec.combinational ? true : undefined);
@@ -556,25 +567,12 @@ export interface SubenvSpec {
  *  The composition requires `layout: packaged` (validated by QuickUVM: each child
  *  block is a reusable env package) — the mutation ensures it on the top. */
 export function createSubenvs(text: string, specs: SubenvSpec[]): string {
+  if (specs.length === 0) {
+    return text; // no block: nothing to compose (and nothing to make a shell of)
+  }
   const doc = parse(text);
   if (doc.getIn(["layout"]) !== "packaged") {
     doc.setIn(["layout"], "packaged");
-  }
-  // The top of a composition is a combinational SHELL (the QuickUVM corpus
-  // convention: `dut: {combinational: true, reset: ''}`): its tb_top instantiates
-  // the BLOCKS' DUTs, never the top's own, and quick-uvm REJECTS at generate a
-  // top clock that nothing connects to a DUT (the phantom-clock guard, `clock
-  // 'clk' is not connected to the DUT`). With boundary agents too (H2) — probed
-  // on quick-uvm 1.3.0: their interfaces take the shell's pacing clock. The
-  // first cut kept a hybrid top's clock ("the agents wire it"), and "Create
-  // subenv" on any clocked bench with an agent wrote a bench that does not
-  // generate.
-  doc.setIn(["dut", "combinational"], true);
-  doc.setIn(["dut", "reset"], "");
-  // the reset config of a port that no longer exists is dead decoration — and
-  // `external: true` without a reset port is refused
-  if (isMap(doc.getIn(["reset"]))) {
-    doc.deleteIn(["reset"]);
   }
   const existing = doc.getIn(["subenvs"]);
   const names = new Set<string>();
@@ -606,9 +604,53 @@ export function createSubenvs(text: string, specs: SubenvSpec[]): string {
   if (!isSeq(existing)) {
     doc.setIn(["subenvs"], seq);
   }
+  // The shell comes with the SECOND block: one block is no composition yet
+  // (QuickUVM refuses fewer than two), and making the top combinational for it
+  // threw the reset and its polarity away for a bench that does not generate
+  // either way, with no gesture back (review).
+  if (seq.items.length >= 2) {
+    shellTop(doc);
+  }
   // what a composition's top cannot have (coverage, a single-stream scoreboard,
   // a probe, …), then the C predictor's own walls
   return cGuarded(text, compGuarded(text, doc.toString(TO_STRING)));
+}
+
+/** the number of blocks a document composes */
+function subenvCount(doc: Document): number {
+  const subenvs = doc.getIn(["subenvs"]);
+  return isSeq(subenvs) ? subenvs.items.length : 0;
+}
+
+/**
+ * Makes the top of a composition the combinational SHELL (the QuickUVM corpus
+ * convention: `dut: {combinational: true, reset: ''}`): its tb_top instantiates
+ * the BLOCKS' DUTs, never the top's own, and quick-uvm REJECTS at generate a
+ * top clock that nothing connects to a DUT (the phantom-clock guard, `clock
+ * 'clk' is not connected to the DUT`) — with boundary agents too (H2), probed
+ * on quick-uvm 1.3.0 in eight shapes. The first cut kept a hybrid top's clock
+ * ("the agents wire it"), and "Create subenv" on any clocked bench with an
+ * agent wrote a bench that does not generate.
+ *
+ * What the shell does NOT give: a clock for the boundary agents' interfaces
+ * when every block is clocked — `boundaryClockUndriven` in `src/quickuvm.ts`,
+ * a generator gap this mutation cannot see (the blocks are other files).
+ *
+ * A `dut` that is not a mapping is left alone: a selftest without a DUT
+ * composes as it is (a `dut:` invented here had no name, and the generator
+ * refused it), and `dut: 5` / an alias is not this mutation's to rewrite.
+ */
+function shellTop(doc: Document): void {
+  if (!isMap(doc.getIn(["dut"]))) {
+    return;
+  }
+  doc.setIn(["dut", "combinational"], true);
+  doc.setIn(["dut", "reset"], "");
+  // the reset config of a port that no longer exists is dead decoration — and
+  // `external: true` without a reset port is refused
+  if (isMap(doc.getIn(["reset"]))) {
+    doc.deleteIn(["reset"]);
+  }
 }
 
 export interface ConnSpec {
@@ -1115,8 +1157,23 @@ function composedViolations(cfg: QuvmConfig): CompositionViolation[] {
   return Array.isArray(cfg.subenvs) && cfg.subenvs.length > 0 ? compositionViolations(cfg) : [];
 }
 
+/** the refusal: what the generator refuses first, then what it would leave out
+ *  without a word — the two are not the same claim, and are not said as one */
 function compositionMessage(violations: CompositionViolation[]): string {
-  return `QuickUVM generates no composition (subenvs) on a bench with ${describeComposition(violations).join("; ")}`;
+  const refused = violations.filter((v) => !ignoredOnComposition(v));
+  const ignored = violations.filter(ignoredOnComposition);
+  const parts: string[] = [];
+  if (refused.length) {
+    parts.push(
+      `QuickUVM generates no composition (subenvs) on a bench with ${describeComposition(refused).join("; ")}`
+    );
+  }
+  if (ignored.length) {
+    parts.push(
+      `${refused.length ? "and on" : "On"} a composition (subenvs) QuickUVM leaves out, without a word, ${describeComposition(ignored).join("; ")}`
+    );
+  }
+  return parts.join(" — ");
 }
 
 /**
@@ -1127,7 +1184,9 @@ function compositionMessage(violations: CompositionViolation[]): string {
  * bench a composition (`createSubenvs`), and the edit that adds such a thing
  * to a bench that already is one — coverage, a single-stream scoreboard or an
  * option on one, a probe, a regression, a register model, a clock or reset
- * list, a responder or replicated agent, `kind: vip`.
+ * list, a responder or replicated agent, `kind: vip`, and what a composition
+ * would leave out in silence: a virtual sequence, a test's own sequence, a VIP
+ * agent.
  *
  * Same rule as the C predictor's guard: only what THIS edit introduces stops
  * it, judged per violation (`CompositionViolation.key`) — a composition that
@@ -1172,7 +1231,11 @@ export function compositionRefusal(text: string): string | null {
  * a phantom edit. Judged on what the parser read, not on the bytes.
  */
 function textOrOriginal(text: string, doc: Document): string {
-  const out = doc.toString(TO_STRING);
+  return unchangedAsOriginal(text, doc.toString(TO_STRING));
+}
+
+/** `textOrOriginal` for a text that is already serialised */
+function unchangedAsOriginal(text: string, out: string): string {
   return out === text || out === parse(text).toString(TO_STRING) ? text : out;
 }
 
@@ -1380,7 +1443,8 @@ export function addVirtualSequence(text: string, spec: VseqSpec): string {
   if (!isSeq(existing)) {
     doc.setIn(["virtual_sequences"], seq);
   }
-  return doc.toString(TO_STRING);
+  // a composition gives a declared virtual sequence no file
+  return compGuarded(text, doc.toString(TO_STRING));
 }
 
 /** Deletes a scoreboard by name from `analysis.scoreboards` (slice 2); cleans up
@@ -2491,7 +2555,8 @@ export function setTestSequence(
     node.set("sequence", fresh);
   }
   node.delete("vseq"); // QuickUVM: "set either 'sequence' or 'vseq', not both"
-  return doc.toString(TO_STRING);
+  // a composition's test does not start a sequence of its own
+  return compGuarded(text, doc.toString(TO_STRING));
 }
 
 // -------------------------------------- bench-level config (docs/07 line 3, P2)
@@ -2699,7 +2764,14 @@ export function setBenchField(
   value: string | boolean | undefined
 ): string {
   const doc = parse(text);
-  if (value === undefined || value === "" || value === BENCH_DEFAULTS[field]) {
+  const toDefault = value === undefined || value === "" || value === BENCH_DEFAULTS[field];
+  if (field === "layout" && toDefault && doc.getIn(["layout"]) === "packaged" && subenvCount(doc) > 0) {
+    // the generator's own words; the panel disables the choice (`layoutBlockers`)
+    throw new Error(
+      "a composition (subenvs) needs `layout: packaged`: each block is an env package the top composes"
+    );
+  }
+  if (toDefault) {
     doc.deleteIn([field]);
   } else {
     doc.setIn([field], value);
@@ -2721,7 +2793,7 @@ export function setBenchField(
       }
     }
   }
-  return compGuarded(text, doc.toString(TO_STRING));
+  return compGuarded(text, textOrOriginal(text, doc));
 }
 
 export type ProjectField = "name" | "author" | "year" | "uvm_version" | "version";
@@ -2841,7 +2913,8 @@ export function setTestField(
             item.delete("sequence");
           }
         }
-        return doc.toString(TO_STRING);
+        // a composition's test does not start a virtual sequence of its own
+        return compGuarded(text, doc.toString(TO_STRING));
       }
     }
   }
@@ -2883,7 +2956,8 @@ export function addVipAgent(text: string, name: string, manifest: string): strin
   if (!isSeq(existing)) {
     doc.setIn(["agents"], seq);
   }
-  return doc.toString(TO_STRING);
+  // a composition generates a boundary agent again instead of referencing it
+  return compGuarded(text, doc.toString(TO_STRING));
 }
 
 /**
@@ -3899,9 +3973,29 @@ export function setScoreboardField(
   field: ScoreboardField,
   value: string | number | undefined
 ): string {
+  let raw: string;
+  try {
+    // a value the key already has is no edit (serialising again would reformat
+    // a hand-written file)
+    raw = unchangedAsOriginal(text, setScoreboardFieldRaw(text, name, field, value));
+  } catch (e) {
+    // A window on a two-stream scoreboard is refused with "needs a SINGLE-stream
+    // scoreboard" — on a composition a dead end, where single-stream is itself
+    // refused: say the composition's reason instead.
+    if (
+      field.startsWith("window.") &&
+      value !== undefined &&
+      value !== "" &&
+      /SINGLE-stream/.test(e instanceof Error ? e.message : "") &&
+      subenvCount(parse(text)) > 0
+    ) {
+      throw new Error(compositionMessage([{ key: "", kind: "option", name, option: "a window" }]));
+    }
+    throw e;
+  }
   // a composition's own walls first (a monitor taken away, an option set), then
   // the C predictor's — both on the RESULT
-  const out = compGuarded(text, setScoreboardFieldRaw(text, name, field, value));
+  const out = compGuarded(text, raw);
   if (out !== text) {
     assertCPredictors(parse(text), parse(out));
   }
@@ -3958,6 +4052,12 @@ function setScoreboardFieldRaw(
         }
         if (isMap(win)) {
           if (empty) {
+            if (!win.get("boundary")) {
+              // a window with no boundary is no window (hand-written): its
+              // length is all there is to reset, and the key goes with it
+              item.delete("window");
+              return doc.toString(TO_STRING);
+            }
             return text; // clearing the length alone would leave an invalid window
           }
           win.set(field === "window.boundary" ? "boundary" : "length", value);
