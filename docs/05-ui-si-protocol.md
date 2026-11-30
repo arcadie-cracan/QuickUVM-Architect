@@ -82,7 +82,7 @@ confirmation) adds its messages here as well, at implementation time.
   synchronization is done on the identity `<focus>|<block>` (the tree and the
   scene share the levels and the ids).
 - **Protocol**: host→webview `config/full {configPath, config, resolved?,
-  parseError?}` — the parsed QuvmConfig subset (agents, analysis,
+  parseError?, children?, childAgents?, generator?}` — the parsed QuvmConfig subset (agents, analysis,
   virtual_sequences, probes, subenvs, connections), sent at `ready` and on
   every change of the YAML (like `overlay/config`); `view/show {viewId:
   "tb:…", mode: "tb"}`. `parseError` (docs/08 R8) is `{message, line}` when

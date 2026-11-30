@@ -40,6 +40,12 @@ export {
   compositionBlockers,
   compositionForbids,
   compositionViolations,
+  autoVseqOffBlocker,
+  compositionClockUnitMismatch,
+  compositionGeneratedNames,
+  compositionIdleTests,
+  compositionStimulusNote,
+  compositionVseqNameClashes,
   cPredictorBlocker,
   describeComposition,
   generatorAtLeast,
@@ -2858,7 +2864,10 @@ export function addTest(text: string, name: string): string {
   if (!isSeq(existing)) {
     doc.setIn(["tests"], seq);
   }
-  return doc.toString(TO_STRING);
+  // on a composition a test named like a declared virtual sequence is that
+  // name taken twice, and a new test may be one with nothing to start
+  // (quick-uvm >= 1.4.0, `compositionViolations`)
+  return compGuarded(text, doc.toString(TO_STRING));
 }
 
 /**
@@ -4461,5 +4470,58 @@ function flowPortMaps(agent: YAMLMap): void {
         }
       }
     }
+  }
+}
+
+/**
+ * The reset port a VIP agent's interface takes, or null — for a consumer that
+ * cannot connect one (a composition's top is a shell without a reset). From the
+ * manifest's `reset:` (quick-uvm >= 1.4.0 writes it), else from the header of
+ * the generated `<interface>.sv` next to the manifest (`interfaceText`): an
+ * OLDER manifest says nothing, and a VIP it describes may still take a reset —
+ * 1.4.0 lets that through ("is not judged"), the port floats, and every sequence
+ * on the agent waits for it forever (review of #91). Undefined when neither
+ * says: nothing is claimed.
+ */
+export function vipAgentReset(
+  manifestText: string,
+  agent: string,
+  interfaceText: string | null
+): string | null | undefined {
+  let entry: { reset?: unknown; interface?: unknown } | undefined;
+  try {
+    const m = parse(manifestText).toJS() as { agents?: Record<string, typeof entry> } | null;
+    entry = m?.agents?.[agent] ?? undefined;
+  } catch {
+    entry = undefined;
+  }
+  if (entry && typeof entry.reset === "string" && entry.reset !== "") {
+    return entry.reset;
+  }
+  if (interfaceText === null) {
+    return undefined;
+  }
+  // `interface <name> [#(…)] (input clk[, input rst_n]);`
+  const head = /\binterface\s+\w+\s*(?:#\s*\([^)]*\)\s*)?\(([^)]*)\)/.exec(
+    interfaceText.replace(/\/\/.*$/gm, "")
+  );
+  if (!head) {
+    return undefined;
+  }
+  const ports = head[1]
+    .split(",")
+    .map((p) => /(\w+)\s*$/.exec(p.trim())?.[1])
+    .filter((p): p is string => Boolean(p));
+  return ports.find((p) => p !== "clk") ?? null;
+}
+
+/** the `interface:` a VIP manifest gives an agent, or null */
+export function vipAgentInterface(manifestText: string, agent: string): string | null {
+  try {
+    const m = parse(manifestText).toJS() as { agents?: Record<string, { interface?: unknown }> } | null;
+    const i = m?.agents?.[agent]?.interface;
+    return typeof i === "string" && i !== "" ? i : null;
+  } catch {
+    return null;
   }
 }

@@ -41,20 +41,23 @@ webviews from `config/full.generator`):
   and the generator must render it; on 1.3.0 the mutations must refuse and the
   generator must leave it out. Run on both.
 
+- What 1.4.0 REFUSES of the same things is Architect's to refuse or report
+  (found by the adversarial review of the limit; each asked of 1.4.0 in
+  scenario 21): a test left with nothing to start (`auto_virtual_sequences:
+  false`, no boundary agent that sends), a declared virtual sequence named
+  like another generated file, the top's clock unit against its clocked
+  blocks', and a VIP agent whose interface takes a reset — the last also on a
+  flat bench without a top-driven reset, and also for a VIP from an OLDER
+  generator, which 1.4.0 lets through ("is not judged") and which then hangs.
+- On 1.4.0 the panel says that a test naming its own sequence runs only that,
+  and offers `<top>_vseq` in the Vseq row.
+
 **Not done:**
 
-- New refusals of 1.4.0 that Architect does not know, so the user meets them
-  as the generator's own message at `generate` / `resolve`: a declared virtual
-  sequence named like another generated file of the composition; a top whose
-  `clock:` unit differs from its clocked blocks'; `auto_virtual_sequences:
-  false` on a top with no active boundary agent and a test that names nothing;
-  a `from_vip` agent whose VIP interface takes a reset, on a composition's top;
-  a stale local copy of a VIP agent in the output folder (at `generate`).
+- A stale local copy of a VIP agent in the output folder (refused by 1.4.0 at
+  `generate`) is not known to Architect.
 - `resolve` on a composition reports what each test `starts`, and the top
   sequence's `mode`; `parseResolved` ignores both.
-- On 1.4.0 a test that names a `vseq:` or a `sequence:` runs that and nothing
-  else — the composed blocks' stimulus is `<top>_vseq`'s. Architect writes
-  such a test on a composition without saying so.
 
 One gap that the fix does not close, and that decides how useful a hybrid
 composition over clocked blocks is: the boundary agents have **no reset** and

@@ -807,14 +807,16 @@ export function activate(context: vscode.ExtensionContext): void {
   setGeneratorVersion(resolve.generator);
   context.subscriptions.push(
     resolve.onDidChangeGenerator((version) => {
-      if (setGeneratorVersion(version)) {
+      // only after a first check: one that has not run yet waits for the probe
+      // (`whenReady`) and reads this version itself
+      if (setGeneratorVersion(version) && config.hasPublished) {
         // the diagnostics, the status decorations and every panel were computed
         // by the rules of a generator this is not
         void config.refresh();
       }
     })
   );
-  void resolve.probeGenerator();
+  config.whenReady(resolve.probeGenerator());
 
   /** docs/08 R25 — the source line a UVM report came from. The simulator prints
    *  the path relative to ITS working directory; the file is looked up by name
@@ -1001,6 +1003,8 @@ export function activate(context: vscode.ExtensionContext): void {
       propsView.post({ v: 1, type: "status/decorations", ...statusSnapshot() });
       void genState.refresh(config.configUri, config.current);
       void resolve.refresh(config.configUri);
+      // the generator that just ran may not be the one the rules were told about
+      void resolve.probeGenerator();
     })
   );
   backend.onStale((errors) => {
@@ -1714,6 +1718,13 @@ export function activate(context: vscode.ExtensionContext): void {
         // purely UI settings: they are resent to the webview, without re-elaboration
         DiagramPanel.current?.postUiConfig();
         return;
+      }
+      if (
+        e.affectsConfiguration("quickuvm.quickUvm") ||
+        e.affectsConfiguration("quickuvm.python")
+      ) {
+        // another generator: the rules follow ITS version
+        void resolve.probeGenerator();
       }
       if (
         e.affectsConfiguration("quickuvm") &&

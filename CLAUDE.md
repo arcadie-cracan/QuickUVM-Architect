@@ -495,12 +495,43 @@ designs — do not reintroduce the name collision.
   direction that is true for it — run against 1.4.0 (installed) and against
   a copy of the 1.3.0 tag (`PYTHONPATH`). Any new rule that describes a
   generator defect gets its version limit WHEN the fix is released, in the
-  same commit as the lock that proves it on both generators. Still open:
-  what 1.4.0 newly REFUSES on a subsystem top is not known to Architect (a
-  virtual sequence named like another generated file, the top's clock unit,
-  a VIP whose interface takes a reset, a stale local copy of a VIP agent) —
-  the user meets the generator's own message; on 1.4.0 a test with its own
-  `vseq:` / `sequence:` runs that and nothing else, unannounced;
+  same commit as the lock that proves it on both generators. **A wall that
+  is lifted because the generator now DOES the thing must be replaced by
+  the generator's own refusals of that thing** (the adversarial review of
+  the limit: dropping the four kinds whole let the gestures walk into four
+  refusals of 1.4.0, one of them a silent hang). On >= 1.4.0
+  `compositionViolations` adds `idle-tests` (`auto_virtual_sequences:
+  false` and no boundary agent that sends — `compositionIdleTests`, which
+  counts a `from_vip` agent as sending: unknown is no refusal) and
+  `vseq-name` (a declared virtual sequence named like another generated
+  file — `compositionGeneratedNames`; the blocks' names only through the
+  host's `childConfigs`, and not for a block under a namespace, whose names
+  the generator prefixes). `addTest` returns through `compGuarded` for both.
+  `checkConfig` reports them, and the top's clock unit against its clocked
+  blocks' (`compositionClockUnitMismatch`, the successor of
+  `boundaryClockUndriven`), as `composition-refused` — a removal or a
+  passivation reaches them past every wall. The VIP's reset is in no YAML:
+  the host reads it (`vipAgentReset`: the manifest's `reset:` key, which
+  1.4.0 writes, else the header of the generated `<interface>.sv` — 1.4.0
+  lets an OLDER manifest through, and that bench hangs) in `addVipAgent`
+  and before "Create subenv", for a composition and for a flat bench
+  without a top-driven reset. The panel says on 1.4.0 what a test's own
+  sequence means there (`compositionStimulusNote`), offers `<top>_vseq` in
+  the Vseq row, and blocks Auto vseq "Off" where it would leave a test idle
+  (`autoVseqOffBlocker`). **The version itself**: read strictly
+  (`parseGeneratorVersion`: the word `version`, or the bare number; a
+  Python version or a number in a path is no version), a pre-release is
+  BEFORE its release (`1.4.0rc1` is not >= 1.4.0); the probe is
+  authoritative (a failed one makes it unknown, and logs why), runs at
+  activation, on a change of `quickuvm.quickUvm` / `quickuvm.python` and
+  after every generate, and has a 10 s timeout; the first configuration
+  check waits for it (`ConfigService.whenReady`) — without that it ran
+  unknown, showed a false error for a second, and the version's arrival
+  refreshed everything twice; a version that changes later refreshes only
+  once a check has published (`hasPublished`). Still open:
+  a stale local copy of a VIP agent (refused by 1.4.0 at `generate`) is not
+  known to Architect; the generator's file list is the authority on names,
+  and `compositionGeneratedNames` approximates it;
   a bench in implicit mode loses its inferred scoreboard and collector when
   composed, unannounced; the blocks' own configurations are not asked before
   the gesture writes (a block with a register model is refused when its

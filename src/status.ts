@@ -272,6 +272,21 @@ export function decosFromFindings(
         }
         break;
       }
+      case "composition-refused": {
+        // the bench's, not an element's: on the Env box
+        const what = String(f.params.what);
+        const names = String(f.params.names ?? "");
+        const [top, blocks] = names.split(", ");
+        const msg = text(
+          what === "idle"
+            ? `quick-uvm refuses this composition: with auto_virtual_sequences: false, ${names} would have nothing to start (no active boundary agent) — name the top's own virtual sequence on the test, or leave the automatic sequence on`
+            : what === "vseq-name"
+              ? `quick-uvm refuses this composition: the virtual sequence "${names}" is named like another generated file — give it a name of its own`
+              : `quick-uvm refuses this composition: the top's clock is in ${top} and its clocked blocks' in ${blocks} — give the top its clock in ${blocks}`
+        );
+        out.push({ scope: "env", severity: f.severity, message: msg, fixes: [] });
+        break;
+      }
       case "constraint-semicolon": {
         // on the agent's box, and on the DUT pin when it is a port's own
         // constraint; ONE repair for the file (the Problems quick-fix's)

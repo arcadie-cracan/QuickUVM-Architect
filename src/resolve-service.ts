@@ -26,6 +26,9 @@ import { parseResolved, type LiveResolve, type ResolvedConfig } from "./resolved
 
 /** a gesture waits for this answer: a Python that hangs must not hang it */
 const LIVE_RESOLVE_TIMEOUT_MS = 20000;
+/** the first configuration check waits for the version (ConfigService.whenReady):
+ *  a generator that hangs must not hold it back for long */
+const PROBE_TIMEOUT_MS = 10000;
 
 export class ResolveService implements vscode.Disposable {
   /** cached PER CONFIG URI. One slot would be wrong: the custom editor can hold a
@@ -59,27 +62,61 @@ export class ResolveService implements vscode.Disposable {
     return this.generatorNow;
   }
 
-  /** Asks the generator for its version, once, without a configuration: the
-   *  answer must not wait for a config that resolves (an invalid one gives no
-   *  `resolve`, and the rules still need to know which generator they face). */
+  /**
+   * Asks the generator for its version, without a configuration: the answer
+   * must not wait for a config that resolves (an invalid one gives no `resolve`,
+   * and the rules still need to know which generator they face). Asked at
+   * activation, when the `quickuvm.quickUvm` / `quickuvm.python` settings
+   * change, and after every "Generate testbench" — another quick-uvm installed
+   * while the window is open must not leave the rules on the old one's answer
+   * (review of #91: that was the dangerous direction, walls down on a generator
+   * that still needs them). The answer is AUTHORITATIVE: a probe that fails
+   * makes the version unknown again — the oldest rules — and says why.
+   */
   async probeGenerator(): Promise<void> {
     const root = vscode.workspace.workspaceFolders?.[0];
     const cfg = vscode.workspace.getConfiguration("quickuvm", root?.uri);
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), PROBE_TIMEOUT_MS);
+    let version: string | null = null;
+    let why = "";
     try {
-      const r = await invokeQuickUvm(["--version"], root?.uri.fsPath ?? os.tmpdir(), cfg);
-      if (r.code === 0) {
-        this.noteGenerator(parseGeneratorVersion(r.out));
-      }
+      const r = await invokeQuickUvm(
+        ["--version"],
+        root?.uri.fsPath ?? os.tmpdir(),
+        cfg,
+        stop.signal
+      );
+      version = r.code === 0 ? parseGeneratorVersion(r.out) : null;
+      why = stop.signal.aborted
+        ? "it did not answer in time"
+        : r.enoent
+          ? "it could not be started"
+          : r.code !== 0
+            ? `it exited ${r.code}: ${(r.err || r.out).trim().split(/\r?\n/)[0] ?? ""}`
+            : `no version in its answer: ${r.out.trim().split(/\r?\n/)[0] ?? ""}`;
     } catch (e) {
-      this.log.appendLine(`[resolve] quick-uvm --version failed: ${String(e)}`);
+      why = String(e);
+    } finally {
+      clearTimeout(timer);
     }
+    if (!version) {
+      this.log.appendLine(
+        `[resolve] quick-uvm --version: ${why} — the version is unknown, and the rules of the generators before every fix apply`
+      );
+    }
+    this.noteGenerator(version, true);
   }
 
-  /** a version the generator just reported; an answer without one changes nothing */
-  private noteGenerator(version: string | null): void {
-    if (version && version !== this.generatorNow) {
+  /** A version the generator just reported. A `resolve` that answers says one,
+   *  and one that does not answer says nothing (an invalid config is no news
+   *  about the generator); the probe is authoritative, unknown included. */
+  private noteGenerator(version: string | null, authoritative = false): void {
+    if ((version || authoritative) && version !== this.generatorNow) {
       this.generatorNow = version;
-      this.log.appendLine(`[resolve] quick-uvm ${version}`);
+      if (version) {
+        this.log.appendLine(`[resolve] quick-uvm ${version}`);
+      }
       this.generatorEmitter.fire(version);
     }
   }

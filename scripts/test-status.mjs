@@ -440,4 +440,20 @@ test("boundary-clock-undriven: on every agent of the top, with no one-click repa
   assert.deepEqual([...ids.keys()], ["agent:cmd", "agent:rsp"]);
 });
 
+test("composition-refused: on the Env box, the generator's reason in words, no repair", () => {
+  const decos = decosFromFindings([
+    F("composition-refused", "error", { what: "idle", names: "t1, t2" }),
+    F("composition-refused", "error", { what: "vseq-name", names: "vseq" }),
+    F("composition-refused", "error", { what: "clock-unit", names: "ns, ps" }),
+  ]);
+  assert.deepEqual(decos.map((d) => [d.scope, d.severity, d.fixes.length]), [
+    ["env", "error", 0],
+    ["env", "error", 0],
+    ["env", "error", 0],
+  ]);
+  assert.match(decos[0].message, /t1, t2 would have nothing to start/);
+  assert.match(decos[1].message, /the virtual sequence "vseq" is named like another generated file/);
+  assert.match(decos[2].message, /the top's clock is in ns and its clocked blocks' in ps — give the top its clock in ps/);
+});
+
 console.log(`\ntest-status: ${passed} tests passed.`);

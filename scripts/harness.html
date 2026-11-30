@@ -385,6 +385,9 @@
                 config: COMPOSE ? COMPOSED_CONFIG : IMPLICIT ? IMPLICIT_CONFIG : TB_CONFIG,
                 children: COMPOSE ? COMPOSED_CHILDREN : undefined,
                 resolved: IMPLICIT ? TB_RESOLVED : null,
+                // ?generator=1.4.0 — the installed quick-uvm's version, as the host
+                // says it (absent: unknown, the oldest rules)
+                generator: params.get("generator"),
               },
               "*"
             );

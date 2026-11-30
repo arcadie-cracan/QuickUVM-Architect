@@ -12,6 +12,9 @@ import { coveredAgent } from "./coverage";
 import {
   agentFirstEffects,
   boundaryClockUndriven,
+  compositionClockUnitMismatch,
+  compositionIdleTests,
+  compositionVseqNameClashes,
   doubledSemicolon,
   enumClashes,
   isCrossBlockSb,
@@ -93,6 +96,15 @@ export type FindingKind =
    *  the ways out are outside the YAML (a hand-declared `clk` in the generated
    *  top) or change the bench (no agents on the top). */
   | "boundary-clock-undriven"
+  /** quick-uvm >= 1.4.0 refuses this composition's top — {what, names}: `idle`
+   *  (`auto_virtual_sequences: false` leaves tests with nothing to start; the
+   *  names are the tests), `vseq-name` (a declared virtual sequence named like
+   *  another generated file; the names are the virtual sequences, blocks
+   *  included through `opts.blocks`) or `clock-unit` (the top's `clock:` unit is
+   *  not its clocked blocks'; names: `top`, `blocks`). The mutations refuse to
+   *  WRITE the first two (`compGuarded`); this reports them where a removal,
+   *  a passivation or a hand edit put them (review of #91). No repair. */
+  | "composition-refused"
   /** two agents name one `interface` or one `sequence_item` — {agent, field,
    *  name, otherAgent, repair? | blocked, otherName?, caseOnly?}, on the LATER
    *  agent. quick-uvm writes one file per name, the second agent's over the
@@ -513,6 +525,37 @@ export function checkConfig(
       severity: "error",
       params: { agents: noClock.agents.join(", "), blocks: noClock.blocks.join(", ") },
     });
+  }
+  // quick-uvm >= 1.4.0 refuses these on a composition's top; the walls of the
+  // mutations do not see a removal or a passivation (review of #91)
+  if (!usesMerge) {
+    const idle = compositionIdleTests(cfg);
+    if (idle.length) {
+      findings.push({
+        kind: "composition-refused",
+        span: spanOf(ydoc.getIn(["auto_virtual_sequences"], true)),
+        severity: "error",
+        params: { what: "idle", names: idle.join(", ") },
+      });
+    }
+    for (const name of compositionVseqNameClashes(cfg, opts.blocks)) {
+      const at = (cfg.virtual_sequences ?? []).findIndex((v) => v?.name === name);
+      findings.push({
+        kind: "composition-refused",
+        span: spanOf(ydoc.getIn(["virtual_sequences", at, "name"], true)),
+        severity: "error",
+        params: { what: "vseq-name", names: name },
+      });
+    }
+    const unit = compositionClockUnitMismatch(cfg, opts.blocks);
+    if (unit) {
+      findings.push({
+        kind: "composition-refused",
+        span: spanOf(ydoc.getIn(["clock"], true)),
+        severity: "error",
+        params: { what: "clock-unit", names: `${unit.top}, ${unit.blocks}` },
+      });
+    }
   }
   // two agents that name one interface / one sequence item: one file for the
   // two definitions (QuickUVM#138)

@@ -993,4 +993,47 @@ subenvs:
   }
 });
 
+test("composition-refused: what quick-uvm >= 1.4.0 refuses on a composition's top, wherever it came from", () => {
+  const top = (extra = "", agents = true) => `dut: { name: sys, clock: clk, reset: '', combinational: true }
+layout: packaged
+tests: [ { name: t1 } ]
+${extra}${agents ? `agents:
+  - name: cmd
+    interface: cmd_if
+    sequence_item: cmd_item
+    active: false
+    ports: { inputs: [ { name: x, width: 8 } ] }
+` : ""}subenvs:
+  - { name: p1, config: p1.quickuvm.yaml }
+  - { name: c1, config: c1.quickuvm.yaml }
+`;
+  const ps = { dut: { name: "blk", clock: "clk", reset: "rst_n" }, clock: { period: 4000, unit: "ps" }, agents: [{ name: "a" }] };
+  const refused = (r) => r.findings.filter((f) => f.kind === "composition-refused").map((f) => [f.params.what, f.params.names]);
+  try {
+    setGeneratorVersion("1.4.0");
+    // a passivated agent (no wall sees it): the tests have nothing to start
+    const idle = check(top("auto_virtual_sequences: false\n"));
+    assert.deepEqual(refused(idle), [["idle", "t1"]]);
+    assert.equal(idle.text.slice(...idle.findings.find((f) => f.kind === "composition-refused").span), "false");
+    // a block's own virtual sequence taken by the top's
+    const vs = top("virtual_sequences:\n  - { name: vseq, body: [ { agent: cmd, sequence: cmd_seq } ] }\n");
+    assert.deepEqual(refused(check(vs, undefined, { blocks: { p1: { ...ps, virtual_sequences: [{ name: "vseq" }] }, c1: ps } })), [
+      ["vseq-name", "vseq"],
+      ["clock-unit", "ns, ps"],
+    ]);
+    assert.deepEqual(refused(check(vs, undefined, { blocks: { p1: { ...ps, clock: { period: 10, unit: "ns" } }, c1: { ...ps, clock: { period: 10, unit: "ns" } } } })), []);
+    // a half-typed file does not throw
+    for (const junk of ["subenvs: 5\nauto_virtual_sequences: false\n", "subenvs:\n  -\nvirtual_sequences:\n  -\n  - { name: 7 }\n", "subenvs: [ {name: p1} ]\nagents: 5\ntests: 5\n"]) {
+      assert.doesNotThrow(() => check(junk, undefined, { blocks: { p1: ps } }), junk);
+    }
+    // older generators: these are not refusals there (the walls of the left-out
+    // things stand instead), and nothing is reported
+    setGeneratorVersion("1.3.0");
+    assert.deepEqual(refused(check(top("auto_virtual_sequences: false\n"))), []);
+    assert.deepEqual(refused(check(vs, undefined, { blocks: { p1: ps, c1: ps } })), []);
+  } finally {
+    setGeneratorVersion(null);
+  }
+});
+
 console.log(`\ntest-configcheck: ${passed} tests passed.`);

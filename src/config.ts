@@ -401,8 +401,27 @@ export class ConfigService implements vscode.Disposable {
     return ok;
   }
 
+  /** what the checks wait for before they run (`whenReady`) */
+  private gate: Promise<void> = Promise.resolve();
+  /** has a refresh published once? (a version that arrives before that is read
+   *  by the first refresh, and needs none of its own) */
+  hasPublished = false;
+
+  /** The checks wait for `ready` before they run — the generator's version, on
+   *  which a few rules depend (src/quickuvm.ts). Without it the first check ran
+   *  with the version unknown and showed, for about a second, an error the
+   *  installed generator does not have; and the version's arrival refreshed
+   *  everything a second time (review of #91). A failure only ends the wait. */
+  whenReady(ready: Promise<unknown>): void {
+    this.gate = ready.then(
+      () => undefined,
+      () => undefined
+    );
+  }
+
   /** Re-derives the overlay and the diagnostics from the current YAML and model. */
   async refresh(rediscover = false): Promise<void> {
+    await this.gate;
     if (rediscover || !this.uri) {
       this.uri = await this.discover(this.uri);
     }
@@ -545,6 +564,7 @@ export class ConfigService implements vscode.Disposable {
     overlay: OverlayConfig | null,
     diags: vscode.Diagnostic[]
   ): void {
+    this.hasPublished = true;
     this.lastOverlay = overlay;
     this.diagnostics.clear();
     if (this.uri && diags.length) {
@@ -864,10 +884,21 @@ function findingMessage(f: Finding): string {
       );
     case "boundary-clock-undriven":
       return vscode.l10n.t(
-        "The agents of this top ({0}) get no clock from quick-uvm: it instantiates the interfaces of a composition's own agents on `clk`, and declares and drives that net only when at least one composed block is combinational — here every block ({1}) is clocked. The bench would generate and elaborate with a warning, the clock would stay undriven, and the test would never end. Until the generator declares it: declare and drive `clk` by hand in a marked section of the generated top that comes before the interfaces (`logic clk; clkgen #(10) ck (clk);` in the first `reset_generator_…` section — kept across regeneration), or keep the top without agents of its own.",
+        "The agents of this top ({0}) get no clock from quick-uvm: it instantiates the interfaces of a composition's own agents on `clk`, and declares and drives that net only when at least one composed block is combinational — here every block ({1}) is clocked. The bench would generate and elaborate with a warning, the clock would stay undriven, and the test would never end. Until the generator declares it: declare and drive `clk` by hand in a marked section of the generated top that comes before the interfaces (`logic clk; clkgen #(10) ck (clk);` in the first `reset_generator_…` section — kept across regeneration), or keep the top without agents of its own. quick-uvm 1.4.0 declares the clock itself: after upgrading, remove those two hand-written lines, or it refuses the duplicate.",
         String(p.agents),
         String(p.blocks)
       );
+    case "composition-refused": {
+      const names = String(p.names ?? "");
+      if (p.what === "idle") {
+        return vscode.l10n.t("quick-uvm refuses this composition: `auto_virtual_sequences: false` leaves {0} with nothing to start \u2014 a test that names no `vseq:` / `sequence:` starts the first boundary agent's default sequence, and this top has no active one. Name the top's own virtual sequence on the test (`vseq: <top>_vseq`, the composed blocks' stimulus), or leave the automatic sequence on.", names);
+      }
+      if (p.what === "vseq-name") {
+        return vscode.l10n.t("quick-uvm refuses this composition: the virtual sequence \"{0}\" is named like another generated file of the composition (a test, a class of the top's, a boundary agent's or a block's, or a block's own virtual sequence). The whole composition is generated into one folder and compiled into one name space: give it a name of its own.", names);
+      }
+      const [top, blocks] = names.split(", ");
+      return vscode.l10n.t("quick-uvm refuses this composition: the top's clock is in `{0}` and its clocked blocks' in `{1}`. The top's own `clk` \u2014 the clock of its boundary agents and of any combinational block \u2014 is generated from the top's `clock:` under the blocks' -timescale, where its period would be read in the wrong unit. Give the top its clock in `{1}`.", top ?? "", blocks ?? "");
+    }
     case "constraint-semicolon":
       return p.port !== undefined
         ? vscode.l10n.t(

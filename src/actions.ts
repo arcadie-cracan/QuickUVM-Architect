@@ -31,6 +31,8 @@ import type { ProposalApply } from "./protocol";
 import {
   boundaryClockUndriven,
   compositionForbids,
+  compositionGeneratedNames,
+  generatorAtLeast,
   scoreboardNodeIds,
   type QuvmAgent,
   type QuvmConfig,
@@ -929,6 +931,22 @@ export class Actions {
       );
       return;
     }
+    // a VIP agent the bench consumes, whose interface takes a reset: the top of
+    // a composition has none (quick-uvm < 1.4.0 refuses the VIP agent above)
+    for (const a of this.config.current.agents ?? []) {
+      if (!a?.name || typeof a.from_vip !== "string") {
+        continue;
+      }
+      const mismatch = await this.vipResetMismatch(
+        { ...this.config.current, subenvs: [{ name: "_", config: "_" }] },
+        vscode.Uri.joinPath(topUri, "..", a.from_vip),
+        a.name
+      );
+      if (mismatch) {
+        void vscode.window.showErrorMessage(mismatch);
+        return;
+      }
+    }
 
     // the selection -> child instances: the folds are unfolded, the interfaces are skipped
     const rels = [...new Set(nodeIds.flatMap(expandFold))];
@@ -1660,9 +1678,20 @@ export class Actions {
         .filter((n): n is string => Boolean(n))
     );
     const librarySequences = this.librarySequenceNames(cfg);
+    // on a composition (quick-uvm >= 1.4.0 generates its virtual sequences) the
+    // name may be no other generated file's — the blocks' included, which only
+    // the active configuration's service has read (review of #91: the default
+    // `vseq` collided with a block's own)
+    const generated =
+      (cfg.current.subenvs?.length ?? 0) > 0 && generatorAtLeast(1, 4)
+        ? compositionGeneratedNames(
+            cfg.current,
+            cfg === this.config ? this.config.childConfigs : undefined
+          )
+        : new Set<string>();
     const name = await vscode.window.showInputBox({
       title: vscode.l10n.t("Virtual sequence name"),
-      value: Actions.uniqueName("vseq", taken),
+      value: Actions.uniqueName("vseq", new Set([...taken, ...generated])),
       validateInput: (v) =>
         !SV_IDENT_RE.test(v)
           ? vscode.l10n.t("invalid SystemVerilog identifier")
@@ -1672,7 +1701,11 @@ export class Actions {
               ? vscode.l10n.t(
                   "a sequence has this name — a virtual sequence and a sequence are both classes"
                 )
-              : undefined,
+              : generated.has(v)
+                ? vscode.l10n.t(
+                    "another generated file of this composition has this name — a composition is one folder and one name space"
+                  )
+                : undefined,
     });
     if (!name) {
       return;
@@ -2039,9 +2072,71 @@ export class Actions {
       .relative(path.dirname(cfg.configUri.fsPath), manifest.fsPath)
       .split(path.sep)
       .join("/");
+    const mismatch = await this.vipResetMismatch(cfg.current, manifest, name);
+    if (mismatch) {
+      void vscode.window.showErrorMessage(mismatch);
+      return;
+    }
     if (await cfg.apply((t) => ops.addVipAgent(t, name, rel))) {
       this.log.appendLine(`[actions] addVipAgent ${name} from ${rel}`);
     }
+  }
+
+  /**
+   * Why the VIP agent `agent` of `manifest` cannot sit on this bench, or null: its
+   * interface takes a reset (the manifest's `reset:`, or — a VIP generated before
+   * the manifest recorded it — the header of its `<interface>.sv`) and the bench
+   * has none to connect: a composition's top never does, a flat bench without a
+   * top-driven reset does not. The port floats and every sequence on the agent
+   * waits for it forever; quick-uvm 1.4.0 refuses the pair only for a VIP whose
+   * manifest says so, and lets an older one through (review of #91).
+   */
+  private async vipResetMismatch(
+    config: QuvmConfig,
+    manifest: vscode.Uri,
+    agent: string
+  ): Promise<string | null> {
+    let manifestText: string;
+    try {
+      manifestText = Buffer.from(await vscode.workspace.fs.readFile(manifest)).toString("utf8");
+    } catch {
+      return null; // unreadable: QuickUVM will say so itself
+    }
+    const iface = ops.vipAgentInterface(manifestText, agent);
+    let ifaceText: string | null = null;
+    if (iface) {
+      try {
+        const file = vscode.Uri.joinPath(manifest, "..", `${iface}.sv`);
+        ifaceText = Buffer.from(await vscode.workspace.fs.readFile(file)).toString("utf8");
+      } catch {
+        ifaceText = null;
+      }
+    }
+    const reset = ops.vipAgentReset(manifestText, agent, ifaceText);
+    if (!reset) {
+      return null;
+    }
+    const composed = (config.subenvs?.length ?? 0) > 0;
+    const r: unknown = config.reset;
+    const drives =
+      !composed &&
+      config.dut?.combinational !== true &&
+      ((Array.isArray(r) && r.length > 0) ||
+        (r !== null && typeof r === "object" && (r as { external?: unknown }).external === true));
+    if (drives) {
+      return null;
+    }
+    return composed
+      ? vscode.l10n.t(
+          "QuickUVM Architect: the VIP agent {0} takes a reset ({1}), and a composition's top has none to give it — the port would float and every sequence on {0} would wait for it forever. Generate the VIP without a reset, or declare the agent in this configuration.",
+          agent,
+          reset
+        )
+      : vscode.l10n.t(
+          "QuickUVM Architect: the VIP agent {0} takes a reset ({1}), and this bench has no top-driven reset to connect to it — the port would float and every sequence on {0} would wait for it forever. Give this bench `reset: {external: true}`, or generate the VIP without a reset.",
+          agent,
+          reset
+        );
   }
 
   /**
