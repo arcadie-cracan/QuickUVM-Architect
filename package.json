@@ -620,7 +620,8 @@
     "test:proposals": "node scripts/test-proposals.mjs",
     "test:preview": "node scripts/test-preview.mjs",
     "test:trace": "node scripts/test-trace.mjs",
-    "test:sections": "node scripts/test-sections.mjs"
+    "test:sections": "node scripts/test-sections.mjs",
+    "test:l10n": "node scripts/test-l10n.mjs"
   },
   "devDependencies": {
     "@types/node": "^20.14.0",
