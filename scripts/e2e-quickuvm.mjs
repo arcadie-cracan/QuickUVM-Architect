@@ -1941,8 +1941,8 @@ endpackage
   };
 
   // a replicated agent: per-replica scoreboards, no collector
-  let rep = ops.setDut(ops.newConfigText("buf"), {
-    module: "buf", clock: "clk", reset: "rst_n", resetActiveLow: true, combinational: false,
+  let rep = ops.setDut(ops.newConfigText("pipe"), {
+    module: "pipe", clock: "clk", reset: "rst_n", resetActiveLow: true, combinational: false,
   });
   rep = ops.createAgent(rep, { name: "cmd", inputs: [{ name: "d", width: 8 }], outputs: [{ name: "q", width: 8 }] });
   const repText = rep.replace("    sequence_item: cmd_seq_item\n", "    sequence_item: cmd_seq_item\n    replicas: 3\n");
@@ -3450,7 +3450,7 @@ endpackage
     ops.setDut(ops.newConfigText(name), {
       module: name, clock: "clk", reset: "rst_n", resetActiveLow: true, combinational: false,
     });
-  const plain = ops.createAgent(clocked("buf"), { name: "cmd", inputs: [{ name: "d", width: 8 }], outputs: [{ name: "q", width: 8 }] });
+  const plain = ops.createAgent(clocked("pipe"), { name: "cmd", inputs: [{ name: "d", width: 8 }], outputs: [{ name: "q", width: 8 }] });
   const flat = ops.setAgentField(plain, "cmd", "replicas", 2);
   // the walls, both ways in
   assert.throws(() => ops.setBenchField(flat, "layout", "packaged"), /needs the flat layout/);
@@ -3458,25 +3458,25 @@ endpackage
   // the shape, written around them (by hand), and what the extension says of it
   const packaged = `layout: packaged\n${flat}`;
   assert.deepEqual(ops.replicasWherePackaged(ops.parseQuvm(packaged)), ["cmd"]);
-  const control = tryGen({ "buf.quickuvm.yaml": flat }, "buf.quickuvm.yaml");
+  const control = tryGen({ "pipe.quickuvm.yaml": flat }, "pipe.quickuvm.yaml");
   assert.equal(control.status, 0, `the flat replicated bench no longer generates:\n${control.out.slice(-600)}`);
-  const pkg = tryGen({ "buf.quickuvm.yaml": packaged }, "buf.quickuvm.yaml");
+  const pkg = tryGen({ "pipe.quickuvm.yaml": packaged }, "pipe.quickuvm.yaml");
   // a block composed under a parent, next to an ordinary one
   const blk = ops.createAgent(clocked("blk"), { name: "blk_a", inputs: [{ name: "d", width: 8 }], outputs: [{ name: "q", width: 8 }] });
   const top = ops.createSubenvs(
     ops.setDut(ops.newConfigText("sys"), { module: "sys", clock: "clk", reset: null, resetActiveLow: false, combinational: true }),
     [
-      { name: "u_buf", config: "buf.quickuvm.yaml", params: {} },
+      { name: "u_pipe", config: "pipe.quickuvm.yaml", params: {} },
       { name: "u_blk", config: "blk.quickuvm.yaml", params: {} },
     ]
   );
-  const composedControl = tryGen({ "sys.quickuvm.yaml": top, "buf.quickuvm.yaml": plain, "blk.quickuvm.yaml": blk }, "sys.quickuvm.yaml");
+  const composedControl = tryGen({ "sys.quickuvm.yaml": top, "pipe.quickuvm.yaml": plain, "blk.quickuvm.yaml": blk }, "sys.quickuvm.yaml");
   assert.equal(composedControl.status, 0, `the composition of two plain blocks no longer generates:\n${composedControl.out.slice(-600)}`);
-  const composed = tryGen({ "sys.quickuvm.yaml": top, "buf.quickuvm.yaml": flat, "blk.quickuvm.yaml": blk }, "sys.quickuvm.yaml");
+  const composed = tryGen({ "sys.quickuvm.yaml": top, "pipe.quickuvm.yaml": flat, "blk.quickuvm.yaml": blk }, "sys.quickuvm.yaml");
   assert.notEqual(pkg.status, 0, `quick-uvm ${GEN} generates replicas on a packaged bench — read the env package before lifting the wall`);
   assert.match(pkg.out, /`replicas` \(agent 'cmd'\) is supported on the default `layout: flat` only/);
   assert.notEqual(composed.status, 0, `quick-uvm ${GEN} composes a replicated block — read the subsystem top before lifting the finding`);
-  assert.match(composed.out, /block 'buf' uses agent `replicas`\/`instances`, which a composition does not carry/);
+  assert.match(composed.out, /block 'pipe' uses agent `replicas`\/`instances`, which a composition does not carry/);
   console.log(`  ok    replicas: on quick-uvm ${GEN} a packaged bench and a composed block with a replicated agent are refused — the mutations refuse the first, the replicas-packaged finding reports both`);
 }
 
@@ -3515,7 +3515,7 @@ endpackage
   assert.equal(without.reset, null, "a VIP without a reset: its manifest names no port, its interface takes none");
 
   const consumer = () =>
-    ops.setDut(ops.newConfigText("buf"), { module: "buf", clock: "clk", reset: "rst_n", resetActiveLow: true, combinational: false });
+    ops.setDut(ops.newConfigText("pipe"), { module: "pipe", clock: "clk", reset: "rst_n", resetActiveLow: true, combinational: false });
   const drives = {
     "reset: {external: true}": (t) => t,
     "an unset external": (t) => t.replace(/reset:\n  external: true\n/, ""),
@@ -3525,8 +3525,8 @@ endpackage
   const genWith = (vip, text) => {
     const d = mkdtempSync(join(tmpdir(), "quickuvm-e2e-vipcons-"));
     cpSync(vip.d, join(d, "vip"), { recursive: true });
-    writeFileSync(join(d, "buf.quickuvm.yaml"), text);
-    const r = quickUvm(["generate", "-c", join(d, "buf.quickuvm.yaml"), "-o", join(d, "tb")], d);
+    writeFileSync(join(d, "pipe.quickuvm.yaml"), text);
+    const r = quickUvm(["generate", "-c", join(d, "pipe.quickuvm.yaml"), "-o", join(d, "tb")], d);
     const out = (r.stdout ?? "") + (r.stderr ?? "");
     const top = r.status === 0 ? readFileSync(join(d, "tb", "tb_top.sv"), "utf8") : "";
     return { status: r.status, out, top };
@@ -3572,7 +3572,7 @@ endpackage
   assert.equal(seen.size, 1, "the generator answered the three shapes differently");
   // by name: the VIP's `rst_n` on a bench whose reset is `arst_n`
   const renamed = ops.addVipAgent(
-    ops.setDut(ops.newConfigText("buf"), { module: "buf", clock: "clk", reset: "arst_n", resetActiveLow: true, combinational: false }),
+    ops.setDut(ops.newConfigText("pipe"), { module: "pipe", clock: "clk", reset: "arst_n", resetActiveLow: true, combinational: false }),
     "io", "vip/gen/iovip.qvip"
   );
   assert.equal(ops.vipResetConflict(ops.parseQuvm(renamed), "rst_n")?.kind, "name-differs");
