@@ -13,7 +13,7 @@
             "y": 352
           },
           "sb:pkt_sb": {
-            "x": 240,
+            "x": 296,
             "y": 240
           },
           "cov:cmd": {
@@ -22,16 +22,45 @@
           },
           "vsqr": {
             "x": -208,
-            "y": 200,
+            "y": 216,
             "flipH": true
           },
           "<if>.cmd": {
-            "x": 524,
+            "x": 424,
             "y": 112
           },
           "<if>.rsp": {
-            "x": 528,
+            "x": 440,
             "y": 384
+          }
+        },
+        "edges": {
+          "e:sb:pkt_sb.monitor": {
+            "route": "source+54"
+          },
+          "e:vsqr.cmd": {
+            "route": "target-30"
+          },
+          "e:vsqr.rsp": {
+            "route": "target-30"
+          },
+          "e:sb:pkt_sb.source": {
+            "route": "source+46"
+          },
+          "e:cov:cmd": {
+            "route": "source+46"
+          }
+        }
+      },
+      "tb:yapp_buffer.quickuvm.yaml|": {
+        "nodes": {
+          "env": {
+            "x": 200,
+            "y": 8
+          },
+          "dut": {
+            "x": 40,
+            "y": 8
           }
         }
       }
@@ -92,8 +121,8 @@
       "tb:yapp_router.quickuvm.yaml|agent:pkt": {
         "nodes": {
           "u.sequencer": {
-            "x": 724,
-            "y": 119.99999999999999,
+            "x": 728,
+            "y": 120,
             "flipH": true
           },
           "u.driver": {
@@ -106,13 +135,21 @@
             "y": 8
           },
           "<if>": {
-            "x": 416,
+            "x": 376,
             "y": 40,
             "flipH": true
           },
           "<ap>": {
             "x": 760,
             "y": 40
+          }
+        },
+        "edges": {
+          "e:drv.if": {
+            "route": "source-62"
+          },
+          "e:if.mon": {
+            "route": "target-62"
           }
         }
       },
@@ -133,6 +170,249 @@
           "<if>.pkt": {
             "x": 384,
             "y": 48
+          }
+        },
+        "edges": {
+          "e:sb:sbd.source": {
+            "route": "source+46"
+          },
+          "e:cov:pkt": {
+            "route": "source+46"
+          }
+        }
+      }
+    },
+    "orphans": []
+  },
+  "candy_taster": {
+    "schema_version": 1,
+    "views": {
+      "tb:jelly_bean_taster.quickuvm.yaml|agent:jb": {
+        "nodes": {
+          "u.sequencer": {
+            "x": 120,
+            "y": 8
+          },
+          "u.driver": {
+            "x": 344,
+            "y": 7.9999999999999964
+          },
+          "u.monitor": {
+            "x": 552,
+            "y": 8
+          },
+          "<if>": {
+            "x": 744,
+            "y": -56
+          },
+          "<ap>": {
+            "x": 744,
+            "y": 40
+          }
+        },
+        "edges": {
+          "e:drv.if": {
+            "route": "source+46"
+          },
+          "e:if.mon": {
+            "route": "target-46"
+          }
+        }
+      },
+      "tb:jelly_bean_taster.quickuvm.yaml|env": {
+        "nodes": {
+          "agent:jb": {
+            "x": 8,
+            "y": 16
+          },
+          "sb:taste_sb": {
+            "x": 256,
+            "y": 96
+          },
+          "cov:jb": {
+            "x": 256,
+            "y": 192
+          },
+          "<if>.jb": {
+            "x": 304,
+            "y": 48
+          }
+        },
+        "edges": {
+          "e:sb:taste_sb.source": {
+            "route": "source+46"
+          },
+          "e:cov:jb": {
+            "route": "source+46"
+          }
+        }
+      }
+    },
+    "orphans": []
+  },
+  "candy_subsystem": {
+    "schema_version": 1,
+    "views": {
+      "jelly_bean_taster_subsystem": {
+        "nodes": {
+          "<port>.clk": {
+            "x": 40,
+            "y": 424
+          },
+          "<port>.rst_n": {
+            "x": 40.00000000000001,
+            "y": 384
+          },
+          "<port>.jb1_flavor": {
+            "x": 8,
+            "y": 256
+          },
+          "<port>.jb1_color": {
+            "x": 16,
+            "y": 280
+          },
+          "<port>.jb1_sugar_free": {
+            "x": 12,
+            "y": 304
+          },
+          "<port>.jb1_sour": {
+            "x": 48,
+            "y": 328
+          },
+          "<port>.jb1_taste": {
+            "x": 832,
+            "y": 208
+          },
+          "<port>.jb2_flavor": {
+            "x": 12,
+            "y": 512
+          },
+          "<port>.jb2_color": {
+            "x": 15.999999999999996,
+            "y": 536
+          },
+          "<port>.jb2_sugar_free": {
+            "x": 16.000000000000004,
+            "y": 560
+          },
+          "<port>.jb2_sour": {
+            "x": 56,
+            "y": 584
+          },
+          "<port>.jb2_taste": {
+            "x": 832,
+            "y": 464
+          },
+          "u_taster1": {
+            "x": 232,
+            "y": 176
+          },
+          "u_taster2": {
+            "x": 232,
+            "y": 432
+          }
+        },
+        "edges": {
+          "rst_n:<port>.rst_n->u_taster1.rst_n": {
+            "route": "source+64"
+          },
+          "rst_n:<port>.rst_n->u_taster2.rst_n": {
+            "route": "source+64"
+          }
+        }
+      },
+      "tb:jelly_bean_taster_subsystem.quickuvm.yaml|env": {
+        "nodes": {
+          "agent:jb1": {
+            "x": 24,
+            "y": 16
+          },
+          "agent:jb2": {
+            "x": 24.00000000000001,
+            "y": 232
+          },
+          "sb:taste1_sb": {
+            "x": 256,
+            "y": 72
+          },
+          "sb:taste2_sb": {
+            "x": 256,
+            "y": 288
+          },
+          "cov:jb1": {
+            "x": 256,
+            "y": 144
+          },
+          "cov:jb2": {
+            "x": 256,
+            "y": 360
+          },
+          "vsqr": {
+            "x": -160,
+            "y": 128,
+            "flipH": true
+          },
+          "<if>.jb1": {
+            "x": 296,
+            "y": 48
+          },
+          "<if>.jb2": {
+            "x": 296,
+            "y": 264
+          }
+        },
+        "edges": {
+          "e:sb:taste1_sb.source": {
+            "route": "source+30"
+          },
+          "e:cov:jb1": {
+            "route": "source+30"
+          },
+          "e:sb:taste2_sb.source": {
+            "route": "source+30"
+          },
+          "e:cov:jb2": {
+            "route": "source+30"
+          },
+          "e:vsqr.jb1": {
+            "route": "target-22"
+          },
+          "e:vsqr.jb2": {
+            "route": "target-22"
+          }
+        }
+      }
+    },
+    "orphans": []
+  },
+  "candy_registers": {
+    "schema_version": 1,
+    "views": {
+      "tb:jelly_bean_reg_taster.quickuvm.yaml|env": {
+        "nodes": {
+          "agent:bus": {
+            "x": 8,
+            "y": 16
+          },
+          "sb:taste_sb": {
+            "x": 240,
+            "y": 72
+          },
+          "cov:bus": {
+            "x": 240,
+            "y": 144
+          },
+          "<if>.bus": {
+            "x": 240,
+            "y": 48
+          }
+        },
+        "edges": {
+          "e:sb:taste_sb.source": {
+            "route": "source+30"
+          },
+          "e:cov:bus": {
+            "route": "source+30"
           }
         }
       }

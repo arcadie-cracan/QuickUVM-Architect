@@ -57,6 +57,9 @@
   /* the side bar's own structure: the panel is the page (propertiesview.ts) */
   body.only-inspector #main { display: block; }
   body.only-inspector #inspector { width: 100%; border-left: none; }
+  /* `?minimap=0` — a figure leaves the overview navigator out: in a printed
+     page it navigates nothing and covers a corner of the drawing */
+  body.no-minimap #minimap { display: none; }
   body.side-left #main { flex-direction: row-reverse; }
   body.side-left #inspector {
     width: 300px;
@@ -85,6 +88,9 @@
   }
   if (params.get("side") === "left") {
     document.body.classList.add("side-left");
+  }
+  if (params.get("minimap") === "0") {
+    document.body.classList.add("no-minimap");
   }
   // ?scene=<url> — a SCENE file replaces the built-in fixtures: the model, the
   // configuration, the overlay and the follow-up messages a real host would

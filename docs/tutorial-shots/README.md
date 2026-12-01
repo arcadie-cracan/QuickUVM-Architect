@@ -13,7 +13,10 @@ Captures of the QuickUVM Architect webview for the tutorials:
 
 They are **real renders of the shipped webview bundle** (`dist/webview.js`, through
 `scripts/harness.html`), photographed by a headless Chrome / Edge at 2x — header,
-canvas, minimap and the Properties panel as they are. Nothing is mocked up:
+canvas and the Properties panel as they are; the minimap is left out (`?minimap=0`:
+on a printed page it navigates nothing and covers a corner of the drawing), and each
+canvas window is sized to its diagram, whose zoom the fit caps at 1.5x. Nothing is
+mocked up:
 
 - the project model is a real `backend/svmodel.py` run on the fixture's RTL;
 - the configuration is the YAML the real mutations write, gesture by gesture, as

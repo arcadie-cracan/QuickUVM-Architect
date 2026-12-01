@@ -186,7 +186,7 @@ const add = (name, built, shot) => {
     about: "step 3 — both agents: every data pin carries its agent's colour",
   });
   add("buf-top", B({ name: "top", mode: "tb", focus: "" }, s2), {
-    file: `${dir}04-testbench-root.png`, w: 1100, h: 480, query: "only=canvas", arrange: true,
+    file: `${dir}04-testbench-root.png`, w: 640, h: 280, query: "only=canvas", arrange: true,
     about: "step 4 — the testbench root: DUT and Env, one interface per agent",
   });
   add("buf-env", B({ name: "env", mode: "tb", focus: "env" }, s4), {
@@ -255,15 +255,15 @@ const add = (name, built, shot) => {
       "out0_valid", "out0_data", "out1_valid", "out1_data", "out2_valid", "out2_data",
     ].map((p) => `<port>.${p}`);
     add("rt-symbol", Rt({ name: "sym", mode: "symbol" }, r0), {
-      file: "5-rtl-symbol.png", w: 1000, h: 560, query: "only=canvas",
+      file: "5-rtl-symbol.png", w: 640, h: 420, query: "only=canvas",
       about: "Step 2 — the yapp_router symbol",
     });
     add("rt-ports", Rt({ name: "ports", mode: "schematic" }, r0), {
-      file: "8-rtl-leaf-ports.png", w: 1000, h: 560, query: "only=canvas", arrange: true,
+      file: "8-rtl-leaf-ports.png", w: 780, h: 560, query: "only=canvas", arrange: true,
       about: "Step 2 — the same module from inside: its ports as boundary flags",
     });
     add("rt-selected", Rt({ name: "sel", mode: "symbol", select: data }, r0), {
-      file: "6-rtl-symbol-selected.png", w: 1000, h: 560, query: "only=canvas",
+      file: "6-rtl-symbol-selected.png", w: 640, h: 420, query: "only=canvas",
       about: "Step 3 — the nine data ports selected",
     });
     add("rt-props-agent", Rt({ name: "pa", mode: "tb", focus: "env", select: ["agent:pkt"] }, final), {
@@ -271,7 +271,7 @@ const add = (name, built, shot) => {
       about: "Step 4 — Properties with the agent selected",
     });
     add("rt-agent", Rt({ name: "agent", mode: "tb", focus: "agent:pkt" }, final), {
-      file: "4-schematic-agent.png", w: 1180, h: 420, query: "only=canvas", arrange: true,
+      file: "4-schematic-agent.png", w: 820, h: 400, query: "only=canvas", arrange: true,
       about: "Step 4 — inside the agent: sequencer, driver, monitor",
     });
     add("rt-props", Rt({ name: "pb", mode: "tb", focus: "" }, final), {
@@ -279,11 +279,11 @@ const add = (name, built, shot) => {
       about: "Step 5 — Properties at bench scope: Add component, Generate",
     });
     add("rt-top", Rt({ name: "top", mode: "tb", focus: "" }, final), {
-      file: "2-schematic-top.png", w: 1100, h: 440, query: "only=canvas", arrange: true,
+      file: "2-schematic-top.png", w: 640, h: 330, query: "only=canvas", arrange: true,
       about: "Step 6 — the testbench top: DUT and Env through pkt_if",
     });
     add("rt-env", Rt({ name: "env", mode: "tb", focus: "env" }, final), {
-      file: "3-schematic-env.png", w: 1180, h: 600, query: "only=canvas", arrange: true,
+      file: "3-schematic-env.png", w: 780, h: 480, query: "only=canvas", arrange: true,
       about: "Step 6 — inside the Env: agent, scoreboard, coverage",
     });
   }
@@ -330,7 +330,7 @@ const add = (name, built, shot) => {
       about: "part 1, step 4 — inside the agent: the sequencer lists what can run on it",
     });
     add("candy-env", T({ name: "env", mode: "tb", focus: "env" }, st.final), {
-      file: `${dir}1-05-env.png`, w: 1180, h: 600, query: "only=canvas", arrange: true,
+      file: `${dir}1-05-env.png`, w: 640, h: 500, query: "only=canvas", arrange: true,
       about: "part 1, steps 5–6 — inside the Env: the agent, the scoreboard, the collector",
     });
     add("candy-cov", T({ name: "cov", mode: "tb", focus: "env", select: ["cov:jb"] }, st.coverage), {
@@ -367,7 +367,7 @@ const add = (name, built, shot) => {
       about: "part 2, steps 1–2 — the subsystem's schematic after \"Set as DUT\": two tasters, two proposed agents",
     });
     add("candy2-env", S({ name: "env", mode: "tb", focus: "env" }, st.final), {
-      file: `${dir}2-02-env.png`, w: 1280, h: 720, query: "only=canvas", arrange: true,
+      file: `${dir}2-02-env.png`, w: 880, h: 720, query: "only=canvas", arrange: true,
       about: "part 2, steps 3–5 — inside the Env: two agents under the virtual sequencer, a scoreboard and a collector each",
     });
     const tests = S({ name: "tests", mode: "tb", focus: "" }, st.final);
@@ -397,7 +397,7 @@ const add = (name, built, shot) => {
       about: "part 3, step 3 — the Register model section after \"Add register model…\"",
     });
     add("candy3-env", G({ name: "env", mode: "tb", focus: "env" }, st.final), {
-      file: `${dir}3-02-env.png`, w: 1180, h: 600, query: "only=canvas", arrange: true,
+      file: `${dir}3-02-env.png`, w: 640, h: 420, query: "only=canvas", arrange: true,
       about: "part 3, steps 4–5 — inside the Env: the bus agent, the scoreboard, the collector",
     });
   }
@@ -560,7 +560,8 @@ if (ARRANGE) {
     }
     const out = join(SHOTS, s.file);
     mkdirSync(dirname(out), { recursive: true });
-    await snap(`http://localhost:${PORT}${urlOf(s)}`, out, s.w, s.h);
+    // the minimap stays in the arrange pages (it helps there), not in a figure
+    await snap(`http://localhost:${PORT}${urlOf(s)}&minimap=0`, out, s.w, s.h);
     if (s.trim) {
       const t = spawnSync("python", ["-c", TRIM, out], { env, encoding: "utf8" });
       if (t.status !== 0) {

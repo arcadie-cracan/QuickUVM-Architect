@@ -214,7 +214,7 @@ At the **Env** level, with nothing selected:
 The first gesture declares `analysis:`, so it keeps what QuickUVM had inferred —
 the collector on `jb1` — and replaces the inferred scoreboard, as in part 1.
 
-![Inside the Env: the two agents, the virtual sequencer between them with a line to each, and a scoreboard and a coverage collector for each stream.](tutorial-shots/candy/2-02-env.png)
+![Inside the Env: the two agents, the virtual sequencer on their left with a line to each, and a scoreboard and a coverage collector for each stream.](tutorial-shots/candy/2-02-env.png)
 
 With two scoreboards the generated files carry the scoreboard's name:
 `jelly_bean_taster_subsystem_taste1_sb_reference_model.svh` and
