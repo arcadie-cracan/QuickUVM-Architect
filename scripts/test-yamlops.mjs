@@ -4013,6 +4013,76 @@ test("vipAgentReset: from the manifest of a 1.4.0 VIP, from the interface of an 
   assert.equal(ops.vipAgentReset(manifest(), "io", null), undefined, "neither says");
   assert.equal(ops.vipAgentReset(manifest(), "io", "not an interface"), undefined);
   assert.equal(ops.vipAgentReset("agents: [", "io", null), undefined, "an unreadable manifest");
+  // a parameter list that nests parentheses, a block comment (the generator's
+  // own reading, QuickUVM: `_interface_header_ports`)
+  assert.equal(
+    ops.vipAgentReset(manifest(), "io", "interface io_if #(parameter int W = $clog2(8)) /* c */ (input clk, input logic [0:0] arst_ni);"),
+    "arst_ni"
+  );
+  assert.equal(ops.vipAgentReset(manifest(), "io", "/* interface io_if (input clk, input x); */\ninterface io_if #(parameter N = (2)) (input clk);"), null);
+  // (review) a header that does not start with clk is not the generator's: unknown
+  assert.equal(ops.vipAgentReset(manifest(), "io", "interface io_if (input clock);"), undefined);
+});
+
+test("vipResetConflict: a VIP and its consumer agree on the reset, both ways and by name (quick-uvm 1.4.0 checks one)", () => {
+  const bench = (extra = {}, dut = {}) => ({
+    dut: { name: "buf", clock: "clk", reset: "rst_n", ...dut },
+    agents: [{ name: "io", from_vip: "vip/gen/iovip.qvip" }],
+    ...extra,
+  });
+  const io = { name: "io", interface: "io_if", ports: { inputs: [{ name: "din" }] } };
+  const kind = (cfg, reset, vip = io) => ops.vipResetConflict(cfg, reset, vip)?.kind ?? null;
+  const drives = { "external: true": bench({ reset: { external: true } }), unset: bench(), list: bench({ reset: [{ name: "rst_n", clock: "clk" }] }) };
+  const none = { "dut.reset ''": bench({}, { reset: "" }), combinational: bench({}, { combinational: true, reset: "" }), "external: false": bench({ reset: { external: false } }) };
+  for (const [what, cfg] of Object.entries(drives)) {
+    assert.equal(kind(cfg, "rst_n"), null, what);
+    // the reverse: the VIP's interface takes NO reset, the top drives one — 1.4.0 exits 0
+    assert.deepEqual(ops.vipResetConflict(cfg, null, io), { kind: "takes-none", bench: "rst_n" }, what);
+    // by name: the VIP's `rst_n` against the bench's `arst_n` — 1.4.0 exits 0 too
+    const renamed = JSON.parse(JSON.stringify(cfg).replaceAll('"rst_n"', '"arst_n"'));
+    assert.deepEqual(ops.vipResetConflict(renamed, "rst_n", io), { kind: "name-differs", bench: "arst_n" }, what);
+  }
+  for (const [what, cfg] of Object.entries(none)) {
+    assert.equal(kind(cfg, "rst_n"), "needs-reset", what);
+    assert.equal(kind(cfg, null), null, what);
+  }
+  // (review) the VIP agent drives the DUT's reset itself (an input port of that
+  // name): an unset `external` infers no top reset — the interface gets none,
+  // and a VIP without a reset agrees. Seen only with the manifest's agent.
+  const drivesItself = { ...io, ports: { inputs: [{ name: "din" }, { name: "rst_n" }] } };
+  assert.equal(kind(drives.unset, null, drivesItself), null);
+  assert.equal(kind(drives.unset, null, null), "takes-none", "without the manifest's agent the rule cannot see it");
+  // the VIP agent being ADDED (not yet in the bench) is seen too
+  assert.equal(kind({ ...drives.unset, agents: [] }, null, drivesItself), null);
+  // a reset list: the agent's entry, by its own `reset:`, else by its clock, else the first
+  const two = bench({ clock: [{ name: "clk" }, { name: "clk2" }], reset: [{ name: "rst_n", clock: "clk" }, { name: "rst2_n", clock: "clk2" }] });
+  assert.equal(kind(two, "rst_n"), null);
+  assert.deepEqual(ops.vipResetConflict(two, "rst_n", { ...io, clock: "clk2" }), { kind: "name-differs", bench: "rst2_n" });
+  assert.equal(kind(two, "rst2_n", { ...io, clock: "clk2" }), null);
+  assert.equal(kind(two, "rst2_n", { ...io, reset: "rst2_n" }), null);
+  // (review) a selftest connects no reset LIST to an interface (its top has no
+  // multi-domain path): a VIP without a reset agrees, one with a reset floats
+  const st = { ...drives.list, kind: "selftest" };
+  assert.equal(kind(st, null), null);
+  assert.equal(kind(st, "rst_n"), "needs-reset");
+  assert.equal(kind({ ...drives["external: true"], kind: "selftest" }, null), "takes-none");
+  // a composition's top has no reset to give, whatever it says
+  const composed = bench({ reset: { external: true }, subenvs: [{ name: "p1", config: "p.yaml" }, { name: "c1", config: "c.yaml" }] });
+  assert.equal(kind(composed, "rst_n"), "composition");
+  assert.equal(kind(composed, null), null);
+  // unknown: nothing is claimed
+  for (const cfg of [...Object.values(drives), ...Object.values(none), composed]) {
+    assert.equal(kind(cfg, undefined), null);
+  }
+  for (const junk of [null, {}, { subenvs: 5 }, { dut: 5 }, { reset: [null, 5], agents: 5 }]) {
+    assert.doesNotThrow(() => ops.vipResetConflict(junk, null, io), JSON.stringify(junk));
+    assert.doesNotThrow(() => ops.vipResetConflict(junk, "rst_n", null), JSON.stringify(junk));
+  }
+  // the manifest's agent, under the consumer's name
+  const man = "agents:\n  io:\n    interface: io_if\n    config: {name: other, ports: {inputs: [{name: rst_n}]}}\n";
+  assert.deepEqual(ops.vipAgentConfig(man, "io"), { name: "io", ports: { inputs: [{ name: "rst_n" }] } });
+  assert.equal(ops.vipAgentConfig(man, "nope"), null);
+  assert.equal(ops.vipAgentConfig("agents: [", "io"), null);
 });
 
 test("replicas need the flat layout: the wall, both ways in, and the repair (QuickUVM#125)", () => {

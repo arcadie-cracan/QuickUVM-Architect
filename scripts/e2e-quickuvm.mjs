@@ -3305,8 +3305,12 @@ endpackage
     assert.equal(rv.status, 0, `the VIP's generation failed:\n${(rv.stdout ?? "") + (rv.stderr ?? "")}`);
     const manifest = listFiles(join(vipDir, "gen")).find((f) => f.endsWith(".qvip"));
     assert.ok(manifest, "the VIP did not emit a .qvip manifest");
+    // The ordinary bench of the control has no reset either: a VIP without one
+    // on a bench whose top drives one does not elaborate (tb_top connects the
+    // reset to a port `io_if` does not have — scenario 24). 1.4.0 generated that
+    // control, exit 0, and this leg read it as "generates".
     left("a VIP agent",
-      (t) => ops.addVipAgent(t, "io", `vip/gen/${basename(manifest)}`),
+      (t) => ops.addVipAgent(ops.clearDutReset(t), "io", `vip/gen/${basename(manifest)}`),
       (tb) => tbFile(tb, "io_driver.svh") !== null,
       (d) => cpSync(vipDir, join(d, "vip"), { recursive: true }));
   }
@@ -3474,6 +3478,118 @@ endpackage
   assert.notEqual(composed.status, 0, `quick-uvm ${GEN} composes a replicated block — read the subsystem top before lifting the finding`);
   assert.match(composed.out, /block 'buf' uses agent `replicas`\/`instances`, which a composition does not carry/);
   console.log(`  ok    replicas: on quick-uvm ${GEN} a packaged bench and a composed block with a replicated agent are refused — the mutations refuse the first, the replicas-packaged finding reports both`);
+}
+
+// --- scenario 24 (Dec 2026): A VIP AND ITS CONSUMER AGREE ON THE RESET, BOTH WAYS.
+// quick-uvm 1.4.0 refuses a VIP whose interface takes a reset on a bench that has
+// none to connect — and checks nothing the other way round: a VIP generated
+// WITHOUT a reset, on a bench whose top drives one, exits 0 with a tb_top that
+// instantiates `io_if io_if_inst (.clk(clk), .rst_n(rst_n));` on the VIP's
+// `interface io_if (input clk);` (a port that does not exist — the bench does
+// not elaborate; not compiled here). Architect refuses both in "Add VIP agent"
+// (`vipResetConflict`); the generator is asked for each, and a release that
+// refuses the reverse prints another line.
+{
+  const vipOf = (withReset) => {
+    let v = ops.setDut(ops.newConfigText("iovip"), { module: "iovip", clock: "clk", reset: "rst_n", resetActiveLow: true, combinational: false });
+    v = ops.createAgent(v, { name: "io", inputs: [{ name: "din", width: 8 }], outputs: [{ name: "dout", width: 8 }] });
+    v = ops.setBenchField(ops.setBenchField(v, "layout", "packaged"), "kind", "vip");
+    for (const t of ops.parseQuvm(v).tests.map((x) => x.name)) {
+      v = ops.removeTest(v, t);
+    }
+    if (!withReset) {
+      v = ops.clearDutReset(v);
+    }
+    const d = mkdtempSync(join(tmpdir(), "quickuvm-e2e-vipreset-"));
+    writeFileSync(join(d, "iovip.quickuvm.yaml"), v);
+    const r = quickUvm(["generate", "-c", join(d, "iovip.quickuvm.yaml"), "-o", join(d, "gen")], d);
+    assert.equal(r.status, 0, `the VIP did not generate:\n${(r.stdout ?? "") + (r.stderr ?? "")}`);
+    const man = readFileSync(join(d, "gen", "iovip.qvip"), "utf8");
+    const iface = readFileSync(join(d, "gen", "io_if.sv"), "utf8");
+    return { d, man, iface, reset: ops.vipAgentReset(man, "io", iface) };
+  };
+  const withReset = vipOf(true);
+  const without = vipOf(false);
+  assert.equal(withReset.reset, "rst_n");
+  assert.match(without.iface, /interface io_if \(input clk\);/);
+  assert.equal(without.reset, null, "a VIP without a reset: its manifest names no port, its interface takes none");
+
+  const consumer = () =>
+    ops.setDut(ops.newConfigText("buf"), { module: "buf", clock: "clk", reset: "rst_n", resetActiveLow: true, combinational: false });
+  const drives = {
+    "reset: {external: true}": (t) => t,
+    "an unset external": (t) => t.replace(/reset:\n  external: true\n/, ""),
+    "a reset list": (t) => ops.resetAsList(t),
+  };
+  const none = { "dut.reset ''": (t) => ops.clearDutReset(t) };
+  const genWith = (vip, text) => {
+    const d = mkdtempSync(join(tmpdir(), "quickuvm-e2e-vipcons-"));
+    cpSync(vip.d, join(d, "vip"), { recursive: true });
+    writeFileSync(join(d, "buf.quickuvm.yaml"), text);
+    const r = quickUvm(["generate", "-c", join(d, "buf.quickuvm.yaml"), "-o", join(d, "tb")], d);
+    const out = (r.stdout ?? "") + (r.stderr ?? "");
+    const top = r.status === 0 ? readFileSync(join(d, "tb", "tb_top.sv"), "utf8") : "";
+    return { status: r.status, out, top };
+  };
+  const consume = (shape) => ops.addVipAgent(shape(consumer()), "io", "vip/gen/iovip.qvip");
+
+  // the agreeing pairs generate, and the interface gets what it takes
+  for (const [what, shape] of Object.entries(drives)) {
+    const text = consume(shape);
+    assert.equal(ops.vipResetConflict(ops.parseQuvm(text), "rst_n")?.kind ?? null, null, what);
+    const g = genWith(withReset, text);
+    assert.equal(g.status, 0, `${what} + a VIP with a reset no longer generates:\n${g.out.slice(-500)}`);
+    assert.match(g.top, /io_if io_if_inst \(\.clk\(clk\), \.rst_n\(rst_n\)\);/, what);
+  }
+  for (const [what, shape] of Object.entries(none)) {
+    const text = consume(shape);
+    assert.equal(ops.vipResetConflict(ops.parseQuvm(text), null)?.kind ?? null, null, what);
+    const g = genWith(without, text);
+    assert.equal(g.status, 0, `${what} + a VIP without a reset no longer generates:\n${g.out.slice(-500)}`);
+    assert.match(g.top, /io_if io_if_inst \((?:clk|\.clk\(clk\))\);/, what);
+    // the direction 1.4.0 checks: refused by Architect and by the generator
+    assert.equal(ops.vipResetConflict(ops.parseQuvm(text), "rst_n")?.kind ?? null, "needs-reset", what);
+    const r = genWith(withReset, text);
+    assert.notEqual(r.status, 0, `${what} + a VIP with a reset is no longer refused by quick-uvm ${GEN}`);
+    assert.match(r.out, /takes a reset \('rst_n'\), but this bench has no top-driven reset/);
+  }
+
+  // the reverse: Architect refuses it on every top-driven reset; the generator
+  // either refuses it too, or writes the port the interface does not have
+  const seen = new Set();
+  for (const [what, shape] of Object.entries(drives)) {
+    const text = consume(shape);
+    assert.equal(ops.vipResetConflict(ops.parseQuvm(text), null)?.kind ?? null, "takes-none", what);
+    const g = genWith(without, text);
+    if (g.status === 0) {
+      assert.match(g.top, /io_if io_if_inst \(\.clk\(clk\), \.rst_n\(rst_n\)\);/, `${what}: quick-uvm ${GEN} generates it some other way — read tb_top`);
+      seen.add("generated");
+    } else {
+      assert.match(g.out, /whose interface takes no\s+reset/, `${what}: quick-uvm ${GEN} refused it for another reason:\n${g.out.slice(-500)}`);
+      seen.add("refused");
+    }
+  }
+  assert.equal(seen.size, 1, "the generator answered the three shapes differently");
+  // by name: the VIP's `rst_n` on a bench whose reset is `arst_n`
+  const renamed = ops.addVipAgent(
+    ops.setDut(ops.newConfigText("buf"), { module: "buf", clock: "clk", reset: "arst_n", resetActiveLow: true, combinational: false }),
+    "io", "vip/gen/iovip.qvip"
+  );
+  assert.equal(ops.vipResetConflict(ops.parseQuvm(renamed), "rst_n")?.kind, "name-differs");
+  const byName = genWith(withReset, renamed);
+  if (byName.status === 0) {
+    assert.match(byName.top, /io_if io_if_inst \(\.clk\(clk\), \.arst_n\(arst_n\)\);/, `quick-uvm ${GEN} generates the renamed reset some other way — read tb_top`);
+    seen.add("name generated");
+  } else {
+    assert.match(byName.out, /takes the\s+reset 'rst_n', but this bench connects 'arst_n'/, `quick-uvm ${GEN} refused the renamed reset for another reason:\n${byName.out.slice(-500)}`);
+    seen.add("name refused");
+  }
+  assert.ok(seen.has("refused") === seen.has("name refused"), "the generator checks one of the two (no reset / another name) and not the other");
+  console.log(
+    seen.has("refused")
+      ? `  ok    VIP reset: on quick-uvm ${GEN} a VIP and its consumer agree both ways and by name — a VIP without a reset on a bench that drives one, or with a reset of another name, is refused by the generator and by Architect`
+      : `  ok    VIP reset: on quick-uvm ${GEN} a VIP without a reset on a bench that drives one, or with a reset of another name, still GENERATES (a port the interface does not have) — Architect refuses both (vipResetConflict)`
+  );
 }
 
 console.log("the end-to-end flow (yamlops -> quick-uvm generate) is green");

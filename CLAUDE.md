@@ -522,7 +522,27 @@ designs — do not reintroduce the name collision.
   1.4.0 writes, else the header of the generated `<interface>.sv` — 1.4.0
   lets an OLDER manifest through, and that bench hangs) in `addVipAgent`
   and before "Create subenv", for a composition and for a flat bench
-  without a top-driven reset. The panel says what a test's own sequence
+  without a top-driven reset — and the REVERSE (Dec 2026): a VIP whose
+  interface takes NO reset on a bench whose top drives one, which 1.4.0
+  generates with exit 0 and `.rst_n(rst_n)` on an interface that has no
+  such port (and, the VIP agent first, the DUT's reset from
+  `<if>_inst.rst_n`) — and a reset of another NAME (`rst_n` in the VIP,
+  `arst_n` in the bench: `.arst_n(arst_n)`, exit 0 too). One rule,
+  `vipResetConflict` (`src/yamlops.ts`: `composition` / `needs-reset` /
+  `takes-none` / `name-differs`, `test:yamlops`), which judges the bench
+  WITH the manifest's agent configuration (`vipAgentConfig`: a VIP agent
+  that has the DUT's reset among its own ports drives it, and the top then
+  infers none — the first cut refused that legal pair), and mirrors the
+  templates: a selftest connects only a top-driven `dut.reset`, never a
+  reset list. Scenario 24 of `test:e2e` asks the generator for each shape. The header reader skips a `#(...)` with nested parentheses, as the
+  generator's fix does. Found by that scenario: scenario 21's VIP leg had a
+  bench WITH a reset as its control next to a reset-less VIP — 1.4.0
+  generated it, so it read as "generates"; its control has no reset now.
+  The fix upstream (the reverse refused, an older manifest read from its
+  interface) is arcadie-cracan/QuickUVM#147, merged, in no release yet —
+  `docs/upstream-quickuvm-reset-undriven.md` §3. Other ways into the shape
+  ("Set as DUT" on a consumer, the reset gestures, a hand edit) are not
+  guarded here. The panel says what a test's own sequence
   means on a composition (`compositionStimulusNote`), offers `<top>_vseq` in
   the Vseq row, and blocks Auto vseq "Off" where it would leave a test idle
   (`autoVseqOffBlocker`) — and, with `auto_virtual_sequences: false` and no

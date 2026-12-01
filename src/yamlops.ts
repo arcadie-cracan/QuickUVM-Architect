@@ -28,6 +28,7 @@ import {
   describeComposition,
   doubledSemicolon,
   enumClashes,
+  resetDriver as resetDriverOf,
   ownAgentNames,
   ownNamesBlocker,
   replicasWherePackaged,
@@ -4634,18 +4635,166 @@ export function vipAgentReset(
   if (interfaceText === null) {
     return undefined;
   }
-  // `interface <name> [#(…)] (input clk[, input rst_n]);`
-  const head = /\binterface\s+\w+\s*(?:#\s*\([^)]*\)\s*)?\(([^)]*)\)/.exec(
-    interfaceText.replace(/\/\/.*$/gm, "")
-  );
-  if (!head) {
+  // `interface <name> [#(…)] (input clk[, input rst_n]);` — the parameter list
+  // may nest parentheses (`$clog2(N)`): skipped balanced, as the generator does
+  const code = interfaceText.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/\/\/.*$/gm, "");
+  const m = /\binterface\s+\w+/.exec(code);
+  if (!m) {
     return undefined;
   }
-  const ports = head[1]
+  const balanced = (j: number): number => {
+    let depth = 0;
+    for (let k = j; k < code.length; k++) {
+      if (code[k] === "(") {
+        depth++;
+      } else if (code[k] === ")" && --depth === 0) {
+        return k + 1;
+      }
+    }
+    return -1;
+  };
+  const ws = (j: number): number => {
+    while (j < code.length && /\s/.test(code[j])) {
+      j++;
+    }
+    return j;
+  };
+  let i = ws(m.index + m[0].length);
+  if (code[i] === "#") {
+    i = ws(i + 1);
+    if (code[i] !== "(" || (i = balanced(i)) < 0) {
+      return undefined;
+    }
+    i = ws(i);
+  }
+  const end = code[i] === "(" ? balanced(i) : -1;
+  if (end < 0) {
+    return undefined;
+  }
+  const ports = code
+    .slice(i + 1, end - 1)
     .split(",")
-    .map((p) => /(\w+)\s*$/.exec(p.trim())?.[1])
+    .map((p) => /(\w+)\s*(?:\[[^\]]*\]\s*)*$/.exec(p.trim())?.[1])
     .filter((p): p is string => Boolean(p));
-  return ports.find((p) => p !== "clk") ?? null;
+  // the generator's template: `(input clk[, input <reset>])` — anything else is
+  // not a header this reading knows (as QuickUVM's `_vip_interface_reset`)
+  if (ports[0] !== "clk") {
+    return undefined;
+  }
+  return ports[1] ?? null;
+}
+
+/** what `vipResetConflict` found: the kind, and the reset the bench connects */
+export interface VipResetConflict {
+  kind: "composition" | "needs-reset" | "takes-none" | "name-differs";
+  /** the reset the generated top connects on the agent's interface, if any */
+  bench?: string;
+}
+
+/**
+ * Why a VIP agent whose interface takes `reset` (`vipAgentReset`: a port, null
+ * for none, undefined when unknown) cannot sit on `config`, or null. `vipAgent`
+ * is the agent's configuration from the VIP's manifest (`vipAgentConfig`): it
+ * joins the bench (replacing its `from_vip` entry, or added) so that what it
+ * declares is seen — an agent with the DUT's reset among its own ports drives
+ * the reset, and the top then drives none. A VIP and its consumer must agree:
+ *   - `composition` — the interface takes a reset, a composition's top has none;
+ *   - `needs-reset` — the interface takes a reset, the bench connects none: the
+ *     port floats, every sequence on the agent waits for it;
+ *   - `takes-none` — the interface takes NO reset, the bench connects one:
+ *     `.<reset>(<reset>)` on a port the VIP's `(input clk)` does not have;
+ *   - `name-differs` — both have a reset, by different names: the same.
+ * quick-uvm 1.4.0 refuses the first two for a VIP whose manifest says so, and
+ * neither of the last two (exit 0, a bench that does not elaborate — probed Dec
+ * 2026). What the bench connects mirrors the generator's templates: `top.sv.j2`
+ * the single top-driven reset or the agent's entry of a reset list (by its
+ * `reset:`, else by its clock, else the first), `selftest_top.sv.j2` the
+ * top-driven `dut.reset` only — it has no multi-domain path.
+ */
+export function vipResetConflict(
+  config: QuvmConfig,
+  reset: string | null | undefined,
+  vipAgent?: QuvmAgent | null
+): VipResetConflict | null {
+  if (reset === undefined) {
+    return null; // nothing is known: nothing is claimed
+  }
+  const composed = Array.isArray(config?.subenvs) && config.subenvs.length > 0;
+  if (composed) {
+    return reset === null ? null : { kind: "composition" };
+  }
+  const agents: unknown[] = Array.isArray(config?.agents) ? [...config.agents] : [];
+  const agent: QuvmAgent | null = vipAgent ?? null;
+  if (vipAgent && typeof vipAgent.name === "string") {
+    const at = agents.findIndex(
+      (x) => x !== null && typeof x === "object" && (x as { name?: unknown }).name === vipAgent.name
+    );
+    if (at >= 0) {
+      agents[at] = vipAgent;
+    } else {
+      agents.push(vipAgent);
+    }
+  }
+  const cfg = { ...(config ?? {}), agents } as QuvmConfig;
+  const bench = benchInterfaceReset(cfg, agent);
+  if (reset === null) {
+    return bench === null ? null : { kind: "takes-none", bench };
+  }
+  if (bench === null) {
+    return { kind: "needs-reset" };
+  }
+  return bench === reset ? null : { kind: "name-differs", bench };
+}
+
+/** the reset the generated top connects on `agent`'s interface, or null (see
+ *  `vipResetConflict`; QuickUVM's `ProjectConfig._interface_reset`) */
+function benchInterfaceReset(cfg: QuvmConfig, agent: QuvmAgent | null): string | null {
+  const driver = resetDriverOf(cfg);
+  const dut = (cfg?.dut ?? {}) as { reset?: unknown };
+  const dutReset = typeof dut.reset === "string" && dut.reset !== "" ? dut.reset : "rst_n";
+  if ((cfg as { kind?: unknown }).kind === "selftest") {
+    return driver === "top" ? dutReset : null;
+  }
+  if (driver === "top") {
+    return dutReset;
+  }
+  if (driver !== "list") {
+    return null;
+  }
+  const list = (Array.isArray(cfg.reset) ? cfg.reset : []).filter(
+    (r): r is { name: string; clock?: unknown } =>
+      r !== null && typeof r === "object" && typeof (r as { name?: unknown }).name === "string"
+  );
+  if (!list.length) {
+    return null;
+  }
+  const own = agent && typeof agent.reset === "string" ? agent.reset : undefined;
+  if (own) {
+    return (list.find((r) => r.name === own) ?? list[0]).name;
+  }
+  const clocks = Array.isArray(cfg.clock) ? cfg.clock : [];
+  const firstClock =
+    clocks.length > 0
+      ? String((clocks[0] as { name?: unknown } | null)?.name ?? "")
+      : String(((cfg.clock ?? {}) as { name?: unknown }).name ?? "clk");
+  const named = agent && typeof agent.clock === "string" ? agent.clock : undefined;
+  const clock =
+    named && clocks.some((c) => (c as { name?: unknown } | null)?.name === named) ? named : firstClock;
+  return (list.find((r) => r.clock === clock) ?? list[0]).name;
+}
+
+/** the configuration a VIP manifest records for an agent, under the name the
+ *  consumer gives it (the manifest's `config`), or null */
+export function vipAgentConfig(manifestText: string, agent: string): QuvmAgent | null {
+  try {
+    const m = parse(manifestText).toJS() as { agents?: Record<string, { config?: unknown }> } | null;
+    const c = m?.agents?.[agent]?.config;
+    return c !== null && typeof c === "object" && !Array.isArray(c)
+      ? ({ ...(c as object), name: agent } as QuvmAgent)
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 /** the `interface:` a VIP manifest gives an agent, or null */
