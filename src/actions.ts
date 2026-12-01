@@ -2078,13 +2078,13 @@ export class Actions {
   }
 
   /**
-   * Why the VIP agent `agent` of `manifest` cannot sit on this bench, or null: its
-   * interface takes a reset (the manifest's `reset:`, or — a VIP generated before
-   * the manifest recorded it — the header of its `<interface>.sv`) and the bench
-   * has none to connect: a composition's top never does, a flat bench without a
-   * top-driven reset does not. The port floats and every sequence on the agent
-   * waits for it forever; quick-uvm 1.4.0 refuses the pair only for a VIP whose
-   * manifest says so, and lets an older one through (review of #91).
+   * Why the VIP agent `agent` of `manifest` cannot sit on this bench, or null
+   * (`vipResetConflict`, both ways). What its interface takes is the manifest's
+   * `reset:`, or — a manifest names no port for an interface without one, and one
+   * written before 1.4.0 names none at all — the header of its `<interface>.sv`.
+   * quick-uvm 1.4.0 refuses a reset the bench cannot connect only for a VIP whose
+   * manifest says so (review of #91), and an interface without a reset on a bench
+   * that drives one not at all: exit 0, a bench that does not elaborate.
    */
   private async vipResetMismatch(
     config: QuvmConfig,
@@ -2108,27 +2108,37 @@ export class Actions {
       }
     }
     const reset = ops.vipAgentReset(manifestText, agent, ifaceText);
-    if (!reset) {
+    const conflict = ops.vipResetConflict(config, reset, ops.vipAgentConfig(manifestText, agent));
+    if (conflict === null) {
       return null;
     }
-    const composed = (config.subenvs?.length ?? 0) > 0;
-    // the generator's own rule (`resetDriver`): an `external` left unset is the
-    // top's reset too (quick-uvm >= 1.2.0) — the check used to want it written
-    const driver = ops.resetDriver(config);
-    const drives = !composed && (driver === "top" || driver === "list");
-    if (drives) {
-      return null;
+    if (conflict.kind === "name-differs") {
+      return vscode.l10n.t(
+        "QuickUVM Architect: the VIP agent {0} takes the reset {1}, and this bench connects {2} to it — tb_top would name a port {3} does not have, and the bench would not elaborate (quick-uvm 1.4.0 generates it without a word). Name this bench's reset {1}, or generate the VIP with `dut.reset: {2}`.",
+        agent,
+        reset ?? "",
+        conflict.bench ?? "",
+        iface ?? agent
+      );
     }
-    return composed
+    if (conflict.kind === "takes-none") {
+      return vscode.l10n.t(
+        "QuickUVM Architect: the VIP agent {0} takes no reset, and this bench's top drives one into every interface — tb_top would connect it to a port {1} does not have, and the bench would not elaborate (quick-uvm 1.4.0 generates it without a word). Generate the VIP with a top-driven reset (`dut.reset` and `reset: {external: true}` in its configuration), or give this bench no reset.",
+        agent,
+        iface ?? agent
+      );
+    }
+    const port = reset ?? "";
+    return conflict.kind === "composition"
       ? vscode.l10n.t(
           "QuickUVM Architect: the VIP agent {0} takes a reset ({1}), and a composition's top has none to give it — the port would float and every sequence on {0} would wait for it forever. Generate the VIP without a reset, or declare the agent in this configuration.",
           agent,
-          reset
+          port
         )
       : vscode.l10n.t(
           "QuickUVM Architect: the VIP agent {0} takes a reset ({1}), and this bench has no top-driven reset to connect to it — the port would float and every sequence on {0} would wait for it forever. Give this bench `reset: {external: true}`, or generate the VIP without a reset.",
           agent,
-          reset
+          port
         );
   }
 
