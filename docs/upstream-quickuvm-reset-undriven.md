@@ -282,9 +282,9 @@ passing — that needs the user's reference model in the `prediction_logic` seam
 # 3. A VIP without a reset, on a bench whose top drives one
 
 *Written from QuickUVM Architect's side; probed on quick-uvm 1.4.0, 1 Dec 2026.
-A fix is open upstream as
+The fix was merged upstream on 1 Dec 2026 as
 [arcadie-cracan/QuickUVM#147](https://github.com/arcadie-cracan/QuickUVM/pull/147)
-(branch `fix/vip-reset-without-reset`; not merged, not released). Not compiled: no simulator was run — the claim rests on
+(QuickUVM `main` at `e474e3a`); it is in no release yet. Not compiled: no simulator was run — the claim rests on
 the generated text and IEEE 1800 (a named connection to a port the instance
 does not have is an error).*
 

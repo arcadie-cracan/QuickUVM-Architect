@@ -539,7 +539,7 @@ designs — do not reintroduce the name collision.
   bench WITH a reset as its control next to a reset-less VIP — 1.4.0
   generated it, so it read as "generates"; its control has no reset now.
   The fix upstream (the reverse refused, an older manifest read from its
-  interface) is arcadie-cracan/QuickUVM#147, not merged nor released —
+  interface) is arcadie-cracan/QuickUVM#147, merged, in no release yet —
   `docs/upstream-quickuvm-reset-undriven.md` §3. Other ways into the shape
   ("Set as DUT" on a consumer, the reset gestures, a hand edit) are not
   guarded here. The panel says what a test's own sequence
