@@ -133,7 +133,17 @@ export type FindingKind =
    *  With `composed: 1` it is a WARNING: two agents of a flat block config
    *  that a parent composes — only the block's standalone bench is flat.
    *  A YAML-internal rule. */
-  | "enum-clash";
+  | "enum-clash"
+  /** `analysis:` holds something that is not a mapping and not a null — {what}:
+   *  `string`, `empty-string`, `list`, `empty-list` or `value`. quick-uvm
+   *  refuses the configuration (a model-type error; probed on 1.4.0, Dec
+   *  2026): `""` and `[]` too, which read as "nothing" here. A null in any
+   *  spelling (`analysis:`, `~`, an anchored one, an alias of one) is implicit
+   *  mode and is not this finding. On the value, and on the Env box. No
+   *  repair: a mapping (declared, nothing wired) and no key (implicit, the
+   *  inferred pair) are different benches — the add gestures make it a
+   *  mapping when it is empty. A YAML-internal rule. */
+  | "analysis-not-mapping";
 
 export interface Finding {
   kind: FindingKind;
@@ -583,6 +593,37 @@ export function checkConfig(
         ...(repair ? { repair } : { blocked: 1 }),
       },
       ...(repair ? { code: `${AGENT_NAMES_CODE}:${repair}` } : {}),
+    });
+  }
+  // `analysis:` that quick-uvm refuses as a whole: read on the RAW value — the
+  // shaped copy drops it (it reads as implicit there); an alias is resolved by
+  // the parser
+  const rawAnalysis: unknown = (rawCfg as { analysis?: unknown } | null | undefined)?.analysis;
+  if (
+    rawAnalysis !== undefined &&
+    rawAnalysis !== null &&
+    (typeof rawAnalysis !== "object" || Array.isArray(rawAnalysis))
+  ) {
+    // (an empty value — `!!str` — has a zero-length range: the key's instead)
+    const value = spanOf(ydoc.get("analysis", true));
+    const pair = isMap(ydoc.contents)
+      ? ydoc.contents.items.find((p) => isScalar(p.key) && p.key.value === "analysis")
+      : undefined;
+    findings.push({
+      kind: "analysis-not-mapping",
+      span: value && value[1] > value[0] ? value : (spanOf(pair?.key) ?? value),
+      severity: "error",
+      params: {
+        what: Array.isArray(rawAnalysis)
+          ? rawAnalysis.length
+            ? "list"
+            : "empty-list"
+          : rawAnalysis === ""
+            ? "empty-string"
+            : typeof rawAnalysis === "string" && !/^(y|n|yes|no|on|off|true|false)$/i.test(rawAnalysis)
+              ? "string"
+              : "value",
+      },
     });
   }
   // a constraint with its own closing `;` — rendered `;;` (QuickUVM#131). Not

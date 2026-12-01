@@ -262,6 +262,25 @@ export function decosFromFindings(
         });
         break;
       }
+      case "analysis-not-mapping": {
+        // the bench's, not an element's: on the Env box
+        const what = String(f.params.what);
+        const msg = text(
+          `analysis: is ${
+            what === "empty-string"
+              ? 'an empty string ("")'
+              : what === "empty-list"
+                ? "an empty list ([])"
+                : what === "list"
+                  ? "a list"
+                  : what === "string"
+                    ? "a text"
+                    : "a value"
+          }, not a mapping — quick-uvm refuses the configuration. Write it as a mapping (analysis: {}), or remove the key for the components quick-uvm infers`
+        );
+        out.push({ scope: "env", severity: f.severity, message: msg, fixes: [] });
+        break;
+      }
       case "replicas-packaged": {
         const msg = text(
           f.params.where === "composed"

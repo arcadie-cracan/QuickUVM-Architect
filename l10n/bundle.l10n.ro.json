@@ -382,5 +382,11 @@
   "Modified — the config changed since Generate Testbench": "Modificat — configul s-a schimbat de la Generate Testbench",
   "Open in the verification view": "Deschide în vederea de verificare",
   "QuickUVM Architect: quick-uvm {0} is installed, and the extension needs {1} or newer. The diagram and the configuration still work; generating a testbench is refused until quick-uvm is upgraded.": "QuickUVM Architect: este instalat quick-uvm {0}, iar extensia are nevoie de {1} sau mai nou. Diagrama și configurația funcționează în continuare; generarea unui testbench este refuzată până la actualizarea quick-uvm.",
-  "QuickUVM Architect: quick-uvm {0} is installed, and the extension needs {1} or newer — upgrade quick-uvm, then generate again.": "QuickUVM Architect: este instalat quick-uvm {0}, iar extensia are nevoie de {1} sau mai nou — actualizează quick-uvm, apoi generează din nou."
+  "QuickUVM Architect: quick-uvm {0} is installed, and the extension needs {1} or newer — upgrade quick-uvm, then generate again.": "QuickUVM Architect: este instalat quick-uvm {0}, iar extensia are nevoie de {1} sau mai nou — actualizează quick-uvm, apoi generează din nou.",
+  "an empty string (\"\")": "un șir gol (\"\")",
+  "an empty list ([])": "o listă goală ([])",
+  "a list": "o listă",
+  "a text": "un text",
+  "a value": "o valoare",
+  "`analysis:` is {0}, not a mapping: quick-uvm refuses the configuration. Write it as a mapping — `analysis: {}` declares the components one by one (none yet) — or remove the key for the components quick-uvm infers where it can (on an ordinary bench, a scoreboard and a coverage collector on the first agent).": "`analysis:` este {0}, nu un mapping: quick-uvm refuză configurația. Scrie-l ca mapping — `analysis: {}` declară componentele una câte una (deocamdată niciuna) — sau șterge cheia pentru componentele pe care quick-uvm le inferă acolo unde poate (pe un bench obișnuit, un scoreboard și un colector de coverage pe primul agent)."
 }

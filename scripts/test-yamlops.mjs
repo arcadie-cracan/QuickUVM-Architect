@@ -2589,6 +2589,85 @@ test('docs/07 "Interim": the first analysis entry with what inference provided i
   assert.match(ops.addCoverageKeeping(noted, "rsp", { scoreboards: [{ name: "sbd", source: "cmd" }], coverage: [] }), /# my agents/);
 });
 
+test("analysis: short forms (Dec 2026): each is read the generator's way, and the add gestures no longer throw the library's sentence", () => {
+  let base = ops.createAgent(ops.newConfigText("buf"), { name: "cmd", inputs: [{ name: "d", width: 8 }], outputs: [] });
+  base = ops.createAgent(base, { name: "rsp", inputs: [{ name: "r" }], outputs: [] });
+  const tail = (t) => base.replace(/\n*$/, "\n") + t;
+  const sb = { name: "s", source: "cmd" };
+  const keep = { scoreboards: [{ name: "sbd", source: "cmd" }], coverage: ["cmd"] };
+  const keptAll = { scoreboards: [{ name: "s", source: "cmd" }, { name: "sbd", source: "cmd" }], coverage: ["cmd"] };
+  // (the alias's anchor on a key the generator accepts as null: a test's vseq)
+  const aliased = (t) => tail(t).replace("- { name: buf_test }", "- { name: buf_test, vseq: &n ~ }");
+  assert.match(aliased(""), /vseq: &n ~/, "the base bench's test line changed: re-anchor the alias case");
+
+  // a null in any spelling is IMPLICIT mode (quick-uvm 1.4.0 resolves each as
+  // implicit; e2e scenario 17): the keeping fold keeps, materialize writes
+  for (const [what, text] of [
+    ["~", tail("analysis: ~\n")],
+    ["an anchored null", tail("analysis: &a\n")],
+    ["an alias of a null", aliased("analysis: *n\n")],
+  ]) {
+    assert.deepEqual(ops.parseQuvm(ops.addScoreboardKeeping(text, sb, keep)).analysis, keptAll, what);
+    assert.deepEqual(ops.parseQuvm(ops.addCoverage(text, "rsp")).analysis, { coverage: ["rsp"] }, what);
+    assert.deepEqual(
+      ops.parseQuvm(ops.materializeAnalysis(text, keep)).analysis,
+      { scoreboards: [{ name: "sbd", source: "cmd" }], coverage: ["cmd"] },
+      what
+    );
+  }
+  // the alias's anchor is left where it was: replacing the ALIAS changes no other key
+  assert.equal(ops.parseQuvm(ops.addCoverage(aliased("analysis: *n\n"), "rsp")).tests[0].vseq, null);
+
+  // `""` and `[]` are REFUSED by quick-uvm, and hold nothing: the gesture
+  // declares its entry in a mapping (a file that generates, in declared mode —
+  // nothing was inferred from a refused file, so nothing is kept)
+  for (const [what, text] of [
+    ["an empty string", tail('analysis: "" # later\n')],
+    ["an empty list", tail("analysis: []\n")],
+    ["an alias of an empty string", aliased("analysis: *n\n").replace("vseq: &n ~", "vseq: &n ''")],
+  ]) {
+    assert.deepEqual(ops.parseQuvm(ops.addScoreboard(text, sb)).analysis, { scoreboards: [sb] }, what);
+    assert.deepEqual(ops.parseQuvm(ops.addCoverage(text, "rsp")).analysis, { coverage: ["rsp"] }, what);
+    assert.deepEqual(ops.parseQuvm(ops.addScoreboardKeeping(text, sb, keep)).analysis, { scoreboards: [sb] }, what);
+    assert.equal(ops.materializeAnalysis(text, keep), text, `${what}: no inferred set to write`);
+  }
+  assert.match(ops.addCoverage(tail('analysis: "" # later\n'), "rsp"), /# later/, "the comment survives");
+
+  // a value with something in it is REFUSED, not overwritten
+  for (const [text, re] of [
+    [tail("analysis: [cmd]\n"), /analysis is a list, not a mapping — quick-uvm refuses/],
+    [tail("analysis: cmd\n"), /analysis is the text "cmd", not a mapping/],
+    [tail("analysis: 5\n"), /analysis is the value 5, not a mapping/],
+  ]) {
+    assert.throws(() => ops.addCoverage(text, "rsp"), re);
+    assert.throws(() => ops.addScoreboard(text, sb), re);
+    assert.equal(ops.materializeAnalysis(text, keep), text);
+  }
+  // a value another key shares through an anchor: refused with a sentence,
+  // never the library's "Unresolved alias" (an anchored null aliased elsewhere),
+  // never a write into the other key (an alias of a mapping)
+  const sharedNull = tail("analysis: &a\n").replace("- { name: buf_test }", "- { name: buf_test, vseq: *a }");
+  const moved = sharedNull.replace(/\nanalysis: &a\n$/, "\n").replace("tests:", "analysis: &a\ntests:");
+  for (const text of [moved, aliased("analysis: *n\n").replace("vseq: &n ~", "x: &n { coverage: [cmd] }")]) {
+    for (const f of [() => ops.addCoverage(text, "rsp"), () => ops.addScoreboard(text, sb)]) {
+      assert.throws(f, /shared with another key through a YAML anchor/);
+    }
+  }
+  assert.throws(() => ops.materializeAnalysis(moved, keep), /shared with another key through a YAML anchor/);
+  // (review) an alias of the same NAME that points at an EARLIER anchor is no
+  // user of analysis's: the anchor name re-used, the gesture goes through
+  const reused = aliased("analysis: &n\n").replace("vseq: &n ~ }", "vseq: &n ~ }\n  - { name: t2, vseq: *n }");
+  assert.match(reused, /vseq: \*n/);
+  assert.deepEqual(ops.parseQuvm(ops.addCoverage(reused, "rsp")).analysis, { coverage: ["rsp"] });
+  // (review) "already covered" writes nothing — not even on a shared mapping
+  const sharedMap = tail("analysis: &m { coverage: [rsp] }\n").replace("- { name: buf_test }", "- { name: buf_test }\n  - { name: t2, vseq: *m }");
+  const movedMap = sharedMap.replace(/\nanalysis: &m \{ coverage: \[rsp\] \}\n$/, "\n").replace("tests:", "analysis: &m { coverage: [rsp] }\ntests:");
+  assert.equal(ops.addCoverage(movedMap, "rsp"), movedMap);
+  assert.throws(() => ops.addCoverage(movedMap, "cmd"), /shared with another key/);
+  // (review) a YAML 1.1 boolean is a value to the generator, not a text
+  assert.throws(() => ops.addCoverage(tail("analysis: no\n"), "rsp"), /analysis is the value no, not a mapping/);
+});
+
 test('docs/07 "Interim": a plan made for an implicit text is NOT applied to one that declares analysis', () => {
   // the plan is computed, then a question waits (the name box, the modal) or a
   // Python process runs — and the text may have left implicit mode meanwhile

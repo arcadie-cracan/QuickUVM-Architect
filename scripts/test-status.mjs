@@ -452,4 +452,17 @@ test("replicas-packaged: on the agent's box, packaged or composed, no repair", (
   assert.match(decos[1].message, /a block another bench composes/);
 });
 
+test("analysis-not-mapping: on the Env box, no repair, names what the value is", () => {
+  const decos = decosFromFindings([
+    F("analysis-not-mapping", "error", { what: "empty-string" }),
+    F("analysis-not-mapping", "error", { what: "list" }),
+  ]);
+  assert.deepEqual(decos.map((d) => [d.scope, d.severity, d.fixes.length]), [
+    ["env", "error", 0],
+    ["env", "error", 0],
+  ]);
+  assert.match(decos[0].message, /analysis: is an empty string \(""\), not a mapping — quick-uvm refuses/);
+  assert.match(decos[1].message, /analysis: is a list,/);
+});
+
 console.log(`\ntest-status: ${passed} tests passed.`);
