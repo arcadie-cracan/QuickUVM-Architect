@@ -2685,9 +2685,12 @@ function dragChild(id: string): DragItem["child"] | undefined {
 }
 /** the alignment points of a node placed at (x,y): the ENDS of its pins
  *  (the tips of the stubs, `tips` from pinTipOffsets — the user's request:
- *  the guides pass through the pin ends, not through the block edges) or, if
- *  it has no pins, its center (boundary flag). RTL: the boundary flag is also an
- *  ELK node (in children); TB: TbPlaced (ports) / TbBPlaced */
+ *  the guides pass through the pin ends, not through the block edges) or, for
+ *  a boundary flag, its ANCHOR (the tip / base its wire leaves from — flags of
+ *  different widths line up by it, not by their centres). RTL: the boundary
+ *  flag is also an ELK node (in children), its anchor is in `tips`
+ *  (`flagAnchorOffset`); TB: TbPlaced (ports) / TbBPlaced, whose anchor is the
+ *  router's own `anchor()` (it knows the local flip) */
 function nodeAlignPts(
   id: string,
   x: number,
@@ -2700,7 +2703,9 @@ function nodeAlignPts(
       return [...p.ports.values()].map((pt) => ({ x: x + pt.x, y: y + pt.y }));
     }
     const b = currentTbLayout?.boundary.get(id);
-    return b ? [{ x: x + b.w / 2, y: y + 8 }] : []; // BPORT_H/2
+    const a = b && currentTbLayout ? anchor(currentTbLayout, id, null) : null;
+    // anchor() reads the flag where it IS; the point moves with (x,y)
+    return b && a ? [{ x: x + a.x - b.x, y: y + a.y - b.y }] : [];
   }
   const offs = tips?.get(id);
   if (offs?.length) {

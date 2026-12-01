@@ -30,7 +30,7 @@ await esbuild.build({
   platform: "node",
   logLevel: "silent",
 });
-const { edgeObstacles, junctionDots, combPolys, alignSnap, pinTipOffsets } = await import(pathToFileURL(schFile));
+const { edgeObstacles, junctionDots, combPolys, alignSnap, pinTipOffsets, flagAnchorOffset } = await import(pathToFileURL(schFile));
 
 let passed = 0;
 function test(name, fn) {
@@ -538,6 +538,56 @@ test("pinTipOffsets: the side comes from the geometry (flip) + a node without po
   const m = pinTipOffsets(scene, flipped);
   assert.deepEqual(m.get("n"), [{ x: 110, y: 24 }]);
   assert.deepEqual(m.get("empty"), []); // no ports -> empty list
+});
+
+test("flagAnchorOffset: a WEST flag leaves from its tip, an EAST flag at its base", () => {
+  assert.deepEqual(flagAnchorOffset("WEST", 56, 16), { x: 56, y: 8 });
+  assert.deepEqual(flagAnchorOffset("EAST", 56, 16), { x: 0, y: 8 });
+});
+
+test("pinTipOffsets: a boundary flag's one point is its ANCHOR, not its centre", () => {
+  const scene = {
+    nodes: [],
+    boundary: [
+      { id: "<port>.din", side: "WEST" },
+      { id: "<port>.dout", side: "EAST" },
+    ],
+  };
+  const layout = { children: [
+    { id: "<port>.din", width: 48, height: 16 },
+    { id: "<port>.dout", width: 72, height: 16 },
+  ] };
+  const m = pinTipOffsets(scene, layout);
+  assert.deepEqual(m.get("<port>.din"), [{ x: 48, y: 8 }]); // the tip
+  assert.deepEqual(m.get("<port>.dout"), [{ x: 0, y: 8 }]); // the base
+});
+
+test("alignSnap on flag anchors: two input flags of different widths share one column", () => {
+  // the user's case (the tutorial figures): `clk` (w=40) dragged under
+  // `data_in` (w=72); the CENTRES used to be compared, so the tips could not
+  // be put in one column with the mouse
+  const scene = {
+    nodes: [],
+    boundary: [
+      { id: "<port>.clk", side: "WEST" },
+      { id: "<port>.data_in", side: "WEST" },
+    ],
+  };
+  const layout = { children: [
+    { id: "<port>.clk", width: 40, height: 16 },
+    { id: "<port>.data_in", width: 72, height: 16 },
+  ] };
+  const tips = pinTipOffsets(scene, layout);
+  const at = (id, x, y) => tips.get(id).map((o) => ({ x: x + o.x, y: y + o.y }));
+  // data_in at (16,80): its tip is at x = 88; clk dragged to raw x = 51, its
+  // tip at 91 -> 3 px off -> snapped by -3 onto x = 88
+  const a = alignSnap(at("<port>.clk", 51, 30), at("<port>.data_in", 16, 80), 6);
+  assert.equal(a.dx, -3);
+  assert.equal(a.vLine.x, 88); // the guide is drawn through the tips
+  assert.equal(51 + a.dx + 40, 88); // clk's tip lands in data_in's column
+  // the centres would not have matched there (71 vs 52)
+  const c = alignSnap([{ x: 51 + 20, y: 38 }], [{ x: 16 + 36, y: 88 }], 6);
+  assert.equal(c.vLine, null);
 });
 
 console.log(`\ntest-router: ${passed} tests passed.`);
