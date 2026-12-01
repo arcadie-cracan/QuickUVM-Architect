@@ -35,7 +35,7 @@ await esbuild.build({
   },
 });
 const { buildTbScene } = await import(pathToFileURL(join(dir, "scene.mjs")));
-const { layoutTb } = await import(pathToFileURL(join(dir, "tb.mjs")));
+const { layoutTb, anchor } = await import(pathToFileURL(join(dir, "tb.mjs")));
 const require = createRequire(import.meta.url);
 const ELK = require("elkjs/lib/elk.bundled.js");
 const elk = new ELK();
@@ -153,6 +153,19 @@ await test("flip on a boundary flag = a LOCAL flip (flipH), without moving the E
   assert.equal(ap1.b.side, ap0.b.side); // ELK side unchanged (no throw)
   assert.equal(ap1.flipH, true); // but flipped locally (shape+anchor are mirrored)
   assert.ok(!plain.boundary.get("<ap>").flipH); // non-flipped by default
+  // the anchor — the drag aligns a flag by it (nodeAlignPts in main.ts), not
+  // by its centre — is on the inner side, and on the outer one once flipped
+  const rel = (lay) => {
+    const b = lay.boundary.get("<ap>");
+    const a = anchor(lay, "<ap>", null);
+    return { x: a.x - b.x, y: a.y - b.y, w: b.w };
+  };
+  const r0 = rel(plain);
+  const r1 = rel(flipped);
+  assert.equal(r0.x, ap0.b.side === "WEST" ? r0.w : 0);
+  assert.equal(r1.x, ap1.b.side === "WEST" ? 0 : r1.w);
+  assert.equal(r0.y, 8); // BPORT_H / 2: the row centre
+  assert.equal(r1.y, 8);
 });
 
 console.log(`\ntest-tblayout: ${passed} tests passed.`);

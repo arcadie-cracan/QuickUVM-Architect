@@ -707,9 +707,8 @@ export function routeEdges(
       if (!b) {
         return null;
       }
-      return b.side === "WEST"
-        ? { x: cx + cw, y: cy + ch / 2, dir: 1 }
-        : { x: cx, y: cy + ch / 2, dir: -1 };
+      const a = flagAnchorOffset(b.side, cw, ch);
+      return { x: cx + a.x, y: cy + a.y, dir: b.side === "WEST" ? 1 : -1 };
     }
     const port = (child.ports ?? []).find((p) => p.id === portId);
     if (!port) {
@@ -1115,6 +1114,22 @@ export function alignSnap(
   };
 }
 
+/** The ANCHOR of a boundary flag of a schematic view — where its wire leaves —
+ *  relative to the flag's origin: a WEST flag (an input) exits to the right
+ *  from its tip, an EAST flag (an output) receives from the left at its base;
+ *  the y is the row centre. ONE rule for the router's anchor (`routeEdges`) and
+ *  the drag alignment (`pinTipOffsets`). The RTL flags have no local flip (the
+ *  TB flags do: `anchor` in tbschematic.ts); their width is a multiple of 8
+ *  (`ceilGrid` in `layoutSchematic`), so an anchor on the grid stays on it.
+ *  Pure, tested in test:router. */
+export function flagAnchorOffset(
+  side: "WEST" | "EAST",
+  w: number,
+  h: number
+): AlignPt {
+  return { x: side === "WEST" ? w : 0, y: h / 2 };
+}
+
 /** The offsets of the pin ENDS (the stub tips, where the wires connect
  *  and the `{}`/`[]` markers sit), relative to each node's origin — the correct
  *  alignment points (user request): the vertical guides pass through the
@@ -1122,7 +1137,9 @@ export function alignSnap(
  *  west / `cw+stubLen` on the east, with `stubLen = MARKER_STUB` for the pins with
  *  a concat/select marker (the wire connects beyond the chip), otherwise `STUB`.
  *  The side comes from GEOMETRY (like the anchor in routeEdges), so the flips
- *  follow it. Pure, tested in test:router. */
+ *  follow it. A boundary flag has no pins: its one point is its ANCHOR
+ *  (`flagAnchorOffset`), so flags of different widths line up by where their
+ *  wires leave, not by their centres. Pure, tested in test:router. */
 export function pinTipOffsets(
   scene: SchematicScene,
   layout: ElkNode
@@ -1135,9 +1152,15 @@ export function pinTipOffsets(
       }
     }
   }
+  const bportById = new Map(scene.boundary.map((b) => [b.id, b]));
   const out = new Map<string, AlignPt[]>();
   for (const c of layout.children ?? []) {
     const cw = c.width ?? 0;
+    const flag = bportById.get(c.id ?? "");
+    if (flag) {
+      out.set(c.id ?? "", [flagAnchorOffset(flag.side, cw, c.height ?? 0)]);
+      continue;
+    }
     const pts: AlignPt[] = [];
     for (const port of c.ports ?? []) {
       const west = (port.x ?? 0) + (port.width ?? 0) / 2 < cw / 2;
