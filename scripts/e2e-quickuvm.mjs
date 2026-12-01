@@ -2037,6 +2037,46 @@ endpackage
   console.log(
     "  ok    where the implicit pair is not generated (replicas, vip, hybrid): resolve reports nothing inferred, the plain gesture generates, the pair declared is refused"
   );
+
+  // The short forms of `analysis:` (Dec 2026). A null in any spelling — an
+  // anchored one, an alias of one — is implicit mode; `""` and `[]` are
+  // REFUSED by quick-uvm (a model-type error). The add gestures threw the YAML
+  // library's sentence on `""`, `[]` and an alias: each now writes a file
+  // the generator accepts, in declared mode, with the new entry.
+  const resolveStatus = (text) => {
+    const d = mkdtempSync(join(tmpdir(), "quickuvm-e2e-resolve-"));
+    const f = join(d, "b.quickuvm.yaml");
+    writeFileSync(f, text);
+    const r = quickUvm(["resolve", "-c", f], d);
+    return r.status === 0 ? R.parseResolved(r.stdout)?.analysis.mode ?? "?" : "refused";
+  };
+  // (the alias's anchor sits on a key the generator accepts as null: a test's `vseq`)
+  const anchoredTest = base.replace("- { name: yapp_buffer_test }", "- { name: yapp_buffer_test, vseq: &n ~ }");
+  assert.notEqual(anchoredTest, base, "the base bench's test line changed: re-anchor the alias case");
+  const shortForms = {
+    "an anchored null": [base, "analysis: &a\n", "implicit"],
+    "an alias of a null": [anchoredTest, "analysis: *n\n", "implicit"],
+    "an empty string": [base, 'analysis: ""\n', "refused"],
+    "an empty list": [base, "analysis: []\n", "refused"],
+  };
+  for (const [what, [head, tail, mode]] of Object.entries(shortForms)) {
+    const text = `${head.replace(/\n?$/, "\n")}${tail}`;
+    assert.equal(resolveStatus(text), mode, `quick-uvm reads ${what} under analysis: differently now`);
+    for (const [gesture, out] of [
+      ["addScoreboard", ops.addScoreboard(text, { name: "pkt_sb", source: "cmd", monitor: "rsp" })],
+      ["addCoverage", ops.addCoverage(text, "rsp")],
+    ]) {
+      assert.equal(resolveStatus(out), "declared", `${gesture} on ${what} writes a file quick-uvm does not accept`);
+    }
+  }
+  // a value with something in it is refused, not overwritten — and quick-uvm
+  // refuses the file as it stands
+  const listed = `${base.replace(/\n?$/, "\n")}analysis: [cmd]\n`;
+  assert.equal(resolveStatus(listed), "refused");
+  assert.throws(() => ops.addCoverage(listed, "rsp"), /analysis is a list, not a mapping/);
+  console.log(
+    "  ok    analysis: short forms — a null in any spelling is implicit, \"\" and [] are refused; the add gestures write a declared file the generator accepts"
+  );
 }
 
 // --- scenario 18 (Nov 2026): THE "CANDY LOVERS" SERIES (docs/tutorial-candy-lovers*.md).

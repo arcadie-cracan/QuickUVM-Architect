@@ -1007,4 +1007,30 @@ ${extra}    ports: { inputs: [ { name: x, width: 8 } ] }
   }
 });
 
+test("analysis-not-mapping: what quick-uvm refuses under analysis: (probed on 1.4.0), on the value, no repair", () => {
+  const bench = (tail) => `dut: { name: d, clock: clk, reset: '' }
+tests: [ { name: t1, vseq: &n ~ } ]
+agents:
+  - { name: cmd, interface: cmd_if, sequence_item: cmd_item, ports: { inputs: [ { name: x, width: 8 } ] } }
+${tail}`;
+  const found = (r) => r.findings.filter((f) => f.kind === "analysis-not-mapping");
+  for (const [tail, what, value] of [
+    ['analysis: ""\n', "empty-string", '""'],
+    ["analysis: []\n", "empty-list", "[]"],
+    ["analysis: [cmd]\n", "list", "[cmd]"],
+    ["analysis: cmd\n", "string", "cmd"],
+    ["analysis: 5\n", "value", "5"],
+    ["analysis: no\n", "value", "no"],
+    ["analysis: !!str\n", "empty-string", "analysis"],
+  ]) {
+    const r = check(bench(tail));
+    assert.deepEqual(found(r).map((f) => [f.severity, f.params.what, f.code]), [["error", what, undefined]], tail);
+    assert.equal(r.text.slice(...found(r)[0].span).trim(), value);
+  }
+  // a null in any spelling is implicit mode, a mapping is declared mode: legal
+  for (const tail of ["", "analysis:\n", "analysis: ~\n", "analysis: &a\n", "analysis: *n\n", "analysis: {}\n", "analysis: { coverage: [cmd] }\n"]) {
+    assert.deepEqual(found(check(bench(tail))), [], JSON.stringify(tail));
+  }
+});
+
 console.log(`\ntest-configcheck: ${passed} tests passed.`);

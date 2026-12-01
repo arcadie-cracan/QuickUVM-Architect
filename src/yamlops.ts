@@ -13,6 +13,7 @@ import {
   isSeq,
   parseDocument,
   Scalar,
+  visit,
   YAMLMap,
   YAMLSeq,
 } from "yaml";
@@ -1034,23 +1035,137 @@ export interface ScoreboardSpec {
 }
 
 /**
- * `analysis:` with no value is a null scalar, and `setIn` cannot descend into
- * one ("Expected YAML collection at analysis") — the add gestures threw on a
- * file the scene draws as an implicit-mode bench. It gets an empty mapping IN
- * PLACE: the key keeps its position and its comment.
+ * What a file has under `analysis:`, read the generator's way (quick-uvm 1.4.0,
+ * probed Dec 2026 with `resolve` on each shape):
+ *   - `absent`, `null` — implicit mode: no key, `analysis:` with no value, `~`,
+ *     `null`, an anchored null (`analysis: &a`), an alias of a null;
+ *   - `map` — declared mode;
+ *   - `empty` — `""` or `[]`: REFUSED by quick-uvm (a model-type error), and an
+ *     empty placeholder, so there is nothing in it to lose;
+ *   - `other` — a string, a number, a list with entries: refused, and it holds
+ *     something the user wrote.
+ * `shared`: the value is another key's too, through a YAML anchor — an alias
+ * of a mapping (writing into it writes into the anchor), or an anchored value
+ * that an alias elsewhere RESOLVES to (replacing it leaves the alias dangling:
+ * the library throws "Unresolved alias" on the whole document). An alias of
+ * the same NAME that resolves to an earlier anchor is not a user of this one.
+ * A string the generator's YAML 1.1 loader reads as a boolean (`no`, `on`) is
+ * named as a value, not as a text.
+ * The JavaScript readers (the scene, the matrix, the proposals) read the
+ * parsed value, where an alias is already resolved: `== null` is implicit
+ * there, and this agrees with them.
+ */
+function analysisValue(doc: Document): {
+  kind: "absent" | "null" | "map" | "empty" | "other";
+  node: unknown;
+  shared: boolean;
+  what: string;
+} {
+  const node: unknown = doc.get("analysis", true);
+  if (node === undefined) {
+    return { kind: "absent", node, shared: false, what: "" };
+  }
+  let target: unknown = node;
+  let shared: boolean;
+  if (isAlias(node)) {
+    target = node.resolve(doc);
+    shared = isMap(target) || isSeq(target);
+  } else {
+    const anchor = (node as { anchor?: unknown }).anchor;
+    shared = typeof anchor === "string" && anchor !== "" && aliasedElsewhere(doc, node);
+  }
+  if (isMap(target)) {
+    return { kind: "map", node, shared, what: "a mapping" };
+  }
+  if (isSeq(target)) {
+    return { kind: target.items.length ? "other" : "empty", node, shared, what: "a list" };
+  }
+  const value = isScalar(target) ? target.value : target;
+  if (value === null || value === undefined) {
+    return { kind: "null", node, shared, what: "empty" };
+  }
+  if (value === "") {
+    return { kind: "empty", node, shared, what: "an empty string" };
+  }
+  return {
+    kind: "other",
+    node,
+    shared,
+    what:
+      typeof value === "string" && !YAML11_BOOL.test(value)
+        ? `the text "${value}"`
+        : `the value ${String(value)}`,
+  };
+}
+
+/** the words quick-uvm's YAML 1.1 loader reads as booleans */
+const YAML11_BOOL = /^(y|n|yes|no|on|off|true|false)$/i;
+
+/** does an alias anywhere in the document RESOLVE to `node` (an alias of the
+ *  same name may point at an earlier anchor of that name)? */
+function aliasedElsewhere(doc: Document, node: unknown): boolean {
+  let found = false;
+  visit(doc, {
+    Alias(_, n) {
+      let target: unknown;
+      try {
+        target = n.resolve(doc);
+      } catch {
+        target = undefined;
+      }
+      if (target === node) {
+        found = true;
+        return visit.BREAK;
+      }
+      return undefined;
+    },
+  });
+  return found;
+}
+
+const ANALYSIS_SHARED =
+  "the `analysis:` value is shared with another key through a YAML anchor (&name / *name) — write it out in place first";
+
+/** a fresh mapping for `analysis:`, with the comments of the value it replaces */
+function analysisMap(doc: Document, old: unknown): YAMLMap {
+  const map = doc.createNode({}) as YAMLMap;
+  const o = old as { comment?: string | null; commentBefore?: string | null } | undefined;
+  if (o?.comment) {
+    map.comment = o.comment;
+  }
+  if (o?.commentBefore) {
+    map.commentBefore = o.commentBefore;
+  }
+  return map;
+}
+
+/**
+ * Makes `analysis:` a mapping the add gestures can write into. `setIn` cannot
+ * descend into a scalar, a list or an alias ("Expected YAML collection at
+ * analysis") — the gestures threw the library's sentence:
+ *   - a null (implicit mode) gets an empty mapping IN PLACE: the key keeps its
+ *     position and its comment;
+ *   - `""` / `[]`, which quick-uvm refuses, too: the gesture declares an entry,
+ *     and there is nothing in the placeholder to lose (the file did not
+ *     generate before, it does after);
+ *   - a value with something in it, or one shared through an anchor, is
+ *     REFUSED with a sentence that says why — replacing it would lose what the
+ *     user wrote, or change another key.
  */
 function openAnalysis(doc: Document): void {
-  const node: unknown = doc.get("analysis", true);
-  if (isScalar(node) && (node.value === null || node.value === undefined)) {
-    const map = doc.createNode({}) as YAMLMap;
-    if (node.comment) {
-      map.comment = node.comment;
-    }
-    if (node.commentBefore) {
-      map.commentBefore = node.commentBefore;
-    }
-    doc.set("analysis", map);
+  const v = analysisValue(doc);
+  if (v.kind === "absent" || (v.kind === "map" && !v.shared)) {
+    return;
   }
+  if (v.shared) {
+    throw new Error(ANALYSIS_SHARED);
+  }
+  if (v.kind === "other") {
+    throw new Error(
+      `analysis is ${v.what}, not a mapping — quick-uvm refuses the configuration. Make it a mapping (\`analysis: {}\`), or remove the key, first`
+    );
+  }
+  doc.set("analysis", analysisMap(doc, v.node));
 }
 
 /** Adds a scoreboard to `analysis.scoreboards` (C1/A2); throws on a duplicate name. */
@@ -1270,17 +1385,17 @@ function coversAgent(item: unknown, agent: string): boolean {
 /** Adds a coverage collector for an agent (`analysis.coverage`); idempotent. */
 export function addCoverage(text: string, agent: string): string {
   const doc = parse(text);
+  // already present, in either form: the ORIGINAL text, byte for byte —
+  // re-serialising a hand-formatted file is a phantom edit (the no-op invariant
+  // every other mutation here keeps). Asked BEFORE `openAnalysis`, which
+  // refuses a shared mapping: a gesture that writes nothing changes no key.
+  const before = doc.getIn(["analysis", "coverage"]);
+  if (isSeq(before) && before.items.some((item) => coversAgent(item, agent))) {
+    return text;
+  }
   openAnalysis(doc);
   const existing = doc.getIn(["analysis", "coverage"]);
   if (isSeq(existing)) {
-    for (const item of existing.items) {
-      if (coversAgent(item, agent)) {
-        // already present, in either form: the ORIGINAL text, byte for byte —
-        // re-serialising a hand-formatted file is a phantom edit (the no-op
-        // invariant every other mutation here keeps)
-        return text;
-      }
-    }
     existing.add(agent);
     existing.flow = true;
     return compGuarded(text, doc.toString(TO_STRING));
@@ -1307,14 +1422,11 @@ function keptSpec(sb: KeptAnalysis["scoreboards"][number]): ScoreboardSpec {
   };
 }
 
-/** is the text still in implicit mode — `analysis` absent, or with no value? */
+/** is the text still in implicit mode — `analysis` absent, or a null
+ *  (`analysisValue`: an anchored null and an alias of a null included)? */
 function analysisIsImplicit(text: string): boolean {
-  const node: unknown = parse(text).get("analysis", true);
-  return (
-    node === undefined ||
-    node === null ||
-    (isScalar(node) && (node.value === null || node.value === undefined))
-  );
+  const kind = analysisValue(parse(text)).kind;
+  return kind === "absent" || kind === "null";
 }
 
 /**
@@ -1386,11 +1498,17 @@ export interface MaterializeSpec {
  */
 export function materializeAnalysis(text: string, spec: MaterializeSpec): string {
   const doc = parse(text);
-  const current = doc.getIn(["analysis"]);
-  if (current !== undefined && current !== null) {
-    return text; // declared already; `analysis:` with no value counts as implicit (the scene agrees)
+  const current = analysisValue(doc);
+  if (current.kind !== "absent" && current.kind !== "null") {
+    // declared already, or a shape quick-uvm refuses (it infers nothing there);
+    // a null counts as implicit, an anchored one and an alias of one too (the
+    // scene agrees: it reads the resolved value)
+    return text;
   }
-  const analysis = doc.createNode({}) as YAMLMap;
+  if (current.shared) {
+    throw new Error(ANALYSIS_SHARED);
+  }
+  const analysis = analysisMap(doc, current.node);
   if (spec.scoreboards.length) {
     const seq = doc.createNode([]) as YAMLSeq;
     for (const sb of spec.scoreboards) {

@@ -328,6 +328,13 @@ responder-only bench, where each test waits its own `num_items` clock periods
 ### 1.6 `analysis:` {#analysis}
 
 **Presence — even `{}` — switches from implicit to declared wiring** (see §3).
+A null in any spelling is NOT presence: `analysis:` with no value, `~`,
+`null`, an anchored null (`analysis: &a`) and an alias of a null all resolve
+as implicit. `analysis: ""` and `analysis: []` are REFUSED (a pydantic
+model-type error), as is any other value that is not a mapping (probed on
+1.4.0 with `resolve`, Dec 2026; `test:e2e` scenario 17). Architect reports
+them as `analysis-not-mapping`, and its add gestures turn an empty `""` /
+`[]` into the mapping they write into.
 Keys:
 
 | key | type | default | notes |

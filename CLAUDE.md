@@ -1858,9 +1858,36 @@ designs — do not reintroduce the name collision.
   prediction written in the single scoreboard's file stays in the old one.
   Still open: an inferred component cannot be deleted from the diagram (a
   ghost is read-only); the matrix editor still disables its cells on an
-  implicit bench; `analysis: ""` / `analysis: []` / an anchored null still
-  throw in the add mutations; the host glue (`resolveText`, the modal, the
-  message) runs only in VS Code and has no test.
+  implicit bench; the host glue (`resolveText`, the modal, the message) runs
+  only in VS Code and has no test. **The short forms of `analysis:`** (Dec
+  2026, probed on 1.4.0 with `resolve`, scenario 17): a null in ANY spelling
+  — no value, `~`, an anchored null, an alias of a null — is implicit mode;
+  `""` and `[]` are REFUSED by quick-uvm, like any value that is not a
+  mapping. `analysisValue` (`src/yamlops.ts`) is the one reading of the NODE
+  for the mutations (`openAnalysis`, `analysisIsImplicit`,
+  `materializeAnalysis`); the JavaScript readers (scene, matrix, proposals,
+  `firstAnalysisKeep`) read the parsed value, where an alias is already
+  resolved, and `== null` agrees with it. The add gestures threw the
+  library's sentence on `""`, `[]` and an alias: an empty placeholder (or an
+  alias of one) is now replaced by the mapping the gesture writes into (the
+  file did not generate before; nothing was inferred from it, so nothing is
+  kept), comment kept; a value with something in it (`[cmd]`, a text) is
+  REFUSED with a sentence, not overwritten; so is a value another key shares
+  through an anchor (an anchored null aliased elsewhere — replaced, it left
+  the alias dangling, "Unresolved alias" — or an alias of a mapping). The
+  `analysis-not-mapping` ERROR reports what quick-uvm refuses, on the value
+  and the Env box, read on the RAW value (`checkConfig`'s shaped copy drops
+  it), with no repair: `{}` and no key are different benches. From the
+  adversarial review: "shared" is an alias that RESOLVES to the node, not one
+  of the same name (an anchor name re-used points an alias at the earlier
+  one); "already covered" is asked before the shared-mapping refusal (a
+  gesture that writes nothing refuses nothing); a YAML 1.1 boolean (`no`) is
+  a value to the generator, never "a text"; an empty `!!str` value has a
+  zero-length range, so the finding sits on the key; the message does not
+  promise an inferred pair (a composition, a VIP, a replicated agent infer
+  nothing). Known and left: an alias on a CHILD of `analysis`
+  (`coverage: *c`) is written over by the add mutations, which then drop the
+  aliased entries.
 
 - **The sequence library and the "Candy Lovers" series** (decision D28, Nov
   2026). An agent's `sequences:` and a test's `sequence:` have an editor (the

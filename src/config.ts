@@ -886,6 +886,22 @@ function findingMessage(f: Finding): string {
         String(p.agent),
         String(p.first)
       );
+    case "analysis-not-mapping": {
+      const what =
+        p.what === "empty-string"
+          ? vscode.l10n.t("an empty string (\"\")")
+          : p.what === "empty-list"
+            ? vscode.l10n.t("an empty list ([])")
+            : p.what === "list"
+              ? vscode.l10n.t("a list")
+              : p.what === "string"
+                ? vscode.l10n.t("a text")
+                : vscode.l10n.t("a value");
+      return vscode.l10n.t(
+        "`analysis:` is {0}, not a mapping: quick-uvm refuses the configuration. Write it as a mapping — `analysis: {}` declares the components one by one (none yet) — or remove the key for the components quick-uvm infers where it can (on an ordinary bench, a scoreboard and a coverage collector on the first agent).",
+        what
+      );
+    }
     case "replicas-packaged":
       return p.where === "composed"
         ? vscode.l10n.t("Agent \"{0}\" has `replicas` / `instances`, and another bench composes this block: a composition carries one interface per block agent, whatever the block's own layout. quick-uvm 1.4.0 refuses the parent; 1.3.0 generated a bench that did not compile. Take the replicas away, or do not compose this block.", String(p.agent))
