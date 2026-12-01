@@ -120,7 +120,7 @@ exactly the code the part shows for it. Those folders were run with
 |---|---|
 | Simulator | Cadence Xcelium 25.09-s002 (`xrun -uvm`, its UVM 1.1d library) |
 | Generator, date | quick-uvm 1.3.0, 29 November 2026 |
-| Again, 1 December 2026 | QuickUVM `main` at `e474e3a` — 1.4.0 plus [QuickUVM#147](https://github.com/arcadie-cracan/QuickUVM/pull/147), the candidate for the next release (not a release itself): every test below gave the same result, with the same counts |
+| Again, 1 December 2026 | the **quick-uvm 1.5.0** candidate, twice — QuickUVM `main` at `e474e3a` (1.4.0 plus [QuickUVM#147](https://github.com/arcadie-cracan/QuickUVM/pull/147)) and at `8ce22db` (plus [QuickUVM#148](https://github.com/arcadie-cracan/QuickUVM/pull/148)), released as 1.5.0 the same day with only its version and changelog changed: every test below gave the same result, with the same counts |
 
 | Bench | Test | Result |
 |---|---|---|
