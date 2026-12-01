@@ -426,8 +426,12 @@ The same session ran the Candy Lovers series again on `e474e3a`
 (`docs/tutorial-candy-lovers.md`, "What was simulated"): nine tests, the same
 results as on 1.3.0.
 
-Two smaller generator gaps showed up while the benches were built, neither
-reported yet:
+Two smaller generator gaps showed up while the benches were built; both are
+fixed by [arcadie-cracan/QuickUVM#148](https://github.com/arcadie-cracan/QuickUVM/pull/148)
+(the output folder resolved before the relative path is taken; the primitives
+of IEEE 1800 §28 added to the reserved words). Architect's `SV_KEYWORDS`
+(`src/heuristics.ts`) has them too, and the e2e scenarios that named a DUT
+`buf` name it `pipe`:
 
 - **A relative `-F` across a Windows short path.** Generating from a folder
   spelled with an 8.3 short name (`C:\Users\JOHNDO~1\...` for a user `John Doe`) writes the env

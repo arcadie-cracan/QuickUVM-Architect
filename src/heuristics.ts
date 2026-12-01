@@ -50,6 +50,11 @@ export const SV_KEYWORDS = new Set([
   "struct", "super", "supply0", "supply1", "task", "this", "time", "tri", "type",
   "typedef", "union", "unsigned", "var", "virtual", "void", "wait", "while", "wire",
   "xnor", "xor",
+  // the gate and switch primitives (IEEE 1800 §28) not already above: quick-uvm
+  // refuses them as names since QuickUVM#148 (`module buf` parses nowhere)
+  "bufif0", "bufif1", "notif0", "notif1", "nmos", "pmos", "cmos", "rnmos", "rpmos",
+  "rcmos", "tran", "tranif0", "tranif1", "rtran", "rtranif0", "rtranif1", "pullup",
+  "pulldown",
 ]);
 
 /** a trailing direction/polarity token on a port name: PULP `_i/_o/_io`,
