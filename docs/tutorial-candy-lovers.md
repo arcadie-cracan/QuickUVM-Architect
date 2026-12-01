@@ -106,8 +106,9 @@ about UVM's register layer as such, and apply to its model unchanged.
 ## What was simulated
 
 The extension has no simulator, and neither have its tests. The benches of this
-series were simulated **by hand, in one session**, and this section is the
-record of it — not a claim that stays true by itself.
+series were simulated **by hand**, twice so far, and this section is the record
+of it — not a claim that stays true by itself. QuickUVM is not released before
+the series runs again on the generator that is to be released.
 
 `npm run sim:candy -- <folder>` builds, for each bench, a folder ready to
 simulate: the testbench `quick-uvm` generates for the tutorial's configuration,
@@ -118,8 +119,8 @@ exactly the code the part shows for it. Those folders were run with
 | | |
 |---|---|
 | Simulator | Cadence Xcelium 25.09-s002 (`xrun -uvm`, its UVM 1.1d library) |
-| Generator | quick-uvm 1.3.0 |
-| Date | 29 November 2026 |
+| Generator, date | quick-uvm 1.3.0, 29 November 2026 |
+| Again, 1 December 2026 | QuickUVM `main` at `e474e3a` — 1.4.0 plus [QuickUVM#147](https://github.com/arcadie-cracan/QuickUVM/pull/147), the candidate for the next release (not a release itself): every test below gave the same result, with the same counts |
 
 | Bench | Test | Result |
 |---|---|---|

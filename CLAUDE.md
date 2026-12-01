@@ -539,7 +539,9 @@ designs — do not reintroduce the name collision.
   bench WITH a reset as its control next to a reset-less VIP — 1.4.0
   generated it, so it read as "generates"; its control has no reset now.
   The fix upstream (the reverse refused, an older manifest read from its
-  interface) is arcadie-cracan/QuickUVM#147, merged, in no release yet —
+  interface) is arcadie-cracan/QuickUVM#147, merged, in no release yet;
+  COMPILED on 1 Dec 2026 — the 1.4.0 bench stops at elaboration
+  (`*E,CUVPOM`), the agreeing pairs run clean —
   `docs/upstream-quickuvm-reset-undriven.md` §3. Other ways into the shape
   ("Set as DUT" on a consumer, the reset gestures, a hand edit) are not
   guarded here. The panel says what a test's own sequence
@@ -2091,7 +2093,9 @@ designs — do not reintroduce the name collision.
   called green. `npm run sim:candy -- <dir>` builds each bench ready to simulate
   from those fragments (real RTL over the stub, `tb/simulate.sh`); the
   simulation is done by hand and RECORDED in `docs/tutorial-candy-lovers.md`
-  ("What was simulated": Xcelium 25.09, 29 Nov 2026, nine runs, all passing) —
+  ("What was simulated": Xcelium 25.09, 29 Nov 2026 on quick-uvm 1.3.0 and
+  again 1 Dec 2026 on QuickUVM `main` `e474e3a`, nine runs, all passing; no
+  QuickUVM release before it runs again on the candidate) —
   a record, not a gate: after changing a fold, a fragment or a fixture, build
   the folders again, and if they differ from what was run, the record is
   stale until someone runs them. What only the simulator showed: a constraint
@@ -2753,7 +2757,7 @@ hand-written register model, the adapter and the driver's read data as marked
 sections) — `docs/tutorial-candy-lovers*.md`, fixtures under `examples-candy/`,
 `test:e2e` scenario 18, the figures under `docs/tutorial-shots/candy/`,
 `backend/tests/test_candy_fixtures.py`, `npm run sim:candy`. The benches
-generate, and they were simulated once by hand (Xcelium 25.09; the record is
-in the series' index). The walk through the steps in the Extension Development
+generate, and they were simulated by hand (Xcelium 25.09, on 1.3.0 and again
+on the 1.4.0 + QuickUVM#147 candidate; the record is in the series' index). The walk through the steps in the Extension Development
 Host is the user's to do — none of the three parts has had it.
 The complete plan: `docs/06-plan-mvp.md`.
