@@ -317,9 +317,9 @@ export function decosFromFindings(
         const msg = text(
           clear
             ? f.params.why === "reset-port"
-              ? `dut.reset names "${port}", which nobody drives — an agent drives the reset through reset_port, and the generated tb_top would reference a signal that does not exist`
-              : `dut.reset names "${port}", which is not a port of the DUT and which nobody drives — the generated tb_top would reference a signal that does not exist`
-            : `reset "${port}" is driven by nobody: no agent declares it and reset.external is not true — the generated tb_top would reference a signal that does not exist`
+              ? `dut.reset names "${port}", which nobody drives — an agent drives the reset through reset_port, and quick-uvm refuses the configuration`
+              : `dut.reset names "${port}", which is not a port of the DUT — the bench cannot connect it (tb_top would, and the bench would not elaborate)`
+            : `reset "${port}" is driven by nobody: reset.external is false and no agent declares it — quick-uvm refuses the configuration`
         );
         const fixes: StatusFix[] = [
           clear

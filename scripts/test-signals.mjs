@@ -71,7 +71,19 @@ test("one clock, one reset: every agent is on them — no folder, nothing to ass
     ["group", "Resets", [["domain", "rst_n", [["agent", "cmd", []], ["agent", "rsp", []]]]]],
   ]);
   assert.equal(find(t, "clock:clk").description, "4 ns");
-  assert.equal(find(t, "reset:rst_n").description, "active low");
+  // no `external` and no agent declaring the port: the top drives it
+  // (quick-uvm >= 1.2.0, re-probed on 1.4.0)
+  assert.equal(find(t, "reset:rst_n").description, "active low, driven by the testbench top");
+  const byAgent = buildSignalsTree({ ...SINGLE, agents: [{ name: "cmd", ports: { inputs: [{ name: "rst_n" }] } }] });
+  assert.equal(find(byAgent, "reset:rst_n").description, "active low", "an agent declares the port: driven by it");
+  const refused = buildSignalsTree({ ...SINGLE, reset: { external: false } });
+  assert.equal(find(refused, "reset:rst_n").description, "active low", "an explicit false is not the top (reset-undriven reports it)");
+  // (review) the generator infers no top-driven reset next to a reset_port or on
+  // a subsystem top: the row does not claim one
+  const viaPort = buildSignalsTree({ ...SINGLE, agents: [{ name: "cmd", reset_port: "arst" }, { name: "rsp" }] });
+  assert.equal(find(viaPort, "reset:rst_n").description, "active low");
+  const hybrid = buildSignalsTree({ ...SINGLE, subenvs: [{ name: "p1", config: "p.yaml" }, { name: "c1", config: "c.yaml" }] });
+  assert.doesNotMatch(find(hybrid, "reset:rst_n")?.description ?? "", /testbench top/);
   const none = buildSignalsTree({ dut: { name: "d", clock: "clk", reset: "" }, agents: [] });
   assert.deepEqual(shape(none[1]), ["group", "Resets", [["note", "no reset (dut.reset is empty)", []]]]);
   const ext = buildSignalsTree({ ...SINGLE, reset: { active_low: false, external: true } });
@@ -173,16 +185,19 @@ test("review: under a single clock / reset an agent's own key is flagged — the
   assert.equal(find(named, "clock:clk_i/a").description, undefined);
 });
 
-test("review: a clock list with a plain reset mapping is said to generate NO reset", () => {
+test("review: a clock list with a plain reset mapping generates the reset (quick-uvm 1.1.0 did not)", () => {
+  // 1.1.0 generated NO reset there and the row said "NOT GENERATED"; 1.4.0, the
+  // minimum, generates the `external: true` bench (re-probed, Dec 2026)
   const cfg = {
     dut: { name: "d", clock: "a_clk", reset: "rst_n" },
     clock: [{ name: "a_clk" }, { name: "b_clk" }],
     agents: [{ name: "a", clock: "a_clk" }],
   };
-  assert.match(find(buildSignalsTree(cfg), "reset:rst_n").description, /NOT GENERATED: with a clock list/);
-  assert.doesNotMatch(find(buildSignalsTree({ ...cfg, reset: { external: true } }), "reset:rst_n").description, /NOT GENERATED/);
-  assert.doesNotMatch(find(buildSignalsTree({ ...cfg, reset: [{ name: "rst_n" }] }), "reset:rst_n").description, /NOT GENERATED/);
-  assert.doesNotMatch(find(buildSignalsTree(SINGLE), "reset:rst_n").description, /NOT GENERATED/);
+  for (const c of [cfg, { ...cfg, reset: { external: true } }, { ...cfg, reset: { active_low: true } }]) {
+    const d = find(buildSignalsTree(c), "reset:rst_n").description;
+    assert.doesNotMatch(d, /NOT GENERATED/);
+    assert.match(d, /driven by the testbench top/);
+  }
 });
 
 test("review: tree ids are unique even with a name written twice", () => {

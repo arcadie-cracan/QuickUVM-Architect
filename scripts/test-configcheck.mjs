@@ -258,9 +258,13 @@ analysis:
 });
 
 // --- reset-undriven (Nov 2026): the tutorial bench did not elaborate. quick-uvm
-// 1.1.0 wires the DUT's reset to `<first agent>_if_inst.<reset>` unless the
-// single-reset mapping is `external: true` or an agent declares the port — and
-// validates none of it (exit 0). Every shape below was generated and inspected.
+// 1.1.0 wired the DUT's reset to `<first agent>_if_inst.<reset>` unless the
+// single-reset mapping was `external: true` or an agent declared the port — and
+// validated none of it (exit 0). From 1.2.0 (QuickUVM#119; re-probed on 1.4.0,
+// the minimum, Dec 2026) an UNSET `external` is the top-driven reset when no
+// agent declares the port, and an explicit `external: false` there is refused:
+// the finding speaks for the explicit `false`, for a `reset_port`, and for a
+// port the DUT does not have.
 
 const RST_MODEL = {
   modules: {
@@ -280,23 +284,34 @@ const AGENT = `agents:
 `;
 const undriven = (r) => r.findings.filter((f) => f.kind === "reset-undriven");
 
-test("reset-undriven: the OLD Architect shape (dut.reset set, nobody drives it) is an error with a fix", () => {
-  const r = check(`dut: { name: buf, clock: clk, reset: rst_n }\n${AGENT}`, RST_MODEL);
+test("reset-undriven: an explicit `external: false` nobody backs is an error with a fix; left unset it is the top's", () => {
+  const FALSE = "reset: { external: false }\n";
+  const r = check(`dut: { name: buf, clock: clk, reset: rst_n }\n${FALSE}${AGENT}`, RST_MODEL);
   const f = undriven(r);
   assert.equal(f.length, 1);
-  assert.equal(f[0].severity, "error", "the bench does not elaborate");
+  assert.equal(f[0].severity, "error", "quick-uvm refuses the configuration");
   assert.deepEqual(f[0].params, { port: "rst_n", repair: "external" });
   assert.equal(f[0].code, `${RESET_CODE}:external:rst_n`, "the quick-fix reads repair + port from the code");
   // the span is the `dut.reset` VALUE — where the Problems entry lands
   assert.equal(r.text.slice(f[0].span[0], f[0].span[1]), "rst_n");
-  // a YAML-internal rule: the same without a model, and with zero agents yet
-  assert.equal(undriven(check(`dut: { name: buf, reset: rst_n }\n${AGENT}`, undefined)).length, 1);
-  assert.equal(undriven(check(`dut: { name: buf, reset: rst_n }\n`, RST_MODEL)).length, 1);
-  // polarity alone does not drive anything
-  assert.equal(
-    undriven(check(`dut: { name: buf, reset: rst_n }\nreset: { active_low: false }\n${AGENT}`, RST_MODEL)).length,
-    1
-  );
+  // a YAML-internal rule: the same without a model; with no agent yet the
+  // generator does not refuse it (`undriven_reset` needs agents), nor does this
+  assert.equal(undriven(check(`dut: { name: buf, reset: rst_n }\n${FALSE}${AGENT}`, undefined)).length, 1);
+  assert.equal(undriven(check(`dut: { name: buf, reset: rst_n }\n${FALSE}`, RST_MODEL)).length, 0);
+  // `no` is false to the generator's YAML 1.1 loader
+  assert.equal(undriven(check(`dut: { name: buf, reset: rst_n }\nreset: { external: no }\n${AGENT}`, RST_MODEL)).length, 1);
+  // UNSET — the old Architect shape, a polarity alone: the generator drives it
+  // from the top (the bench is the `external: true` one). A bare `reset:` and
+  // `external: null` are silent too: quick-uvm refuses them itself (value errors)
+  for (const reset of ["", "reset: { active_low: false }\n", "reset:\n", "reset: { external: null }\n"]) {
+    assert.deepEqual(undriven(check(`dut: { name: buf, clock: clk, reset: rst_n }\n${reset}${AGENT}`, RST_MODEL)), [], reset);
+    assert.deepEqual(undriven(check(`dut: { name: buf, clock: clk, reset: rst_n }\n${reset}${AGENT}`, undefined)), [], `${reset} (no model)`);
+  }
+  assert.deepEqual(undrivenReset({ dut: { name: "buf", reset: "rst_n" }, agents: [{ name: "a" }] }), {
+    port: "rst_n",
+    repair: "external",
+    topDriven: true,
+  });
 });
 
 test("reset-undriven: the three driven shapes are clean", () => {
@@ -331,19 +346,25 @@ agents:
 });
 
 test("reset-undriven: an ABSENT dut.reset is the generator's default `rst_n`", () => {
-  // quick-uvm defaults the key to rst_n and emits the same dangling reference
-  const absent = check(`dut: { name: buf, clock: clk }\n${AGENT}`, RST_MODEL);
+  // quick-uvm defaults the key to rst_n: refused with `external: false`, the
+  // top's reset when unset
+  const absent = check(`dut: { name: buf, clock: clk }\nreset: { external: false }\n${AGENT}`, RST_MODEL);
   assert.deepEqual(undriven(absent).map((f) => f.params.port), ["rst_n"]);
   assert.ok(undriven(absent)[0].span, "no dut.reset node: the span falls back to dut.name");
+  assert.deepEqual(undriven(check(`dut: { name: buf, clock: clk }\n${AGENT}`, RST_MODEL)), []);
 });
 
 test("reset-undriven (review): a port the model's DUT does not have is STILL reported, with the other repair", () => {
-  // The generated top is just as broken (`.rst_n(cmd_if_inst.rst_n)`, exit 0) —
-  // the first cut stayed silent here and hid the very bug. But `external: true`
+  // The generated top connects the DUT's `.rst_n(...)`, a port the DUT does not
+  // have: it does not elaborate — with the reset driven from the top (unset or
+  // `external: false`) as with 1.1.0's dangling reference. `external: true`
   // cannot repair a pin that is not there: the repair is `dut.reset: ''`.
   for (const text of [
     `dut: { name: soc_top, clock: clk }\n${AGENT}`, // key absent -> rst_n
     `dut: { name: soc_top, reset: rst_n }\n${AGENT}`,
+    `dut: { name: soc_top, reset: rst_n }\nreset: { external: false }\n${AGENT}`,
+    // (review) the shape Architect writes: the RTL's reset renamed after "Set as DUT"
+    `dut: { name: soc_top, reset: rst_n }\nreset: { external: true }\n${AGENT}`,
   ]) {
     const f = undriven(check(text, MODEL));
     assert.equal(f.length, 1);
@@ -366,7 +387,8 @@ test("reset-undriven (review): a port the model's DUT does not have is STILL rep
 
 test("reset-undriven (review): `reset_port` — the top cannot be the answer, clear dut.reset", () => {
   // an agent drives the reset through its own port; quick-uvm REFUSES
-  // `external: true` next to it, so that repair would trade one error for another
+  // `external: true` next to it, so that repair would trade one error for
+  // another — and refuses this file itself ("driven by nobody", 1.4.0)
   const text = `dut: { name: buf, clock: clk }
 agents:
   - name: cmd
@@ -381,17 +403,18 @@ agents:
   assert.deepEqual(undriven(check(text.replace("clock: clk", "clock: clk, reset: ''"), undefined)), []);
 });
 
-test("reset-undriven: a plain reset mapping under a clock LIST (docs/08 R24's hazard) is reported", () => {
-  // quick-uvm's multi-domain path reads only a reset list or `external: true`:
-  // with the plain mapping it generates no reset at all, exit 0. The same
-  // finding names it, and its `external` repair is one of the two ways out.
+test("reset-undriven: a plain reset mapping under a clock LIST (docs/08 R24's old hazard) is the top's reset", () => {
+  // quick-uvm 1.1.0's multi-domain path read only a reset list or
+  // `external: true`: with the plain mapping it generated no reset at all,
+  // exit 0. 1.4.0 generates it (re-probed: the bench is the `external: true`
+  // one), so it is reported no more
   const cfg = {
     dut: { name: "bridge", clock: "clk", reset: "rst_n" },
     clock: [{ name: "clk" }, { name: "fast_clk" }],
     agents: [{ name: "a", clock: "fast_clk", ports: { inputs: [{ name: "req", width: 1 }] } }],
   };
-  assert.deepEqual(undrivenReset(cfg), { port: "rst_n", repair: "external" });
-  assert.equal(undrivenReset({ ...cfg, reset: { external: true } }), null);
+  assert.deepEqual(undrivenReset(cfg), { port: "rst_n", repair: "external", topDriven: true });
+  assert.deepEqual(undrivenReset({ ...cfg, reset: { external: true } }), { port: "rst_n", repair: "external", topDriven: true });
   assert.equal(undrivenReset({ ...cfg, reset: [{ name: "rst_n", clock: "clk" }] }), null);
 });
 
@@ -409,28 +432,31 @@ test("reset-undriven: silent where the YAML cannot tell, or the generator wires 
   // (review) hostile shapes do not throw: null entries, ports as plain strings
   assert.deepEqual(
     undrivenReset({ dut: { name: "buf", reset: "rst_n" }, agents: [null, { name: "a", ports: { inputs: ["din", null] } }] }),
-    { port: "rst_n", repair: "external" }
+    { port: "rst_n", repair: "external", topDriven: true }
   );
   // (review) `external: yes` is a boolean to the generator's YAML 1.1 loader
-  assert.equal(
+  assert.deepEqual(
     undrivenReset({ dut: { name: "buf", reset: "rst_n" }, reset: { external: "yes" }, agents: [{ name: "a" }] }),
-    null
+    { port: "rst_n", repair: "external", topDriven: true }
   );
   assert.equal(undrivenReset({ dut: { name: "buf", reset: "rst_n" }, reset: null, agents: [{ name: "a" }] })?.port, "rst_n");
-  // a PURE subsystem top instantiates no DUT of its own (its dut.reset is ignored) ...
+  // a subsystem top instantiates its leaves' DUTs, never its own: silent, pure
+  // or hybrid (the generator neither infers nor refuses there)
   assert.equal(
     undrivenReset({ dut: { name: "sys", reset: "rst_n" }, subenvs: [{ name: "u_a", config: "a.yaml" }] }),
     null
   );
-  // ... a HYBRID top (boundary agents) does
-  assert.deepEqual(
-    undrivenReset({
-      dut: { name: "sys", reset: "rst_n" },
-      subenvs: [{ name: "u_a", config: "a.yaml" }],
-      agents: [{ name: "edge", ports: { inputs: [{ name: "z" }] } }],
-    }),
-    { port: "rst_n", repair: "external" }
-  );
+  for (const reset of [undefined, { external: false }]) {
+    assert.equal(
+      undrivenReset({
+        dut: { name: "sys", reset: "rst_n" },
+        reset,
+        subenvs: [{ name: "u_a", config: "a.yaml" }],
+        agents: [{ name: "edge", ports: { inputs: [{ name: "z" }] } }],
+      }),
+      null
+    );
+  }
   // a `from_vip` agent: its ports live in the VIP manifest, not in this file
   assert.equal(
     undrivenReset({ dut: { name: "buf", reset: "rst_n" }, agents: [{ name: "io", from_vip: "v.qvip" }] }),

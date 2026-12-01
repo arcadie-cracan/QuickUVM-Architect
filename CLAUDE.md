@@ -525,7 +525,12 @@ designs — do not reintroduce the name collision.
   without a top-driven reset. The panel says what a test's own sequence
   means on a composition (`compositionStimulusNote`), offers `<top>_vseq` in
   the Vseq row, and blocks Auto vseq "Off" where it would leave a test idle
-  (`autoVseqOffBlocker`). **The version itself**: read strictly
+  (`autoVseqOffBlocker`) — and, with `auto_virtual_sequences: false` and no
+  boundary agent that sends, a test's Vseq "— none —" and Sequence "— the
+  default sequence —" for the same reason, with a note under the row
+  (`testChoiceRemovalBlocker`, `test:yamlops`; the panel offered them and
+  `setTestField` / `setTestSequence` refused, Dec 2026). **The version
+  itself**: read strictly
   (`parseGeneratorVersion`: the word `version`, or the bare number; a
   Python version or a number in a path is no version), a pre-release is
   BEFORE its release (`1.4.0rc1` is not >= 1.4.0, so it is below the
@@ -609,31 +614,72 @@ designs — do not reintroduce the name collision.
   is left unconnected (so "Set as DUT" assigns no reset on a combinational DUT);
   `external: true` + an agent port is refused; an agent with `reset_port` (an
   agent-driven reset) is refused next to `external: true`; **`kind: selftest` +
-  `external: true` exits 0 and hangs** — the DUT-less top instantiates
-  `a_if a_if_inst (clk)` while the interface takes `input rst_n` and the drivers
-  `wait (vif.rst_n === 1'b1)` (a second generator gap, in the upstream note);
-  in a composition a NON-external clocked leaf gets no reset connection at all
-  in the subsystem top (floating, no error). `resetNeedsExternal` and
-  `externalBlocker` (`src/yamlops.ts`) hold these: `setBenchField("kind")`
-  drops/restores `external` with the kind (a `vip` KEEPS it — the flag decides
-  whether the VIP's interfaces take the reset, and VIP and consumer must agree),
-  and `setResetDomainField(external, true)` THROWS where the generator would
-  refuse. Agents are read through `doc.toJS()` there (anchors: `ports: *p`), and
+  `external: true` exited 0 and hung on 1.1.0** — the DUT-less top instantiated
+  `a_if a_if_inst (clk)` while the interface took `input rst_n` and the drivers
+  `wait (vif.rst_n === 1'b1)` (a second generator gap, in the upstream note).
+  On 1.4.0 a selftest WITH a `dut:` and `external: true` generates byte for
+  byte the bench without the key (the top declares and drives `rst_n`, the
+  interface takes it, the driver waits on it), so that wall is GONE
+  (`externalBlocker` no longer refuses it; switching `kind` to selftest still
+  drops the key, harmless either way); a selftest with NO `dut:` and a
+  `reset:` is refused by 1.4.0 itself ("`reset:` requires `dut:` as a
+  mapping"). In a composition a NON-external clocked leaf got no reset
+  connection at all in the subsystem top on 1.1.0 (floating, no error).
+  `resetNeedsExternal` and `externalBlocker` (`src/yamlops.ts`) hold these:
+  `setBenchField("kind")` drops/restores `external` with the kind (a `vip`
+  KEEPS it — the flag decides whether the VIP's interfaces take the reset,
+  and VIP and consumer must agree), and `setResetDomainField(external, true)`
+  THROWS where the generator would refuse. Agents are read through
+  `doc.toJS()` there (anchors: `ports: *p`), and
   a null `reset:` is an empty mapping, not a crash ("Expected YAML collection" —
   which, once `external` is always written, would have hit every DUT with a
-  reset). (5) Old configs: `reset-undriven` (`undrivenReset` in
-  `src/configcheck.ts`, an ERROR, `test:configcheck`) on the reset pin and on
-  Env. Its `repair` param chooses the fix: `external` (`editReset set external
-  true`) or `clear` (`editReset clear` → `clearDutReset`: `dut.reset: ''`) when
-  the top CANNOT be the answer — the model's DUT has no such port (`why:
-  no-port`; an ABSENT `dut.reset` is the generator's default `rst_n`, so a DUT
-  without a reset and without the key is the common case — the first cut stayed
-  silent there and hid the very bug), or an agent has `reset_port` (`why:
-  reset-port`). The badge fix (RTL pin and Env — `statusIdsRtl` passes the
+  reset). (5) **Who drives the reset is the GENERATOR'S rule, and there is
+  one copy of it here**: `resetDriver` (`src/quickuvm.ts`, pure), mirrored
+  from quick-uvm 1.4.0's `_reset_has_no_driver` / `_infer_reset_driver`
+  (`quick_uvm/models.py`), values read the generator's way (YAML 1.1 lax
+  booleans): `none` (no `dut.reset` / `''`, combinational, no DUT), `list`,
+  `agent` (an agent declares the port), `top` (`external` truthy, or UNSET
+  and not next to a `reset_port` and not on a subsystem top — inferred since
+  1.2.0, QuickUVM#119; re-probed on 1.4.0, the minimum, D29, Dec 2026: byte
+  for byte the `external: true` bench, under a clock list too), `undriven`
+  (`external` written falsy, a `reset_port` agent, a subsystem top with
+  `external` unset or false). It is behind `reset-undriven`, the Signals
+  view's "driven by the testbench top", the inspector's "Driven by" row and
+  the VIP-reset check (`vipResetMismatch` in `src/actions.ts` — it required
+  `external: true` WRITTEN, so "Add VIP agent" refused a bench whose reset
+  1.4.0 infers; review finding). A bare `reset:` and `external: null` are
+  REFUSED by 1.4.0 itself (value errors); the rule reads them as unset and
+  says nothing — never call them "the top's reset". `setDut` still writes
+  `external: true` (explicit, the same meaning on every generator; dropping
+  it would churn every tutorial listing). `reset-undriven` (`undrivenReset`
+  in `src/configcheck.ts`, an ERROR, `test:configcheck`; on the reset pin and
+  on Env) returns `{port, repair, topDriven?}` and reports: an `undriven`
+  reset — an explicit `external: false` nobody backs ("driven by nobody",
+  repair `external`: `editReset set external true`) or a `reset_port` next to
+  a `dut.reset` no agent declares (repair `clear`, `why: reset-port`), both
+  refused by 1.4.0; and a `top` reset — written OR inferred — only where the
+  model's DUT has no such port (`why: no-port`, repair `clear`: the bench
+  cannot connect it — tb_top would, and the bench would not elaborate). That
+  last one now covers `external: true` too, the shape Architect writes (an
+  RTL reset renamed after "Set as DUT"), which was silent before; an ABSENT
+  `dut.reset` is the generator's default `rst_n`, so a DUT without a reset
+  and without the key is the common case (the first cut stayed silent there
+  and hid the very bug). `clear` is `editReset clear` → `clearDutReset`
+  (`dut.reset: ''`). Until the re-probe every unset `external` was reported:
+  the rule replicated what 1.1.0 generated. The inspector's "Driven by" row:
+  "An agent" is disabled when no agent declares the port (it wrote nothing,
+  or a refused file, and the select kept showing a value the YAML did not
+  say), "The testbench top" is disabled next to a `reset_port` agent, and the
+  note under the row appears only when the top does not drive the reset, on
+  a `kind: bench` file (or when an agent declares the port), naming the
+  `reset_port` agent when there is one. The
+  badge fix (RTL pin and Env — `statusIdsRtl` passes the
   fixes on now), the Problems quick-fix (`ConfigFixProvider`, command
   `quickuvm.fixResetUndriven`) and the inspector row are ONE gesture. Silent
-  for a combinational DUT, `kind: selftest|vip`, a pure subsystem top, and a
-  bench with a `from_vip` agent. `setResetDomainField` and `clearDutReset`
+  for a combinational DUT, `kind: selftest|vip`, any subsystem top (pure or
+  hybrid — the generator neither infers nor refuses there), a bench with no
+  agent yet (the generator's refusal needs agents), and a bench with a
+  `from_vip` agent. `setResetDomainField` and `clearDutReset`
   return the ORIGINAL text on a no-op. Consequence for fixtures: a test config
   that is not about the reset says `reset: ''` (`test:configcheck`). (6)
   `test:e2e` lints every generated top (`lintDutConnections`: each signal
@@ -642,8 +688,9 @@ designs — do not reintroduce the name collision.
   reference / an initialiser / a dimension / an assignment after `begin` is NOT
   a declaration; the lint has its own synthetic cases, the five holes of its
   first cut), compares the tutorial's YAML listing with what the mutations
-  write, and keeps the old shape as a mutation proof — when a quick-uvm release
-  refuses it, that branch says "fixed upstream" (the gaps are written up in
+  write, and asserts in scenario 15 that 1.4.0 infers the top-driven reset for
+  the old shape (lint clean, the net declared and driven) and refuses an
+  explicit `external: false` nobody backs (the gaps are written up in
   `docs/upstream-quickuvm-reset-undriven.md`). The lint proves declarations,
   not behaviour: only a simulator proves the bench runs, and the extension has
   none — say "generates", never "works", about anything not compiled.
@@ -1452,24 +1499,26 @@ designs — do not reintroduce the name collision.
   the rules apart, and the reset folder stated the wrong domain — review).
   Under a single clock / reset (a mapping) an agent's own key is REFUSED
   unless it is the single clock's own name (`clock.name`, default `clk` — NOT
-  the DUT's clock port): the tree flags it. **A clock LIST with the plain
-  reset MAPPING generates NO reset** — quick-uvm's multi-domain path reads
-  only a reset list (or `external: true`): no reset net, no generator, the
-  DUT's port unconnected, exit 0. So the per-clock template ALWAYS declares
-  the reset as a list, one entry included (`resetAsList`; `addResetDomain`
-  can only make two), and the Signals row of such a reset says "NOT
-  GENERATED". Since D25 the shipped gestures no longer walk into it: `setDut`
-  writes `external: true` and `collapseResets` restores it, so
-  `addClockDomain` on an Architect-written bench keeps its reset; a plain
-  mapping (hand-written, or older than D25) is still the hazard, and
-  `reset-undriven` reports it (`test:configcheck`), its `external` repair
-  being one way out. `resetAsList` DROPS `external: true` like
+  the DUT's clock port): the tree flags it. **On quick-uvm 1.1.0 a clock LIST
+  with the plain reset MAPPING generated NO reset** — its multi-domain path
+  read only a reset list (or `external: true`): no reset net, no generator,
+  the DUT's port unconnected, exit 0. That is why the per-clock template
+  declares the reset as a list, one entry included (`resetAsList`;
+  `addResetDomain` can only make two) — kept, for the clock its release
+  follows (`src/templates.ts`). The hazard is gone on 1.4.0, the minimum: an
+  unset `external` with no agent declaring the port is the top-driven reset
+  under a clock list too (re-probed Dec 2026, identical output; scenario 16
+  asserts the reset is wired), so the Signals row no longer says "NOT
+  GENERATED" and `reset-undriven` no longer reports it (the reset pitfall
+  above). `setDut` still writes `external: true` and
+  `collapseResets` restores it. `resetAsList` DROPS `external: true` like
   `addResetDomain` (a list is always top-driven) and refuses an AGENT-driven
   reset — its first cut refused the external one, the inverted reading of
   the reset pitfall above, and would have thrown on every per-clock template
-  once `setDut` writes the flag. The Signals row of a top-driven reset says
-  "driven by the testbench top" (it said "external (not driven by the
-  bench)").
+  once `setDut` writes the flag. The Signals row of a single reset says
+  "driven by the testbench top" when `resetDriver` answers `top` — `external`
+  truthy, or unset with no agent declaring the port, no `reset_port` agent,
+  not a subsystem top (it said "external (not driven by the bench)" once).
   `dutGuess` is the ONE DUT heuristic ("Set as DUT", the subenv skeletons, the
   templates); a reset is a 1-bit input that matches the reset regex — a name
   that says both (`clk_rst_n`, Qsys' `clk_reset_reset_n`) is a RESET, as the
@@ -2592,8 +2641,10 @@ tutorial bench WAS then compiled and simulated (Xcelium 25.09-s002, 21 Nov
 the generator-side fix (arcadie-cracan/QuickUVM#119, released in quick-uvm
 **1.2.0** on 21 Nov 2026 — 1.1.0 and older do not have it), are in
 `docs/upstream-quickuvm-reset-undriven.md`. Architect still writes
-`external: true` and still reports `reset-undriven`: both are right on every
-1.x, and 1.2.0 is not the minimum version.
+`external: true` (explicit, the same on every generator); since the minimum is
+1.4.0 (D29), `reset-undriven` reports only the shapes 1.4.0 refuses (an
+explicit `external: false` nobody backs, a `reset_port` next to an undeclared
+`dut.reset`) and a `dut.reset` the DUT does not have (Dec 2026).
 **Sprint R6–R9 (docs/08) is implemented** (Nov 2026): level of detail on zoom
 (`lodFor` / `titleUpscale` in `test:navfind`, `quickuvm.lodZoomThreshold`),
 marquee modifiers + align / distribute / straighten (`src/webview/arrange.ts`,

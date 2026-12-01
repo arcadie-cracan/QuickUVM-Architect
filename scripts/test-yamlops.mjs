@@ -172,11 +172,46 @@ test("setBenchField kind (review): the reset driver follows the kind", () => {
   assert.equal(ops.parseQuvm(ops.setBenchField(plain, "top_name", "my_top")).reset, undefined);
 });
 
+test("resetDriver: who drives the DUT's reset, the generator's way (quick-uvm 1.4.0's _infer_reset_driver)", () => {
+  const d = (extra = {}, dut = {}) =>
+    ops.resetDriver({ dut: { name: "buf", clock: "clk", reset: "rst_n", ...dut }, agents: [{ name: "cmd", ports: { inputs: [{ name: "din" }] } }], ...extra });
+  // unset and nobody else can: the top (since 1.2.0, QuickUVM#119)
+  assert.equal(d(), "top");
+  assert.equal(d({ reset: { active_low: false } }), "top");
+  assert.equal(d({}, { reset: undefined }), "top", "an absent dut.reset is rst_n");
+  // written: true / YAML 1.1 truthy -> top; false / falsy -> nobody
+  for (const v of [true, "yes", "on", 1]) assert.equal(d({ reset: { external: v } }), "top", String(v));
+  for (const v of [false, "no", "off", 0]) assert.equal(d({ reset: { external: v } }), "undriven", String(v));
+  // never inferred next to a reset_port, on a subsystem top
+  assert.equal(ops.resetDriver({ dut: { name: "b", reset: "rst_n" }, agents: [{ name: "a", reset_port: "arst" }] }), "undriven");
+  assert.equal(d({ subenvs: [{ name: "p1" }] }), "undriven");
+  assert.equal(d({ subenvs: [{ name: "p1" }], reset: { external: true } }), "top");
+  // no reset at all; a list; an agent declaring the port (any side)
+  assert.equal(d({}, { reset: "" }), "none");
+  assert.equal(d({}, { combinational: true }), "none");
+  assert.equal(d({}, { combinational: "yes" }), "none");
+  assert.equal(ops.resetDriver({ agents: [] }), "none");
+  assert.equal(d({ reset: [{ name: "rst_n" }] }), "list");
+  for (const side of ["inputs", "outputs", "inouts"]) {
+    assert.equal(
+      ops.resetDriver({ dut: { name: "b", reset: "rst_n" }, agents: [{ name: "a" }, { name: "r", ports: { [side]: [{ name: "rst_n" }] } }] }),
+      "agent",
+      side
+    );
+  }
+  // junk does not throw
+  for (const junk of [null, undefined, {}, { dut: 5 }, { dut: { name: "b" }, agents: 5 }, { dut: { name: "b" }, agents: [null, { ports: { inputs: [null, "x"] } }] }, { dut: { name: "b" }, reset: "x" }]) {
+    assert.doesNotThrow(() => ops.resetDriver(junk), JSON.stringify(junk));
+  }
+});
+
 test("setResetDomainField (review): `external: true` is refused where quick-uvm refuses it", () => {
   const comb = ops.setDut(ops.newConfigText("demo"), { ...DUT, clock: null, combinational: true });
   assert.throws(() => ops.setResetDomainField(comb, "rst_n", "external", true), /combinational/);
+  // a selftest is no wall: quick-uvm 1.4.0 generates the same bench with the
+  // flag as without it (1.1.0 hung it)
   const st = ops.setDut(ops.newConfigText("demo") + "kind: selftest\n", DUT);
-  assert.throws(() => ops.setResetDomainField(st, "rst_n", "external", true), /selftest/);
+  assert.deepEqual(ops.parseQuvm(ops.setResetDomainField(st, "rst_n", "external", true)).reset, { external: true });
   let owned = ops.setDut(ops.newConfigText("demo"), { ...DUT, reset: null });
   owned = ops.createAgent(owned, { name: "a", inputs: [{ name: "rst_n", width: 1 }], outputs: [] });
   owned = ops.setDut(owned, DUT);
@@ -3831,6 +3866,37 @@ test("composition (review of #91): the walls that are left are the generator's o
       assert.match(ops.autoVseqOffBlocker(ops.parseQuvm(pure)), /^not on this composition — /, String(ver));
       assert.ok(ops.compositionStimulusNote(ops.parseQuvm(composed)), String(ver));
     });
+  }
+});
+
+test("composition: the panel does not offer taking a test's own choice away where the mutation refuses it", () => {
+  // an idle composition (`auto_virtual_sequences: false`, no boundary agent that
+  // sends): a test that names its own sequence must keep it — the Vseq row
+  // offered "— none —" and the mutation refused it (idle-tests)
+  const pure = ops.createSubenvs(ops.setDut(ops.newConfigText("sys"), DUT), COMP_SUBS);
+  const named = ops.setTestField(pure, "sys_test", "vseq", "soc_top_vseq");
+  const idle = ops.setBenchField(named, "auto_virtual_sequences", false);
+  const cfg = ops.parseQuvm(idle);
+  assert.match(ops.testChoiceRemovalBlocker(cfg, "sys_test", "vseq"), /^not on this composition — with `auto_virtual_sequences: false`/);
+  assert.throws(() => ops.setTestField(idle, "sys_test", "vseq", ""), /nothing to start/);
+  // the same for a library sequence chosen instead
+  const lib = `${idle.replace("tests:\n  - { name: sys_test, vseq: soc_top_vseq }", "tests:\n  - { name: sys_test, sequence: { agent: x, name: y } }")}`;
+  assert.notEqual(lib, idle, "the fixture did not apply");
+  assert.match(ops.testChoiceRemovalBlocker(ops.parseQuvm(lib), "sys_test", "sequence"), /^not on this composition — /);
+  // where the mutation writes it, the panel offers it: an agent that sends, the
+  // automatic sequence on, a flat bench, another test
+  const composed = ops.setBenchField(
+    ops.setTestField(ops.createSubenvs(benchWithAgents(), COMP_SUBS), "sys_test", "vseq", "soc_top_vseq"),
+    "auto_virtual_sequences",
+    false
+  );
+  assert.equal(ops.testChoiceRemovalBlocker(ops.parseQuvm(composed), "sys_test", "vseq"), null);
+  assert.ok(ops.setTestField(composed, "sys_test", "vseq", "") !== composed);
+  assert.equal(ops.testChoiceRemovalBlocker(ops.parseQuvm(named), "sys_test", "vseq"), null);
+  assert.equal(ops.testChoiceRemovalBlocker(cfg, "other", "vseq"), null);
+  assert.equal(ops.testChoiceRemovalBlocker({ tests: [{ name: "t", vseq: "v" }] }, "t", "vseq"), null);
+  for (const junk of [null, {}, { tests: 5 }, { tests: [null, 7] }]) {
+    assert.doesNotThrow(() => ops.testChoiceRemovalBlocker(junk, "t", "vseq"));
   }
 });
 

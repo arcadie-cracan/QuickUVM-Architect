@@ -16,6 +16,7 @@ import {
   compositionVseqNameClashes,
   replicasWherePackaged,
   replicatedAgents,
+  resetDriver,
   doubledSemicolon,
   enumClashes,
   isCrossBlockSb,
@@ -629,8 +630,11 @@ export function checkConfig(
     });
   }
   const undriven = undrivenReset(cfg);
-  if (undriven) {
-    const noPort = Boolean(def) && !modelPorts.has(undriven.port);
+  const noPort = Boolean(undriven && def) && !modelPorts.has(undriven?.port ?? "");
+  // a reset the top drives (written, or an `external` left unset — quick-uvm
+  // >= 1.2.0; the minimum is 1.4.0) is a problem only on a port the DUT does
+  // not have: tb_top connects it, and the bench does not elaborate
+  if (undriven && (noPort || !undriven.topDriven)) {
     const repair = noPort ? "clear" : undriven.repair;
     findings.push({
       kind: "reset-undriven",
@@ -650,74 +654,55 @@ export function checkConfig(
 }
 
 /**
- * The reset port nobody drives, or null. A YAML-internal rule (model or not),
- * replicating what quick-uvm 1.1.0 GENERATES rather than what it validates — it
- * validates nothing here (probed, Nov 2026):
+ * The DUT's reset, where it may be a problem — or null. Who drives it is
+ * `resetDriver` (src/quickuvm.ts), the generator's own rule (quick-uvm 1.4.0,
+ * the minimum, re-probed Dec 2026):
  *
- *   - `dut.reset` absent defaults to `rst_n`; `''` means "no reset port";
- *   - a `reset:` LIST is always driven by tb_top (one generator per domain);
- *   - `reset: {external: true}` is driven by tb_top;
- *   - a port an agent declares (inputs / outputs / inouts) is wired to that
- *     agent's interface, which then has the signal.
+ *   - `topDriven`: the top drives it — `reset: {external: true}`, or an
+ *     `external` left UNSET that nobody else can drive (since 1.2.0,
+ *     QuickUVM#119; the generated bench is byte for byte the `external: true`
+ *     one, under a clock list too). The caller reports it only where the DUT
+ *     has no such port: tb_top connects it, and the bench does not elaborate.
+ *     Until 1.4.0 became the minimum every unset `external` was reported here
+ *     (1.1.0 referenced a signal nobody declared);
+ *   - otherwise nobody drives it, and quick-uvm REFUSES the configuration
+ *     ("driven by nobody"): an `external` written false, or a `reset_port`
+ *     agent driving another port — `repair` is `clear` next to a `reset_port`
+ *     (quick-uvm refuses `external: true` there), `external` otherwise.
  *
- * Deliberately silent where the generator wires no reset, or the YAML alone
- * cannot tell:
- *   - a combinational DUT — quick-uvm connects no reset at all and refuses
- *     `external: true` on it, so there is neither a dangling reference nor this
- *     repair (a hand-written `dut: {combinational: true}` with the key absent
- *     would otherwise be flagged for a port it does not have);
- *   - `kind: selftest` (a DUT-less top: no reset reference) and `kind: vip` (no
- *     top at all);
- *   - a PURE subsystem top (subenvs, no agents of its own) — it instantiates
- *     no DUT of its own, its `dut.reset` is ignored;
- *   - a bench with a `from_vip` agent — the referenced agent's ports live in
- *     the VIP manifest, not in this file.
- *
- * `repair` is `clear` when an agent has a `reset_port` (an agent-driven reset:
- * quick-uvm refuses `external: true` next to it, so the answer is
- * `dut.reset: ''`), `external` otherwise.
+ * Silent where the generator neither wires nor refuses a reset, or the YAML
+ * alone cannot tell: no reset (`dut.reset: ''`, a combinational DUT), a reset
+ * LIST, a port an agent declares; `kind: selftest` / `vip` (no DUT of its own /
+ * no top); a subsystem top (it instantiates its leaves' DUTs); a bench with a
+ * `from_vip` agent (the agent's ports live in the VIP manifest); and a bench
+ * with no agent yet, which the generator does not refuse for its reset.
  */
 export function undrivenReset(
   cfg: QuvmConfig
-): { port: string; repair: "external" | "clear" } | null {
+): { port: string; repair: "external" | "clear"; topDriven?: true } | null {
   const dut = cfg.dut;
-  if (!dut?.name || dut.combinational === true) {
+  if (!dut?.name || cfg.kind === "selftest" || cfg.kind === "vip") {
     return null;
   }
-  if (cfg.kind === "selftest" || cfg.kind === "vip") {
-    return null;
-  }
-  const port = dut.reset === undefined || dut.reset === null ? "rst_n" : dut.reset;
-  if (typeof port !== "string" || !port) {
-    return null;
-  }
-  const reset: unknown = cfg.reset;
-  if (Array.isArray(reset)) {
-    return null;
-  }
-  // `yes` / `on` are booleans to the generator's YAML 1.1 loader, strings to ours
-  const external = (reset as { external?: unknown } | null | undefined)?.external;
-  if (external === true || (typeof external === "string" && /^(true|yes|on|y)$/i.test(external))) {
+  if (Array.isArray(cfg.subenvs) && cfg.subenvs.length > 0) {
     return null;
   }
   const agents = (Array.isArray(cfg.agents) ? cfg.agents : []).filter((a) => a && typeof a === "object");
-  if (!agents.length && (Array.isArray(cfg.subenvs) ? cfg.subenvs : []).length) {
+  if (agents.some((a) => a.from_vip)) {
     return null;
   }
-  let repair: "external" | "clear" = "external";
-  for (const a of agents) {
-    if (a.from_vip) {
-      return null;
-    }
-    if (typeof a.reset_port === "string" && a.reset_port) {
-      repair = "clear";
-    }
-    for (const side of ["inputs", "outputs", "inouts"] as const) {
-      const list = a.ports?.[side];
-      if (Array.isArray(list) && list.some((p) => p && p.name === port)) {
-        return null;
-      }
-    }
+  const driver = resetDriver(cfg);
+  if (driver !== "top" && driver !== "undriven") {
+    return null;
   }
-  return { port, repair };
+  const port = dut.reset === undefined || dut.reset === null ? "rst_n" : String(dut.reset);
+  if (driver === "top") {
+    return { port, repair: "external", topDriven: true };
+  }
+  // the generator refuses only a bench with agents (`undriven_reset`)
+  if (!agents.length) {
+    return null;
+  }
+  const viaPort = agents.some((a) => typeof a.reset_port === "string" && a.reset_port);
+  return { port, repair: viaPort ? "clear" : "external" };
 }

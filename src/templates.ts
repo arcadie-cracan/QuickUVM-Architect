@@ -476,9 +476,9 @@ function planPerClock(
   const summary = [dutLine(spec), `clock domains: ${domains.map((d) => d.clock).join(", ")}`];
   if (entries.length) {
     // ALWAYS a reset list under a clock list — even for one reset: only a list
-    // entry can say which clock its release is synchronised to, and the plain
-    // mapping WITHOUT `external: true` generates NO reset there and leaves the
-    // DUT's port unconnected, exit 0 (probed; review finding). `resetAsList`
+    // entry can say which clock its release is synchronised to (quick-uvm 1.1.0
+    // also generated NO reset for the plain mapping without `external: true`
+    // there; 1.4.0, the minimum, infers it — the list stays for the clock). `resetAsList`
     // names the first entry after `dut.reset` and takes over from the
     // `external: true` that `setDut` wrote (a list is always top-driven).
     text = ops.resetAsList(text);

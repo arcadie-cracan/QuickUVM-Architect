@@ -59,6 +59,8 @@ export {
   setGeneratorVersion,
   sharedAgentNames,
   soleScoreboardOffFirst,
+  resetDriver,
+  testChoiceRemovalBlocker,
 } from "./quickuvm";
 import type { CompositionViolation, QuvmAgent, QuvmConfig } from "./quickuvm";
 import {
@@ -171,9 +173,6 @@ function externalBlocker(doc: Document): string | null {
   const reset = doc.getIn(["dut", "reset"]);
   if (doc.getIn(["dut", "combinational"]) === true) {
     return "a combinational DUT has no reset in QuickUVM (`combinational` and `reset: {external: true}` are mutually exclusive)";
-  }
-  if (doc.getIn(["kind"]) === "selftest") {
-    return "a `kind: selftest` bench has no DUT to reset — with `external: true` its interfaces would wait on a reset the top never connects";
   }
   const viaPort = resetPortAgent(doc);
   if (viaPort !== null) {
@@ -414,7 +413,8 @@ export function setDut(text: string, spec: DutSpec): string {
   const resetNode = doc.getIn(["reset"], true);
   if (resetNode !== undefined && !isMap(resetNode) && !isSeq(resetNode) && !isAlias(resetNode)) {
     // `reset:` with no value (null) or a stray scalar: setIn below would throw
-    // "Expected YAML collection" — it is an empty mapping to the generator
+    // "Expected YAML collection" (quick-uvm refuses a bare `reset:` itself —
+    // "Extra inputs are not permitted"); the gesture writes a mapping in its place
     doc.deleteIn(["reset"]);
   }
   if (!isSeq(doc.getIn(["reset"])) && !isAlias(resetNode)) {
@@ -2796,14 +2796,20 @@ export function setBenchField(
   }
   if (field === "kind") {
     // who drives the reset depends on the kind (see `resetNeedsExternal`): a
-    // selftest must NOT carry `external: true` (its top never connects the
-    // reset its drivers would wait on), a bench / vip with a reset port nobody
-    // declares must. Only the single mapping is touched.
+    // bench / vip with a reset port nobody declares carries `external: true`; a
+    // selftest does not (quick-uvm 1.1.0 hung it — its top never connected the
+    // reset its drivers waited on; 1.4.0, the minimum, generates the same bench
+    // with the flag or without, so it is only dropped, never refused). Only the
+    // single mapping is touched.
     const resetNode = doc.getIn(["reset"], true);
     if (resetNode === undefined || isMap(resetNode)) {
       if (resetNeedsExternal(doc)) {
         doc.setIn(["reset", "external"], true);
-      } else if (isMap(resetNode) && resetNode.get("external") === true && externalBlocker(doc)) {
+      } else if (
+        isMap(resetNode) &&
+        resetNode.get("external") === true &&
+        (externalBlocker(doc) || doc.getIn(["kind"]) === "selftest")
+      ) {
         resetNode.delete("external");
         if (resetNode.items.length === 0) {
           doc.deleteIn(["reset"]);
@@ -3464,11 +3470,11 @@ export function addResetDomain(text: string, name: string): string {
 }
 
 /**
- * Declares the single reset as a ONE-entry domain list (docs/08 R24). Needed
- * the moment the bench has a clock LIST: quick-uvm's multi-domain path reads
- * only a reset list (or `external: true`) — with a clock list and the plain
- * mapping, NO reset is generated and the DUT's reset port is left unconnected,
- * silently (probed on 1.1.0: generate exits 0). The entry is named after
+ * Declares the single reset as a ONE-entry domain list (docs/08 R24): under a
+ * clock LIST only a list entry says which clock the reset's release follows.
+ * (quick-uvm 1.1.0's multi-domain path also read only a reset list or
+ * `external: true`, and generated NO reset for the plain mapping, exit 0; 1.4.0,
+ * the minimum, infers it.) The entry is named after
  * `dut.reset` and carries the mapping's polarity. No-op (the same text) on a
  * list, and without a `dut.reset`. Like `addResetDomain`: `external: true` on
  * the mapping is DROPPED, losslessly (under a list tb_top declares and drives

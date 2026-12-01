@@ -43,6 +43,8 @@ import type {
 } from "../quickuvm";
 import {
   autoVseqOffBlocker,
+  resetDriver,
+  testChoiceRemovalBlocker,
   replicasForbids,
   compositionStimulusNote,
   compositionForbids,
@@ -617,6 +619,8 @@ function tbRegress(cfg: QuvmConfig): void {
  * drives it and must declare the port — the state Architect's own gestures never
  * produce, and the `reset-undriven` finding when no agent does (probed on
  * quick-uvm 1.1.0; the two labels were the wrong way round until Nov 2026).
+ * Left UNSET it is the top when no agent declares the port, the agent when one
+ * does (quick-uvm >= 1.2.0, re-probed on 1.4.0) — the row shows that answer.
  */
 function tbResetDomains(cfg: QuvmConfig): void {
   const reset = cfg.reset;
@@ -708,6 +712,20 @@ function tbResetDomains(cfg: QuvmConfig): void {
         )
       );
     } else {
+      // the agent-driven choice is only real when an agent declares the port;
+      // an explicit `external: false` without one is the state the
+      // `reset-undriven` finding reports (quick-uvm refuses it)
+      const port = cfg.dut?.reset ?? "rst_n";
+      const owner = (cfg.agents ?? []).find((a) =>
+        (["inputs", "outputs", "inouts"] as const).some((side) =>
+          (a.ports?.[side] ?? []).some((p) => p.name === port)
+        )
+      );
+      // the generator's own rule (`resetDriver`): an `external` left unset is the
+      // top's reset unless an agent declares the port or drives it by `reset_port`
+      const driver = resetDriver(cfg);
+      const topDriven = driver === "top";
+      const viaPort = (cfg.agents ?? []).find((a) => typeof a.reset_port === "string" && a.reset_port);
       ctx.root.append(
         tbPropRow(
           "Driven by",
@@ -716,27 +734,32 @@ function tbResetDomains(cfg: QuvmConfig): void {
               ["true", "The testbench top (generated reset)"],
               ["false", "An agent (the port is one of its ports)"],
             ],
-            single?.external ? "true" : "false",
-            (v) => send("external", v)
+            topDriven ? "true" : "false",
+            (v) => send("external", v),
+            // a choice the YAML cannot keep is not offered (review): "an agent"
+            // with no agent declaring the port writes nothing (the unset key
+            // already means the top) or a refused file; "the top" next to a
+            // `reset_port` is refused by quick-uvm
+            (v) =>
+              v === "false" && !owner
+                ? `no agent declares "${port}" — add it to an agent's ports first`
+                : v === "true" && viaPort
+                  ? `agent "${viaPort.name ?? ""}" drives the reset through \`reset_port\`, which quick-uvm refuses next to an external reset`
+                  : null
           )
         )
       );
-      // the agent-driven choice is only real when an agent declares the port;
-      // otherwise it is the state the `reset-undriven` finding reports
-      const port = cfg.dut?.reset ?? "rst_n";
-      const owner = (cfg.agents ?? []).find((a) =>
-        (["inputs", "outputs", "inouts"] as const).some((side) =>
-          (a.ports?.[side] ?? []).some((p) => p.name === port)
-        )
-      );
-      if (!single?.external) {
+      const benchKind = cfg.kind === undefined || cfg.kind === null || cfg.kind === "bench";
+      if (!topDriven && (owner || benchKind)) {
         ctx.root.append(
           h(
             "div",
             "note",
             owner
               ? `driven by agent "${owner.name ?? ""}" as a field of its sequence item`
-              : `no agent declares "${port}" — the generated tb_top would reference a signal that does not exist; choose the testbench top`
+              : viaPort
+                ? `agent "${viaPort.name ?? ""}" drives the reset through \`reset_port\` — dut.reset must name that port, or be empty`
+                : `no agent declares "${port}" — quick-uvm refuses \`external: false\` here; choose the testbench top`
           )
         );
       }
@@ -919,6 +942,9 @@ function tbTestsEditor(cfg: QuvmConfig): void {
       ctx.root.append(h("div", "note", items.text));
     }
 
+    // on an idle composition a test must keep its own choice: "none" would
+    // leave it nothing to start (the mutation refuses it)
+    const keepVseq = t.vseq ? testChoiceRemovalBlocker(cfg, name, "vseq") : null;
     if (vseqs.length) {
       ctx.root.append(
         tbPropRow(
@@ -926,10 +952,14 @@ function tbTestsEditor(cfg: QuvmConfig): void {
           tbSelect(
             [["", "— none —"], ...vseqs.map((v) => [v, v] as const)],
             t.vseq ?? "",
-            (v) => send("vseq", v)
+            (v) => send("vseq", v),
+            (v) => (v === "" ? keepVseq : null)
           )
         )
       );
+      if (keepVseq) {
+        ctx.root.append(h("div", "note", `— none —: ${keepVseq}`));
+      }
     }
 
     const selAgent = t.sequence?.agent;
@@ -949,13 +979,17 @@ function tbTestsEditor(cfg: QuvmConfig): void {
         );
         options.push([selected, vip ? `${selected} (VIP)` : `${selected} (not available)`] as const);
       }
+      const keepSeq = selected ? testChoiceRemovalBlocker(cfg, name, "sequence") : null;
       const seqRow = tbPropRow(
         "Sequence",
-        tbSelect(options, selected, (v) => send("sequence", v))
+        tbSelect(options, selected, (v) => send("sequence", v), (v) => (v === "" ? keepSeq : null))
       );
       seqRow.title =
         "one sequence of an agent's library, run instead of the default — a test runs this OR a virtual sequence";
       ctx.root.append(seqRow);
+      if (keepSeq) {
+        ctx.root.append(h("div", "note", `— the default sequence —: ${keepSeq}`));
+      }
       if (selected && known && !known.nested) {
         const cntIn = h("input", "prop");
         cntIn.type = "number";

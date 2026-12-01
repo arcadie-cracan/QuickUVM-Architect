@@ -853,8 +853,10 @@ confirmation) adds its messages here as well, at implementation time.
   domain's TAG (`src_clk_i` → `src_*`, `wclk` → `w*`; an untagged `clk` is the
   default domain and takes what no tag claims), each with its `clock:`; the
   resets as a `reset:` LIST bound to the clocks — always a list, even for one
-  shared reset (with a clock list quick-uvm generates no reset from the plain
-  mapping) — and, when the resets are per domain, a `reset:` on each agent. A
+  shared reset (quick-uvm 1.1.0 generated no reset from the plain mapping
+  under a clock list; 1.4.0 does, and the list is kept for the clock its
+  release follows) — and, when the resets are per domain, a `reset:` on each
+  agent. A
   clock's enable / gate / select (`clk_en_i`) is not a clock; `aresetn` /
   `rstn` are active low;
   **composition from the sub-blocks** — the direct sub-blocks as `subenvs`
@@ -885,10 +887,16 @@ confirmation) adds its messages here as well, at implementation time.
   shown there too, with what it says. Under a single clock or reset an agent
   that carries the key anyway is flagged: the generator refuses it (the single
   clock's own name is `clock.name`, default `clk` — not the DUT's clock port).
-  A single reset next to a clock LIST is marked "NOT GENERATED": quick-uvm's
-  multi-domain path reads only a reset list, so the bench would have no reset
-  at all (the per-clock template therefore always writes a list, even of one
-  entry). **Drag an agent onto
+  A single reset reads "driven by the testbench top" when the generator's
+  rule says the top drives it (`resetDriver` in `src/quickuvm.ts`, mirrored
+  from quick-uvm 1.4.0): `external` truthy, or unset with no agent declaring
+  the port, no agent with `reset_port`, and not a subsystem top (quick-uvm
+  >= 1.2.0 infers the top-driven reset there, under a clock list too —
+  re-probed on 1.4.0, Dec 2026). A bare `reset:` or `external: null` is
+  refused by the generator and gets no label. The row used to say "NOT
+  GENERATED" next to a clock LIST: quick-uvm 1.1.0's multi-domain path read
+  only a reset list.
+  **Drag an agent onto
   a domain** to assign it — the TARGET decides the key (a clock domain writes
   `clock:`, a reset domain `reset:`); onto Unconnected, the key is removed. A
   multi-selection is one edit (`assignDomain`, one WorkspaceEdit). Refused with
@@ -1111,7 +1119,11 @@ confirmation) adds its messages here as well, at implementation time.
    1.4.0 renders them); the panel says what a test's own sequence means there
    (`compositionStimulusNote`), offers `<top>_vseq` in the Vseq row, and
    disables Auto vseq "Off" where it would leave a test idle
-   (`autoVseqOffBlocker`). From the adversarial review:
+   (`autoVseqOffBlocker`) — and, for the same reason, a test's Vseq "— none —"
+   and Sequence "— the default sequence —" when `auto_virtual_sequences:
+   false` and no boundary agent sends, with a note under the row
+   (`testChoiceRemovalBlocker`, Dec 2026; the panel offered them and the
+   mutation refused). From the adversarial review:
    the scoreboard's **Monitor** row has no ⟲ on a composition (it was the one
    reset INTO a refusal); with several scoreboards selected of which some have
    a latency bound, the field is a "Remove the bound" button (a number would
@@ -1184,7 +1196,7 @@ JSON, versioned (`v: 1`), typed in TypeScript in a single shared file
 | `relay/resetRoute` | `{net}` | the same path, for docs/04 level 3 (D27): "Reset route" in the sidebar's Net section — the panel puts the net's wire group back on the automatic router and sends the `edge/override` patch itself |
 | `relay/selectPins` | `{names[]}` | ditto: selecting the pins from the inspector's "unmapped ports" list |
 | `relay/openTb` | `{}` | ditto: "Open verification view" |
-| `status/decorations` | `{decos[], generate}` | the quick-uvm status decorations (phase 4): `decos[]` = the model↔YAML validations (`checkConfig`) as SEMANTIC targets — `{scope: "port", port}` \| `{scope: "agent", agent}` \| `{scope: "env"}`, each with `severity: "error"\|"warning"` and a `message` (English — the webview is monolingual, D19); the webview maps them onto the ids of the current view (`statusIdsRtl`/`statusIdsTb` in `src/status.ts`, pure) and draws a **badge** ⚠/✕ in the element's corner, with the messages in the tooltip; at the TB root level the agents' problems aggregate onto Env (bubble-up). `generate` = the result of the last "Generate testbench" (`{ok, code, detail, at}` or `null` — never run): a **status chip** in the diagram header (✓/✕ + tooltip). Sent at `ready`, on every re-validation (together with `overlay/config`) and after every `generate`; empty lists = clear. The badges are not part of the SVG export (diagnostic state, not content). **docs/08 R3 (Oct 2026):** `decos[]` also carry `{scope: "scoreboard", name}` / `{scope: "coverage", agent}` (an analysis endpoint naming an agent that does not exist — an error; the box's input is drawn as a broken stub) and an optional `fixes[]` of `{label, action, args}`: the SAME host action a palette button would send, offered on the badge (click), in the context menu and in the Properties panel; the host mirrors the findings on the verification tree through a `FileDecorationProvider` (✕ / !, bubbled up onto Env) and sends `status/decorations` to the sidebar as well. **Nov 2026 (D25):** the `reset-undriven` finding — the DUT's reset driven by nobody, docs/03 — is a `port` deco on the reset pin plus an `env` deco, both carrying its repair: `editReset {op: "set", name, field: "external", value: "true"}` (the testbench top drives the reset) or, where the top cannot (`repair: clear`), `editReset {op: "clear"}` (`dut.reset: ''`). `statusIdsRtl` now passes a port deco's `fixes[]` on to the pin's badge (they used to be dropped in the RTL views). No message was added: `editReset` gained the `clear` op |
+| `status/decorations` | `{decos[], generate}` | the quick-uvm status decorations (phase 4): `decos[]` = the model↔YAML validations (`checkConfig`) as SEMANTIC targets — `{scope: "port", port}` \| `{scope: "agent", agent}` \| `{scope: "env"}`, each with `severity: "error"\|"warning"` and a `message` (English — the webview is monolingual, D19); the webview maps them onto the ids of the current view (`statusIdsRtl`/`statusIdsTb` in `src/status.ts`, pure) and draws a **badge** ⚠/✕ in the element's corner, with the messages in the tooltip; at the TB root level the agents' problems aggregate onto Env (bubble-up). `generate` = the result of the last "Generate testbench" (`{ok, code, detail, at}` or `null` — never run): a **status chip** in the diagram header (✓/✕ + tooltip). Sent at `ready`, on every re-validation (together with `overlay/config`) and after every `generate`; empty lists = clear. The badges are not part of the SVG export (diagnostic state, not content). **docs/08 R3 (Oct 2026):** `decos[]` also carry `{scope: "scoreboard", name}` / `{scope: "coverage", agent}` (an analysis endpoint naming an agent that does not exist — an error; the box's input is drawn as a broken stub) and an optional `fixes[]` of `{label, action, args}`: the SAME host action a palette button would send, offered on the badge (click), in the context menu and in the Properties panel; the host mirrors the findings on the verification tree through a `FileDecorationProvider` (✕ / !, bubbled up onto Env) and sends `status/decorations` to the sidebar as well. **Nov 2026 (D25):** the `reset-undriven` finding — the DUT's reset driven by nobody, docs/03; since Dec 2026 only the shapes quick-uvm 1.4.0 refuses (an explicit `external: false` nobody backs, a `reset_port` next to an undeclared `dut.reset`) and a `dut.reset` the DUT does not have, never an unset `external` the generator resolves — is a `port` deco on the reset pin plus an `env` deco, both carrying its repair: `editReset {op: "set", name, field: "external", value: "true"}` (the testbench top drives the reset) or, where the top cannot (`repair: clear`), `editReset {op: "clear"}` (`dut.reset: ''`). `statusIdsRtl` now passes a port deco's `fixes[]` on to the pin's badge (they used to be dropped in the RTL views). No message was added: `editReset` gained the `clear` op |
 
 ### webview → host
 
