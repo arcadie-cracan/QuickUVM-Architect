@@ -261,7 +261,7 @@ analysis:
 // 1.1.0 wired the DUT's reset to `<first agent>_if_inst.<reset>` unless the
 // single-reset mapping was `external: true` or an agent declared the port — and
 // validated none of it (exit 0). From 1.2.0 (QuickUVM#119; re-probed on 1.4.0,
-// the minimum, Dec 2026) an UNSET `external` is the top-driven reset when no
+// Dec 2026) an UNSET `external` is the top-driven reset when no
 // agent declares the port, and an explicit `external: false` there is refused:
 // the finding speaks for the explicit `false`, for a `reset_port`, and for a
 // port the DUT does not have.
@@ -955,7 +955,7 @@ ${extra}${agents ? `agents:
   const ps = { dut: { name: "blk", clock: "clk", reset: "rst_n" }, clock: { period: 4000, unit: "ps" }, agents: [{ name: "a" }] };
   const refused = (r) => r.findings.filter((f) => f.kind === "composition-refused").map((f) => [f.params.what, f.params.names]);
   try {
-    setGeneratorVersion("1.4.0");
+    setGeneratorVersion("1.5.0");
     // a passivated agent (no wall sees it): the tests have nothing to start
     const idle = check(top("auto_virtual_sequences: false\n"));
     assert.deepEqual(refused(idle), [["idle", "t1"]]);
@@ -972,7 +972,7 @@ ${extra}${agents ? `agents:
       assert.doesNotThrow(() => check(junk, undefined, { blocks: { p1: ps } }), junk);
     }
     // unknown, or a generator older than the minimum: judged as the minimum
-    for (const ver of [null, "1.3.0"]) {
+    for (const ver of [null, "1.3.0", "1.4.0"]) {
       setGeneratorVersion(ver);
       assert.deepEqual(refused(check(top("auto_virtual_sequences: false\n"))), [["idle", "t1"]], String(ver));
     }

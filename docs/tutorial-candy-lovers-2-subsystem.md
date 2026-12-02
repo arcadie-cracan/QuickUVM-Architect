@@ -25,7 +25,7 @@ the clock and the reset; each has its own five data ports, with the prefixes
 `jb1_` and `jb2_`.
 
 > **What is verified, and how.** As in part 1: the fixture parses with `svmodel`,
-> the configuration generates cleanly with `quick-uvm` 1.3.0, every YAML listing
+> the configuration generates cleanly with `quick-uvm`, every YAML listing
 > is compared with what the gestures write and the generated files the steps name
 > are checked (`npm run test:e2e`, scenario 18). The bench was also
 > **simulated**: with the two sections of step 7 filled it runs both tests
@@ -105,7 +105,7 @@ entries, and two sets of generated classes (`jb1_driver.svh`, `jb2_driver.svh`,
 > typed on these ports too, but the names of their values would have to differ
 > between the two agents (`JB1_APPLE`, `JB2_APPLE`, …): QuickUVM writes both
 > agents' `typedef enum` into one package, where a value name can exist once, and
-> version 1.3.0 does not check it — the configuration generates, with the same
+> does not check it — the configuration generates, with the same
 > names declared twice. (A minimal bench of that shape — two agents, one
 > shared pair of value names — was generated and given to Xcelium 25.09, which
 > refuses it: `*E,DUPIDN`, identifier previously declared. Reported upstream

@@ -29,21 +29,21 @@ Architect's rules existed.
 generator's version (`generatorAtLeast(1, 4)`): `boundary-clock-undriven` and
 the walls of `IGNORED_ON_COMPOSITION` (a virtual sequence, a test's own
 sequence, the automatic-sequence settings, a VIP agent) stood on quick-uvm <
-1.4.0 only, and scenario 21 was run against both generators. Since 30 Nov
-2026 the minimum supported quick-uvm is **1.4.0** (`MIN_GENERATOR` in
-`src/quickuvm.ts`; an older generator is warned about and refused for
-"Generate testbench"), so both went:
+1.4.0 only, and scenario 21 was run against both generators. On 30 Nov
+2026 the minimum supported quick-uvm became **1.4.0** (D29; **1.5.0** since 2
+Dec 2026, D30 — `MIN_GENERATOR` in `src/quickuvm.ts`; an older generator is
+warned about and refused for "Generate testbench"), so both went:
 
 - there is no `boundary-clock-undriven` finding; scenario 21 of
   `npm run test:e2e` asserts that the generated top declares the boundary
   agents' `clk` over clocked blocks (QuickUVM#140 fixed);
 - the mutations write a virtual sequence, a test's own sequence, the
   automatic-sequence settings and a VIP agent on a composition, and the panel
-  offers them; scenario 21 asserts that 1.4.0 renders each, with a control
+  offers them; scenario 21 asserts that the generator renders each, with a control
   on an ordinary bench;
 - the version machinery (`setGeneratorVersion` / `generatorAtLeast`, the
   host's probe, `config/full.generator`) stays for a future rule about a
-  generator defect; an unknown version is judged as 1.4.0.
+  generator defect; an unknown version is judged as the minimum.
 
 - What 1.4.0 REFUSES of the same things is Architect's to refuse or report
   (found by the adversarial review of the limit; each asked of 1.4.0 in
@@ -52,7 +52,8 @@ sequence, the automatic-sequence settings, a VIP agent) stood on quick-uvm <
   like another generated file, the top's clock unit against its clocked
   blocks', and a VIP agent whose interface takes a reset — the last also on a
   flat bench without a top-driven reset, and also for a VIP from an OLDER
-  generator, which 1.4.0 lets through ("is not judged") and which then hangs.
+  generator, which 1.4.0 let through ("is not judged") and which then hung;
+  1.5.0 reads such a VIP's interface itself (QuickUVM#147).
 - The panel says that a test naming its own sequence runs only that, and
   offers `<top>_vseq` in the Vseq row.
 

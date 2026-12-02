@@ -478,7 +478,7 @@ function planPerClock(
     // ALWAYS a reset list under a clock list — even for one reset: only a list
     // entry can say which clock its release is synchronised to (quick-uvm 1.1.0
     // also generated NO reset for the plain mapping without `external: true`
-    // there; 1.4.0, the minimum, infers it — the list stays for the clock). `resetAsList`
+    // there; every supported quick-uvm infers it — the list stays for the clock). `resetAsList`
     // names the first entry after `dut.reset` and takes over from the
     // `external: true` that `setDut` wrote (a list is always top-driven).
     text = ops.resetAsList(text);

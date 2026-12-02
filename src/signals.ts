@@ -107,7 +107,7 @@ function resetDomains(cfg: QuvmConfig): Domains {
   // `external: true` is external to the AGENTS — the testbench top generates
   // the reset (D25); it does not mean "not driven by the bench". Left unset with
   // no agent declaring the port, it is the same to quick-uvm >= 1.2.0, under a
-  // clock list too (re-probed on 1.4.0, the minimum: 1.1.0 generated NO reset
+  // clock list too (re-probed on 1.4.0: 1.1.0 generated NO reset
   // there, and this row said "NOT GENERATED")
   // the generator's own rule (`resetDriver`): not next to a `reset_port`, not on
   // a combinational DUT or a subsystem top (review)

@@ -1281,7 +1281,7 @@ function packagedReplicasGuarded(text: string, out: string): string {
   const fresh = replicasWherePackaged(configOf(parse(out))).filter((a) => !had.has(a));
   if (fresh.length) {
     throw new Error(
-      `\`replicas\` on agent${fresh.length > 1 ? "s" : ""} ${fresh.map((a) => `"${a}"`).join(", ")} needs the flat layout — the packaged env does not carry the per-replica components (quick-uvm 1.4.0 refuses it; 1.3.0 generated a bench that did not compile)`
+      `\`replicas\` on agent${fresh.length > 1 ? "s" : ""} ${fresh.map((a) => `"${a}"`).join(", ")} needs the flat layout — the packaged env does not carry the per-replica components (quick-uvm refuses it)`
     );
   }
   return out;
@@ -2917,7 +2917,7 @@ export function setBenchField(
     // who drives the reset depends on the kind (see `resetNeedsExternal`): a
     // bench / vip with a reset port nobody declares carries `external: true`; a
     // selftest does not (quick-uvm 1.1.0 hung it — its top never connected the
-    // reset its drivers waited on; 1.4.0, the minimum, generates the same bench
+    // reset its drivers waited on; quick-uvm since 1.4.0 generates the same bench
     // with the flag or without, so it is only dropped, never refused). Only the
     // single mapping is touched.
     const resetNode = doc.getIn(["reset"], true);
@@ -3592,8 +3592,8 @@ export function addResetDomain(text: string, name: string): string {
  * Declares the single reset as a ONE-entry domain list (docs/08 R24): under a
  * clock LIST only a list entry says which clock the reset's release follows.
  * (quick-uvm 1.1.0's multi-domain path also read only a reset list or
- * `external: true`, and generated NO reset for the plain mapping, exit 0; 1.4.0,
- * the minimum, infers it.) The entry is named after
+ * `external: true`, and generated NO reset for the plain mapping, exit 0; every
+ * supported quick-uvm infers it.) The entry is named after
  * `dut.reset` and carries the mapping's polarity. No-op (the same text) on a
  * list, and without a `dut.reset`. Like `addResetDomain`: `external: true` on
  * the mapping is DROPPED, losslessly (under a list tb_top declares and drives
@@ -4612,10 +4612,10 @@ function flowPortMaps(agent: YAMLMap): void {
  * cannot connect one (a composition's top is a shell without a reset). From the
  * manifest's `reset:` (quick-uvm >= 1.4.0 writes it), else from the header of
  * the generated `<interface>.sv` next to the manifest (`interfaceText`): an
- * OLDER manifest says nothing, and a VIP it describes may still take a reset —
- * 1.4.0 lets that through ("is not judged"), the port floats, and every sequence
- * on the agent waits for it forever (review of #91). Undefined when neither
- * says: nothing is claimed.
+ * OLDER manifest says nothing, and a VIP it describes may still take a reset.
+ * quick-uvm reads it the same way since 1.5.0 (QuickUVM#147; 1.4.0 let such a
+ * VIP through, the port floated, and every sequence on the agent waited for it
+ * forever — review of #91). Undefined when neither says: nothing is claimed.
  */
 export function vipAgentReset(
   manifestText: string,
@@ -4704,9 +4704,12 @@ export interface VipResetConflict {
  *   - `takes-none` — the interface takes NO reset, the bench connects one:
  *     `.<reset>(<reset>)` on a port the VIP's `(input clk)` does not have;
  *   - `name-differs` — both have a reset, by different names: the same.
- * quick-uvm 1.4.0 refuses the first two for a VIP whose manifest says so, and
- * neither of the last two (exit 0, a bench that does not elaborate — probed Dec
- * 2026). What the bench connects mirrors the generator's templates: `top.sv.j2`
+ * quick-uvm refuses all four since 1.5.0 (QuickUVM#147; 1.4.0 refused the first
+ * two for a VIP whose manifest says so, and generated the last two, exit 0 —
+ * `takes-none` compiled: it does not elaborate; `name-differs` read in tb_top
+ * only). The rule stays, to refuse BEFORE the agent is written; `test:e2e`
+ * scenario 24 asks the generator for each shape. What the bench connects mirrors
+ * the generator's templates: `top.sv.j2`
  * the single top-driven reset or the agent's entry of a reset list (by its
  * `reset:`, else by its clock, else the first), `selftest_top.sv.j2` the
  * top-driven `dut.reset` only — it has no multi-domain path.
@@ -4755,18 +4758,17 @@ function benchInterfaceReset(cfg: QuvmConfig, agent: QuvmAgent | null): string |
   if ((cfg as { kind?: unknown }).kind === "selftest") {
     return driver === "top" ? dutReset : null;
   }
-  if (driver === "top") {
-    return dutReset;
-  }
-  if (driver !== "list") {
-    return null;
-  }
+  // A reset LIST is asked first: the generator connects the agent's entry to
+  // its interface whatever `dut.reset` says (`effective_resets`). `resetDriver`
+  // answers `none` for `dut.reset: ''` and for a combinational DUT — that is
+  // about the DUT's port, not about the interfaces (review of D30, probed on
+  // 1.5.0: a VIP with `rst_n` generates there, a VIP without a reset is refused).
   const list = (Array.isArray(cfg.reset) ? cfg.reset : []).filter(
     (r): r is { name: string; clock?: unknown } =>
       r !== null && typeof r === "object" && typeof (r as { name?: unknown }).name === "string"
   );
   if (!list.length) {
-    return null;
+    return driver === "top" ? dutReset : null;
   }
   const own = agent && typeof agent.reset === "string" ? agent.reset : undefined;
   if (own) {

@@ -36,7 +36,7 @@ the single-reset mapping has exactly three shapes, two of which work:
 |---|---|---|
 | `reset: {external: true}` | `logic rst_n;`, a generated `initial` block (assert, 5 clocks, deassert — the polarity follows `active_low`), every interface declared `(input clk, input rst_n)`, drivers/monitors wait for the release | **what Architect writes** |
 | not external, an agent declares the port (`ports.inputs`) | the port is a field of that agent's sequence item, driven like any stimulus; the DUT is wired to that agent's interface | legal, hand-written only (it is the shape of quick-uvm's own `init` scaffold) |
-| not external, **no** agent declares the port | 1.1.0: `.rst_n(<first agent>_if_inst.rst_n)` — a signal that interface does not have. `generate` exits 0; **elaboration fails**. Since 1.2.0 (QuickUVM#119): with `external` UNSET the top-driven reset is inferred (on 1.4.0, the minimum, byte for byte the first row); an explicit `external: false` is **refused** ("driven by nobody") | unset: the first row's bench; explicit `false`: the `reset-undriven` finding |
+| not external, **no** agent declares the port | 1.1.0: `.rst_n(<first agent>_if_inst.rst_n)` — a signal that interface does not have. `generate` exits 0; **elaboration fails**. Since 1.2.0 (QuickUVM#119): with `external` UNSET the top-driven reset is inferred (re-probed on 1.4.0: byte for byte the first row); an explicit `external: false` is **refused** ("driven by nobody") | unset: the first row's bench; explicit `false`: the `reset-undriven` finding |
 
 Architect keeps the reset pin out of every agent (the role above), so the third
 shape is what *every* Architect bench with a reset used to be — including the
@@ -64,7 +64,7 @@ The walls around it, all from the generator:
   `dut.reset` must be `''` or name that port.
 - `kind: selftest` + `external: true` was **accepted and hung** on 1.1.0: the
   DUT-less top instantiated the interfaces with the clock only, while they
-  took a `rst_n` input and the drivers waited for it. On 1.4.0 a selftest
+  took a `rst_n` input and the drivers waited for it. On 1.4.0 and 1.5.0 a selftest
   WITH a `dut:` and `external: true` generates byte for byte the bench
   without the key (the top declares and drives `rst_n`, the interface takes
   it, the driver waits on it), so it is no longer refused here; a selftest
@@ -78,7 +78,7 @@ The walls around it, all from the generator:
   reset connection at all in the subsystem top (the port floats — no error);
   with `external: true` the top declares, drives and connects `<subenv>_<reset>`.
 
-`setDut` still writes the flag although 1.4.0, the minimum (D29), infers it:
+`setDut` still writes the flag although every supported quick-uvm infers it:
 explicit, it means the same on every generator. Who drives the reset is the
 generator's rule, mirrored once (`resetDriver` in `src/quickuvm.ts`, from
 quick-uvm 1.4.0's `_reset_has_no_driver` / `_infer_reset_driver`, values
@@ -204,7 +204,7 @@ Implementation (Jul 2026, the `createSubenv` action):
   the shell** (`setDut`): it sets the name, and says that the clock and the
   reset it asked about were not written;
 - **the shell gives the top's own agents a clock** over clocked blocks too:
-  quick-uvm 1.4.0 — the minimum the extension supports — declares the
+  quick-uvm declares, since 1.4.0, the
   boundary agents' `clk` in the generated top (QuickUVM#140). quick-uvm 1.3.0
   declared that net only when a composed block was combinational, and over
   sequential blocks — what the skeletons of "Create subenv" are — the bench
@@ -345,7 +345,7 @@ out-of-band), making QuickUVM's fail-closed contract visible.
 not empty hooks: the generator writes a body there from the configuration
 — the DUT instance in `tb_top.sv` (`dut_connections`), the DUT stub
 (`dut_logic`), the predictor (`prediction_logic`), the clock and reset
-generators. quick-uvm 1.4.0 — the minimum the extension supports — records
+generators. quick-uvm, since 1.4.0, records
 what it generated in each such section (`quickuvm_sections.json` next to the
 files, arcadie-cracan/QuickUVM#139): a body still as it was generated follows
 the configuration at the next generation, an edited one is kept and named in

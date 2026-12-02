@@ -3637,8 +3637,7 @@ test("composition: what the panel does not offer is what the mutation refuses, w
 
 test("composition: what a composition's top takes since quick-uvm 1.4.0 is no wall; what the generator refuses still is", () => {
   // up to 1.3.0 a composition left these out without a word, and they were walls
-  // of their own; quick-uvm 1.4.0 (QuickUVM#144), the extension's minimum,
-  // generates them
+  // of their own; quick-uvm 1.4.0 (QuickUVM#144) and later generate them
   const b = (cfg) => ops.compositionBlockers(cfg);
   assert.deepEqual(b({ virtual_sequences: [{ name: "v", body: [] }, { name: "w" }] }), []);
   assert.deepEqual(b({ tests: [{ name: "t", vseq: "v" }, { name: "u", sequence: { agent: "a", name: "s" } }] }), []);
@@ -3675,7 +3674,7 @@ test("composition: what a composition's top takes since quick-uvm 1.4.0 is no wa
   assert.equal(ops.parseQuvm(ops.setBenchField(composed, "auto_virtual_sequences", false)).auto_virtual_sequences, false);
   assert.deepEqual(ops.compositionBlockers(ops.parseQuvm(t)), []);
   // ...on every version said: unknown and older are judged as the minimum
-  for (const ver of [null, "1.3.0", "1.2.0"]) {
+  for (const ver of [null, "1.4.0", "1.3.0", "1.2.0"]) {
     withGenerator(ver, () => {
       assert.equal(ops.compositionRefusal(ran), null, String(ver));
       assert.ok(ops.addVirtualSequence(composed, vseq).includes("both"), String(ver));
@@ -3813,7 +3812,7 @@ function withGenerator(version, fn) {
 }
 
 test("generator version: read from what quick-uvm prints, compared as numbers; unknown and older are judged as the minimum", () => {
-  assert.equal(ops.MIN_GENERATOR, "1.4.0");
+  assert.equal(ops.MIN_GENERATOR, "1.5.0");
   assert.equal(ops.parseGeneratorVersion("quick-uvm, version 1.4.0"), "1.4.0");
   assert.equal(ops.parseGeneratorVersion("-c, version 1.10.2\r\n"), "1.10.2");
   assert.equal(ops.parseGeneratorVersion("1.3.0"), "1.3.0");
@@ -3823,28 +3822,29 @@ test("generator version: read from what quick-uvm prints, compared as numbers; u
   // unknown: the minimum's rules, and nothing to refuse
   assert.equal(ops.generatorVersion(), null);
   assert.equal(ops.generatorBelowMinimum(), null);
-  assert.ok(ops.generatorAtLeast(1, 0) && ops.generatorAtLeast(1, 4), "unknown is judged as 1.4.0");
-  assert.ok(!ops.generatorAtLeast(1, 4, 1) && !ops.generatorAtLeast(1, 5), "...and as nothing newer");
-  withGenerator("1.4.0", () => {
-    assert.equal(ops.generatorVersion(), "1.4.0");
+  assert.ok(ops.generatorAtLeast(1, 0) && ops.generatorAtLeast(1, 4) && ops.generatorAtLeast(1, 5), "unknown is judged as 1.5.0");
+  assert.ok(!ops.generatorAtLeast(1, 5, 1) && !ops.generatorAtLeast(1, 6), "...and as nothing newer");
+  withGenerator("1.5.0", () => {
+    assert.equal(ops.generatorVersion(), "1.5.0");
     assert.equal(ops.generatorBelowMinimum(), null);
-    assert.ok(ops.generatorAtLeast(1, 4) && ops.generatorAtLeast(1, 3, 9) && ops.generatorAtLeast(0, 9));
-    assert.ok(!ops.generatorAtLeast(1, 4, 1) && !ops.generatorAtLeast(1, 5) && !ops.generatorAtLeast(2, 0));
+    assert.ok(ops.generatorAtLeast(1, 5) && ops.generatorAtLeast(1, 4, 9) && ops.generatorAtLeast(0, 9));
+    assert.ok(!ops.generatorAtLeast(1, 5, 1) && !ops.generatorAtLeast(1, 6) && !ops.generatorAtLeast(2, 0));
   });
-  // older: said (the host refuses to run it), and judged as the minimum
-  for (const old of ["1.3.0", "1.2.0", "0.9.2", "1.3.9"]) {
+  // older — the previous minimum included: said (the host refuses to run it),
+  // and judged as the minimum
+  for (const old of ["1.4.0", "1.4.9", "1.3.0", "1.2.0", "0.9.2"]) {
     withGenerator(old, () => {
       assert.equal(ops.generatorBelowMinimum(), old);
-      assert.ok(ops.generatorAtLeast(1, 4), old);
-      assert.ok(!ops.generatorAtLeast(1, 5), old);
+      assert.ok(ops.generatorAtLeast(1, 5), old);
+      assert.ok(!ops.generatorAtLeast(1, 6), old);
     });
   }
-  // 1.10 is after 1.4: numbers, not text
-  withGenerator("1.10.0", () => assert.ok(ops.generatorAtLeast(1, 5) && !ops.generatorBelowMinimum()));
+  // 1.10 is after 1.5: numbers, not text
+  withGenerator("1.10.0", () => assert.ok(ops.generatorAtLeast(1, 6) && !ops.generatorBelowMinimum()));
   withGenerator("2.0.0", () => assert.ok(ops.generatorAtLeast(1, 9)));
   // it says whether what is KNOWN changed — the host re-checks only then
-  assert.equal(ops.setGeneratorVersion("1.4.0"), true);
-  assert.equal(ops.setGeneratorVersion("quick-uvm, version 1.4.0"), false);
+  assert.equal(ops.setGeneratorVersion("1.5.0"), true);
+  assert.equal(ops.setGeneratorVersion("quick-uvm, version 1.5.0"), false);
   assert.equal(ops.setGeneratorVersion("garbage"), true, "unreadable is unknown");
   assert.equal(ops.setGeneratorVersion(null), false);
 });
@@ -3859,34 +3859,38 @@ test("generator version (review): strict reading — the word `version`, or the 
   assert.equal(ops.parseGeneratorVersion("v1.4.0"), "1.4.0");
   // pre-releases come BEFORE their release: they may not have the fix — one of
   // the minimum is below the minimum, one of a later release is before it
-  for (const pre of ["1.4.0rc1", "1.4.0.dev3", "1.4.0-beta", "1.4.0a1", "quick-uvm, version 1.4.0rc2"]) {
+  for (const pre of ["1.5.0rc1", "1.5.0.dev3", "1.5.0-beta", "1.5.0a1", "quick-uvm, version 1.5.0rc2"]) {
     withGenerator(pre, () => {
-      assert.ok(ops.generatorVersion().startsWith("1.4.0"), pre);
+      assert.ok(ops.generatorVersion().startsWith("1.5.0"), pre);
       assert.equal(ops.generatorBelowMinimum(), ops.generatorVersion(), pre);
     });
   }
-  for (const pre of ["1.5.0rc1", "1.5.0.dev3", "1.5.0-beta"]) {
+  for (const pre of ["1.6.0rc1", "1.6.0.dev3", "1.6.0-beta"]) {
     withGenerator(pre, () => {
       assert.equal(ops.generatorBelowMinimum(), null, pre);
-      assert.equal(ops.generatorAtLeast(1, 5), false, pre);
-      assert.equal(ops.generatorAtLeast(1, 4, 9), true, pre);
+      assert.equal(ops.generatorAtLeast(1, 6), false, pre);
+      assert.equal(ops.generatorAtLeast(1, 5, 9), true, pre);
     });
   }
   // local and post builds are the release
-  for (const rel of ["1.4.0+g12ab", "1.4.0.post1", "1.4.0"]) {
+  for (const rel of ["1.5.0+g12ab", "1.5.0.post1", "1.5.0"]) {
     withGenerator(rel, () => assert.equal(ops.generatorBelowMinimum(), null, rel));
   }
-  for (const rel of ["1.5.0+g12ab", "1.5.0.post1", "1.5.0"]) {
-    withGenerator(rel, () => assert.equal(ops.generatorAtLeast(1, 5), true, rel));
+  // ...of an older release too: still below the minimum
+  for (const rel of ["1.4.0+g12ab", "1.4.0.post1"]) {
+    withGenerator(rel, () => assert.equal(ops.generatorBelowMinimum(), rel, rel));
+  }
+  for (const rel of ["1.6.0+g12ab", "1.6.0.post1", "1.6.0"]) {
+    withGenerator(rel, () => assert.equal(ops.generatorAtLeast(1, 6), true, rel));
   }
   // the patch number counts, both ways
-  withGenerator("1.4.2", () => {
-    assert.ok(ops.generatorAtLeast(1, 4, 2) && ops.generatorAtLeast(1, 4, 1));
-    assert.ok(!ops.generatorAtLeast(1, 4, 3));
+  withGenerator("1.5.2", () => {
+    assert.ok(ops.generatorAtLeast(1, 5, 2) && ops.generatorAtLeast(1, 5, 1));
+    assert.ok(!ops.generatorAtLeast(1, 5, 3));
   });
   // a changed suffix is a changed version
-  ops.setGeneratorVersion("1.4.0rc1");
-  assert.equal(ops.setGeneratorVersion("1.4.0"), true);
+  ops.setGeneratorVersion("1.5.0rc1");
+  assert.equal(ops.setGeneratorVersion("1.5.0"), true);
   ops.setGeneratorVersion(null);
 });
 
@@ -3895,7 +3899,7 @@ test("composition (review of #91): the walls that are left are the generator's o
   const composed = ops.createSubenvs(bench, COMP_SUBS);
   const pure = ops.createSubenvs(ops.setDut(ops.newConfigText("sys"), DUT), COMP_SUBS); // no agent of its own
   const vseq = (name) => ({ name, mode: "parallel", steps: [{ agent: "cmd", sequence: "cmd_seq" }] });
-  withGenerator("1.4.0", () => {
+  withGenerator("1.5.0", () => {
     // `auto_virtual_sequences: false` and no agent that sends: tests with nothing to start
     assert.throws(() => ops.setBenchField(pure, "auto_virtual_sequences", false), /test "sys_test" with nothing to start/);
     assert.match(ops.autoVseqOffBlocker(ops.parseQuvm(pure)), /^not on this composition — /);
@@ -3940,7 +3944,7 @@ test("composition (review of #91): the walls that are left are the generator's o
     assert.equal(ops.compositionStimulusNote(ops.parseQuvm(bench)), null);
   });
   // unknown and older are judged as the minimum
-  for (const ver of [null, "1.3.0"]) {
+  for (const ver of [null, "1.4.0", "1.3.0"]) {
     withGenerator(ver, () => {
       assert.match(ops.autoVseqOffBlocker(ops.parseQuvm(pure)), /^not on this composition — /, String(ver));
       assert.ok(ops.compositionStimulusNote(ops.parseQuvm(composed)), String(ver));
@@ -3984,7 +3988,7 @@ test("composition (review of #91): the clock units of a composition's top and it
   const ps = { dut: { name: "blk", clock: "clk", reset: "rst_n" }, clock: { period: 4000, unit: "ps" }, agents: [{ name: "a" }] };
   const ns = { ...ps, clock: { period: 10, unit: "ns" } };
   const comb = { dut: { name: "c", combinational: true }, agents: [{ name: "b" }] };
-  withGenerator("1.4.0", () => {
+  withGenerator("1.5.0", () => {
     assert.deepEqual(ops.compositionClockUnitMismatch(top, { p1: ps, c1: ps }), { top: "ns", blocks: "ps" });
     assert.equal(ops.compositionClockUnitMismatch(top, { p1: ns, c1: ns }), null);
     // a block with no `clock:` is in ns (the default)
@@ -4024,7 +4028,7 @@ test("vipAgentReset: from the manifest of a 1.4.0 VIP, from the interface of an 
   assert.equal(ops.vipAgentReset(manifest(), "io", "interface io_if (input clock);"), undefined);
 });
 
-test("vipResetConflict: a VIP and its consumer agree on the reset, both ways and by name (quick-uvm 1.4.0 checks one)", () => {
+test("vipResetConflict: a VIP and its consumer agree on the reset, both ways and by name (the refusals of quick-uvm 1.5.0)", () => {
   const bench = (extra = {}, dut = {}) => ({
     dut: { name: "buf", clock: "clk", reset: "rst_n", ...dut },
     agents: [{ name: "io", from_vip: "vip/gen/iovip.qvip" }],
@@ -4036,9 +4040,9 @@ test("vipResetConflict: a VIP and its consumer agree on the reset, both ways and
   const none = { "dut.reset ''": bench({}, { reset: "" }), combinational: bench({}, { combinational: true, reset: "" }), "external: false": bench({ reset: { external: false } }) };
   for (const [what, cfg] of Object.entries(drives)) {
     assert.equal(kind(cfg, "rst_n"), null, what);
-    // the reverse: the VIP's interface takes NO reset, the top drives one — 1.4.0 exits 0
+    // the reverse: the VIP's interface takes NO reset, the top drives one (1.4.0 exited 0)
     assert.deepEqual(ops.vipResetConflict(cfg, null, io), { kind: "takes-none", bench: "rst_n" }, what);
-    // by name: the VIP's `rst_n` against the bench's `arst_n` — 1.4.0 exits 0 too
+    // by name: the VIP's `rst_n` against the bench's `arst_n` (1.4.0 exited 0 too)
     const renamed = JSON.parse(JSON.stringify(cfg).replaceAll('"rst_n"', '"arst_n"'));
     assert.deepEqual(ops.vipResetConflict(renamed, "rst_n", io), { kind: "name-differs", bench: "arst_n" }, what);
   }
@@ -4066,6 +4070,20 @@ test("vipResetConflict: a VIP and its consumer agree on the reset, both ways and
   assert.equal(kind(st, null), null);
   assert.equal(kind(st, "rst_n"), "needs-reset");
   assert.equal(kind({ ...drives["external: true"], kind: "selftest" }, null), "takes-none");
+  // (review of D30) a reset LIST reaches the interfaces whatever `dut.reset`
+  // says: `resetDriver` answers `none` for `dut.reset: ''` and a combinational
+  // DUT, which is about the DUT's port. Judged by it, a VIP with a reset was
+  // refused (it generates) and a VIP without one was let through (refused by
+  // the generator) — probed on 1.5.0, both ways
+  for (const dut of [{ reset: "" }, { combinational: true, reset: "" }]) {
+    const listed = bench({ reset: [{ name: "rst_n", clock: "clk" }] }, dut);
+    assert.equal(kind(listed, "rst_n"), null, JSON.stringify(dut));
+    assert.deepEqual(ops.vipResetConflict(listed, null, io), { kind: "takes-none", bench: "rst_n" }, JSON.stringify(dut));
+    assert.deepEqual(ops.vipResetConflict(listed, "arst_n", io), { kind: "name-differs", bench: "rst_n" }, JSON.stringify(dut));
+    // ...except on a selftest, whose top connects no list
+    assert.equal(kind({ ...listed, kind: "selftest" }, null), null, JSON.stringify(dut));
+    assert.equal(kind({ ...listed, kind: "selftest" }, "rst_n"), "needs-reset", JSON.stringify(dut));
+  }
   // a composition's top has no reset to give, whatever it says
   const composed = bench({ reset: { external: true }, subenvs: [{ name: "p1", config: "p.yaml" }, { name: "c1", config: "c.yaml" }] });
   assert.equal(kind(composed, "rst_n"), "composition");

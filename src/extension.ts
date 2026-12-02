@@ -797,7 +797,7 @@ export function activate(context: vscode.ExtensionContext): void {
   // copy of the rules is told HERE, before anything is re-checked; the webviews
   // get it on `config/full`, which the refresh below posts.
   // A quick-uvm older than the minimum is said once per version: the rules are
-  // 1.4.0's, and "Generate testbench" refuses to run it (src/generate.ts).
+  // the minimum's, and "Generate testbench" refuses to run it (src/generate.ts).
   let warnedOld: string | null = null;
   const warnOldGenerator = (): void => {
     const old = generatorBelowMinimum();

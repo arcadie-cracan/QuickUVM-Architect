@@ -186,8 +186,8 @@ test("review: under a single clock / reset an agent's own key is flagged — the
 });
 
 test("review: a clock list with a plain reset mapping generates the reset (quick-uvm 1.1.0 did not)", () => {
-  // 1.1.0 generated NO reset there and the row said "NOT GENERATED"; 1.4.0, the
-  // minimum, generates the `external: true` bench (re-probed, Dec 2026)
+  // 1.1.0 generated NO reset there and the row said "NOT GENERATED"; 1.4.0 and
+  // later generate the `external: true` bench (re-probed, Dec 2026)
   const cfg = {
     dut: { name: "d", clock: "a_clk", reset: "rst_n" },
     clock: [{ name: "a_clk" }, { name: "b_clk" }],

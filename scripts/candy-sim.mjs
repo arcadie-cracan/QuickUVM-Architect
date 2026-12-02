@@ -75,8 +75,8 @@ function quickUvm(args, cwd) {
   }
   return r;
 }
-// the benches are folded by the extension's rules, which are quick-uvm 1.4.0's
-// (its minimum, decision D29): an older generator would build them otherwise
+// the benches are folded by the extension's rules, which are those of its
+// minimum quick-uvm (`MIN_GENERATOR`): an older generator would build them otherwise
 const GEN = ops.parseGeneratorVersion(quickUvm(["--version"], tmp).stdout ?? "");
 ops.setGeneratorVersion(GEN);
 if (!GEN || ops.generatorBelowMinimum()) {
