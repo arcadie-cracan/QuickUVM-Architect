@@ -2575,8 +2575,12 @@ export class Actions {
       },
       {
         seqKind: "nested",
-        label: vscode.l10n.t("Nested (a sequence of sequences)"),
-        detail: vscode.l10n.t("starts other sequences of this agent, in order"),
+        // the SAME words as the Kind row of the panel (`SEQUENCE_KIND_OPTIONS`
+        // in inspector-view.ts): the two said different things about one choice.
+        // The other kinds differ only by the panel's gloss ("Directed (you write
+        // the body)"), which this list says in its detail line.
+        label: vscode.l10n.t("Nested (starts other sequences)"),
+        detail: vscode.l10n.t("a sequence of this agent's sequences, started in order"),
       },
     ];
   }

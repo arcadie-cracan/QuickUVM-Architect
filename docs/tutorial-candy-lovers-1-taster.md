@@ -68,7 +68,8 @@ yummy. The colour and the sugar change nothing — they exist to be covered.
 
 ## 0. Start the Extension Development Host
 
-In VS Code, with the extension's repository open, pick the launch configuration
+In VS Code, with the extension's repository open and built (the index says how:
+[Before you start](tutorial-candy-lovers.md#before-you-start)), pick the launch configuration
 whose name starts with **"Run the extension (candy 1: jelly_bean_taster)"** in
 **Run and Debug** and press F5. A new window opens on `examples-candy/taster/`, with
 `quickuvm.top = jelly_bean_taster` preset.
@@ -87,8 +88,10 @@ means the **Properties** section of that side bar — the only inspector.
    `jelly_bean_taster` under it shows the same module from the inside — its
    ports as flags around an empty interior. The steps below work there too; the
    figures show the symbol.)
-2. In Properties, press **"Set as DUT"**. Confirm the clock (`clk`) and the reset
-   (`rst_n`, active low) it proposes.
+2. In Properties, press **"Set as DUT"**. A list titled **"Set as DUT:
+   jelly_bean_taster"** opens at the top of the window with what the extension
+   proposes — the clock (`clk`) and the reset (`rst_n`, active low) — already
+   ticked. Press Enter to confirm.
 
 The file `jelly_bean_taster.quickuvm.yaml` appears next to the design:
 
@@ -106,7 +109,10 @@ reset:
 
 `reset: external: true` says that the generated testbench top drives the reset;
 it is derived, not asked (the reset pin never belongs to an agent). The test
-`jelly_bean_taster_test` comes with the new file.
+`jelly_bean_taster_test` comes with the new file. So do three things the
+listing leaves out, because no step asks about them: a comment header, the
+project's name (`project:`) and a clock of 10 ns (`clock:`). Step 8 shows the
+file whole.
 
 ![The taster's symbol after "Set as DUT": clk and rst_n carry the clock and reset roles, the five data pins are still unmapped.](tutorial-shots/candy/1-01-set-as-dut.png)
 
@@ -234,11 +240,14 @@ properties.
 1. **"Add sequence…"** → name `one_bean` → kind **Random** → number of items `1`.
 2. **"Add sequence…"** → name `same_flavor_run` → kind **Directed** → number of
    items `4`.
-3. **"Add sequence…"** → name `gift_box` → kind **Nested (a sequence of
+3. **"Add sequence…"** → name `gift_box` → kind **Nested (starts other
    sequences)**. A list of the agent's plain sequences appears, both ticked:
    untick `one_bean`, keep `same_flavor_run`, confirm.
 4. The gift box should hold three runs. In its **Steps** field type
    `same_flavor_run, same_flavor_run, same_flavor_run`.
+
+In the panel, afterwards, a sequence's count is the row **Items**, and each
+kind carries a short gloss — "Directed (you write the body)".
 
 <!-- listing: sequences -->
 ```yaml
@@ -303,7 +312,8 @@ The gesture wrote two entries, and a message says why: declaring `analysis:`
 ends the inference, so the collector QuickUVM had inferred on `jb` is declared
 with the new scoreboard, which takes the place of the inferred `sbd`.
 
-A scoreboard with a source and no monitor is **single-stream**: each transaction
+A scoreboard with a source and no monitor is **single-stream** (its box says
+so): each transaction
 the agent's monitor publishes carries the recipe *and* the taste, a predictor
 computes the taste the recipe should have, a comparator compares. The generated
 files are `jelly_bean_taster_scoreboard.svh`, `…_predictor.svh`,
@@ -413,7 +423,7 @@ Where each of the original's classes went:
 | `jelly_bean_transaction` | `jb_seq_item.svh` |
 | the three sequences | `one_bean.svh`, `same_flavor_run.svh`, `gift_box.svh` (and the default `jb_seq.svh`) |
 | `jelly_bean_if` | `jb_if.sv` |
-| sequencer, driver, monitor, agent | `jb_sequencer.svh`, `jb_driver.svh`, `jb_monitor.svh`, `jb_agent.svh` |
+| sequencer, driver, monitor, agent | `jb_sequencer.svh`, `jb_driver.svh`, `jb_monitor.svh`, `jb_agent.svh` (and the agent's configuration object, `jb_cfg.svh`) |
 | `jelly_bean_fc_subscriber` | `jb_cov.svh` |
 | `jelly_bean_scoreboard` and its subscriber | `jelly_bean_taster_scoreboard.svh`, `…_predictor.svh`, `…_comparator.svh`, `…_reference_model.svh` |
 | `jelly_bean_env` | `jelly_bean_taster_env.svh` (and `…_env_cfg.svh`) |
@@ -426,7 +436,8 @@ the bench compiles on its own; to simulate, the real `jelly_bean_taster.sv` is
 copied over it.
 
 > **The stub comes back.** Every "Generate testbench" writes the stub again
-> (your copy of the real file is kept next to it as `.bak`): copy the real
+> (your copy of the real file is kept next to it, as
+> `jelly_bean_taster.sv.bak.0` — then `.bak.1`, one more each time): copy the real
 > source over the stub **after** each generation, as the last thing before a
 > run. The marked sections are a different matter — those the generator keeps.
 
@@ -586,7 +597,9 @@ listed in `run.f`; `…_reference_model.svh` becomes the bridge that calls it.
 > this change**, and rightly: the existing `…_reference_model.svh` has your rule
 > of step 9 in its `prediction_logic` section, and the bridge that would replace
 > it has no such section. quick-uvm does not overwrite a file when a marked
-> section the user wrote would be lost. Keep the rule elsewhere if you want it,
+> section the user wrote would be lost. (The refused run has nevertheless
+> written the stub over `tb/jelly_bean_taster.sv` again.) Keep the rule
+> elsewhere if you want it,
 > delete `tb/jelly_bean_taster_reference_model.svh`, and generate again. (A
 > section you never edited is no obstacle: quick-uvm simply replaces the
 > file — since 1.4.0; 1.3.0 refused that case too.
@@ -600,6 +613,9 @@ listed in `run.f`; `…_reference_model.svh` becomes the bridge that calls it.
   *taste = (flavor == 4 && sour) ? 2 : 1;
   // pragma quickuvm custom reference_model end
 ```
+
+The C function receives the fields as numbers — the values of step 3's
+enumerations: flavour 4 is `CHOCOLATE`, taste 2 is `YUCKY`, 1 is `YUMMY`.
 
 (As generated, that section answers 0 — `UNKNOWN` — for every bean, so an
 unwritten C model fails by mismatching, not with the `UNFILLED_PREDICTOR` fatal

@@ -519,6 +519,32 @@ test("review: the scene's scoreboard ids are exactly scoreboardNodeIds (local + 
   assert.deepEqual(ids, ["sb:sbd", "xsb:x", "sb:sbd#2", null, "xsb:x#2"]);
 });
 
+test("student walk: a single-stream scoreboard's box says so; a two-stream one says its matching order", () => {
+  const cfg = {
+    ...CFG,
+    analysis: {
+      scoreboards: [
+        { name: "one", source: "cmd" },
+        { name: "two", source: "cmd", monitor: "rsp" },
+        { name: "ooo", source: "cmd", monitor: "rsp", match: "out_of_order", match_key: "id", max_latency: 4 },
+        { name: "said", source: "cmd", match: "in_order" },
+        { name: "odd", source: "cmd", match: "out_of_order" },
+      ],
+    },
+  };
+  const s = buildTbScene(cfg, "env", "demo.quickuvm.yaml");
+  const sub = (id) => nodeById(s, id).compartments.flatMap((c) => c.items);
+  // `in_order` under a single-stream scoreboard was a word about a comparison it
+  // does not make, and no step of a tutorial explained it
+  assert.deepEqual(sub("sb:one"), ["single-stream"]);
+  assert.deepEqual(sub("sb:two"), ["in_order"]);
+  assert.deepEqual(sub("sb:ooo"), ["out_of_order · key=id · latency≤4"]);
+  // a `match` WRITTEN on a single-stream entry is not hidden — the value
+  // quick-uvm accepts there (in_order) and the one it refuses
+  assert.deepEqual(sub("sb:said"), ["single-stream · in_order"]);
+  assert.deepEqual(sub("sb:odd"), ["single-stream · out_of_order"]);
+});
+
 test("docs/08 R13: the inline widgets — active on agents, match/latency on a two-stream named scoreboard, none on ghosts or single-stream", () => {
   const s = buildTbScene(CFG, "env", "demo.quickuvm.yaml");
   assert.deepEqual(nodeById(s, "agent:cmd").widgets, [

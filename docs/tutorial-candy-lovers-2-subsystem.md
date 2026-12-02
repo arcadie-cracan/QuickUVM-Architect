@@ -38,7 +38,8 @@ the clock and the reset; each has its own five data ports, with the prefixes
 ## 0. Start the Extension Development Host
 
 The launch configuration whose name starts with **"Run the extension (candy 2:
-jelly_bean_taster_subsystem)"**, F5. The new window opens on `examples-candy/subsystem/`.
+jelly_bean_taster_subsystem)"**, F5 — as in part 1's step 0. The new window opens on
+`examples-candy/subsystem/`.
 
 ---
 
@@ -48,7 +49,9 @@ jelly_bean_taster_subsystem)"**, F5. The new window opens on `examples-candy/sub
    instances opens as a **schematic**: the two tasters, the twelve ports of the
    subsystem as flags on the two sides.
 2. With nothing selected, press **"Set as DUT"** in Properties and confirm `clk`
-   and `rst_n`.
+   and `rst_n` (as in part 1's step 1: the list comes ticked, press Enter). The new file,
+   `jelly_bean_taster_subsystem.quickuvm.yaml`, comes as in part 1 with a first
+   test — `jelly_bean_taster_subsystem_test` — and `reset: external: true`.
 
 ![The subsystem's schematic after "Set as DUT": the two tasters, the subsystem's ports as flags, and the proposal strip above the canvas.](tutorial-shots/candy/2-01-subsystem.png)
 
@@ -119,8 +122,10 @@ entries, and two sets of generated classes (`jb1_driver.svh`, `jb2_driver.svh`,
 ## 3. A sequence for each stream
 
 Press **"Open verification view"**, double-click **Env**, and select the agent
-**jb1**. (Once the file is saved, a strip above the canvas offers to write the
-components QuickUVM infers into the YAML; leave it — step 5 declares them.) In
+**jb1**. (Once the file is saved, a strip above the canvas offers to write into
+the YAML the components QuickUVM infers — the scoreboard and the collector it
+adds by itself while the file has no `analysis:` block, part 1's step 5; leave
+it — step 5 declares them.) In
 the agent's properties open **Sequences (0)**:
 
 1. **"Add sequence…"** → name `two_beans` → kind **Random** → number of items `2`.
@@ -135,7 +140,7 @@ Select **jb2**:
       - { name: two_beans, count: 2 }
 ```
 
-(and `- { name: three_beans, count: 3 }` under `jb2`). The two sequences could
+(that under `jb1`, and `- { name: three_beans, count: 3 }` under `jb2`). The two sequences could
 not both be called `beans`: each becomes a class of that name, whichever agent
 runs it, and the editor refuses the second one.
 
@@ -153,7 +158,8 @@ sequence"**:
 3. run mode → **Parallel (fork…join)**;
 4. the sequence `jb1` runs → **`two_beans`**; the sequence `jb2` runs →
    **`three_beans`**. (This question is asked for an agent that has a library; the
-   first choice is always its default sequence.)
+   first choice is always its default sequence — `jb1_seq`, `jb2_seq`: the
+   random sequence every agent gets, part 1's step 4.)
 
 Then open **Tests** in Properties (nothing selected), press **"Add test…"**, name
 it **`recipe_test`**, and pick **`recipe_vseq`** in its **Vseq** row.
@@ -323,8 +329,11 @@ analysis:
   coverage: [ jb1, jb2 ]
 ```
 
-As in part 1, the two `prediction_logic` sections are yours to write before the
-bench can pass. With plain fields the rule reads, in
+As in part 1 (step 9), the two `prediction_logic` sections are yours to write
+before the bench can pass: as generated, each stops the simulation with
+`UVM_FATAL [UNFILLED_PREDICTOR]`. Replace the whole body of each section. This
+part has no enumerations, so the rule is written with the numbers of part 1's
+enumerations — flavour 4 is chocolate, taste 2 is yucky, 1 is yummy. In
 `tb/jelly_bean_taster_subsystem_taste1_sb_reference_model.svh`:
 
 <!-- seam: jelly_bean_taster_subsystem_taste1_sb_reference_model.svh:prediction_logic -->

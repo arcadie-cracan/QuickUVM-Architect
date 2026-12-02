@@ -73,7 +73,8 @@ written, the other read — and the adapter (step 6) is where that is said.
 ## 0. Start the Extension Development Host
 
 The launch configuration whose name starts with **"Run the extension (candy 3:
-jelly_bean_reg_taster)"**, F5. The new window opens on `examples-candy/registers/`.
+jelly_bean_reg_taster)"**, F5 — as in part 1's step 0. The new window opens on
+`examples-candy/registers/`.
 
 The folder's settings read the design from the `.sv` files at its top level
 only (`quickuvm.sourceGlob`): `ral/taster_reg_pkg.sv` is testbench code — it
@@ -84,7 +85,9 @@ imports `uvm_pkg` — and must not be parsed as part of the design.
 ## 1. The DUT and the bus agent
 
 1. In **Design Hierarchy**, click **"top module"** — the symbol of
-   `jelly_bean_reg_taster`; press **"Set as DUT"** and confirm `clk` and `rst_n`.
+   `jelly_bean_reg_taster`; press **"Set as DUT"** and confirm `clk` and `rst_n`
+   (as in part 1's step 1: the list comes ticked, press Enter). The new file comes with a first
+   test, `jelly_bean_reg_taster_test`.
 2. Select the seven data pins, Ctrl+clicking them in this order — `req`, `we`,
    `flavor`, `color`, `sugar_free`, `sour`, `taste` — and press **"Agent from
    selection (7)"**; name it **`bus`**.
@@ -96,7 +99,9 @@ imports `uvm_pkg` — and must not be parsed as part of the design.
 ## 2. Publish accesses, not clocks
 
 Press **"Open verification view"**, double-click **Env**, select the agent
-**bus**. In **Agent properties** open **All** and set **Emit when** to **`req`**.
+**bus**. In **Agent properties** open the group **All** (the keys used less
+often) and, in the list **Emit when** — it offers the agent's one-bit ports —
+choose **`req`**.
 
 <!-- listing: agent -->
 ```yaml
@@ -128,12 +133,15 @@ see an "access" on idle clocks too. With it, `bus_monitor.svh` publishes
 
 *Original: post 9.*
 
-Click an empty spot of the canvas; in Properties, under **Bench:
-jelly_bean_reg_taster**, the section **Register model** says "no register model
-(RAL)". Press **"Add register model…"**:
+Click an empty spot of the canvas: with nothing selected, Properties shows the
+bench, at any level of the verification view. Under **Bench:
+jelly_bean_reg_taster**, the section
+**Register model** says "no register model (RAL)" (RAL: UVM's register
+abstraction layer). Press **"Add register model…"**:
 
 1. RAL package → **`taster_reg_pkg`**
-2. `uvm_reg_block` class → **`taster_reg_block`**
+2. `uvm_reg_block` class → **`taster_reg_block`** (the row **Reg block**
+   afterwards)
 
 (The bus agent is not asked: there is one.)
 
@@ -199,7 +207,7 @@ makes.
 
 ## 5. A test for the register sequence
 
-Nothing selected → **Tests** → **"Add test…"** → **`recipe_reg_test`**.
+Nothing selected → open the section **Tests** → **"Add test…"** → **`recipe_reg_test`**.
 
 <!-- listing: final -->
 ```yaml
@@ -265,9 +273,10 @@ analysis:
 
 ## 6. The code that is yours
 
-Five marked sections, in four generated files. Each block below is the section
-whole, between its two marker lines; it survives every later "Generate
-testbench".
+Five marked sections, in four generated files. Each block below is a whole
+section, its two marker lines included: replace everything the generated file
+has from the `begin` line to the `end` line (its placeholder comments too). A
+section survives every later "Generate testbench".
 
 **The adapter** — `tb/reg_adapter.svh`. A register operation becomes one bus
 transaction, and back. This is the original's `reg2bus` / `bus2reg`, for this
@@ -368,7 +377,7 @@ testbench" writes the stub again — copy it last):
 xrun -uvm -access +rwc -top tb_top ../ral/taster_reg_pkg.sv -f run.f +UVM_TESTNAME=recipe_reg_test
 ```
 
-Three tests:
+Three tests, each run by giving its name to `+UVM_TESTNAME=`:
 
 - `jelly_bean_reg_taster_test` — a hundred random items; the scoreboard
   compares each one that carries a request.

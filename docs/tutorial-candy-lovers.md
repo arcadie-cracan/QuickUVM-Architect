@@ -18,6 +18,30 @@ what stays yours to write.
 | [2 — two tasters and a virtual sequence](tutorial-candy-lovers-2-subsystem.md) | `examples-candy/subsystem` | 7 (virtual sequence), 8 (configurations), 19 (analysis FIFO) |
 | [3 — the taster with registers](tutorial-candy-lovers-3-registers.md) | `examples-candy/registers` | 9 (register abstraction), with pointers to 16, 17 and 31 |
 
+## Before you start
+
+The steps are walked in an **Extension Development Host**: a second VS Code
+window in which the extension runs from its sources. To get one, clone this
+repository, run `npm install` and `npm run build` in it, install the design
+parser (`pip install pyslang`) and install `quick-uvm` from its own repository
+([QuickUVM](https://github.com/arcadie-cracan/QuickUVM): clone it and run
+`pip install .` there — the README's [Requirements](../README.md#requirements)
+say which version is needed), then open this repository's folder in VS Code. Each part then names a launch configuration:
+choose it in **Run and Debug** and press F5. The new window opens on that
+part's folder under `examples-candy/`, with the top module already set (the
+folder's `.vscode/settings.json`). The README's
+[Quickstart](../README.md#quickstart) has the commands of this repository;
+[setup-windows.md](setup-windows.md) has the whole setup on Windows.
+
+Two conventions hold in all three parts. A **YAML listing** under a step shows
+what that step adds, not the whole file (each part shows the whole file once,
+at the step that generates the testbench).
+A **code block that starts and ends with a `// pragma quickuvm custom …` line**
+is a whole marked section of a generated file, its two marker lines included:
+replace everything the generated file has between those two lines — the
+placeholder comments and, in a predictor, the `uvm_fatal` that stops an
+unwritten one.
+
 ## About the original, and what was reused
 
 The text and the figures of the original posts are © ClueLogic, LLC, and the
@@ -101,6 +125,17 @@ about UVM's register layer as such, and apply to its model unchanged.
 - The figures are captured from the extension's real webview on those same
   configurations (`npm run shots`).
 - The designs are parsed by the backend in `python -m pytest backend/tests`.
+- The three parts were read once by first-time readers that were not people:
+  three small language-model agents, each given the documents, the figures
+  and the fixture of one part and told to follow it as a student would — to
+  write down what they would click before seeing what a step writes, to
+  compare each figure with its text, to run the generator and edit the
+  generated files as told (2 December 2026). What they tripped on and a check
+  confirmed was corrected: a version number that read as the one to install,
+  a backup file under another name, a predictor section to be replaced whole,
+  numbers given without their meaning, two names for one choice, a word on
+  the scoreboard's box that no step explained. They could not click: a walk
+  in a VS Code window is still owed.
 - What none of this can do is run a simulator — see below.
 
 ## What was simulated
