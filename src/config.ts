@@ -904,8 +904,8 @@ function findingMessage(f: Finding): string {
     }
     case "replicas-packaged":
       return p.where === "composed"
-        ? vscode.l10n.t("Agent \"{0}\" has `replicas` / `instances`, and another bench composes this block: a composition carries one interface per block agent, whatever the block's own layout. quick-uvm 1.4.0 refuses the parent; 1.3.0 generated a bench that did not compile. Take the replicas away, or do not compose this block.", String(p.agent))
-        : vscode.l10n.t("Agent \"{0}\" has `replicas` / `instances` on a packaged bench: the packaged env package does not carry the per-replica components. quick-uvm 1.4.0 refuses it; 1.3.0 generated a bench that did not compile. Switch the layout to flat, or take the replicas away.", String(p.agent));
+        ? vscode.l10n.t("Agent \"{0}\" has `replicas` / `instances`, and another bench composes this block: a composition carries one interface per block agent, whatever the block's own layout. quick-uvm refuses the parent. Take the replicas away, or do not compose this block.", String(p.agent))
+        : vscode.l10n.t("Agent \"{0}\" has `replicas` / `instances` on a packaged bench: the packaged env package does not carry the per-replica components. quick-uvm refuses it. Switch the layout to flat, or take the replicas away.", String(p.agent));
     case "composition-refused": {
       const names = String(p.names ?? "");
       if (p.what === "idle") {

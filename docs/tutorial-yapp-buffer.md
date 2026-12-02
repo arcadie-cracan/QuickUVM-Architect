@@ -30,7 +30,7 @@ agents the exercise needs.
 | `out_ready` | in | backpressure — the `rsp` agent drives it |
 
 > **What is verified, and how.** The design parses with `svmodel`, and the
-> configuration these steps produce generates cleanly with `quick-uvm` 1.2.0
+> configuration these steps produce generates cleanly with `quick-uvm`
 > (both scoreboard variants, in-order and out-of-order). The YAML listing of
 > step 9 is compared byte for byte with what the gestures write, in
 > `npm run test:e2e` — so the steps are not merely plausible. "Generates" is not
@@ -92,7 +92,7 @@ Hierarchy**, **Signals** (collapsed) and **Properties**.
    > no agent declaring the port) was a bench that generated cleanly and then
    > **failed to elaborate**: `tb_top` connected the DUT to `cmd_if_inst.rst_n`,
    > a signal `cmd_if` does not have — exactly what this tutorial produced until
-   > Nov 2026. quick-uvm 1.4.0, which the extension needs, infers the top-driven
+   > Nov 2026. Every quick-uvm the extension supports infers the top-driven
    > reset there, so a config from back then generates the same bench; an
    > explicit `external: false` is refused, and the extension shows it as the
    > `reset-undriven` error, with the repair on the badge and in the Problems
@@ -184,7 +184,7 @@ A `pkt_sb` box appears, linked to both agents. ✔️ *"a two-stream scoreboard"
 > edit: `pkt_sb` takes the place of `sbd` — it checks the same source agent —
 > and the collector on `cmd` is written next to it. A message says what was
 > kept and what was replaced. (This asks quick-uvm's `resolve` command what
-> the bench infers; the extension needs quick-uvm 1.4.0 or newer, which has
+> the bench infers; every quick-uvm the extension supports has
 > it. If the answer cannot be had, the extension asks before adding, because
 > it cannot tell what would be lost.)
 

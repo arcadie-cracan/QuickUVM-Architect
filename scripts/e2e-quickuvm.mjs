@@ -39,7 +39,7 @@ await esbuild.build({
 });
 const ops = await import(pathToFileURL(join(outDir, "yamlops.mjs")));
 
-// The extension supports quick-uvm 1.4.0 and newer (`MIN_GENERATOR`): the
+// The extension supports quick-uvm 1.5.0 and newer (`MIN_GENERATOR`, D30): the
 // facts held here are that generator's, so an older one, or one whose version
 // cannot be read, is refused rather than half-tested. The version is said to the
 // rules as the extension says it (a rule limited to the generators before a
@@ -1489,7 +1489,7 @@ endpackage
   // THE OLD SHAPE — the same bench without `reset: {external: true}` (what every
   // earlier Architect wrote). quick-uvm 1.1.0 exited 0 with a dangling reference
   // (the lint named it); 1.2.0 (arcadie-cracan/QuickUVM#119) INFERS the
-  // top-driven reset for this shape, and 1.4.0 is the minimum: the bench is the
+  // top-driven reset for this shape, as every supported generator does: the bench is the
   // one above, and the `reset-undriven` finding is silent on it (test:configcheck).
   // An explicit `external: false` with no agent declaring the port is REFUSED —
   // the shape the finding reports, with the `external` repair.
@@ -1545,12 +1545,13 @@ endpackage
   const rd = mkdtempSync(join(tmpdir(), "quickuvm-e2e-resetport-"));
   writeFileSync(join(rd, "m.quickuvm.yaml"), rp);
   const rr = quickUvm(["generate", "-c", join(rd, "m.quickuvm.yaml"), "-o", join(rd, "tb")], rd);
-  if (rr.status === 0) {
-    assert.match(lintDutConnections(join(rd, "tb")).problems.join("\n"), /\.rst_n\(a_if_inst\.rst_n\)/);
-  }
+  // (quick-uvm 1.1.0 exited 0 with `.rst_n(a_if_inst.rst_n)`, a signal nobody
+  // declared; every supported generator refuses the file and names the repair)
+  assert.notEqual(rr.status, 0, `quick-uvm ${GEN} generates a reset_port agent next to the default dut.reset — read tb_top`);
+  assert.match((rr.stdout ?? "") + (rr.stderr ?? ""), /`dut\.reset: ''`/, "the generator refused it for another reason");
   assert.throws(() => ops.setResetDomainField(rp, "rst_n", "external", true), /reset_port/);
   generate("reset_port_cleared", ops.clearDutReset(rp), ["a_if.sv", "tb_top.sv"]);
-  console.log("  ok    reset: reset_port — the default dut.reset dangles, clearDutReset repairs it");
+  console.log("  ok    reset: reset_port — the default dut.reset next to a reset_port agent is refused by the generator; clearDutReset repairs it");
 
   // `kind: selftest` (review): a DUT-less top. The kind switch must take
   // `external: true` away — with it the interfaces take a `rst_n` input the top
@@ -1580,23 +1581,17 @@ endpackage
   const drivesReset = (dir) => /a_if a_if_inst \(\.clk\(clk\), \.rst_n\(rst_n\)\);/.test(topOf(dir));
   assert.equal(waits(sd), drivesReset(sd),
     "the selftest's driver waits on a reset the top does not drive (or the reverse)");
-  // mutation proof: the same selftest WITH the flag — the cascade is load-bearing
-  // on 1.1.0, where the generator hangs the bench instead of driving the reset
+  // the same selftest WITH the flag: quick-uvm 1.1.0 hung that bench (its top
+  // left `rst_n` unconnected while the drivers waited on it); every supported
+  // generator drives the reset — the same bench as without the key
   const stuck = selftest + "reset: { external: true }\n";
   const xd = mkdtempSync(join(tmpdir(), "quickuvm-e2e-selftest-ext-"));
   writeFileSync(join(xd, "m.quickuvm.yaml"), stuck);
   const xr = quickUvm(["generate", "-c", join(xd, "m.quickuvm.yaml"), "-o", join(xd, "tb")], xd);
-  if (xr.status === 0 && drivesReset(xd)) {
-    assert.ok(waits(xd), "the top drives a reset no driver waits on");
-    console.log("  ok    reset: selftest — the selftest top generates the reset (fixed upstream)");
-  } else if (xr.status === 0) {
-    const xtop = topOf(xd);
-    assert.ok(waits(xd), "expected the driver to wait on vif.rst_n");
-    assert.match(xtop, /a_if a_if_inst \(clk\);/, "expected the top to leave rst_n unconnected");
-    console.log("  ok    reset: selftest — no external (with it: drivers wait on a reset the top never connects)");
-  } else {
-    console.log("  ok    reset: selftest — no external (the generator now refuses the pair itself)");
-  }
+  assert.equal(xr.status, 0, `quick-uvm ${GEN} refuses a selftest with \`external: true\`:\n${(xr.stdout ?? "") + (xr.stderr ?? "")}`);
+  assert.ok(drivesReset(xd), "a selftest with `external: true`: the top does not drive the reset into the interface — the hang of 1.1.0");
+  assert.ok(waits(xd), "the top drives a reset no driver waits on");
+  console.log("  ok    reset: selftest — with `external: true` too, the selftest top drives the reset its drivers wait on");
 }
 
 // --- scenario 16 (docs/08 R24): the "New testbench" TEMPLATES. Each plan is a fold
@@ -1703,8 +1698,8 @@ endpackage
   assert.match(dutOf(mappedTop), /\.rst_n\(rst_n\)/,
     "a top-driven single reset under a clock list is not connected to the DUT");
   // the old hazard: the same bench with the PLAIN mapping (no `external` — a
-  // hand-written or pre-D25 config) had no reset on quick-uvm 1.1.0; 1.4.0, the
-  // minimum, infers the top-driven reset, and the Signals view says so
+  // hand-written or pre-D25 config) had no reset on quick-uvm 1.1.0; every
+  // supported generator infers the top-driven reset, and the Signals view says so
   const plain = ops.setResetDomainField(mapped, "rst_n", "external", false);
   assert.equal(ops.parseQuvm(plain).reset, undefined);
   const plainTop = tbTop(generate("tpl_shared_reset_plain", plain, ["tb_top.sv"]));
@@ -1874,7 +1869,7 @@ endpackage
   // on a replicated agent, a VIP and a composition the generator generates
   // neither, and REFUSES both once declared — keeping the reported set there
   // turned a bench that generated into one that does not. quick-uvm 1.3.0 fixed
-  // the report (QuickUVM#121), and 1.4.0 is the minimum; `inferenceIsReal`
+  // the report (QuickUVM#121), below the minimum; `inferenceIsReal`
   // still judges these shapes on the LIVE text (`resolve` reads the disk, and
   // an unsaved edit may have made the bench one of them). Each lock holds the
   // facts that rule rests on: it knows the shape and `resolve` reports nothing
@@ -2963,7 +2958,7 @@ endpackage
 // exactly as a hand edit does: one agent, generate, a second agent, generate
 // again, and tb_top still instantiated the DUT without the new agent's ports
 // (exit 0). The extension checked every generation against a fresh one until
-// quick-uvm 1.4.0, its minimum, fixed it (arcadie-cracan/QuickUVM#139): the
+// quick-uvm 1.4.0 fixed it (arcadie-cracan/QuickUVM#139): the
 // generator records what it generated in each section (`quickuvm_sections.json`),
 // refreshes an untouched body, and keeps an edited one. This holds the facts the
 // extension now relies on, with nothing of its own in between:
@@ -3308,7 +3303,7 @@ endpackage
     // The ordinary bench of the control has no reset either: a VIP without one
     // on a bench whose top drives one does not elaborate (tb_top connects the
     // reset to a port `io_if` does not have — scenario 24). 1.4.0 generated that
-    // control, exit 0, and this leg read it as "generates".
+    // control, exit 0, and this leg read it as "generates"; 1.5.0 refuses it.
     left("a VIP agent",
       (t) => ops.addVipAgent(ops.clearDutReset(t), "io", `vip/gen/${basename(manifest)}`),
       (tb) => tbFile(tb, "io_driver.svh") !== null,
@@ -3481,14 +3476,18 @@ endpackage
 }
 
 // --- scenario 24 (Dec 2026): A VIP AND ITS CONSUMER AGREE ON THE RESET, BOTH WAYS.
-// quick-uvm 1.4.0 refuses a VIP whose interface takes a reset on a bench that has
-// none to connect — and checks nothing the other way round: a VIP generated
-// WITHOUT a reset, on a bench whose top drives one, exits 0 with a tb_top that
-// instantiates `io_if io_if_inst (.clk(clk), .rst_n(rst_n));` on the VIP's
-// `interface io_if (input clk);` (a port that does not exist — the bench does
-// not elaborate; not compiled here). Architect refuses both in "Add VIP agent"
-// (`vipResetConflict`); the generator is asked for each, and a release that
-// refuses the reverse prints another line.
+// quick-uvm 1.4.0 refused a VIP whose interface takes a reset on a bench that has
+// none to connect — and checked nothing the other way round: a VIP generated
+// WITHOUT a reset, on a bench whose top drives one, exited 0 with a tb_top that
+// instantiated `io_if io_if_inst (.clk(clk), .rst_n(rst_n));` on the VIP's
+// `interface io_if (input clk);` (a port that does not exist — the bench did
+// not elaborate). quick-uvm 1.5.0 (D30 made it the minimum) refuses both ways and by
+// name (QuickUVM#147), reads the reset of a VIP generated before 1.4.0 from its
+// interface, and judges a selftest by what its top writes. Architect refuses the
+// same in "Add VIP agent" (`vipResetConflict`), before the agent is written; every
+// OTHER way into such a shape ("Set as DUT" on a consumer, the reset gestures, a
+// hand edit) is left to the generator — asked here for "Set as DUT" and for one
+// hand edit (a reset list next to `dut.reset: ''`).
 {
   const vipOf = (withReset) => {
     let v = ops.setDut(ops.newConfigText("iovip"), { module: "iovip", clock: "clk", reset: "rst_n", resetActiveLow: true, combinational: false });
@@ -3518,7 +3517,11 @@ endpackage
     ops.setDut(ops.newConfigText("pipe"), { module: "pipe", clock: "clk", reset: "rst_n", resetActiveLow: true, combinational: false });
   const drives = {
     "reset: {external: true}": (t) => t,
-    "an unset external": (t) => t.replace(/reset:\n  external: true\n/, ""),
+    "an unset external": (t) => {
+      const unset = t.replace(/reset:\n  external: true\n/, "");
+      assert.notEqual(unset, t, "setDut no longer writes `reset: {external: true}` in this form — the leg would repeat the one above");
+      return unset;
+    },
     "a reset list": (t) => ops.resetAsList(t),
   };
   const none = { "dut.reset ''": (t) => ops.clearDutReset(t) };
@@ -3547,29 +3550,22 @@ endpackage
     const g = genWith(without, text);
     assert.equal(g.status, 0, `${what} + a VIP without a reset no longer generates:\n${g.out.slice(-500)}`);
     assert.match(g.top, /io_if io_if_inst \((?:clk|\.clk\(clk\))\);/, what);
-    // the direction 1.4.0 checks: refused by Architect and by the generator
+    // the direction 1.4.0 already checked: refused by Architect and by the generator
     assert.equal(ops.vipResetConflict(ops.parseQuvm(text), "rst_n")?.kind ?? null, "needs-reset", what);
     const r = genWith(withReset, text);
     assert.notEqual(r.status, 0, `${what} + a VIP with a reset is no longer refused by quick-uvm ${GEN}`);
     assert.match(r.out, /takes a reset \('rst_n'\), but this bench has no top-driven reset/);
   }
 
-  // the reverse: Architect refuses it on every top-driven reset; the generator
-  // either refuses it too, or writes the port the interface does not have
-  const seen = new Set();
+  // the reverse: Architect refuses it on every top-driven reset, and so does the
+  // generator (1.4.0 wrote the port the interface does not have, exit 0)
   for (const [what, shape] of Object.entries(drives)) {
     const text = consume(shape);
     assert.equal(ops.vipResetConflict(ops.parseQuvm(text), null)?.kind ?? null, "takes-none", what);
     const g = genWith(without, text);
-    if (g.status === 0) {
-      assert.match(g.top, /io_if io_if_inst \(\.clk\(clk\), \.rst_n\(rst_n\)\);/, `${what}: quick-uvm ${GEN} generates it some other way — read tb_top`);
-      seen.add("generated");
-    } else {
-      assert.match(g.out, /whose interface takes no\s+reset/, `${what}: quick-uvm ${GEN} refused it for another reason:\n${g.out.slice(-500)}`);
-      seen.add("refused");
-    }
+    assert.notEqual(g.status, 0, `${what} + a VIP without a reset: quick-uvm ${GEN} generates it — the reverse is no longer refused (QuickUVM#147)`);
+    assert.match(g.out, /whose interface takes no\s+reset/, `${what}: quick-uvm ${GEN} refused it for another reason:\n${g.out.slice(-500)}`);
   }
-  assert.equal(seen.size, 1, "the generator answered the three shapes differently");
   // by name: the VIP's `rst_n` on a bench whose reset is `arst_n`
   const renamed = ops.addVipAgent(
     ops.setDut(ops.newConfigText("pipe"), { module: "pipe", clock: "clk", reset: "arst_n", resetActiveLow: true, combinational: false }),
@@ -3577,18 +3573,69 @@ endpackage
   );
   assert.equal(ops.vipResetConflict(ops.parseQuvm(renamed), "rst_n")?.kind, "name-differs");
   const byName = genWith(withReset, renamed);
-  if (byName.status === 0) {
-    assert.match(byName.top, /io_if io_if_inst \(\.clk\(clk\), \.arst_n\(arst_n\)\);/, `quick-uvm ${GEN} generates the renamed reset some other way — read tb_top`);
-    seen.add("name generated");
-  } else {
-    assert.match(byName.out, /takes the\s+reset 'rst_n', but this bench connects 'arst_n'/, `quick-uvm ${GEN} refused the renamed reset for another reason:\n${byName.out.slice(-500)}`);
-    seen.add("name refused");
-  }
-  assert.ok(seen.has("refused") === seen.has("name refused"), "the generator checks one of the two (no reset / another name) and not the other");
+  assert.notEqual(byName.status, 0, `a VIP reset of another name: quick-uvm ${GEN} generates it — no longer refused (QuickUVM#147)`);
+  assert.match(byName.out, /takes the\s+reset 'rst_n', but this bench connects 'arst_n'/, `quick-uvm ${GEN} refused the renamed reset for another reason:\n${byName.out.slice(-500)}`);
+
+  // a gesture that is NOT guarded: "Set as DUT" on a consumer that agreed with its
+  // reset-less VIP gives the bench a top-driven reset. The mutation writes it (the
+  // manifest is another file, which only "Add VIP agent" reads); the generator
+  // refuses the bench it would have written without a word on 1.4.0.
+  const agreed = consume(none["dut.reset ''"]);
+  const setAgain = ops.setDut(agreed, { module: "pipe", clock: "clk", reset: "rst_n", resetActiveLow: true, combinational: false });
+  assert.equal(ops.vipResetConflict(ops.parseQuvm(setAgain), null)?.kind ?? null, "takes-none", "Set as DUT wrote a reset next to a reset-less VIP");
+  const late = genWith(without, setAgain);
+  assert.notEqual(late.status, 0, `"Set as DUT" on a consumer of a reset-less VIP: quick-uvm ${GEN} generates it`);
+  assert.match(late.out, /whose interface takes no\s+reset/, late.out.slice(-500));
+
+  // a VIP generated BEFORE 1.4.0: its manifest names no reset, its interface takes
+  // one. The reset is read from the interface, by Architect and by the generator.
+  const old = { ...withReset, d: mkdtempSync(join(tmpdir(), "quickuvm-e2e-vipold-")) };
+  cpSync(withReset.d, old.d, { recursive: true });
+  const oldMan = withReset.man.split("\n").filter((l) => !/^\s+reset:/.test(l)).join("\n");
+  assert.notEqual(oldMan, withReset.man, "the manifest of a VIP with a reset names it — nothing was taken out");
+  writeFileSync(join(old.d, "gen", "iovip.qvip"), oldMan);
+  assert.equal(ops.vipAgentReset(oldMan, "io", null), undefined, "an older manifest says nothing");
+  assert.equal(ops.vipAgentReset(oldMan, "io", withReset.iface), "rst_n", "...its interface does");
+  const noReset = consume(none["dut.reset ''"]);
+  const oldVip = genWith(old, noReset);
+  assert.notEqual(oldVip.status, 0, `a pre-1.4.0 VIP with a reset on a bench without one: quick-uvm ${GEN} generates it — its interface is not read`);
+  assert.match(oldVip.out, /takes a reset \('rst_n'\), but this bench has no top-driven reset/, oldVip.out.slice(-500));
+  assert.equal(genWith(old, consume(drives["reset: {external: true}"])).status, 0, "a pre-1.4.0 VIP with a reset on a bench that drives it no longer generates");
+
+  // a selftest under a reset LIST: its top has no multi-domain path and puts every
+  // interface on the clock alone — a VIP with a reset is refused there, a VIP
+  // without one agrees (`benchInterfaceReset`, as `selftest_top.sv.j2`)
+  const selftest = (t) => ops.setBenchField(ops.setBenchField(ops.resetAsList(t), "layout", "packaged"), "kind", "selftest");
+  const st = consume(selftest);
+  assert.equal(ops.parseQuvm(st).kind, "selftest");
+  assert.ok(Array.isArray(ops.parseQuvm(st).reset), "the selftest keeps its reset list");
+  assert.equal(ops.vipResetConflict(ops.parseQuvm(st), "rst_n")?.kind ?? null, "needs-reset");
+  assert.equal(ops.vipResetConflict(ops.parseQuvm(st), null)?.kind ?? null, null);
+  const stWith = genWith(withReset, st);
+  assert.notEqual(stWith.status, 0, `a selftest under a reset list + a VIP with a reset: quick-uvm ${GEN} generates it`);
+  assert.match(stWith.out, /takes a reset \('rst_n'\), but this bench has no top-driven reset/, stWith.out.slice(-500));
+  const stWithout = genWith(without, st);
+  assert.equal(stWithout.status, 0, `a selftest under a reset list + a VIP without a reset no longer generates:\n${stWithout.out.slice(-500)}`);
+
+  // a hand edit (review of D30): a reset LIST next to `dut.reset: ''`. The list
+  // reaches the interfaces whatever the DUT's own reset says — a VIP with a reset
+  // agrees there, a VIP without one is refused. `vipResetConflict` judged this by
+  // the DUT's reset and had both the wrong way round.
+  const listed = consume(drives["a reset list"]);
+  const listedNoDutReset = listed.replace(/^(\s+)reset: rst_n$/m, "$1reset: ''");
+  assert.notEqual(listedNoDutReset, listed, "the consumer's dut.reset is no longer written as `reset: rst_n`");
+  assert.ok(Array.isArray(ops.parseQuvm(listedNoDutReset).reset) && ops.parseQuvm(listedNoDutReset).dut.reset === "");
+  assert.equal(ops.vipResetConflict(ops.parseQuvm(listedNoDutReset), "rst_n")?.kind ?? null, null);
+  assert.equal(ops.vipResetConflict(ops.parseQuvm(listedNoDutReset), null)?.kind ?? null, "takes-none");
+  const lw = genWith(withReset, listedNoDutReset);
+  assert.equal(lw.status, 0, `a reset list next to dut.reset '' + a VIP with a reset no longer generates:\n${lw.out.slice(-500)}`);
+  assert.match(lw.top, /io_if io_if_inst \(\.clk\(clk\), \.rst_n\(rst_n\)\);/);
+  const lwo = genWith(without, listedNoDutReset);
+  assert.notEqual(lwo.status, 0, `a reset list next to dut.reset '' + a VIP without a reset: quick-uvm ${GEN} generates it`);
+  assert.match(lwo.out, /whose interface takes no\s+reset/, lwo.out.slice(-500));
+
   console.log(
-    seen.has("refused")
-      ? `  ok    VIP reset: on quick-uvm ${GEN} a VIP and its consumer agree both ways and by name — a VIP without a reset on a bench that drives one, or with a reset of another name, is refused by the generator and by Architect`
-      : `  ok    VIP reset: on quick-uvm ${GEN} a VIP without a reset on a bench that drives one, or with a reset of another name, still GENERATES (a port the interface does not have) — Architect refuses both (vipResetConflict)`
+    `  ok    VIP reset: on quick-uvm ${GEN} a VIP and its consumer agree both ways and by name — refused by the generator and by Architect's "Add VIP agent"; "Set as DUT" on a consumer is refused by the generator; a pre-1.4.0 VIP is read from its interface; a selftest under a reset list takes only a VIP without a reset; a reset list reaches the interfaces whatever dut.reset says`
   );
 }
 

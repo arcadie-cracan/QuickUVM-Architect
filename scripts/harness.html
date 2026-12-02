@@ -346,7 +346,7 @@
               children: sc.children,
               resolved: sc.resolved ?? null,
               // the installed generator's version, as the host would say it (a
-              // scene without one is drawn by the oldest rules: unknown)
+              // scene without one is drawn by the minimum's rules: unknown)
               generator: sc.generator ?? null,
             });
             if (sc.status) {
@@ -391,8 +391,8 @@
                 config: COMPOSE ? COMPOSED_CONFIG : IMPLICIT ? IMPLICIT_CONFIG : TB_CONFIG,
                 children: COMPOSE ? COMPOSED_CHILDREN : undefined,
                 resolved: IMPLICIT ? TB_RESOLVED : null,
-                // ?generator=1.4.0 — the installed quick-uvm's version, as the host
-                // says it (absent: unknown, the oldest rules)
+                // ?generator=1.5.0 — the installed quick-uvm's version, as the host
+                // says it (absent: unknown, the minimum's rules)
                 generator: params.get("generator"),
               },
               "*"

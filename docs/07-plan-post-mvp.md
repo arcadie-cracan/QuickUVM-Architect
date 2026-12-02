@@ -167,7 +167,7 @@ the strip and the add gestures alike; scenario 17 locks each shape against the g
 This was a generator-side gap (filed as
 [arcadie-cracan/QuickUVM#121](https://github.com/arcadie-cracan/QuickUVM/issues/121), written up in
 `docs/upstream-quickuvm-resolve-overreports.md`) and is **fixed in quick-uvm 1.3.0**; with
-1.4.0 the minimum supported quick-uvm (30 Nov 2026), `resolve` on a saved file reports
+the minimum supported quick-uvm above it (1.4.0 from 30 Nov 2026, 1.5.0 from 2 Dec 2026), `resolve` on a saved file reports
 nothing inferred on those shapes. The rule stays all the same, and not as a version fence:
 `resolve` reads the file on disk, and the live text is often another shape (an implicit
 bench made a composition, `replicas: 2` typed, `kind: vip` chosen — unsaved), where the

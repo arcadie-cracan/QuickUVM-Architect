@@ -243,8 +243,8 @@ passing — that needs the user's reference model in the `prediction_logic` seam
   means the same on 1.1.0 and on a generator with the inference;
 - existing configs get a `reset-undriven` error with a one-click repair
   (`external: true`, or `dut.reset: ''` where the top cannot drive the reset).
-  quick-uvm 1.2.0 is the first release with the inference. The minimum is
-  1.4.0 since 30 Nov 2026 (decision D29), and each half was probed on it (1
+  quick-uvm 1.2.0 is the first release with the inference. The minimum was
+  1.4.0 from 30 Nov 2026 (decision D29; 1.5.0 since 2 Dec 2026, D30), and each half was probed on 1.4.0 (1
   Dec 2026, every shape through `quick-uvm generate`): an UNSET `external`
   (the key absent, or a mapping with only `active_low`) with no agent declaring
   the port generates byte for byte the `external: true` bench, under a clock
@@ -275,7 +275,7 @@ passing — that needs the user's reference model in the `prediction_logic` seam
   checked with `PYTHONPATH=<QuickUVM checkout> npm run test:e2e` — and, since
   the release, on an installed quick-uvm 1.2.0 with no `PYTHONPATH` (91 checks,
   the "fixed upstream" lines). Since the 1.4.0 minimum the suite refuses an
-  older generator, and scenario 15 asserts the 1.4.0 behaviour strictly: the
+  older generator, and scenario 15 asserts strictly what the installed one does: the
   old shape gets the top-driven reset (lint clean, the net declared and
   driven), and an explicit `external: false` nobody backs is refused.
 
@@ -392,7 +392,7 @@ its manifest does tell: its header is the generator's own template.
   Full suite: 1245 passed; `ruff format` / `ruff check` clean; `mypy` not run
   locally (CI runs it).
 
-## What Architect does, with either generator
+## What Architect does
 
 "Add VIP agent" refuses both directions and a different name before writing
 (`vipResetConflict` in `src/yamlops.ts`, `test:yamlops`; the host reads the
@@ -402,14 +402,20 @@ agent with the DUT's reset among its own input ports drives the reset itself,
 the top infers none, and a reset-less VIP agrees — the first cut judged the
 bench without it and refused that legal pair (review finding, generated clean
 by the fix). `test:e2e` scenario 24 asks the generator for every
-shape and prints which behaviour it saw: 1.4.0 "still GENERATES (.rst_n on an
-interface that has none)", the fix "refused by the generator and by Architect"
-(both checked, the fix with `PYTHONPATH=<worktree>`). The scenario also caught
+shape. Until the minimum became 1.5.0 (D30, 2 Dec 2026) it printed which
+behaviour it saw: 1.4.0 "still GENERATES (.rst_n on an interface that has
+none)", the fix "refused by the generator and by Architect" (both checked, the
+fix with `PYTHONPATH=<worktree>`); since then it asserts the refusals, and
+three shapes more — "Set as DUT" on a consumer of a reset-less VIP, a manifest
+without the `reset:` key next to an interface that takes one, a selftest
+under a reset list. The scenario also caught
 Architect's own test: scenario 21's VIP leg used a bench with a reset as its
 control next to a reset-less VIP — a bench 1.4.0 generated and that would not
 have elaborated; its control has no reset now. Other ways into the shape —
 "Set as DUT" on a consumer, the reset gestures, a hand edit — are not guarded
-by Architect; with the fix, the generator refuses them at `generate`.
+by Architect: the generator refuses them at `generate`, on every quick-uvm
+the extension supports since the 1.5.0 minimum (which is why the minimum was
+raised — D30).
 
 ## Compiled (1 Dec 2026)
 

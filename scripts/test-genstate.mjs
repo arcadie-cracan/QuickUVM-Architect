@@ -191,7 +191,7 @@ test("declaredElements: only what the manifest can ever own (1.4.0 review)", () 
     agents: [{ name: "edge" }, { name: "edge2" }],
   };
   try {
-    for (const ver of [null, "1.3.0", "1.4.0"]) {
+    for (const ver of [null, "1.3.0", "1.4.0", "1.5.0"]) {
       setGeneratorVersion(ver);
       assert.deepEqual(declaredElements(comp), [], `boundary agents are no owner (${ver})`);
       assert.equal(
@@ -205,7 +205,7 @@ test("declaredElements: only what the manifest can ever own (1.4.0 review)", () 
       virtual_sequences: [{ name: "go", body: [{ agent: "edge", sequence: "edge_seq" }] }],
     };
     // the same on every version said (unknown and older are judged as the minimum)
-    for (const ver of [null, "1.3.0", "1.4.0"]) {
+    for (const ver of [null, "1.3.0", "1.4.0", "1.5.0"]) {
       setGeneratorVersion(ver);
       assert.deepEqual(declaredElements(withVseq), ["vseq:go"], `a declared vseq is an owner (${ver})`);
     }

@@ -60,7 +60,7 @@ Like the original's, the design has no address input — one register can be
 written, the other read — and the adapter (step 6) is where that is said.
 
 > **What is verified, and how.** As in the other parts, the fixture parses, the
-> configuration generates with `quick-uvm` 1.3.0 and the listings are held to
+> configuration generates with `quick-uvm` and the listings are held to
 > what the gestures write (`npm run test:e2e`, scenario 18). Unlike a generated
 > bench, this one stands on hand-written code, so it was also **simulated**: the
 > bench of this part, with the code shown below in its marked sections and the

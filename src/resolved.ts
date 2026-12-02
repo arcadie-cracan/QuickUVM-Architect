@@ -95,8 +95,8 @@ export interface InferredComponent {
  * that starts wiring one of them makes that lock fail instead of this rule
  * hiding real components.
  *
- * quick-uvm 1.3.0 fixed the report (QuickUVM#121), and 1.4.0 is the minimum:
- * `resolve` reports nothing inferred on these shapes. The rule is NOT a version
+ * quick-uvm 1.3.0 fixed the report (QuickUVM#121), below the minimum the
+ * extension supports: `resolve` reports nothing inferred on these shapes. The rule is NOT a version
  * fence, and it stays: `resolve` reads the file on DISK, and the LIVE text is
  * often another shape — "Create subenv" on an implicit bench, `replicas: 2`
  * typed, `kind: vip` chosen, unsaved (`quickuvm.autoSaveConfig` is off by

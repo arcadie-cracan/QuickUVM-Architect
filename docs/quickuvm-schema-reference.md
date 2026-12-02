@@ -24,8 +24,8 @@ verbatim. Anything not verified is listed at the end under
 > `1.0.0` (the stable release, schema frozen with a teaching-error deprecation
 > policy).** Architect can gate on `quick-uvm --version` ≥ 1.0.0 for
 > everything in this document, including `dut.unverified_ports`. **Architect
-> itself requires 1.4.0** (decided 30 Nov 2026, `MIN_GENERATOR` in
-> `src/quickuvm.ts`): it warns about an older generator and refuses to run it
+> itself requires 1.5.0** (D30, 2 Dec 2026; 1.4.0 from 30 Nov 2026, D29 —
+> `MIN_GENERATOR` in `src/quickuvm.ts`): it warns about an older generator and refuses to run it
 > for "Generate testbench", and the rules it kept only for the generators
 > before 1.4.0 are gone (the notes in §4 say which).
 
@@ -187,7 +187,7 @@ selftest that hangs — are written up for upstream in
 `external` resolves to the top-driven reset when no agent declares the port,
 so the first two rows and the non-external composition leaf generate what the
 `external: true` rows do; a `kind: selftest` top generates its reset.
-**Re-probed on 1.4.0**, the minimum Architect supports (D29), on 1 Dec 2026,
+**Re-probed on 1.4.0** (the minimum Architect supported then, D29), on 1 Dec 2026,
 each shape through `quick-uvm generate`: an UNSET `external` (the key absent,
 or a mapping with only `active_low`) with no agent declaring the port
 generates byte for byte the `external: true` bench — under a clock LIST too,
@@ -232,6 +232,17 @@ Value error, dut.reset 'rst_n' is not one of the declared `resets:` domains ['wr
 
 Two entry shapes in one list — **declared** (full config) or **reference**
 (`{name, from_vip}`, everything else from the VIP manifest; extra keys rejected).
+
+**A reference and the bench that holds it agree on the interface's reset**
+(quick-uvm 1.5.0, QuickUVM#147; `npm run test:e2e` scenario 24 asks for each).
+Refused, with a teaching message: a VIP whose interface takes a reset on a bench
+that connects none (since 1.4.0 for a VIP whose manifest names the port; since
+1.5.0 also for a VIP generated before 1.4.0, read from the header of its
+`<interface>.sv`); a VIP whose interface takes NO reset on a bench whose top
+drives one — written, inferred or a list; a VIP reset of another name than the
+one the bench connects; a VIP with a reset on a `kind: selftest` under a reset
+list (the selftest top puts every interface on the clock alone). 1.4.0 exited 0
+on the last three, with a bench that does not elaborate or hangs.
 
 | key | type | default | notes |
 |-----|------|---------|-------|
@@ -759,7 +770,7 @@ generated trees on this commit.
    `resolve` reports `wired: false` for the virtual sequence. Architect
    treated the first five as walls, said apart from the refused ones
    (`ignoredOnComposition`), until the 1.4.0 minimum; `test:e2e` scenario 21
-   now asserts, with a control each, that 1.4.0 renders the first five.
+   now asserts, with a control each, that the generator renders the first five.
 4. **Namespace**: `dut.name`s unique across blocks and vs the top;
    agent/interface/transaction/sequence names unique across **distinct**
    configs (both walls verbatim in §2-A11). Same-config reuse is auto-namespaced

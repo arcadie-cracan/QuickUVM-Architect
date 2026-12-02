@@ -562,9 +562,9 @@ export interface CompositionViolation {
 
 // ------------------------------------------------- the installed generator
 //
-// The extension supports quick-uvm 1.4.0 and newer (`MIN_GENERATOR`, decided
-// on 30 Nov 2026: the rules for the older generators are gone). A rule of this
-// module that describes a DEFECT of the generator — a thing it accepts and does
+// The extension supports quick-uvm 1.5.0 and newer (`MIN_GENERATOR`; D30, 2 Dec
+// 2026 — it was 1.4.0 from 30 Nov 2026, D29, when the rules for the older
+// generators went). A rule of this module that describes a DEFECT of the generator — a thing it accepts and does
 // not do — is right until a release fixes it, and wrong from then on: a wall
 // around something that works, an error about a bench that runs. When such a
 // fix is released, the rule is limited to the generators before it by the one
@@ -580,8 +580,8 @@ export interface CompositionViolation {
 // (`generatorBelowMinimum`).
 
 /** the oldest quick-uvm the extension supports */
-export const MIN_GENERATOR = "1.4.0";
-const MIN_AT = [1, 4, 0] as const;
+export const MIN_GENERATOR = "1.5.0";
+const MIN_AT = [1, 5, 0] as const;
 
 let generator: { version: string; at: readonly [number, number, number]; pre: boolean } | null =
   null;
@@ -650,7 +650,7 @@ function atLeast(
 }
 
 /** The installed generator's version when it is KNOWN to be older than
- *  `MIN_GENERATOR` (a pre-release of 1.4.0 included), else null. */
+ *  `MIN_GENERATOR` (a pre-release of the minimum itself included), else null. */
 export function generatorBelowMinimum(): string | null {
   return generator && !atLeast(generator.at, generator.pre, MIN_AT) ? generator.version : null;
 }

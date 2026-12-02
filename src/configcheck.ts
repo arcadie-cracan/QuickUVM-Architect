@@ -672,9 +672,10 @@ export function checkConfig(
   }
   const undriven = undrivenReset(cfg);
   const noPort = Boolean(undriven && def) && !modelPorts.has(undriven?.port ?? "");
-  // a reset the top drives (written, or an `external` left unset — quick-uvm
-  // >= 1.2.0; the minimum is 1.4.0) is a problem only on a port the DUT does
-  // not have: tb_top connects it, and the bench does not elaborate
+  // a reset the top drives (written, or an `external` left unset — inferred
+  // since quick-uvm 1.2.0, so by every supported one) is a problem only on a
+  // port the DUT does not have: tb_top connects it, and the bench does not
+  // elaborate
   if (undriven && (noPort || !undriven.topDriven)) {
     const repair = noPort ? "clear" : undriven.repair;
     findings.push({
@@ -696,8 +697,8 @@ export function checkConfig(
 
 /**
  * The DUT's reset, where it may be a problem — or null. Who drives it is
- * `resetDriver` (src/quickuvm.ts), the generator's own rule (quick-uvm 1.4.0,
- * the minimum, re-probed Dec 2026):
+ * `resetDriver` (src/quickuvm.ts), the generator's own rule (quick-uvm 1.4.0's,
+ * re-probed Dec 2026; `test:e2e` asks the installed generator for it):
  *
  *   - `topDriven`: the top drives it — `reset: {external: true}`, or an
  *     `external` left UNSET that nobody else can drive (since 1.2.0,

@@ -29,7 +29,7 @@ export class Generator {
 
   /**
    * Refuses to run a quick-uvm KNOWN to be older than `MIN_GENERATOR`: the
-   * extension's rules are those of 1.4.0 and newer, and an older generator
+   * extension's rules are those of the minimum and newer, and an older generator
    * writes benches they no longer guard against. Asked again first — the user
    * may have upgraded in a terminal since the last probe — and lifted only by
    * an answer: a re-probe that fails (a timeout, a launcher that does not

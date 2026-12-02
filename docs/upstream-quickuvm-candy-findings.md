@@ -197,8 +197,8 @@ sends stimulus only — the other agents are not driven by that test.
   reorders agents for nothing — unlike the reset's and the resolve fence's
   walls it is not harmless afterwards. It must then be limited to the
   generators before the fix (the host knows `quick-uvm --version`;
-  `generatorAtLeast` in `src/quickuvm.ts`), not dropped: 1.4.0, the
-  minimum Architect supports, still has the defect. Nothing fails by
+  `generatorAtLeast` in `src/quickuvm.ts`), not dropped: the generators
+  Architect supports still have the defect (1.5.0 does). Nothing fails by
   itself that day — the
   scenario's line is the only signal. If the fix also moves the C bridge's
   64-bit check to the source agent, `cPredictorBlocker`'s `agents[0]`

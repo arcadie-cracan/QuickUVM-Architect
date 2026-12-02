@@ -232,8 +232,8 @@ test("keepOnFirstAnalysis: the resolved entries are copied verbatim, defaults an
 
 // ------------------------------------------------- where inference is real
 // On these shapes the generator generates neither sbd nor a collector, and
-// refuses both once declared; `resolve` 1.2.0 reported them anyway, and 1.4.0
-// (the minimum) reports nothing. The rule stays for the LIVE text: `resolve`
+// refuses both once declared; `resolve` 1.2.0 reported them anyway, and every
+// supported generator reports nothing. The rule stays for the LIVE text: `resolve`
 // reads the disk, which an unsaved edit has left another shape (an implicit
 // bench made a composition, `replicas` typed). The generator-side locks are in
 // test:e2e, scenario 17.

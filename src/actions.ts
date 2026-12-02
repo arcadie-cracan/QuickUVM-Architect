@@ -2082,9 +2082,9 @@ export class Actions {
    * (`vipResetConflict`, both ways). What its interface takes is the manifest's
    * `reset:`, or — a manifest names no port for an interface without one, and one
    * written before 1.4.0 names none at all — the header of its `<interface>.sv`.
-   * quick-uvm 1.4.0 refuses a reset the bench cannot connect only for a VIP whose
-   * manifest says so (review of #91), and an interface without a reset on a bench
-   * that drives one not at all: exit 0, a bench that does not elaborate.
+   * quick-uvm refuses each of these itself since 1.5.0 (QuickUVM#147), at
+   * `generate`; here the agent is refused before it is written, with what to
+   * change.
    */
   private async vipResetMismatch(
     config: QuvmConfig,
@@ -2114,7 +2114,7 @@ export class Actions {
     }
     if (conflict.kind === "name-differs") {
       return vscode.l10n.t(
-        "QuickUVM Architect: the VIP agent {0} takes the reset {1}, and this bench connects {2} to it — tb_top would name a port {3} does not have, and the bench would not elaborate (quick-uvm 1.4.0 generates it without a word). Name this bench's reset {1}, or generate the VIP with `dut.reset: {2}`.",
+        "QuickUVM Architect: the VIP agent {0} takes the reset {1}, and this bench connects {2} to it — tb_top would name a port {3} does not have, and quick-uvm refuses the bench. Name this bench's reset {1}, or generate the VIP with `dut.reset: {2}`.",
         agent,
         reset ?? "",
         conflict.bench ?? "",
@@ -2123,7 +2123,7 @@ export class Actions {
     }
     if (conflict.kind === "takes-none") {
       return vscode.l10n.t(
-        "QuickUVM Architect: the VIP agent {0} takes no reset, and this bench's top drives one into every interface — tb_top would connect it to a port {1} does not have, and the bench would not elaborate (quick-uvm 1.4.0 generates it without a word). Generate the VIP with a top-driven reset (`dut.reset` and `reset: {external: true}` in its configuration), or give this bench no reset.",
+        "QuickUVM Architect: the VIP agent {0} takes no reset, and this bench's top drives one into every interface — tb_top would connect it to a port {1} does not have, and quick-uvm refuses the bench. Generate the VIP with a top-driven reset (`dut.reset` and `reset: {external: true}` in its configuration), or give this bench no reset.",
         agent,
         iface ?? agent
       );

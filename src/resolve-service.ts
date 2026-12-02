@@ -21,7 +21,7 @@ import * as os from "os";
 import * as path from "path";
 import * as vscode from "vscode";
 import { invokeQuickUvm } from "./generate";
-import { parseGeneratorVersion } from "./quickuvm";
+import { MIN_GENERATOR, parseGeneratorVersion } from "./quickuvm";
 import { parseResolved, type LiveResolve, type ResolvedConfig } from "./resolved";
 
 /** a gesture waits for this answer: a Python that hangs must not hang it */
@@ -104,7 +104,7 @@ export class ResolveService implements vscode.Disposable {
     }
     if (!version) {
       this.log.appendLine(
-        `[resolve] quick-uvm --version: ${why} — the version is unknown, and the rules are those of quick-uvm 1.4.0, the oldest the extension supports`
+        `[resolve] quick-uvm --version: ${why} — the version is unknown, and the rules are those of quick-uvm ${MIN_GENERATOR}, the oldest the extension supports`
       );
     }
     this.noteGenerator(version, true);

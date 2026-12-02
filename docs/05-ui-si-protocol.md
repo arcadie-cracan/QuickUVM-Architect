@@ -1136,11 +1136,12 @@ confirmation) adds its messages here as well, at implementation time.
    composition, where the panel's button is disabled. Not done: a cross-block
    scoreboard (`xsb:`) still has no editor and no delete in the panel.
    **The rules follow the installed generator** (Nov 2026). The minimum
-   supported quick-uvm is **1.4.0** (decided 30 Nov 2026, `MIN_GENERATOR` in
-   `src/quickuvm.ts`): the walls that existed for the generators before it —
+   supported quick-uvm is **1.5.0** (D30, 2 Dec 2026; it was 1.4.0 from 30 Nov
+   2026, D29 — `MIN_GENERATOR` in `src/quickuvm.ts`). D30 removed no rule; with
+   D29 the walls that existed for the generators before 1.4.0 —
    what a composition left out without a word (a virtual sequence, a test's
    own sequence, the automatic-sequence settings, a VIP agent) and the
-   `boundary-clock-undriven` error — went with the decision. The version
+   `boundary-clock-undriven` error — went. The version
    machinery stays, for a future rule about a generator defect that is
    limited to the generators before its fix. The host learns the version from
    `quick-uvm --version` at activation and from every `resolve`

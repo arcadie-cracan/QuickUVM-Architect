@@ -191,8 +191,8 @@ to make unnecessary. The fence stayed after the fix was released, because
 1.2.0 and older kept over-reporting and were supported; it was harmless on
 1.3.0.
 
-**Now**: 1.3.0 fixed the report and 1.4.0 is the minimum supported quick-uvm
-(decided 30 Nov 2026), so on a SAVED file `resolve` itself reports nothing
+**Now**: 1.3.0 fixed the report and the minimum supported quick-uvm is above
+it (1.4.0 from 30 Nov 2026, 1.5.0 from 2 Dec 2026), so on a SAVED file `resolve` itself reports nothing
 inferred on these shapes. The rule stays all the same — no longer as a
 version fence. `resolve` reads the file on DISK, and the LIVE text is often
 another shape: an implicit bench made a composition by "Create subenv",

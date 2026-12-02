@@ -181,7 +181,7 @@ Continue in the common_cells window, with the bench of A2.2 active.
   *Clocks › Unconnected* with `→ clk`, and the reset stays a mapping: its row
   reads `rst_n — active low, driven by the testbench top`. Then, in the YAML,
   delete the `external: true` line: the row still says "driven by the
-  testbench top" and Problems reports nothing (quick-uvm 1.4.0 infers the
+  testbench top" and Problems reports nothing (quick-uvm infers the
   top-driven reset there). Write `external: false` instead: the row loses
   "driven by the testbench top", and Problems reports the undriven reset
   (quick-uvm refuses that configuration) with its quick-fix. Undo the edits.

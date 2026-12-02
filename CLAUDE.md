@@ -190,12 +190,15 @@ designs — do not reintroduce the name collision.
 > (probed empirically on quick-uvm 1.0.0: verdicts A1–A26, key tables, the
 > error messages verbatim). The notes below mark locally what changed at 1.0;
 > on a conflict, the reference wins. **The minimum supported quick-uvm is
-> 1.4.0** (D29, 30 Nov 2026; `MIN_GENERATOR` in `src/quickuvm.ts`): the
-> rules that existed only for older generators went with the decision — the
+> 1.5.0** (D30, 2 Dec 2026; it was 1.4.0 from 30 Nov 2026, D29 —
+> `MIN_GENERATOR` in `src/quickuvm.ts`). D30 removed no rule: 1.5.0 refuses
+> the VIP-reset shapes 1.4.0 generated broken, whichever gesture wrote them
+> (the composition pitfall below). With D29 the
+> rules that existed only for older generators went — the
 > composition walls of what 1.3.0 left out, `boundary-clock-undriven`, the
 > regeneration sections check (each pitfall below says where). A generator KNOWN to be older gets a warning once per version, and
 > "Generate testbench" (the per-element generate too) refuses to run it, after
-> asking for its version again; an UNKNOWN version is judged as 1.4.0 and
+> asking for its version again; an UNKNOWN version is judged as the minimum and
 > not refused (the generator gives its own error).
 
 - **The port waiver (D15) is the SCHEMA key `dut.unverified_ports`**
@@ -488,17 +491,17 @@ designs — do not reintroduce the name collision.
   `config/full.generator` — a webview bundles its OWN copy of the module, and
   `resolved.version` would not do (an invalid configuration has no
   `resolved`). UNKNOWN is the minimum: `generatorAtLeast` judges an unknown
-  version, and a KNOWN older one, as `MIN_GENERATOR` (1.4.0) — the extension
+  version, and a KNOWN older one, as `MIN_GENERATOR` — the extension
   has no rules for the older ones, and a known older one is the host's to
   refuse (`generatorBelowMinimum`: the warning, the refused generate — the
   note at the top of this list). Until the minimum, unknown was the OLDEST
   behaviour (a wall that stands where it is no longer needed refuses
   something legal and says why; a wall that is down where it is still needed
   writes a bench that silently does something else); a rule limited to the
-  generators before a fix released AFTER 1.4.0 still stands for an unknown
+  generators before a fix released AFTER the minimum still stands for an unknown
   version, so that safe side is kept. A test that sets the version restores
   "unknown" (`withGenerator` in `test:yamlops`): the state is the module's.
-  `test:e2e` refuses to run on a quick-uvm older than 1.4.0 or of an
+  `test:e2e` refuses to run on a quick-uvm older than the minimum or of an
   unreadable version. Any new rule that describes a generator defect gets
   its version limit WHEN the fix is released, in the same commit as the
   lock that proves it on both generators (the fixed release installed, the
@@ -520,21 +523,28 @@ designs — do not reintroduce the name collision.
   reaches them past every wall. The VIP's reset is in no YAML:
   the host reads it (`vipAgentReset`: the manifest's `reset:` key, which
   1.4.0 writes, else the header of the generated `<interface>.sv` — 1.4.0
-  lets an OLDER manifest through, and that bench hangs) in `addVipAgent`
+  let an OLDER manifest through, and that bench hung; 1.5.0 reads the
+  header itself) in `addVipAgent`
   and before "Create subenv", for a composition and for a flat bench
   without a top-driven reset — and the REVERSE (Dec 2026): a VIP whose
   interface takes NO reset on a bench whose top drives one, which 1.4.0
-  generates with exit 0 and `.rst_n(rst_n)` on an interface that has no
+  generated with exit 0 and `.rst_n(rst_n)` on an interface that has no
   such port (and, the VIP agent first, the DUT's reset from
   `<if>_inst.rst_n`) — and a reset of another NAME (`rst_n` in the VIP,
   `arst_n` in the bench: `.arst_n(arst_n)`, exit 0 too). One rule,
   `vipResetConflict` (`src/yamlops.ts`: `composition` / `needs-reset` /
-  `takes-none` / `name-differs`, `test:yamlops`), which judges the bench
+  `takes-none` / `name-differs`, `test:yamlops`), which asks a reset LIST
+  first (the generator connects the list to the interfaces whatever
+  `dut.reset` says; judged through `resetDriver`, which answers `none` for
+  `dut.reset: ''`, the rule refused a VIP that generates and let through
+  one the generator refuses — review of D30, reproduced), judges the bench
   WITH the manifest's agent configuration (`vipAgentConfig`: a VIP agent
   that has the DUT's reset among its own ports drives it, and the top then
   infers none — the first cut refused that legal pair), and mirrors the
   templates: a selftest connects only a top-driven `dut.reset`, never a
-  reset list. Scenario 24 of `test:e2e` asks the generator for each shape. The header reader skips a `#(...)` with nested parentheses, as the
+  reset list. Scenario 24 of `test:e2e` asks the generator for each shape
+  and, since the 1.5.0 minimum, ASSERTS the refusals (it printed which
+  generator it met before). The header reader skips a `#(...)` with nested parentheses, as the
   generator's fix does. Found by that scenario: scenario 21's VIP leg had a
   bench WITH a reset as its control next to a reset-less VIP — 1.4.0
   generated it, so it read as "generates"; its control has no reset now.
@@ -544,7 +554,24 @@ designs — do not reintroduce the name collision.
   (`*E,CUVPOM`), the agreeing pairs run clean —
   `docs/upstream-quickuvm-reset-undriven.md` §3. Other ways into the shape
   ("Set as DUT" on a consumer, the reset gestures, a hand edit) are not
-  guarded here. The panel says what a test's own sequence
+  guarded here — the manifest is another file, which only "Add VIP agent"
+  reads. That is why the minimum is 1.5.0 (D30): the generator refuses the
+  shape at `generate`, whichever way it was written (scenario 24 holds
+  "Set as DUT" on a consumer, a manifest without the key and a selftest
+  under a reset list). `vipResetConflict` stays, as the same refusal before
+  the agent is written; its messages no longer say "generates it without a
+  word". **Raising the minimum is a text change with one trap**: every
+  comment, message and document that says "X, the minimum" becomes false
+  at once, and none of them fails a test — grep for the old number AND for
+  "minimum" / "the oldest" / "the extension needs", and write what stays
+  true ("since 1.4.0", "every supported quick-uvm") instead of the new
+  number — the first cut of this very change wrote "1.5.0, the minimum" in
+  six places (review). The same review: "compiled" is said only of the
+  shape that was compiled (`takes-none`; `name-differs` was read in tb_top);
+  an either-answer branch of `test:e2e` for a generator the suite refuses to
+  run on is dead code that prints the old generator's line (scenario 15 had
+  two) — when the minimum moves, each such branch becomes an assertion.
+  The panel says what a test's own sequence
   means on a composition (`compositionStimulusNote`), offers `<top>_vseq` in
   the Vseq row, and blocks Auto vseq "Off" where it would leave a test idle
   (`autoVseqOffBlocker`) — and, with `auto_virtual_sequences: false` and no
@@ -555,9 +582,9 @@ designs — do not reintroduce the name collision.
   itself**: read strictly
   (`parseGeneratorVersion`: the word `version`, or the bare number; a
   Python version or a number in a path is no version), a pre-release is
-  BEFORE its release (`1.4.0rc1` is not >= 1.4.0, so it is below the
+  BEFORE its release (`1.5.0rc1` is not >= 1.5.0, so it is below the
   minimum); the probe is authoritative (a failed one makes it unknown, and
-  logs why — and that the rules are 1.4.0's), runs at
+  logs why — and that the rules are the minimum's), runs at
   activation, on a change of `quickuvm.quickUvm` / `quickuvm.python` and
   after every generate, and has a 10 s timeout; the first configuration
   check waits for it (`ConfigService.whenReady`) — without that it ran
@@ -662,7 +689,7 @@ designs — do not reintroduce the name collision.
   booleans): `none` (no `dut.reset` / `''`, combinational, no DUT), `list`,
   `agent` (an agent declares the port), `top` (`external` truthy, or UNSET
   and not next to a `reset_port` and not on a subsystem top — inferred since
-  1.2.0, QuickUVM#119; re-probed on 1.4.0, the minimum, D29, Dec 2026: byte
+  1.2.0, QuickUVM#119; re-probed on 1.4.0, Dec 2026: byte
   for byte the `external: true` bench, under a clock list too), `undriven`
   (`external` written falsy, a `reset_port` agent, a subsystem top with
   `external` unset or false). It is behind `reset-undriven`, the Signals
@@ -710,7 +737,7 @@ designs — do not reintroduce the name collision.
   reference / an initialiser / a dimension / an assignment after `begin` is NOT
   a declaration; the lint has its own synthetic cases, the five holes of its
   first cut), compares the tutorial's YAML listing with what the mutations
-  write, and asserts in scenario 15 that 1.4.0 infers the top-driven reset for
+  write, and asserts in scenario 15 that the generator infers the top-driven reset for
   the old shape (lint clean, the net declared and driven) and refuses an
   explicit `external: false` nobody backs (the gaps are written up in
   `docs/upstream-quickuvm-reset-undriven.md`). The lint proves declarations,
@@ -1527,7 +1554,7 @@ designs — do not reintroduce the name collision.
   the DUT's port unconnected, exit 0. That is why the per-clock template
   declares the reset as a list, one entry included (`resetAsList`;
   `addResetDomain` can only make two) — kept, for the clock its release
-  follows (`src/templates.ts`). The hazard is gone on 1.4.0, the minimum: an
+  follows (`src/templates.ts`). The hazard is gone on every supported quick-uvm: an
   unset `external` with no agent declaring the port is the top-driven reset
   under a clock list too (re-probed Dec 2026, identical output; scenario 16
   asserts the reset is wired), so the Signals row no longer says "NOT
@@ -1833,8 +1860,8 @@ designs — do not reintroduce the name collision.
   generates neither and REFUSES both once declared; the first cut "kept" them
   and turned benches that generated into benches that do not. The gap was
   the generator's (QuickUVM#121, FIXED in quick-uvm 1.3.0 —
-  `docs/upstream-quickuvm-resolve-overreports.md`), and with 1.4.0 the
-  minimum, `resolve` on a SAVED file reports nothing inferred there. The rule
+  `docs/upstream-quickuvm-resolve-overreports.md`), and with the minimum
+  above it, `resolve` on a SAVED file reports nothing inferred there. The rule
   STAYS anyway, and is not a version fence: `inferenceIsReal`
   (`src/resolved.ts`) is the ONE place the extension knows where inference
   happens, and the LIVE text decides — `resolve` reads the DISK, and the
@@ -2036,8 +2063,8 @@ designs — do not reintroduce the name collision.
   `…_reference_model.svh` has hand-written code in its `prediction_logic`
   section (the bridge has no place for it; the extension passes no
   `--allow-drop`) — part 1's reader has step 9's rule there, so part 1 says to
-  delete that file first; a section never edited is replaced (quick-uvm
-  1.4.0, the minimum; 1.3.0 refused it too), and scenario 18 asserts both:
+  delete that file first; a section never edited is replaced (since
+  quick-uvm 1.4.0; 1.3.0 refused it too), and scenario 18 asserts both:
   the edited section refused, the untouched one replaced. (10) The proposal strip
   groups pins by the name up to the LAST underscore, so `<prefix>_sugar_free`
   is not in the `<prefix>` group ("from 4 pins" on a five-pin stream), and a
@@ -2692,8 +2719,8 @@ tutorial bench WAS then compiled and simulated (Xcelium 25.09-s002, 21 Nov
 the generator-side fix (arcadie-cracan/QuickUVM#119, released in quick-uvm
 **1.2.0** on 21 Nov 2026 — 1.1.0 and older do not have it), are in
 `docs/upstream-quickuvm-reset-undriven.md`. Architect still writes
-`external: true` (explicit, the same on every generator); since the minimum is
-1.4.0 (D29), `reset-undriven` reports only the shapes 1.4.0 refuses (an
+`external: true` (explicit, the same on every generator); since the 1.4.0
+minimum (D29; 1.5.0 since D30), `reset-undriven` reports only the shapes the generator refuses (an
 explicit `external: false` nobody backs, a `reset_port` next to an undeclared
 `dut.reset`) and a `dut.reset` the DUT does not have (Dec 2026).
 **Sprint R6–R9 (docs/08) is implemented** (Nov 2026): level of detail on zoom
