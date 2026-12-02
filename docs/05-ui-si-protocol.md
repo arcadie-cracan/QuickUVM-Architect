@@ -423,7 +423,9 @@ confirmation) adds its messages here as well, at implementation time.
   `tbschematic.ts`): `active` / `passive` on an agent (a toggle), `match: …`
   (a cycle in_order ↔ out_of_order) and `latency: …` (a small number editor,
   empty = unbounded, at least 1 cycle — quick-uvm refuses 0) on a NAMED
-  two-stream scoreboard — a single-stream entry has neither fact, an unnamed or
+  two-stream scoreboard — a single-stream entry has neither fact (the line
+  under its name reads `single-stream`, not a matching order — Dec 2026; a
+  `match` written on it by hand follows, `single-stream · in_order`), an unnamed or
   duplicate-named one (`sb:x#2`) cannot be edited by name, a ghost has nothing
   in the YAML, a VIP reference (`from_vip`) takes no keys. The `match` pill
   shows the `match_key` with the mode and its tooltip says the step to in_order

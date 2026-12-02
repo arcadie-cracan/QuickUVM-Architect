@@ -176,8 +176,10 @@ export function registersStages(ops, keepOf) {
   // step 1 — "Set as DUT"
   let t = ops.setDut(ops.newConfigText("jelly_bean_reg_taster"), DUT("jelly_bean_reg_taster"));
   st.dut = t;
-  // step 2 — "Agent from selection (7)" on the seven data pins, named `bus`,
-  // then its "Emit when" row: the monitor publishes the clocks with a request
+  // the rest of step 1 — "Agent from selection (7)" on the seven data pins, named
+  // `bus` — and step 2, its "Emit when" row: the monitor publishes the clocks with
+  // a request. (`dut` above is therefore the text in the MIDDLE of the document's
+  // step 1, which shows no listing of its own; `agent` is the text after step 2.)
   t = ops.createAgent(t, {
     name: "bus",
     inputs: [

@@ -2103,7 +2103,46 @@ designs — do not reintroduce the name collision.
   that followed would have compiled the stub. (18) On part 3's model the
   generated `reg_test` cannot fail (a write-only register, a volatile one, no
   address): the parts say it shows the plumbing runs, not that the registers
-  are right. **The series' own machinery**:
+  are right. **From the student walk** (2 Dec 2026: three
+  Haiku agents, one per part, on a frozen copy — the documents, the
+  figures, the fixture, and the configuration as the fold leaves it after
+  each step, since an agent cannot click; every finding checked again before
+  it was believed — about half survived): (19) a document says which
+  generator it was FIRST checked on only where that is history; "generates
+  cleanly with quick-uvm 1.3.0" was read as the version to install, by
+  readers and by the review of D30 alike. (20) A listing under a step is
+  what the step ADDS, and a code block with its two `pragma` lines is a
+  WHOLE section — both are said once, in the index ("Before you start"),
+  because part 2 showed the predictor's line without "replace the whole
+  body" (the generated `uvm_fatal` stays if the line is only added) and
+  part 3 said "between its two marker lines" of blocks that include them.
+  (21) A number in shown code gets its meaning where it is shown (part 2
+  has no enumerations: `3'd4` is chocolate only in part 1's table). (22)
+  A dialog and the panel must not say DIFFERENT things about one choice:
+  the "Add sequence…" pick said "Nested (a sequence of sequences)" and the
+  panel's Kind row "Nested (starts other sequences)" — the text followed
+  the dialog, the figure showed the panel; the pick now uses the panel's
+  words. The other kinds differ only by the panel's gloss ("Directed" /
+  "Directed (you write the body)"), and the input boxes' titles ("number
+  of items", "`uvm_reg_block` class") name the rows "Items" and "Reg
+  block": left as they are, and the text names the row too. (23) A
+  single-stream scoreboard's box read `in_order` — a matching order it does
+  not have, which no step explained; `sbSub` (`src/webview/tbscene.ts`)
+  writes `single-stream` there (`test:tbscene`), followed by a `match` that
+  IS written on such an entry (the first cut hid `match: in_order`, the one
+  value quick-uvm accepts there, while its comment said no key is hidden —
+  review), and four figures were recaptured (`npm run shots` is
+  deterministic: only they changed). (24) A REFUSED generation has
+  already written the DUT stub over the real design (part 1's step 10;
+  one file of 28; the copy goes to the first free `.bak.<N>`) — said in
+  the step, and in the upstream note as not filed. (25) What such a walk is good for and what it is not: it finds
+  what a reader cannot know from the page (terms, names, a missing "how to
+  start"), and it cannot click — the after-step files it is given must
+  follow the document's STEPS, not the fold's stages (part 3's first stage
+  is half of step 1, and the agent nearly gave up there: the kit's fault).
+  The agents also read ahead, and one reported 25 rewritten files where
+  one was: its report is a list of things to check. **The series' own
+  machinery**:
   the benches are folded ONCE, in `scripts/candy-benches.mjs`, for the e2e,
   the figures and the simulation folders. A YAML listing in a part is tagged
   `<!-- listing: <stage> -->` and must be that stage's text or a run of its

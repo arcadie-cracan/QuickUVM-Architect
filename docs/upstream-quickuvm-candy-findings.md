@@ -212,6 +212,27 @@ sends stimulus only — the other agents are not driven by that test.
   written twice in one run — and its line changes to "REFUSED by the
   generator (fixed upstream)".
 
+## Seen by the student walk (2 Dec 2026), not filed
+
+Two things three reader agents met on quick-uvm 1.5.0 while following the
+series (`docs/tutorial-candy-lovers.md`, "How the series is kept true");
+each reproduced once more by hand.
+
+- **A refused `generate` is not atomic.** Part 1's step 10: the predictor's
+  language switched to `c` over a generated bench whose `prediction_logic`
+  section was edited. `generate` exits 1 ("Refusing to overwrite to avoid
+  losing hand-written code") — and has by then written the DUT stub over
+  `tb/jelly_bean_taster.sv` again (the real design moved to
+  `jelly_bean_taster.sv.bak.0`, the first free `.bak.<N>`). One file of 28 was written; nothing else
+  changed. A reader who simulates right after the refusal compiles the stub.
+  Next to #136 (the stub written back at every generation): there the run
+  succeeds, here it is refused and writes anyway. Part 1 now says so.
+- **The adapter's placeholder names fields the bench does not have.** The
+  generated `reg_adapter.svh` carries one fixed example in the comments of
+  its `reg2bus` / `bus2reg` sections (`tr.cmd_opcode`, `tr.cmd_addr`,
+  `OP_WRITE` — `reg_adapter.svh.j2`), whatever the bus agent's ports are.
+  Cosmetic: the comments are replaced with the section.
+
 ## Looked at and not filed
 
 - `project.uvm_version` changes nothing in the generated code except the

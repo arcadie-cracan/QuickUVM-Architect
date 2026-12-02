@@ -243,8 +243,20 @@ function dedupeEdgeLabels(nodes: TbNode[], edges: TbEdge[]): void {
   }
 }
 
+/**
+ * The line under a scoreboard's name. A scoreboard without a monitor is
+ * SINGLE-STREAM: what it observes is compared with what its predictor makes
+ * of it, and there is no matching ORDER to speak of — `match` is a fact of the
+ * two-stream comparison. The box said `in_order` there too, a word no step of
+ * a tutorial explained (the student walk, Dec 2026). A `match` WRITTEN on a
+ * single-stream entry is shown after it — `in_order`, which quick-uvm accepts
+ * there, and `out_of_order`, which it refuses: the diagram hides no key of the
+ * file (the first cut hid the legal one — review).
+ */
 function sbSub(sb: QuvmScoreboard): string {
-  const parts: string[] = [sb.match ?? "in_order"];
+  const parts: string[] = sb.monitor
+    ? [sb.match ?? "in_order"]
+    : ["single-stream", ...(typeof sb.match === "string" && sb.match ? [sb.match] : [])];
   if (sb.match_key) {
     parts.push(`key=${sb.match_key}`);
   }
