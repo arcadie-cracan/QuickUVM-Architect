@@ -370,8 +370,8 @@ the default sequence's hundred random items and then the three recipes.
 
 The register model's package is compiled **before** the generated file list —
 the generated testbench package imports it. From `tb/`, with the real
-`jelly_bean_reg_taster.sv` copied over the generated stub (every "Generate
-testbench" writes the stub again — copy it last):
+`jelly_bean_reg_taster.sv` copied over the generated stub (a later "Generate
+testbench" leaves the copy alone):
 
 ```
 xrun -uvm -access +rwc -top tb_top ../ral/taster_reg_pkg.sv -f run.f +UVM_TESTNAME=recipe_reg_test

@@ -738,8 +738,8 @@ test("setAgentPortField: enum/type are EXCLUSIVE; randomize/constraint", () => {
 });
 
 test("setAgentPortField: a constraint is written without its closing semicolon", () => {
-  // quick-uvm appends the `;` itself: `op != 0;` in the YAML is `op != 0;;` in the
-  // generated item, which generates (exit 0) and does not compile (QuickUVM#131)
+  // quick-uvm adds the `;` itself, so the file has one form. (Up to 1.5.0 a typed
+  // one was rendered `op != 0;;`, which does not compile — QuickUVM#131.)
   const base = ops.createAgent(ops.setDut(ops.newConfigText("s"), DUT), {
     name: "cmd",
     inputs: [{ name: "op", width: 2 }],
@@ -776,13 +776,28 @@ test("setAgentPortField: a constraint is written without its closing semicolon",
   // last character and moved the statement's only semicolon into a comment)
   assert.equal(constraintOf(ops.setAgentPortField(base, "cmd", "op", "constraint", "op != 0; // not idle")), "op != 0; // not idle");
   assert.equal(constraintOf(ops.setAgentPortField(base, "cmd", "op", "constraint", "op != 0; /* why */")), "op != 0 /* why */");
+  // ... and a `;` INSIDE the comment is the comment's
+  assert.equal(constraintOf(ops.setAgentPortField(base, "cmd", "op", "constraint", "op != 0 // was: op != 3;")), "op != 0 // was: op != 3;");
   assert.equal(constraintOf(ops.setAgentPortField(base, "cmd", "op", "constraint", 'op != ";" ;')), 'op != ";"');
+  // a constraint SET ends itself: its `;` would be an empty statement, and goes
+  for (const set of ["if (op == 1) { op != 2; }", "op == 1 -> { op != 2; }", "foreach (op[i]) { op[i] != 0; }"]) {
+    assert.equal(constraintOf(ops.setAgentPortField(base, "cmd", "op", "constraint", `${set};`)), set);
+  }
+  // ... but a bare concatenation in that place reads as a set to the generator,
+  // which adds no `;`: the user's is the only one there is (review, D31)
+  for (const bare of ["en -> {b, c};", "if (en) {b, c};", "if (en) { b == 1; } else {b, c};"]) {
+    assert.equal(constraintOf(ops.setAgentPortField(base, "cmd", "op", "constraint", bare)), bare);
+    assert.equal(constraintOf(ops.setAgentPortField(base, "cmd", "op", "constraint", `${bare};`)), bare, "one is enough");
+  }
+  // a `}` that closes an expression gets the generator's `;` like any other
+  for (const expr of ["op inside {0, 1}", "op dist {0 := 1, 1 := 2}", "unique {b, c}", "a <-> {b, c}"]) {
+    assert.equal(constraintOf(ops.setAgentPortField(base, "cmd", "op", "constraint", `${expr};`)), expr);
+  }
   // a body the generator's YAML 1.1 loader would read as a boolean is written quoted
   const bool = ops.setAgentPortField(base, "cmd", "op", "constraint", "on;");
   assert.match(bool, /constraint: "on"/);
   assert.equal(constraintOf(bool), "on");
-  // (the whole-file repair is stripConstraintSemicolons, below)
-  // a constraint the file already holds WITH a semicolon is repaired by retyping it
+  // a constraint the file already holds WITH a semicolon loses it when it is retyped
   const old = plain.replace("constraint: op != 0", "constraint: op != 0;");
   assert.equal(constraintOf(old), "op != 0;");
   assert.equal(constraintOf(ops.setAgentPortField(old, "cmd", "op", "constraint", "op != 0;")), "op != 0");
@@ -871,8 +886,8 @@ test("testItemsNote: only the first test's count is read — what each Items row
 });
 
 test("setAgentPortField: an enum that would share a value name inside one package is refused", () => {
-  // quick-uvm writes both typedefs into one package, exits 0, and the package does
-  // not compile (QuickUVM#130); flat = the whole bench, packaged = each agent
+  // quick-uvm refuses the configuration since 1.6.0 (QuickUVM#130; up to 1.5.0 the
+  // package did not compile); flat = the whole bench, packaged = each agent
   let base = ops.setDut(ops.newConfigText("s"), DUT);
   base = ops.createAgent(base, { name: "a", inputs: [{ name: "a_op", width: 2 }, { name: "a_mode", width: 2 }], outputs: [] });
   base = ops.createAgent(base, { name: "b", inputs: [{ name: "b_op", width: 2 }], outputs: [] });
@@ -915,283 +930,13 @@ test("setAgentPortField: an enum that would share a value name inside one packag
   assert.equal("enum" in ops.parseQuvm(ops.setAgentPortField(clash, "b", "b_op", "enum", {})).agents[1].ports.inputs[0], false);
 });
 
-// ---- the sole scoreboard on an agent that is not the first (QuickUVM#137)
+// ---- a bench with two agents, `a` and `b`
 const TWO_AGENTS = (() => {
   const dut = { module: "cbox", clock: "clk", reset: "rst_n", resetActiveLow: true, combinational: false };
   let t = ops.setDut(ops.newConfigText("cbox"), dut);
   t = ops.createAgent(t, { name: "a", inputs: [{ name: "ax", width: 4 }], outputs: [{ name: "ay", width: 4 }] });
   return ops.createAgent(t, { name: "b", inputs: [{ name: "bx", width: 12 }], outputs: [{ name: "by", width: 12 }] });
 })();
-const offFirst = (text) => ops.soleScoreboardOffFirst(ops.parseQuvm(text));
-
-test("soleScoreboardOffFirst: the only scoreboard, single-stream, on an agent that is not the first", () => {
-  const onB = ops.addScoreboard(TWO_AGENTS, { name: "sb1", source: "b" });
-  assert.deepEqual(offFirst(onB), { index: 0, name: "sb1", source: "b", first: "a" });
-  // unnamed (generated as `sbd`), packaged, a selftest, a window, C: the same path
-  assert.deepEqual(offFirst(onB.replace("name: sb1, ", "")), { index: 0, name: undefined, source: "b", first: "a" });
-  assert.ok(offFirst(ops.setBenchField(onB, "layout", "packaged")));
-  assert.ok(offFirst(`${onB.replace("{ name: sb1, source: b }", "{ name: sb1, source: b, window: { boundary: by, length: 4 } }")}`));
-  assert.ok(offFirst(onB.replace("source: b }", "source: b, reference_model: { language: c } }")));
-  assert.ok(offFirst(ops.setAgentActive(onB, "a", false)), "a passive first agent is still the first");
-  // what the generator types correctly (each elaborated with Xcelium)
-  assert.equal(offFirst(ops.addScoreboard(TWO_AGENTS, { name: "sb1", source: "a" })), null, "on the first agent");
-  assert.equal(offFirst(ops.addScoreboard(onB, { name: "sb2", source: "a" })), null, "two scoreboards");
-  assert.equal(offFirst(ops.addScoreboard(TWO_AGENTS, { name: "sb1", source: "b", monitor: "a" })), null, "two-stream");
-  assert.equal(offFirst(ops.addScoreboard(TWO_AGENTS, { name: "sb1", source: "a", monitor: "b" })), null, "two-stream");
-  assert.equal(offFirst(ops.makeAgentFirst(onB, "b")), null, "the repair");
-  assert.equal(offFirst(TWO_AGENTS), null, "no analysis: the inferred scoreboard is the first agent's");
-});
-
-test("soleScoreboardOffFirst: silent where the file cannot tell", () => {
-  const onB = ops.addScoreboard(TWO_AGENTS, { name: "sb1", source: "b" });
-  // a source that names no agent is `sb-unknown-agent`'s
-  assert.equal(offFirst(onB.replace("source: b }", "source: nobody }")), null);
-  // a composition, a VIP: other generator paths
-  assert.equal(offFirst(`${onB}subenvs:\n  - { name: u1, config: c1.yaml }\n`), null);
-  assert.equal(offFirst(onB.replace("project:", "kind: vip\nproject:")), null);
-  // what the generator REFUSES is not "generates and does not elaborate":
-  // a monitor that is there at all (it tests `is not None`), even an empty one
-  for (const monitor of ['""', "''", "0", "false"]) {
-    assert.equal(offFirst(onB.replace("source: b }", `source: b, monitor: ${monitor} }`)), null, monitor);
-  }
-  // ... while a null monitor is single-stream to it, and the mismatch is generated
-  for (const monitor of ["~", "null", ""]) {
-    assert.ok(offFirst(onB.replace("source: b }", `source: b, monitor: ${monitor} }`)), `monitor: ${monitor}`);
-  }
-  // a replicated or multi-instance agent next to a second agent
-  assert.equal(offFirst(ops.setAgentField(onB, "a", "replicas", 2)), null);
-  assert.equal(offFirst(ops.setAgentField(onB, "b", "replicas", 2)), null);
-  assert.equal(offFirst(onB.replace("  - name: a\n", "  - name: a\n    instances: [ { name: a0 } ]\n")), null);
-  // a parameterized agent that is not the first (the generator says to reorder)
-  assert.equal(offFirst(onB.replace("  - name: b\n", "  - name: b\n    parameters: [ { name: W, default: 8 } ]\n")), null);
-  // ... on the FIRST agent the bench generates, and the mismatch with it
-  assert.ok(offFirst(onB.replace("  - name: a\n", "  - name: a\n    parameters: [ { name: W, default: 8 } ]\n")));
-  // two agents that name one item: the types agree
-  assert.equal(offFirst(onB.replace("sequence_item: b_seq_item", "sequence_item: a_seq_item")), null);
-  // junk never throws
-  for (const junk of [
-    "analysis:\n  scoreboards: 5\n", "analysis:\n  scoreboards:\n    -\n", "agents: 5\nanalysis:\n  scoreboards:\n    - { source: b }\n",
-    "agents:\n  -\n  - { name: b }\nanalysis:\n  scoreboards:\n    - { source: b }\n", "analysis:\n", "",
-  ]) {
-    assert.doesNotThrow(() => offFirst(junk), junk);
-  }
-  // the first agent is the first ENTRY: a null or nameless one is a file the
-  // generator refuses, never a list to read around
-  const tail = "  - { name: a, sequence_item: a_item }\n  - { name: b, sequence_item: b_item }\nanalysis:\n  scoreboards:\n    - { source: b }\n";
-  assert.ok(offFirst(`agents:\n${tail}`), "the control: the shape, with nothing in front");
-  assert.equal(offFirst(`agents:\n  -\n${tail}`), null, "a null first entry");
-  assert.equal(offFirst(`agents:\n  - { interface: x_if }\n${tail}`), null, "a nameless first entry");
-  assert.equal(offFirst(`agents:\n  - { name: 7 }\n${tail}`), null, "a first entry with a numeric name");
-});
-
-test("soleScoreboardOffFirst: a VIP agent is no reason for silence (its item is another package's)", () => {
-  const onB = ops.addScoreboard(TWO_AGENTS, { name: "sb1", source: "b" });
-  const vip = (name) => onB.replace(
-    new RegExp(`  - name: ${name}\\n    interface: ${name}_if\\n    sequence_item: ${name}_seq_item\\n(?:    .*\\n|      .*\\n)*?(?=  - name|analysis:)`),
-    `  - { name: ${name}, from_vip: vip/${name}.qvip }\n`
-  );
-  // a VIP agent first, the scoreboard on the local one — and the other way round
-  for (const name of ["a", "b"]) {
-    const text = vip(name);
-    assert.notEqual(text, onB, `the VIP reference for ${name} was not written`);
-    assert.equal(ops.parseQuvm(text).agents.find((a) => a.name === name).from_vip, `vip/${name}.qvip`);
-    assert.deepEqual(offFirst(text), { index: 0, name: "sb1", source: "b", first: "a" }, name);
-  }
-  // two VIP agents: no `sequence_item` on either side, and still two types
-  const both = vip("a").replace(
-    /  - name: b\n(?:    .*\n|      .*\n)*?(?=analysis:)/, "  - { name: b, from_vip: vip/b.qvip }\n");
-  assert.equal(ops.parseQuvm(both).agents.filter((a) => a.from_vip).length, 2);
-  assert.ok(offFirst(both));
-});
-
-test("agentFirstEffects: what follows the first agent besides the scoreboard", () => {
-  const fx = (text, name = "b") => ops.agentFirstEffects(ops.parseQuvm(text), name);
-  const none = { blocker: null, retargeted: null, waitClock: null, vseqOrder: false, unsure: false };
-  const onB = ops.addScoreboard(TWO_AGENTS, { name: "sb1", source: "b" });
-  // two agents that send stimulus, the auto virtual sequence: every test starts both
-  assert.deepEqual(fx(onB), none);
-  assert.deepEqual(fx(onB, "a"), none, "already first");
-  assert.deepEqual(fx(onB, "nobody"), none);
-  // a declared virtual sequence turns the auto one off: a plain test runs the
-  // default sequence of the first agent that sends stimulus
-  const declared = ops.addVirtualSequence(onB, {
-    name: "both", mode: "parallel",
-    steps: [{ agent: "a", sequence: "a_seq" }, { agent: "b", sequence: "b_seq" }],
-  });
-  const dflt = ops.parseQuvm(declared).tests[0].name;
-  assert.deepEqual(fx(declared), { ...none, retargeted: { tests: [dflt], from: "a", to: "b" } });
-  // ... a test with a virtual sequence or a sequence of its own keeps its agent
-  const pinned = ops.setTestField(declared, dflt, "vseq", "both");
-  assert.deepEqual(fx(pinned), none);
-  // ... and `auto_virtual_sequences: false` does the same
-  const off = onB.replace("project:", "auto_virtual_sequences: false\nproject:");
-  assert.deepEqual(fx(off).retargeted, { tests: [dflt], from: "a", to: "b" });
-  // no test declared: the generator's own default test
-  assert.deepEqual(fx(off.replace(/tests:\n  - \{ name: \w+ \}\n/, "")).retargeted, { tests: [], from: "a", to: "b" });
-  // the first agent that SENDS is not the first entry: a passive or responder
-  // first agent leaves `b` the primary already, so nothing changes
-  assert.deepEqual(fx(ops.setAgentActive(off, "a", false)), none);
-  assert.deepEqual(fx(off.replace("  - name: a\n", "  - name: a\n    mode: responder\n")), none);
-  // ... a passive agent moved first does not take the tests either
-  assert.deepEqual(fx(ops.setAgentActive(off, "b", false)), none);
-  // the generator's booleans: `active: 0`, `auto_virtual_sequences: no`
-  assert.deepEqual(fx(off.replace("  - name: a\n", "  - name: a\n    active: 0\n")), none);
-  assert.ok(fx(onB.replace("project:", "auto_virtual_sequences: no\nproject:")).retargeted);
-  // a sequential auto virtual sequence follows the order
-  assert.deepEqual(fx(onB.replace("project:", "auto_vseq_mode: sequential\nproject:")), { ...none, vseqOrder: true });
-  // a responder-only bench waits on the first agent's clock: said when they differ
-  const responders = onB
-    .replace("  - name: a\n", "  - name: a\n    mode: responder\n    clock: clk_a\n")
-    .replace("  - name: b\n", "  - name: b\n    mode: responder\n    clock: clk_b\n")
-    .replace(/clock:\n  period: 10\n  unit: ns\n/, "clock:\n  - { name: clk_a, period: 10 }\n  - { name: clk_b, period: 37 }\n");
-  assert.ok(Array.isArray(ops.parseQuvm(responders).clock), "the clock list was not written");
-  assert.deepEqual(fx(responders), { ...none, waitClock: { from: "a", to: "b" } });
-  assert.deepEqual(fx(responders.replace("clock: clk_b", "clock: clk_a")), none, "one clock for both");
-  // a WALL: a parameterized agent may only be the first
-  const params = onB.replace("  - name: a\n", "  - name: a\n    parameters: [ { name: W, default: 8 } ]\n");
-  assert.match(fx(params).blocker, /"a" is parameterized/);
-  assert.equal(fx(params.replace("- name: a\n    parameters", "- name: a\n    x_parameters")).blocker, null);
-  // a VIP agent: its mode is in another file
-  assert.equal(fx(onB.replace("  - name: a\n", "  - name: a\n    from_vip: v.qvip\n")).unsure, true);
-  // junk never throws
-  for (const junk of ["agents: 5\n", "agents:\n  -\n  - { name: b }\n", "tests: 5\nagents:\n  - { name: a }\n  - { name: b }\n", ""]) {
-    assert.doesNotThrow(() => fx(junk), junk);
-  }
-});
-
-test("makeAgentFirst: refused in front of a parameterized agent (quick-uvm allows parameters on the first only)", () => {
-  const onB = ops.addScoreboard(TWO_AGENTS, { name: "sb1", source: "b" });
-  const params = onB.replace("  - name: a\n", "  - name: a\n    parameters: [ { name: W, default: 8 } ]\n");
-  assert.throws(() => ops.makeAgentFirst(params, "b"), /cannot be made the first agent: agent "a" is parameterized/);
-  // the parameterized agent itself moves first freely (what the generator asks for)
-  const second = onB.replace("  - name: b\n", "  - name: b\n    parameters: [ { name: W, default: 8 } ]\n");
-  assert.deepEqual(ops.parseQuvm(ops.makeAgentFirst(second, "b")).agents.map((a) => a.name), ["b", "a"]);
-});
-
-test("makeAgentFirst: an UNNAMED scoreboard in C has the same walls (it is generated as sbd)", () => {
-  const wide = ops.setAgentPortWidth(TWO_AGENTS, "b", "bx", 65);
-  const named = ops.addScoreboard(wide, { name: "sb1", source: "b" }).replace(
-    "source: b }", "source: b, reference_model: { language: c } }");
-  const unnamed = named.replace("name: sb1, ", "");
-  assert.equal(ops.parseQuvm(unnamed).analysis.scoreboards[0].name, undefined);
-  assert.throws(() => ops.makeAgentFirst(named, "b"), /"sb1" predicts in C/);
-  assert.throws(() => ops.makeAgentFirst(unnamed, "b"), /"sbd" predicts in C.*65 bits/);
-});
-
-test("makeAgentFirst: anchors — never an alias before its anchor, never an alias pointed elsewhere", () => {
-  const shared = /share values through YAML anchors/;
-  // the moved agent takes its ports from an EARLIER agent
-  const later = "agents:\n  - name: a\n    ports: &p { inputs: [ { name: x } ] }\n  - name: b\n    ports: *p\n";
-  assert.throws(() => ops.makeAgentFirst(later, "b"), shared);
-  // an entry that is itself an alias is that agent to every reader
-  const entry = "defs:\n  b: &b { name: b, interface: b_if }\nagents:\n  - { name: a }\n  - *b\n";
-  assert.equal(ops.parseQuvm(entry).agents[1].name, "b");
-  assert.equal(ops.makeAgentFirst("defs:\n  b: &b { name: b }\nagents:\n  - *b\n  - { name: a }\n", "b"),
-    "defs:\n  b: &b { name: b }\nagents:\n  - *b\n  - { name: a }\n", "already first: the original text");
-  // (anchored OUTSIDE the list: the alias may move, nothing is before its anchor)
-  assert.deepEqual(ops.parseQuvm(ops.makeAgentFirst(entry, "b")).agents.map((a) => a.name), ["b", "a"]);
-  // a re-used anchor name: after the move `*k` would be a's list, not b's
-  const reused = [
-    "agents:",
-    "  - name: a",
-    "    constraints: &k [ 'ax != 0' ]",
-    "  - name: b",
-    "    constraints: &k [ 'ax != 1' ]",
-    "  - name: c",
-    "    constraints: *k",
-    "",
-  ].join("\n");
-  assert.deepEqual(ops.parseQuvm(reused).agents[2].constraints, ["ax != 1"]);
-  assert.throws(() => ops.makeAgentFirst(reused, "b"), shared);
-  // ... and the same for an alias OUTSIDE the list (the rest of the file is data too)
-  const outside = reused.replace("  - name: c\n    constraints: *k\n", "") + "notes: *k\n";
-  assert.deepEqual(ops.parseQuvm(outside).notes, ["ax != 1"]);
-  assert.throws(() => ops.makeAgentFirst(outside, "b"), shared);
-  // an anchor that only LATER entries use moves with its entry, harmlessly
-  const fine = "agents:\n  - name: a\n  - name: b\n    ports: &p { inputs: [ { name: x } ] }\n  - name: c\n    ports: *p\n";
-  const moved = ops.makeAgentFirst(fine, "b");
-  assert.deepEqual(ops.parseQuvm(moved).agents.map((a) => a.name), ["b", "a", "c"]);
-  assert.deepEqual(ops.parseQuvm(moved).agents[2].ports, { inputs: [{ name: "x" }] });
-});
-
-test("makeAgentFirst: a comment on the `agents:` line stays with the list", () => {
-  const keyLine = "agents:   # every agent of the bench\n  - name: a\n  - name: b\n";
-  const out = ops.makeAgentFirst(keyLine, "b");
-  assert.match(out, /# every agent of the bench\n  - name: b\n  - name: a\n/);
-  // with a comment line above the first entry too: each goes where it was written
-  const both = "agents:   # every agent of the bench\n  # the command stream\n  - name: a\n  - name: b\n";
-  const out2 = ops.makeAgentFirst(both, "b");
-  assert.match(out2, /# every agent of the bench\n  - name: b\n  # the command stream\n  - name: a\n/);
-});
-
-
-test("makeAgentFirst: the entry moves whole, each comment stays with its agent", () => {
-  const hand = [
-    "dut: { name: cbox, clock: clk, reset: rst_n }",
-    "agents:",
-    "  # the command stream",
-    "  - name: a",
-    "    interface: a_if",
-    "    sequence_item: a_item",
-    "",
-    "  # the response stream",
-    "  - name: b   # checked",
-    "    interface: b_if",
-    "    sequence_item: b_item",
-    "    sequences: [ { name: burst, kind: directed } ]",
-    "  - name: c",
-    "    interface: c_if",
-    "    sequence_item: c_item",
-    "analysis:",
-    "  scoreboards:",
-    "    - { name: sb1, source: b }   # the only one",
-    "",
-  ].join("\n");
-  const out = ops.makeAgentFirst(hand, "b");
-  assert.deepEqual(ops.parseQuvm(out).agents.map((a) => a.name), ["b", "a", "c"]);
-  // the comment written above `a` was the LIST's to the parser: it must not head `b`
-  assert.match(out, /agents:\n  # the response stream\n  - name: b # checked\n/);
-  assert.match(out, /\n  # the command stream\n  - name: a\n/);
-  // the blank line that set `b` apart now sets `a` apart from it
-  assert.match(out, /sequences: .*\n\n  # the command stream\n/);
-  assert.doesNotMatch(out, /agents:\n\n/);
-  assert.match(out, /sequences: \[ \{ name: burst, kind: directed \} \]/);
-  assert.match(out, /- \{ name: sb1, source: b \} +# the only one/);
-  // the rest of the file is what it was
-  assert.deepEqual(
-    { ...ops.parseQuvm(out), agents: null },
-    { ...ops.parseQuvm(hand), agents: null }
-  );
-  // the last of three, and back: the same agents, nothing lost
-  const c = ops.makeAgentFirst(hand, "c");
-  assert.deepEqual(ops.parseQuvm(c).agents.map((a) => a.name), ["c", "a", "b"]);
-  assert.match(c, /\n  # the command stream\n  - name: a\n/);
-  assert.match(c, /\n  # the response stream\n  - name: b # checked\n/);
-});
-
-test("makeAgentFirst: an agent already first is no edit; a missing one throws", () => {
-  const hand = "agents:\n  - name:   a\n  - name: b\n";
-  assert.equal(ops.makeAgentFirst(hand, "a"), hand, "the original text, not a re-serialisation");
-  assert.throws(() => ops.makeAgentFirst(hand, "nobody"), /does not exist/);
-  assert.throws(() => ops.makeAgentFirst("agents: 5\n", "a"), /does not exist/);
-  assert.throws(() => ops.makeAgentFirst("", "a"), /does not exist/);
-});
-
-test("makeAgentFirst: the C predictor's walls are asked again (the bridge marshals the first agent's fields)", () => {
-  const wide = ops.setAgentPortWidth(TWO_AGENTS, "b", "bx", 65);
-  const sv = ops.addScoreboard(wide, { name: "sb1", source: "b" });
-  // in SystemVerilog a wide agent moves first freely
-  assert.deepEqual(ops.parseQuvm(ops.makeAgentFirst(sv, "b")).agents.map((a) => a.name), ["b", "a"]);
-  // under a C predictor the move would put a 65-bit field in the bridge: refused
-  const c = sv.replace("source: b }", "source: b, reference_model: { language: c } }");
-  assert.notEqual(c, sv);
-  assert.equal(ops.cPredictorBlocker(ops.parseQuvm(c), "sb1"), null, "legal before the move");
-  assert.throws(() => ops.makeAgentFirst(c, "b"), /predicts in C/);
-  // 64 bits: written
-  const narrow = ops.setAgentPortWidth(c, "b", "bx", 64);
-  assert.deepEqual(ops.parseQuvm(ops.makeAgentFirst(narrow, "b")).agents.map((a) => a.name), ["b", "a"]);
-});
-
 // ---- two agents that name one interface / one sequence item (QuickUVM#138)
 /** agents from `name: interface / item` triples, ports distinct per agent */
 const agentsOf3 = (...rows) =>
@@ -1294,6 +1039,13 @@ test("sharedAgentNames: a composition's boundary agents with the SAME ports and 
   assert.deepEqual(shared(same(subenvs, "z")), []);
   // different ports: one file for two different classes
   assert.deepEqual(sharedKeys(same(subenvs, "w")), ["tb.sequence_item=t_item~ta"]);
+  // the CLASS decides, not the spelling: keys in another order, a width of 1 written out
+  const respelt = same(subenvs, "z").replace("{ name: z, width: 8 } ] }\n  - name: tb", "{ width: 8, name: z } ], outputs: [ { name: y } ] }\n  - name: tb")
+    .replace(/\{ name: z, width: 8 \} \] \}\n$/, "{ name: z, width: 8 } ], outputs: [ { name: y, width: 1 } ] }\n");
+  assert.equal((respelt.match(/outputs/g) ?? []).length, 2, "the fixture was not applied");
+  assert.deepEqual(shared(respelt), []);
+  // ... and equal ports with a constraint on one agent only are two classes
+  assert.deepEqual(sharedKeys(`${same(subenvs, "z")}    constraints: [ 'z != 0' ]\n`), ["tb.sequence_item=t_item~ta"]);
   // not a composition: reported (there the generator refuses the equal ports anyway)
   assert.deepEqual(sharedKeys(same("", "z")), ["tb.sequence_item=t_item~ta"]);
   // the interface shared is two instances of one name in tb_top, composition or not
@@ -1421,77 +1173,6 @@ test("createAgent / renameAgent: an agent name that differs from another's by le
   // an agent may change the case of its OWN name
   const up = ops.parseQuvm(ops.renameAgent(TWO_AGENTS, "b", "B")).agents[1];
   assert.deepEqual([up.name, up.interface, up.sequence_item], ["B", "B_if", "B_seq_item"]);
-});
-
-test("stripConstraintSemicolons: every closing semicolon in one edit, the rest of the file untouched", () => {
-  const file = `# a hand-written bench
-dut: { name: soc_top, reset: '' }
-agents:
-  - name: a
-    interface: a_if
-    sequence_item: a_item
-    constraints:
-      - "x != 0;"   # the list's first rule
-      - x < 9
-      - ';'
-    ports:
-      inputs:
-        - { name: x, width: 4, constraint: 'x != 3; ' }   # a port's rule
-        - { name: y, width: 4, constraint: "y != 1; y != 2" }
-        - { name: z, width: 4, constraint: ';' }
-      outputs: [ { name: q, width: 4, randomize: false } ]
-  - name: b
-    interface: b_if
-    sequence_item: b_item
-    constraints: [ ' ; ' ]
-    ports:
-      inputs: [ { name: w, width: 4 } ]
-`;
-  const fixed = ops.stripConstraintSemicolons(file);
-  const cfg = ops.parseQuvm(fixed);
-  assert.deepEqual(cfg.agents[0].constraints, ["x != 0", "x < 9"], "the list: stripped, the empty entry gone");
-  assert.deepEqual(
-    cfg.agents[0].ports.inputs.map((p) => p.constraint),
-    ["x != 3", "y != 1; y != 2", undefined],
-    "the ports: stripped at the END only, a constraint that was only a semicolon goes"
-  );
-  assert.equal("constraints" in cfg.agents[1], false, "a list this edit emptied goes");
-  // the text around it is the user's: comments, quote style, flow style
-  // (the library sets the spacing before a comment itself, on any edit)
-  for (const kept of [/^# a hand-written bench$/m, /- "x != 0"\s+# the list's first rule/, /constraint: 'x != 3' \}\s+# a port's rule/, /"y != 1; y != 2"/]) {
-    assert.match(fixed, kept);
-  }
-  // what must NOT be touched: a `;` a comment protects — the ORIGINAL text comes back
-  for (const kept of [
-    "      - \"x != 0; // was: x != 3;\"\n",
-    "      - |\n        x != 0\n        // x != 3;\n",
-    "      - 'x != 0 /* a; b; */'\n",
-  ]) {
-    const t = `agents:\n  - name: a\n    constraints:\n${kept}`;
-    assert.equal(ops.stripConstraintSemicolons(t), t, kept);
-  }
-  // … and what must: the `;` before a closing block comment; a bare `on;` becomes
-  // the STRING "on", not the YAML 1.1 boolean
-  const tail = ops.stripConstraintSemicolons("agents:\n  - name: a\n    constraints:\n      - x != 0; /* why */\n      - on;\n");
-  assert.deepEqual(ops.parseQuvm(tail).agents[0].constraints, ["x != 0 /* why */", "on"]);
-  assert.match(tail, /- "on"/);
-  // nothing left to strip: the ORIGINAL text, and no finding-shaped residue
-  assert.equal(ops.stripConstraintSemicolons(fixed), fixed);
-  assert.equal(/;\s*['"]?\s*(#.*)?$/m.test(fixed.replace(/y != 1; y != 2/, "")), false, fixed);
-  // a file with no constraint, no agents, or a shape being typed: unchanged, no throw
-  for (const t of ["", "agents:\n", "agents: 5\n", "agents:\n  - \n", "agents:\n  - name: a\n    constraints: 5\n    ports: 3\n"]) {
-    assert.equal(ops.stripConstraintSemicolons(t), t, JSON.stringify(t));
-  }
-  // an aliased constraint is repaired at its anchor, for every user of it
-  const aliased = `agents:
-  - name: a
-    ports:
-      inputs:
-        - { name: x, constraint: &c 'x != 0;' }
-        - { name: y, constraint: *c }
-`;
-  const al = ops.parseQuvm(ops.stripConstraintSemicolons(aliased));
-  assert.deepEqual(al.agents[0].ports.inputs.map((p) => p.constraint), ["x != 0", "x != 0"]);
 });
 
 test("clock domains: mapping <-> list, add/edit/remove, cascade onto the agents", () => {
@@ -2774,7 +2455,7 @@ test("addAgentSequence: the shapes QuickUVM refuses are refused first", () => {
   assert.deepEqual(ops.nestableSteps(ops.parseQuvm(nested).agents[0], "n"), ["one"]);
 });
 
-test("sequenceNameBlocker: the generated namespace, across agents (quick-uvm exits 0 on these)", () => {
+test("sequenceNameBlocker: the generated namespace, across agents (refused by quick-uvm too, since 1.6.0)", () => {
   let t = ops.addAgentSequence(seqBench(), "a", { name: "smoke", kind: "random" });
   t = ops.addTest(t, "nightly");
   t = ops.addVirtualSequence(t, { name: "both", mode: "parallel",
@@ -2977,8 +2658,19 @@ test("C predictor: legal on the bench's only single-stream scoreboard — every 
 
 // ---- review of the sequence library (D28): each case was a reproduced defect
 
+test("sequence names are compared without letter case, as quick-uvm compares its files", () => {
+  const t = ops.addAgentSequence(ops.addTest(seqBench(), "nightly"), "a", { name: "smoke", kind: "random" });
+  for (const taken of ["Smoke", "Nightly", "A_seq", "B_Driver", "TB_top"]) {
+    assert.ok(ops.sequenceNameBlocker(t, taken), `${taken} should be refused`);
+    assert.throws(() => ops.addAgentSequence(t, "a", { name: taken, kind: "random" }), undefined, taken);
+  }
+  assert.equal(ops.sequenceNameBlocker(t, "smoke2"), null);
+  const front = ops.addAgentSequence(seqBench(), "a", { name: "Front_seq", kind: "random" });
+  assert.throws(() => ops.renameAgent(front, "b", "front"), /already a sequence of agent "a"/);
+});
+
 test("review: an agent cannot be created or renamed onto a name its classes would share with a library sequence", () => {
-  // quick-uvm exits 0 and writes `front_seq.svh` once for two classes
+  // one `front_seq.svh` for two classes: quick-uvm refuses it since 1.6.0 (QuickUVM#129)
   const t = ops.addAgentSequence(seqBench(), "a", { name: "front_seq", kind: "random" });
   assert.throws(() => ops.renameAgent(t, "b", "front"), /would generate a class "front_seq".*sequence of agent "a"/);
   assert.throws(
@@ -3185,20 +2877,22 @@ function byHand(text, from, to) {
 const cBlocker = (text) => ops.cPredictorBlocker(ops.parseQuvm(text), "sb1");
 const C_ON_A = "{ name: sb1, source: a, reference_model: { language: c } }";
 
-test("C predictor: setAgentPortWidth refuses a field of the first agent made wider than 64 bits", () => {
+test("C predictor: setAgentPortWidth refuses a field of the scoreboard's source agent made wider than 64 bits", () => {
   const c = cBench();
   assert.equal(cBlocker(c), null);
-  assert.throws(() => ops.setAgentPortWidth(c, "a", "x", 65), /predicts in C.*first agent \("a"\).*"x" is 65 bits/);
+  assert.throws(() => ops.setAgentPortWidth(c, "a", "x", 65), /predicts in C.*source agent \("a"\).*"x" is 65 bits/);
   assert.throws(() => ops.setAgentPortWidth(c, "a", "y", 65), /"y" is 65 bits/, "an output is a field too");
   assert.equal(ops.parseQuvm(ops.setAgentPortWidth(c, "a", "x", 64)).agents[0].ports.inputs[0].width, 64);
   // without a C predictor the same edit is written
   assert.equal(ops.parseQuvm(ops.setAgentPortWidth(cBench({ c: false }), "a", "x", 65)).agents[0].ports.inputs[0].width, 65);
-  // only the FIRST agent's fields go through the bridge — even when the
-  // scoreboard's source is the second (quick-uvm generates both)
-  for (const on of ["a", "b"]) {
+  // only the fields of the agent the scoreboard READS go through the bridge:
+  // the first agent's when it is the source, the second's when that one is
+  // (quick-uvm 1.6.0; up to 1.5.0 the bridge followed the first agent)
+  for (const [on, field, other, free] of [["a", "x", "b", "bx"], ["b", "bx", "a", "x"]]) {
     const two = cBench({ second: true, on });
-    assert.equal(ops.parseQuvm(ops.setAgentPortWidth(two, "b", "bx", 65)).agents[1].ports.inputs[0].width, 65, on);
-    assert.throws(() => ops.setAgentPortWidth(two, "a", "x", 65), /at most 64 bits/, on);
+    assert.throws(() => ops.setAgentPortWidth(two, on, field, 65), /at most 64 bits/, on);
+    const wide = ops.parseQuvm(ops.setAgentPortWidth(two, other, free, 65));
+    assert.equal(wide.agents.find((a) => a.name === other).ports.inputs[0].width, 65, on);
   }
   // a file already in violation: every edit goes through, the repair included
   const broken = byHand(c, "{ name: x, width: 8 }", "{ name: x, width: 80 }");
@@ -3213,7 +2907,39 @@ test("C predictor: setAgentPortWidth refuses a field of the first agent made wid
   assert.match(ops.setAgentPortWidth(hand, "a", "x", 16), /width: 16/);
 });
 
-test("C predictor: addAgentPorts refuses a too-wide pin on the first agent", () => {
+test("C predictor: the source moved to an agent with a too-wide field is refused, by scoreboard name or without one", () => {
+  // agent `a` is 65 bits wide and the C scoreboard reads `b`: legal, until it reads `a`
+  const wide = ops.addScoreboard(ops.setAgentPortWidth(TWO_AGENTS, "a", "ax", 65), { name: "sb1", source: "b" });
+  const inC = ops.setScoreboardField(wide, "sb1", "reference_model.language", "c");
+  assert.match(inC, /language: c/);
+  assert.throws(() => ops.setScoreboardField(inC, "sb1", "source", "a"), /"sb1" predicts in C.*source agent \("a"\).*65 bits/);
+  // the same move with the prediction in SystemVerilog is an edit like any other
+  assert.equal(ops.parseQuvm(ops.setScoreboardField(wide, "sb1", "source", "a")).analysis.scoreboards[0].source, "a");
+  // an UNNAMED scoreboard (generated as `sbd`) has the same walls
+  const unnamed = inC.replace("name: sb1, ", "");
+  assert.equal(ops.parseQuvm(unnamed).analysis.scoreboards[0].name, undefined);
+  assert.throws(() => ops.setAgentPortWidth(unnamed, "b", "bx", 65), /"sbd" predicts in C.*65 bits/);
+  // a scoreboard whose source names nobody is caught when an agent takes the name
+  const dangling = inC.replace("source: b", "source: w");
+  assert.equal(ops.parseQuvm(dangling).analysis.scoreboards[0].source, "w");
+  assert.throws(() => ops.renameAgent(dangling, "a", "w"), /"sb1" predicts in C.*65 bits/);
+  assert.equal(ops.parseQuvm(ops.renameAgent(dangling, "b", "w")).agents[1].name, "w");
+});
+
+test("cPredictorBlocker: a file being typed never throws", () => {
+  const sb = (source) => ({ analysis: { scoreboards: [{ name: "sb1", ...(source === undefined ? {} : { source }) }] } });
+  for (const agents of [
+    [{ name: "b", ports: { inputs: [{ name: "q" }, null, 5] } }],
+    [{ ports: { inputs: [{ name: "x", width: 65 }] } }],
+    [null, 5], 5, undefined, [{ name: "b", ports: 5 }], [{ name: "b", from_vip: "v.qvip" }],
+  ]) {
+    for (const source of ["b", "nope", "u0.b", 7, null, undefined, { a: 1 }]) {
+      assert.equal(ops.cPredictorBlocker({ agents, ...sb(source) }, "sb1"), null, JSON.stringify({ agents, source }));
+    }
+  }
+});
+
+test("C predictor: addAgentPorts refuses a too-wide pin on the scoreboard's source agent", () => {
   const c = cBench();
   const wideIn = { inputs: [{ name: "w", width: 65 }], outputs: [] };
   assert.throws(() => ops.addAgentPorts(c, "a", wideIn), /predicts in C.*"w" is 65 bits/);
@@ -3226,9 +2952,13 @@ test("C predictor: addAgentPorts refuses a too-wide pin on the first agent", () 
     ops.parseQuvm(ops.addAgentPorts(c, "a", { inputs: [{ name: "w", width: 64 }], outputs: [] })).agents[0].ports.inputs.map((p) => p.name),
     ["x", "w"]
   );
-  // no C predictor, or not the first agent: written
+  // no C predictor, or not the source agent: written
   assert.equal(ops.parseQuvm(ops.addAgentPorts(cBench({ c: false }), "a", wideIn)).agents[0].ports.inputs[1].width, 65);
   assert.equal(ops.parseQuvm(ops.addAgentPorts(cBench({ second: true }), "b", wideIn)).agents[1].ports.inputs[1].width, 65);
+  // the source is the SECOND agent: its pin is refused, the first agent's is written
+  const onB = cBench({ second: true, on: "b" });
+  assert.throws(() => ops.addAgentPorts(onB, "b", wideIn), /source agent \("b"\).*"w" is 65 bits/);
+  assert.equal(ops.parseQuvm(ops.addAgentPorts(onB, "a", wideIn)).agents[0].ports.inputs[1].width, 65);
   // already in violation: another wide pin is not what broke it
   const broken = byHand(c, "{ name: x, width: 8 }", "{ name: x, width: 80 }");
   assert.equal(ops.parseQuvm(ops.addAgentPorts(broken, "a", wideIn)).agents[0].ports.inputs[1].width, 65);
@@ -3237,20 +2967,26 @@ test("C predictor: addAgentPorts refuses a too-wide pin on the first agent", () 
   assert.equal(ops.addAgentPorts(hand, "a", { inputs: [{ name: "x", width: 65 }], outputs: [] }), hand);
 });
 
-test("C predictor: createAgent refuses a too-wide FIRST agent; a later agent may be as wide as it likes", () => {
+test("C predictor: createAgent refuses a too-wide agent the C scoreboard already names; any other agent may be as wide as it likes", () => {
   // a C scoreboard written before its agent exists (by hand): the agent created
-  // now is the first one, whose fields the bridge marshals
+  // now is the one it reads, whose fields the bridge marshals
   const empty = `${ops.setDut(ops.newConfigText("s"), DUT)}analysis:\n  scoreboards:\n    - ${C_ON_A}\n`;
   assert.equal(ops.parseQuvm(empty).analysis.scoreboards[0].reference_model.language, "c");
   assert.equal(cBlocker(empty), null);
   const wide = { name: "a", inputs: [{ name: "x", width: 65 }], outputs: [] };
   assert.throws(() => ops.createAgent(empty, wide), /predicts in C.*"x" is 65 bits/);
   assert.equal(ops.parseQuvm(ops.createAgent(empty, { ...wide, inputs: [{ name: "x", width: 64 }] })).agents[0].name, "a");
-  // a second agent is not the bridge's: written, C or not
+  // an agent the scoreboard does not read is not the bridge's: written, C or not
   const second = { name: "b", inputs: [{ name: "bx", width: 65 }], outputs: [] };
   assert.equal(ops.parseQuvm(ops.createAgent(cBench(), second)).agents[1].ports.inputs[0].width, 65);
   assert.equal(ops.parseQuvm(ops.createAgent(cBench({ c: false }), second)).agents[1].ports.inputs[0].width, 65);
-  // without a C predictor the wide first agent is written
+  // ...and the agent it reads is, wherever it lands in the list: `b` created
+  // SECOND under a scoreboard that names it
+  const awaitsB = byHand(cBench(), "source: a", "source: b");
+  assert.equal(cBlocker(awaitsB), null);
+  assert.throws(() => ops.createAgent(awaitsB, second), /predicts in C.*source agent \("b"\).*"bx" is 65 bits/);
+  assert.equal(ops.parseQuvm(ops.createAgent(awaitsB, { ...second, inputs: [{ name: "bx", width: 64 }] })).agents[1].name, "b");
+  // without a C predictor the wide agent is written
   assert.equal(ops.parseQuvm(ops.createAgent(ops.setDut(ops.newConfigText("s"), DUT), wide)).agents[0].ports.inputs[0].width, 65);
   // a file already in violation (a C scoreboard with a monitor): not this edit's
   const broken = byHand(empty, "source: a,", "source: a, monitor: b,");
@@ -3260,24 +2996,22 @@ test("C predictor: createAgent refuses a too-wide FIRST agent; a later agent may
   assert.throws(() => ops.createAgent(cBench(), { name: "a", inputs: [], outputs: [] }), /already exists/);
 });
 
-test("C predictor: removeAgent refuses to make a too-wide agent the first one", () => {
-  // C on b; b has a 65-bit field, which is legal while a is the first agent
-  const two = ops.setAgentPortWidth(cBench({ second: true, on: "b" }), "b", "bx", 65);
+test("C predictor: removeAgent cannot widen the bridge — the source agent takes its scoreboard with it", () => {
+  // C on b, and `a` (the first agent) has a 65-bit field: legal, `a` is not in
+  // the bridge. (Up to quick-uvm 1.5.0 the bridge followed the FIRST agent, and
+  // removing the agent in front of a wide one walked into the wall.)
+  const two = ops.setAgentPortWidth(cBench({ second: true, on: "b" }), "a", "x", 65);
   assert.equal(cBlocker(two), null);
-  assert.throws(() => ops.removeAgent(two, "a"), /predicts in C.*first agent \("b"\).*"bx" is 65 bits/);
-  // with b narrow, or without the C predictor, the agent goes
-  assert.deepEqual(ops.parseQuvm(ops.removeAgent(cBench({ second: true, on: "b" }), "a")).agents.map((a) => a.name), ["b"]);
-  const sv = ops.setAgentPortWidth(cBench({ second: true, on: "b", c: false }), "b", "bx", 65);
-  assert.deepEqual(ops.parseQuvm(ops.removeAgent(sv, "a")).agents.map((a) => a.name), ["b"]);
+  assert.deepEqual(ops.parseQuvm(ops.removeAgent(two, "a")).agents.map((a) => a.name), ["b"]);
+  assert.equal(cBlocker(ops.removeAgent(two, "a")), null);
   // removing the scoreboard's own agent takes the scoreboard with it: nothing to refuse
   assert.equal(ops.parseQuvm(ops.removeAgent(two, "b")).analysis.scoreboards, undefined);
-  // the repair: the first agent is the wide one, and it is the one that goes
-  const broken = ops.setAgentPortWidth(
-    byHand(cBench({ second: true, on: "b" }), "{ name: x, width: 8 }", "{ name: x, width: 80 }"),
-    "b", "bx", 16
-  );
-  assert.match(cBlocker(broken), /first agent \("a"\).*80 bits/);
-  assert.equal(cBlocker(ops.removeAgent(broken, "a")), null);
+  // a file already in violation (the source is wide, by hand): the other agent
+  // still goes, and the repair is the width
+  const broken = byHand(cBench({ second: true, on: "b" }), "{ name: bx, width: 8 }", "{ name: bx, width: 80 }");
+  assert.match(cBlocker(broken), /source agent \("b"\).*"bx" is 80 bits/);
+  assert.deepEqual(ops.parseQuvm(ops.removeAgent(broken, "a")).agents.map((a) => a.name), ["b"]);
+  assert.equal(cBlocker(ops.setAgentPortWidth(broken, "b", "bx", 16)), null);
   // an agent the file does not have: the original text
   assert.equal(ops.removeAgent(two, "nope"), two);
 });
@@ -3812,7 +3546,7 @@ function withGenerator(version, fn) {
 }
 
 test("generator version: read from what quick-uvm prints, compared as numbers; unknown and older are judged as the minimum", () => {
-  assert.equal(ops.MIN_GENERATOR, "1.5.0");
+  assert.equal(ops.MIN_GENERATOR, "1.6.0");
   assert.equal(ops.parseGeneratorVersion("quick-uvm, version 1.4.0"), "1.4.0");
   assert.equal(ops.parseGeneratorVersion("-c, version 1.10.2\r\n"), "1.10.2");
   assert.equal(ops.parseGeneratorVersion("1.3.0"), "1.3.0");
@@ -3822,29 +3556,29 @@ test("generator version: read from what quick-uvm prints, compared as numbers; u
   // unknown: the minimum's rules, and nothing to refuse
   assert.equal(ops.generatorVersion(), null);
   assert.equal(ops.generatorBelowMinimum(), null);
-  assert.ok(ops.generatorAtLeast(1, 0) && ops.generatorAtLeast(1, 4) && ops.generatorAtLeast(1, 5), "unknown is judged as 1.5.0");
-  assert.ok(!ops.generatorAtLeast(1, 5, 1) && !ops.generatorAtLeast(1, 6), "...and as nothing newer");
-  withGenerator("1.5.0", () => {
-    assert.equal(ops.generatorVersion(), "1.5.0");
+  assert.ok(ops.generatorAtLeast(1, 0) && ops.generatorAtLeast(1, 5) && ops.generatorAtLeast(1, 6), "unknown is judged as 1.6.0");
+  assert.ok(!ops.generatorAtLeast(1, 6, 1) && !ops.generatorAtLeast(1, 7), "...and as nothing newer");
+  withGenerator("1.6.0", () => {
+    assert.equal(ops.generatorVersion(), "1.6.0");
     assert.equal(ops.generatorBelowMinimum(), null);
-    assert.ok(ops.generatorAtLeast(1, 5) && ops.generatorAtLeast(1, 4, 9) && ops.generatorAtLeast(0, 9));
-    assert.ok(!ops.generatorAtLeast(1, 5, 1) && !ops.generatorAtLeast(1, 6) && !ops.generatorAtLeast(2, 0));
+    assert.ok(ops.generatorAtLeast(1, 6) && ops.generatorAtLeast(1, 5, 9) && ops.generatorAtLeast(0, 9));
+    assert.ok(!ops.generatorAtLeast(1, 6, 1) && !ops.generatorAtLeast(1, 7) && !ops.generatorAtLeast(2, 0));
   });
   // older — the previous minimum included: said (the host refuses to run it),
   // and judged as the minimum
-  for (const old of ["1.4.0", "1.4.9", "1.3.0", "1.2.0", "0.9.2"]) {
+  for (const old of ["1.5.0", "1.5.9", "1.4.0", "1.3.0", "1.2.0", "0.9.2"]) {
     withGenerator(old, () => {
       assert.equal(ops.generatorBelowMinimum(), old);
-      assert.ok(ops.generatorAtLeast(1, 5), old);
-      assert.ok(!ops.generatorAtLeast(1, 6), old);
+      assert.ok(ops.generatorAtLeast(1, 6), old);
+      assert.ok(!ops.generatorAtLeast(1, 7), old);
     });
   }
-  // 1.10 is after 1.5: numbers, not text
-  withGenerator("1.10.0", () => assert.ok(ops.generatorAtLeast(1, 6) && !ops.generatorBelowMinimum()));
+  // 1.10 is after 1.6: numbers, not text
+  withGenerator("1.10.0", () => assert.ok(ops.generatorAtLeast(1, 7) && !ops.generatorBelowMinimum()));
   withGenerator("2.0.0", () => assert.ok(ops.generatorAtLeast(1, 9)));
   // it says whether what is KNOWN changed — the host re-checks only then
-  assert.equal(ops.setGeneratorVersion("1.5.0"), true);
-  assert.equal(ops.setGeneratorVersion("quick-uvm, version 1.5.0"), false);
+  assert.equal(ops.setGeneratorVersion("1.6.0"), true);
+  assert.equal(ops.setGeneratorVersion("quick-uvm, version 1.6.0"), false);
   assert.equal(ops.setGeneratorVersion("garbage"), true, "unreadable is unknown");
   assert.equal(ops.setGeneratorVersion(null), false);
 });
@@ -3859,38 +3593,38 @@ test("generator version (review): strict reading — the word `version`, or the 
   assert.equal(ops.parseGeneratorVersion("v1.4.0"), "1.4.0");
   // pre-releases come BEFORE their release: they may not have the fix — one of
   // the minimum is below the minimum, one of a later release is before it
-  for (const pre of ["1.5.0rc1", "1.5.0.dev3", "1.5.0-beta", "1.5.0a1", "quick-uvm, version 1.5.0rc2"]) {
+  for (const pre of ["1.6.0rc1", "1.6.0.dev3", "1.6.0-beta", "1.6.0a1", "quick-uvm, version 1.6.0rc2"]) {
     withGenerator(pre, () => {
-      assert.ok(ops.generatorVersion().startsWith("1.5.0"), pre);
+      assert.ok(ops.generatorVersion().startsWith("1.6.0"), pre);
       assert.equal(ops.generatorBelowMinimum(), ops.generatorVersion(), pre);
     });
   }
-  for (const pre of ["1.6.0rc1", "1.6.0.dev3", "1.6.0-beta"]) {
+  for (const pre of ["1.7.0rc1", "1.7.0.dev3", "1.7.0-beta"]) {
     withGenerator(pre, () => {
       assert.equal(ops.generatorBelowMinimum(), null, pre);
-      assert.equal(ops.generatorAtLeast(1, 6), false, pre);
-      assert.equal(ops.generatorAtLeast(1, 5, 9), true, pre);
+      assert.equal(ops.generatorAtLeast(1, 7), false, pre);
+      assert.equal(ops.generatorAtLeast(1, 6, 9), true, pre);
     });
   }
   // local and post builds are the release
-  for (const rel of ["1.5.0+g12ab", "1.5.0.post1", "1.5.0"]) {
+  for (const rel of ["1.6.0+g12ab", "1.6.0.post1", "1.6.0"]) {
     withGenerator(rel, () => assert.equal(ops.generatorBelowMinimum(), null, rel));
   }
   // ...of an older release too: still below the minimum
-  for (const rel of ["1.4.0+g12ab", "1.4.0.post1"]) {
+  for (const rel of ["1.5.0+g12ab", "1.5.0.post1"]) {
     withGenerator(rel, () => assert.equal(ops.generatorBelowMinimum(), rel, rel));
   }
-  for (const rel of ["1.6.0+g12ab", "1.6.0.post1", "1.6.0"]) {
-    withGenerator(rel, () => assert.equal(ops.generatorAtLeast(1, 6), true, rel));
+  for (const rel of ["1.7.0+g12ab", "1.7.0.post1", "1.7.0"]) {
+    withGenerator(rel, () => assert.equal(ops.generatorAtLeast(1, 7), true, rel));
   }
   // the patch number counts, both ways
-  withGenerator("1.5.2", () => {
-    assert.ok(ops.generatorAtLeast(1, 5, 2) && ops.generatorAtLeast(1, 5, 1));
-    assert.ok(!ops.generatorAtLeast(1, 5, 3));
+  withGenerator("1.6.2", () => {
+    assert.ok(ops.generatorAtLeast(1, 6, 2) && ops.generatorAtLeast(1, 6, 1));
+    assert.ok(!ops.generatorAtLeast(1, 6, 3));
   });
   // a changed suffix is a changed version
-  ops.setGeneratorVersion("1.5.0rc1");
-  assert.equal(ops.setGeneratorVersion("1.5.0"), true);
+  ops.setGeneratorVersion("1.6.0rc1");
+  assert.equal(ops.setGeneratorVersion("1.6.0"), true);
   ops.setGeneratorVersion(null);
 });
 
@@ -3899,7 +3633,7 @@ test("composition (review of #91): the walls that are left are the generator's o
   const composed = ops.createSubenvs(bench, COMP_SUBS);
   const pure = ops.createSubenvs(ops.setDut(ops.newConfigText("sys"), DUT), COMP_SUBS); // no agent of its own
   const vseq = (name) => ({ name, mode: "parallel", steps: [{ agent: "cmd", sequence: "cmd_seq" }] });
-  withGenerator("1.5.0", () => {
+  withGenerator("1.6.0", () => {
     // `auto_virtual_sequences: false` and no agent that sends: tests with nothing to start
     assert.throws(() => ops.setBenchField(pure, "auto_virtual_sequences", false), /test "sys_test" with nothing to start/);
     assert.match(ops.autoVseqOffBlocker(ops.parseQuvm(pure)), /^not on this composition — /);
@@ -3988,7 +3722,7 @@ test("composition (review of #91): the clock units of a composition's top and it
   const ps = { dut: { name: "blk", clock: "clk", reset: "rst_n" }, clock: { period: 4000, unit: "ps" }, agents: [{ name: "a" }] };
   const ns = { ...ps, clock: { period: 10, unit: "ns" } };
   const comb = { dut: { name: "c", combinational: true }, agents: [{ name: "b" }] };
-  withGenerator("1.5.0", () => {
+  withGenerator("1.6.0", () => {
     assert.deepEqual(ops.compositionClockUnitMismatch(top, { p1: ps, c1: ps }), { top: "ns", blocks: "ps" });
     assert.equal(ops.compositionClockUnitMismatch(top, { p1: ns, c1: ns }), null);
     // a block with no `clock:` is in ns (the default)

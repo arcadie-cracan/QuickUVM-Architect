@@ -190,8 +190,8 @@ export function decosFromFindings(
         // the one renamed, so there is no one-click repair
         const otherAgent = String(f.params.otherAgent ?? "");
         const tail = f.params.composed
-          ? " — composed into its parent bench each agent has its own package and this compiles; as a bench of its own, this configuration would not"
-          : " — both are generated into one package, where a value name can exist once, and the bench would not compile";
+          ? " — composed into its parent bench each agent has its own package and this compiles; as a bench of its own, quick-uvm refuses this configuration"
+          : " — both are generated into one package, where a value name can exist once: quick-uvm refuses the configuration";
         const msg = text(
           `the enum of port "${port}" declares ${String(f.params.values)}, and so does the enum of port "${String(f.params.otherPort)}"${otherAgent && otherAgent !== agent ? ` of agent "${otherAgent}"` : ""}${tail}`
         );
@@ -217,10 +217,10 @@ export function decosFromFindings(
         const repair = typeof f.params.repair === "string" ? f.params.repair : "";
         const msg = text(
           f.params.field === "name"
-            ? `agents "${other}" and "${agent}" have names that differ only by letter case — where the file system ignores case (Windows, macOS) quick-uvm writes one set of files for both`
+            ? `agents "${other}" and "${agent}" have names that differ only by letter case — their generated files would be one set where the file system ignores case, and quick-uvm refuses the configuration on every platform`
             : f.params.caseOnly
-              ? `agents "${other}" and "${agent}" name the ${what} "${String(f.params.otherName)}" and "${String(f.params.name)}", which differ only by letter case — where the file system ignores case (Windows, macOS) quick-uvm writes one file for both`
-              : `agents "${other}" and "${agent}" both name the ${what} "${String(f.params.name)}" — quick-uvm writes one file for the two, and the bench would generate and not compile${
+              ? `agents "${other}" and "${agent}" name the ${what} "${String(f.params.otherName)}" and "${String(f.params.name)}", which differ only by letter case — the two would be one file where the file system ignores case, and quick-uvm refuses the configuration on every platform`
+              : `agents "${other}" and "${agent}" both name the ${what} "${String(f.params.name)}" — the two would be one generated file: quick-uvm refuses the configuration${
                   repair ? "" : "; name them apart in the YAML (the names a new agent would get are taken too)"
                 }`
         );
@@ -236,30 +236,6 @@ export function decosFromFindings(
         for (const box of [...new Set([agent, other].filter(Boolean))]) {
           out.push({ scope: "agent", agent: box, severity: f.severity, message: msg, fixes });
         }
-        break;
-      }
-      case "sb-source-not-first": {
-        // on the scoreboard's box (at the root it bubbles onto Env): the repair
-        // is the Problems quick-fix's — the source agent moved first — and is
-        // not offered where quick-uvm would refuse the moved bench (`blocked`)
-        const sb = String(f.params.sb ?? "sbd");
-        const key = typeof f.params.node === "string" ? f.params.node : undefined;
-        out.push({
-          scope: "scoreboard",
-          name: sb,
-          ...(key ? { key } : {}),
-          severity: f.severity,
-          message: text(
-            `the bench's only scoreboard reads agent "${agent}", but quick-uvm generates a single-stream scoreboard for the transactions of the first agent ("${String(f.params.first)}") — the bench would generate and not elaborate${
-              f.params.blocked
-                ? `; add a scoreboard on "${String(f.params.first)}" as well ("${agent}" cannot be moved first: "${String(f.params.first)}" is parameterized)`
-                : `; make "${agent}" the first agent, or add a scoreboard on "${String(f.params.first)}" as well`
-            }`
-          ),
-          fixes: f.params.blocked
-            ? []
-            : [{ label: `Make "${agent}" the first agent`, action: "makeAgentFirst", args: { agent } }],
-        });
         break;
       }
       case "analysis-not-mapping": {
@@ -303,27 +279,6 @@ export function decosFromFindings(
               : `quick-uvm refuses this composition: the top's clock is in ${top} and its clocked blocks' in ${blocks} — give the top its clock in ${blocks}`
         );
         out.push({ scope: "env", severity: f.severity, message: msg, fixes: [] });
-        break;
-      }
-      case "constraint-semicolon": {
-        // on the agent's box, and on the DUT pin when it is a port's own
-        // constraint; ONE repair for the file (the Problems quick-fix's)
-        const msg = text(
-          f.params.port !== undefined
-            ? `the constraint of port "${port}" ends with ";" — quick-uvm adds the semicolon itself, and the generated class would have ";;" and would not compile`
-            : `a constraint of agent "${agent}" ends with ";" — quick-uvm adds the semicolon itself, and the generated class would have ";;" and would not compile`
-        );
-        const fixes: StatusFix[] = [
-          { label: 'Remove the closing ";" from the constraints', action: "fixConstraints", args: {} },
-        ];
-        if (f.params.port !== undefined && port) {
-          out.push({ scope: "port", port, severity: f.severity, message: msg, fixes });
-        }
-        out.push(
-          agent
-            ? { scope: "agent", agent, severity: f.severity, message: msg, fixes }
-            : { scope: "env", severity: f.severity, message: msg, fixes }
-        );
         break;
       }
       case "reset-undriven": {

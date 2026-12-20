@@ -107,15 +107,15 @@ entries, and two sets of generated classes (`jb1_driver.svh`, `jb2_driver.svh`,
 > **Why this part has no enumerations.** The enumerations of part 1 could be
 > typed on these ports too, but the names of their values would have to differ
 > between the two agents (`JB1_APPLE`, `JB2_APPLE`, …): QuickUVM writes both
-> agents' `typedef enum` into one package, where a value name can exist once, and
-> does not check it — the configuration generates, with the same
-> names declared twice. (A minimal bench of that shape — two agents, one
-> shared pair of value names — was generated and given to Xcelium 25.09, which
-> refuses it: `*E,DUPIDN`, identifier previously declared. Reported upstream
-> as [QuickUVM#130](https://github.com/arcadie-cracan/QuickUVM/issues/130).)
-> Architect stops it earlier: the Enum field of the second port refuses a
-> name the first one has, and a clash typed in the YAML is an error on both
-> agents. This part leaves the fields as plain numbers.
+> agents' `typedef enum` into one package, where a value name can exist once —
+> and refuses a configuration in which two of them share one ("enum value name
+> 'APPLE' is declared twice in one package"). Architect stops it earlier: the
+> Enum field of the second port refuses a name the first one has, and a clash
+> typed in the YAML is an error on both agents. This part leaves the fields as
+> plain numbers. (The rule is the language's: a minimal bench of that shape,
+> generated before QuickUVM checked it, was refused by Xcelium 25.09 with
+> `*E,DUPIDN`, identifier previously declared —
+> [QuickUVM#130](https://github.com/arcadie-cracan/QuickUVM/issues/130).)
 
 ---
 
@@ -355,9 +355,8 @@ and in `tb/jelly_bean_taster_subsystem_taste2_sb_reference_model.svh`:
 To run the bench, the subsystem needs both its sources: copy the real
 `jelly_bean_taster_subsystem.sv` over the generated stub **and**
 `jelly_bean_taster.sv` next to it in `tb/` (the generated `run.f` searches that
-folder for the modules it has not been given). As in part 1, every "Generate
-testbench" writes the stub again, so this is the last thing before a run. Then,
-from `tb/`:
+folder for the modules it has not been given). As in part 1, a later "Generate
+testbench" leaves both copies alone. Then, from `tb/`:
 
 ```
 xrun -uvm -access +rwc -top tb_top -f run.f +UVM_TESTNAME=recipe_test

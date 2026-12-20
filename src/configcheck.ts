@@ -10,35 +10,26 @@ import { Document, isMap, isScalar, isSeq, visit } from "yaml";
 import type { ProjectModel } from "./model";
 import { coveredAgent } from "./coverage";
 import {
-  agentFirstEffects,
   compositionClockUnitMismatch,
   compositionIdleTests,
   compositionVseqNameClashes,
   replicasWherePackaged,
   replicatedAgents,
   resetDriver,
-  doubledSemicolon,
   enumClashes,
   isCrossBlockSb,
   ownNamesBlocker,
   scoreboardNodeIds,
   sharedAgentNames,
-  soleScoreboardOffFirst,
 } from "./quickuvm";
 import type { QuvmConfig } from "./quickuvm";
-import { no, sequenceIssues } from "./sequences";
+import { sequenceIssues } from "./sequences";
 
 /** the prefix of the diagnostic code that carries the width quick-fix */
 export const WIDTH_CODE = "quickuvm.width";
 /** the prefix of the diagnostic code that carries the reset quick-fix
  *  (`quickuvm.reset-undriven:<repair>:<port>`, repair = external | clear) */
 export const RESET_CODE = "quickuvm.reset-undriven";
-/** the diagnostic code that carries the constraint quick-fix (no parameters:
- *  the repair strips every closing semicolon of the file in one edit) */
-export const CONSTRAINT_CODE = "quickuvm.constraint-semicolon";
-/** the prefix of the diagnostic code that carries the scoreboard quick-fix
- *  (`quickuvm.sb-source-not-first:<agent>`: the agent to move first) */
-export const SB_FIRST_CODE = "quickuvm.sb-source-not-first";
 /** the prefix of the diagnostic code that carries the shared-name quick-fix
  *  (`quickuvm.agent-name-shared:<agent>`: the agent to give its own names) */
 export const AGENT_NAMES_CODE = "quickuvm.agent-name-shared";
@@ -79,15 +70,6 @@ export type FindingKind =
    *  own gestures do not write these; a gesture elsewhere can (an agent made
    *  passive, a stepped field given an enum). A YAML-internal rule. */
   | "sequence-unusable"
-  /** the bench's only scoreboard, single-stream, reads an agent that is not the
-   *  first — {sb, node?, named, agent, first, blocked?}. quick-uvm generates that
-   *  scoreboard for the FIRST agent's transactions and connects the agent
-   *  `source` names: exit 0, does not elaborate (QuickUVM#137). The repair moves
-   *  the source agent first (`makeAgentFirst`) and travels in `code`; where the
-   *  move itself would be refused (`blocked: 1` — a parameterized first agent)
-   *  there is no `code` and the message names the other way out. A
-   *  YAML-internal rule. */
-  | "sb-source-not-first"
   /** quick-uvm >= 1.4.0 refuses this composition's top — {what, names}: `idle`
    *  (`auto_virtual_sequences: false` leaves tests with nothing to start; the
    *  names are the tests), `vseq-name` (a declared virtual sequence named like
@@ -106,32 +88,25 @@ export type FindingKind =
   | "replicas-packaged"
   /** two agents name one `interface` or one `sequence_item` — {agent, field,
    *  name, otherAgent, repair? | blocked, otherName?, caseOnly?}, on the LATER
-   *  agent. quick-uvm writes one file per name, the second agent's over the
-   *  first's: exit 0, does not compile (QuickUVM#138). `repair` is the agent
+   *  agent. quick-uvm writes one file per name, so the two are one file, and
+   *  it refuses the configuration (since 1.6.0; QuickUVM#138). `repair` is the agent
    *  `giveAgentOwnNames` can rename — the later one, or the EARLIER where the
    *  later's conventional names are taken (an entry copied ABOVE the original)
    *  — and travels in `code`; `blocked: 1` where neither can. `caseOnly`: the
    *  two spellings (`name`, `otherName`) differ by letter case — one file
-   *  only where the file system ignores case, so an error there and a warning
-   *  elsewhere (`opts.caseInsensitiveFs`); `field: "name"` is that for the
-   *  agents' own names, with no repair. A YAML-internal rule. */
+   *  where the file system ignores case, and refused by quick-uvm on every
+   *  platform (it was a warning off Windows and macOS while the generator
+   *  wrote two files there); `field: "name"` is that for the agents' own
+   *  names, with no repair. A YAML-internal rule. */
   | "agent-name-shared"
-  /** a constraint that ends with `;` — {agent, port} for a port's `constraint:`,
-   *  {agent, index} for an entry of the agent's `constraints:` list. quick-uvm
-   *  appends the semicolon when it renders the item's constraint block, so the
-   *  file's own makes `;;`: the configuration validates, `generate` exits 0 and
-   *  the item does not compile (probed on quick-uvm 1.3.0, Xcelium `*E,ILLPRI`;
-   *  QuickUVM#131). Only what the generator RENDERS is reported
-   *  (`constraintSemicolons`). Carries `code`. A YAML-internal rule. */
-  | "constraint-semicolon"
   /** two enumerations of one package declare the same value name — {agent,
    *  port, otherAgent, otherPort, values} (`values` joined with ", "): the
    *  later port and the earlier one, as a compiler reports a redeclaration.
-   *  quick-uvm validates it and exits 0; the package does not compile
-   *  (`enumClashes` in src/quickuvm.ts has the shapes, each compiled;
-   *  QuickUVM#130). No repair: which side is renamed is the user's choice.
-   *  With `composed: 1` it is a WARNING: two agents of a flat block config
-   *  that a parent composes — only the block's standalone bench is flat.
+   *  quick-uvm refuses the configuration (since 1.6.0; `enumClashes` in
+   *  src/quickuvm.ts has the shapes; QuickUVM#130). No repair: which side is
+   *  renamed is the user's choice. With `composed: 1` it is a WARNING: two
+   *  agents of a flat block config that a parent composes — only the block's
+   *  standalone bench is flat, and only that one is refused.
    *  A YAML-internal rule. */
   | "enum-clash"
   /** `analysis:` holds something that is not a mapping and not a null — {what}:
@@ -159,61 +134,6 @@ export interface CheckResult {
   findings: Finding[];
   /** the agent ports that disappeared from the model (graceful invalidation) */
   orphans: string[];
-}
-
-/** one constraint whose closing `;` quick-uvm would double */
-export interface ConstraintSemicolon {
-  agent: string;
-  agentIndex: number;
-  /** a port's `constraint:` — the port and its index in `ports.inputs` */
-  port?: string;
-  portIndex?: number;
-  /** an entry of the agent's `constraints:` list */
-  index?: number;
-}
-
-/**
- * The constraints of `cfg` whose own `;` the generator's would double
- * (`doubledSemicolon`: judged on the code, a closing comment is not code) AND
- * that quick-uvm renders — each probed on 1.3.0:
- *   - every string entry of an agent's `constraints:` list (rendered for an
- *     active and a passive agent alike);
- *   - the `constraint:` of a port in `ports.inputs` that is randomized. With
- *     `randomize` or `rand_mode` false (as the generator reads it: a YAML 1.1
- *     `no`, pydantic's `0` / `"f"`) the generator REFUSES the configuration
- *     for that reason, and it refuses a constraint on an output; a constraint
- *     on an inout is accepted and rendered nowhere. None of those is this
- *     finding: its message says what the generated class contains.
- * Trailing white space counts (`x != 0; ` is rendered `x != 0; ;`). Defensive:
- * it runs on every edit of a half-typed file.
- */
-export function constraintSemicolons(cfg: QuvmConfig): ConstraintSemicolon[] {
-  const ends = (v: unknown): boolean => typeof v === "string" && doubledSemicolon(v) >= 0;
-  const out: ConstraintSemicolon[] = [];
-  const agents: unknown[] = Array.isArray(cfg?.agents) ? cfg.agents : [];
-  agents.forEach((raw, agentIndex) => {
-    if (!raw || typeof raw !== "object") {
-      return;
-    }
-    const a = raw as { name?: unknown; constraints?: unknown; ports?: { inputs?: unknown } | null };
-    const agent = typeof a.name === "string" ? a.name : "";
-    const inputs: unknown[] = Array.isArray(a.ports?.inputs) ? (a.ports?.inputs as unknown[]) : [];
-    inputs.forEach((p, portIndex) => {
-      if (!p || typeof p !== "object") {
-        return;
-      }
-      const port = p as { name?: unknown; constraint?: unknown; randomize?: unknown; rand_mode?: unknown };
-      if (ends(port.constraint) && !no(port.randomize) && !no(port.rand_mode)) {
-        out.push({ agent, agentIndex, port: typeof port.name === "string" ? port.name : "", portIndex });
-      }
-    });
-    (Array.isArray(a.constraints) ? a.constraints : []).forEach((c: unknown, index: number) => {
-      if (ends(c)) {
-        out.push({ agent, agentIndex, index });
-      }
-    });
-  });
-  return out;
 }
 
 /** The span of a yaml node ([start, valEnd] from range), or null. */
@@ -298,9 +218,6 @@ export function checkConfig(
    *  (`subenvs[].config`) — the host knows, the file does not say */
   opts: {
     composedChild?: boolean;
-    /** the generator runs where letter case does not tell two files apart
-     *  (Windows, macOS): names that differ only by case are an error there */
-    caseInsensitiveFs?: boolean;
     /** the composed blocks' configurations by subenv name, as far as the host
      *  could read them (`composition-refused`: the clock unit, the names) */
     blocks?: Record<string, QuvmConfig | null | undefined>;
@@ -499,29 +416,6 @@ export function checkConfig(
       },
     });
   }
-  // the only scoreboard, single-stream, on an agent that is not the first: typed
-  // with the first agent's item, connected to its source (QuickUVM#137)
-  const offFirst = usesMerge ? null : soleScoreboardOffFirst(cfg);
-  if (offFirst) {
-    const entry = ydoc.getIn(["analysis", "scoreboards", offFirst.index], true);
-    const drawn = scoreboardNodeIds(cfg)[offFirst.index];
-    // the repair is offered only where the move is one quick-uvm accepts
-    const blocked = agentFirstEffects(cfg, offFirst.source).blocker !== null;
-    findings.push({
-      kind: "sb-source-not-first",
-      span: spanOf(isMap(entry) ? entry.get("source", true) : undefined) ?? spanOf(entry),
-      severity: "error",
-      params: {
-        sb: offFirst.name ?? "sbd",
-        named: offFirst.name ? 1 : 0,
-        agent: offFirst.source,
-        first: offFirst.first,
-        ...(drawn ? { node: drawn.id.slice("sb:".length) } : {}),
-        ...(blocked ? { blocked: 1 } : {}),
-      },
-      ...(blocked ? {} : { code: `${SB_FIRST_CODE}:${offFirst.source}` }),
-    });
-  }
   // replicas / instances where the env is packaged (QuickUVM#125): this bench's
   // layout, or a parent that composes it
   if (!usesMerge) {
@@ -570,7 +464,7 @@ export function checkConfig(
     }
   }
   // two agents that name one interface / one sequence item: one file for the
-  // two definitions (QuickUVM#138)
+  // two definitions, which quick-uvm refuses (QuickUVM#138)
   for (const s of usesMerge ? [] : sharedAgentNames(cfg)) {
     const node =
       ydoc.getIn(["agents", s.agentIndex, s.field], true) ?? ydoc.getIn(["agents", s.agentIndex], true);
@@ -583,7 +477,7 @@ export function checkConfig(
     findings.push({
       kind: "agent-name-shared",
       span: spanOf(node),
-      severity: s.caseOnly && !opts.caseInsensitiveFs ? "warning" : "error",
+      severity: "error",
       params: {
         agent: s.agent,
         field: s.field,
@@ -626,32 +520,14 @@ export function checkConfig(
       },
     });
   }
-  // a constraint with its own closing `;` — rendered `;;` (QuickUVM#131). Not
-  // judged through a merge key either: the port may not be the one read here.
-  for (const c of usesMerge ? [] : constraintSemicolons(cfg)) {
-    const node =
-      c.port !== undefined
-        ? (ydoc.getIn(["agents", c.agentIndex, "ports", "inputs", c.portIndex, "constraint"], true) ??
-          ydoc.getIn(["agents", c.agentIndex, "ports", "inputs", c.portIndex], true))
-        : ydoc.getIn(["agents", c.agentIndex, "constraints", c.index], true);
-    findings.push({
-      kind: "constraint-semicolon",
-      span: spanOf(node) ?? spanOf(ydoc.getIn(["agents", c.agentIndex], true)),
-      severity: "error",
-      params: {
-        agent: c.agent,
-        ...(c.port !== undefined ? { port: c.port } : { index: c.index ?? 0 }),
-      },
-      code: CONSTRAINT_CODE,
-    });
-  }
   // two enumerations of one package that share a value name (QuickUVM#130)
   for (const c of usesMerge ? [] : enumClashes(cfg)) {
     const portPath = ["agents", c.agentIndex, "ports", c.side, c.portIndex];
     // Two AGENTS of a flat block config that a parent bench composes: built
     // through the parent each agent has its own package and this compiles;
-    // only the block's own standalone bench is flat. A warning that says so,
-    // not an error on a bench that compiles (review finding, generated).
+    // only the block's own standalone bench is flat, and only that one
+    // quick-uvm refuses. A warning that says so, not an error on a bench that
+    // compiles (review finding, generated).
     const viaParent = opts.composedChild === true && c.agentIndex !== c.otherAgentIndex;
     findings.push({
       kind: "enum-clash",

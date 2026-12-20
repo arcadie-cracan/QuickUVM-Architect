@@ -550,12 +550,6 @@ export class QuvmConfigEditor implements vscode.CustomTextEditorProvider {
       case "editSubenvNamespace":
         void this.actions.editSubenvNamespace(s("subenv"), s("mode"), target);
         break;
-      case "fixConstraints":
-        void this.actions.fixConstraints(target);
-        break;
-      case "makeAgentFirst":
-        void this.actions.makeAgentFirst(s("agent"), target);
-        break;
       case "giveAgentOwnNames":
         void this.actions.giveAgentOwnNames(s("agent"), target);
         break;

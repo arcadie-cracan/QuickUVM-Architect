@@ -368,3 +368,9 @@ folder and named the sections left behind (`src/sections.ts`,
 `quickuvm.checkRegeneratedSections`); all of it went with the decision. A
 lesson of that check stays: a difference from a fresh generation says
 nothing by itself (the filled-in predictor differs too).
+
+Since quick-uvm 1.6.0 two more things hold at a regeneration, and scenario 22
+holds them too: a design copied over the DUT stub (`<dut>.sv` with content
+and none of the generator's markers) is left alone and listed as kept
+(QuickUVM#136 — up to 1.5.0 the stub was written back over it at every
+generation), and a generation that is refused writes nothing at all.

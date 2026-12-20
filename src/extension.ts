@@ -513,12 +513,6 @@ export function activate(context: vscode.ExtensionContext): void {
             typeof args.mode === "string" ? args.mode : ""
           );
           break;
-        case "fixConstraints":
-          void actions.fixConstraints();
-          break;
-        case "makeAgentFirst":
-          void actions.makeAgentFirst(String(args.agent ?? ""));
-          break;
         case "giveAgentOwnNames":
           void actions.giveAgentOwnNames(String(args.agent ?? ""));
           break;
@@ -1527,16 +1521,6 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     ),
 
-    // the YAML quick-fix of the `constraint-semicolon` finding: the same gesture
-    // as the diagram's badge fix. Internal, like the two above.
-    vscode.commands.registerCommand("quickuvm.fixConstraintSemicolons", () => {
-      void actions.fixConstraints();
-    }),
-    // the YAML quick-fix of the `sb-source-not-first` finding: the same gesture
-    // as the badge's fix on the scoreboard's box
-    vscode.commands.registerCommand("quickuvm.makeAgentFirst", (agent: string) => {
-      void actions.makeAgentFirst(agent);
-    }),
     // the YAML quick-fix of the `agent-name-shared` finding
     vscode.commands.registerCommand("quickuvm.giveAgentOwnNames", (agent: string) => {
       void actions.giveAgentOwnNames(agent);
