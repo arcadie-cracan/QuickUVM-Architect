@@ -1447,10 +1447,10 @@ function tbAgentPorts(agent: QuvmAgent): void {
           cIn.value = rich.constraint ?? "";
           cIn.placeholder = "e.g. op inside {[0:2]}";
           cIn.title =
-            "A constraint expression on this field, without the closing semicolon — the generator adds it (so end with code, not with a // comment).";
+            "A constraint expression on this field. No closing semicolon is needed: the generator ends the statement, and the field drops one that adds nothing.";
           cIn.addEventListener("change", () => {
-            // the field shows what is written: a typed `;` at the end would be a
-            // second one in the generated class (QuickUVM#131)
+            // the field shows what is written: one form, without the closing `;`
+            // the generator adds itself (`constraintBody`)
             cIn.value = constraintBody(cIn.value);
             send("constraint", cIn.value);
           });
@@ -2105,7 +2105,13 @@ function tbScoreboardEditor(sb: QuvmScoreboard): void {
           o.selected = a === sb.source;
           srcSel.append(o);
         }
-        srcSel.addEventListener("change", () => send("source", srcSel.value));
+        srcSel.addEventListener("change", () => {
+          // the host may refuse it (a C predictor and an agent with a field over
+          // 64 bits) and then nothing re-renders: show the YAML's value until it does
+          const picked = srcSel.value;
+          srcSel.value = sb.source ?? "";
+          send("source", picked);
+        });
         ctx.root.append(prow("Source", srcSel));
         break;
       }

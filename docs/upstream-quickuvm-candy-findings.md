@@ -7,7 +7,13 @@ writing `docs/tutorial-candy-lovers*.md`. Filed upstream on 29 Nov 2026 as
 per finding; the issues hold the full text and the suggested fixes. This note
 is the record on this side: what was seen, how far each claim was taken
 (generated, compiled, simulated) and what Architect does about it meanwhile.
-None is fixed in a released quick-uvm at the time of writing.*
+None was fixed in a released quick-uvm at the time of writing. **Since then**:
+#135 in quick-uvm 1.4.0; #129, #130, #131, #133, #136, #137 and #138 in
+quick-uvm 1.6.0 (20 Dec 2026), which is Architect's minimum from that day
+(D31) — "What quick-uvm 1.6.0 fixed" below says what changed on this side.
+#132 and #134 are open. The tables' last column is what Architect did UNTIL
+the fix; read it with that section. The prose under the tables and the
+reproductions describe quick-uvm 1.3.0 – 1.5.0.*
 
 ## The eight findings
 
@@ -91,15 +97,15 @@ predictor's guard, and filed as
 
 | [#138](https://github.com/arcadie-cracan/QuickUVM/issues/138) | two agents that name the same `interface` or the same `sequence_item` (an agent entry copied by hand): one file per name, the second agent's written over the first's — "1 updated" and a `.bak.0` in an empty output folder | 0 | compiled: the item shared `*E,DUPIDN` (flat) and `*E,NOTCLM` (packaged), the interface shared `*E,DUPIDN` in both, an item named like another agent's `<agent>_driver` `*E,DUPIDN`; an item named like another agent's INTERFACE, an interface named like another's item or `<agent>_cfg`, an item named like the DUT all elaborate (two files). Four more shapes are refused by accident, by the pragma guard | the `agent-name-shared` error on the later agent's key and on both agents' boxes, with the repair `giveAgentOwnNames`; `createAgent` and `renameAgent` refuse a conventional name another agent has; names that differ by letter case only (one file on Windows and macOS — generated here: `Bus_if.sv` holding `interface bus_if`) are the same finding, an error where the file system ignores case |
 
-#137: the cause is one line of `files_to_generate`: the single-stream branch takes
-`cfg.agents[0]` where the two-stream branch looks `source` up by name. The
-64-bit check of a C predictor reads the first agent's fields for the same
-reason, which is why `cPredictorBlocker` looks at `agents[0]`.
+#137: the cause was one line of `files_to_generate`: the single-stream branch took
+`cfg.agents[0]` where the two-stream branch looked `source` up by name. The
+64-bit check of a C predictor read the first agent's fields for the same
+reason, which is why `cPredictorBlocker` looked at `agents[0]` until D31.
 
 #138 is the family of #129 (one file for two definitions): a check over the
-set of generated file names — compared without letter case — would close
-both. Two shapes of it are out of this side's reach and are in the issue's
-thread: a local agent that names a VIP agent's interface (the name is in the
+set of generated file names — compared without letter case — closes
+both, and 1.6.0 has it. Two shapes of it were out of this side's reach and are
+in the issue's thread: a local agent that names a VIP agent's interface (the name is in the
 manifest; tb_top then declares one instance twice, with no file written
 twice to give it away), and names that differ only by case on a
 case-insensitive file system.
@@ -150,31 +156,77 @@ declared there is no auto virtual sequence, and every test with neither
 `vseq:` nor `sequence:` runs the default sequence of the FIRST agent that
 sends stimulus only — the other agents are not driven by that test.
 
+## What quick-uvm 1.6.0 fixed, and what changed here
+
+Released 20 Dec 2026, after the series and two more benches were simulated
+on the candidate (`docs/tutorial-candy-lovers.md`, "What was simulated").
+Architect's minimum is 1.6.0 from the same day (decision D31,
+`docs/06-plan-mvp.md`), so nothing below is limited by version: the older
+generators are refused for "Generate testbench".
+
+- **#129, #138** — one check in the generator over the set of generated file
+  names, compared without letter case on every platform: `Two generated
+  files are named '<file>': <whose>, and <whose>.` It covers the shapes of
+  both issues and two this side does not read: an item named like
+  another agent's component class (`a_driver`) and a local agent that takes
+  a `from_vip` agent's names. A second check refuses a test or a sequence
+  named like a class of the register model (`reg_test`), which the gestures
+  already refused. On this side the walls
+  (`sequenceNameBlocker`, `agentNameVsSequences`, `createAgent` /
+  `renameAgent`) and the `agent-name-shared` finding with its repair
+  `giveAgentOwnNames` STAY — the same refusal, with the edit instead of at
+  the next generate, and with a repair. Their texts say "quick-uvm refuses
+  the configuration" now, and a clash by letter case alone is an error on
+  every platform (it was a warning off Windows and macOS; `checkConfig`'s
+  `caseInsensitiveFs` is gone). `test:e2e` scenarios 18 and 20 ASSERT the
+  refusals, each with nothing written.
+- **#130** — refused at load: `enum value name 'X' is declared twice in one
+  package: …` — per bench in the flat layout, per agent in a packaged one
+  and in a composed block, the enum members of a `struct:` port and the
+  covered enums of two probes included. The fix is a refusal, so the wall
+  in `setAgentPortField` and the `enum-clash` finding stay, reworded. Not
+  read on this side, and left to the generator: struct members and probes.
+  Part 2's box on enumerations says the generator refuses the clash.
+- **#131** — a constraint is rendered as one statement, with or without its
+  `;`, ending with a `}` or with a trailing comment (compiled and simulated,
+  nine shapes). The `constraint-semicolon` finding, its repair
+  (`fixConstraints`, `stripConstraintSemicolons`) and the command are
+  REMOVED: on a supported generator the finding was a false error. The port
+  editor still writes the body without the `;` (`constraintBody`) — one
+  form in the file, and the same text retyped is no edit. Scenario 18
+  asserts that the item generated from `x != 0;` is the item generated from
+  `x != 0`. Two shapes are left (generated and read, not compiled, not
+  reported): `x != 0;;` and a `;` after the `}` of a constraint set are
+  written out as they are, an empty statement; the port editor writes
+  neither. And a bare concatenation as a whole body (`en -> {b, c}`) gets no
+  `;`, as the changelog says: there the port editor keeps the user's.
+- **#133** — the message says `<agent>_seq`. Nothing here read it.
+- **#136** — a `<dut>.sv` with content and none of the generator's markers
+  is the user's design: not written, listed as `[=]` (`kept`). The three
+  parts no longer say "copy the RTL last" — "The copy stays" in part 1 —
+  and `test:e2e` holds it twice: scenario 22 on a small bench, scenario 18
+  with each part's own design file.
+- **#137** — every scoreboard is typed with its `source` agent's item, the C
+  bridge and its 64-bit limit included (simulated flat and packaged). The
+  `sb-source-not-first` finding, the repair `makeAgentFirst`, the host's
+  question before the move (`agentFirstEffects`) and the command are
+  REMOVED: the finding would have been a false error with a repair that
+  reorders agents for nothing. `cPredictorBlocker` reads the scoreboard's
+  source agent where it read `agents[0]`. Scenario 19 asserts the types on
+  four shapes; scenario 18 asserts the 64-bit wall on the source agent and
+  its absence on a wide first agent.
+- **A refused `generate` writes nothing** (the first item of "Seen by the
+  student walk" below): every file is planned before the first is written.
+  Part 1's step 10 says so; scenario 22 compares the folder before and
+  after a refusal.
+
+Also in 1.6.0 and of no consequence here: `add-test` is one generation;
+`resolve` lists the register model's tests as inferred (QuickUVM#127; the
+traceability report reads a test's `origin` — not tried here with a
+register model); the spacing of a section marker is free.
+
 ## What to do on this side when one is fixed
 
-- **#129** — `sequenceNameBlocker` and `agentNameVsSequences` stay: they are
-  right on every 1.x, and a refusal at the gesture is better than one at
-  generate. `test:e2e` scenario 18 holds two of the clashes (one name on two
-  agents, an agent whose default sequence is a library sequence's name) and
-  passes on both generators: its line says "exits 0 and includes one file
-  twice" or "REFUSED by the generator (fixed upstream)". The third it
-  holds, a test `reg_test` on the register bench, is checked only while the
-  generator still exits 0 and says nothing when it stops.
-- **#130** — if the fix is a refusal, nothing changes here (the wall and the
-  finding say the same thing earlier). If the names become scoped, the
-  `enum-clash` finding and the refusal in `setAgentPortField` report a
-  bench that compiles and go for that version on, with part 2's box about
-  enumerations. Scenario 18's line says which generator it met ("declares it
-  twice in one package", "REFUSED" or "no longer declared twice").
-- **#131** — reported to the issue afterwards: a constraint that ends with
-  `}` gets the appended `;` after the brace (`*E,ILLPRI`), and one that ends
-  with a `//` comment loses it into the comment — the rule on this side
-  (`doubledSemicolon`) follows the generated code, not the last character.
-- **#131** (when fixed) — the mutation's strip is right on any generator and stays.
-  Scenario 18's line says which one it met ("renders ;;", "rendered with
-  ONE semicolon" or "REFUSED"). If the generator starts to strip the
-  semicolon itself, the `constraint-semicolon` finding reports a file that
-  compiles: lower it to a warning or drop it for that version on.
 - **#132** — the notes of the Items rows (`testItemsNote`) go for that
   version on: scenario 18's line changes from "appears nowhere in the
   generated code" to "is now READ by the generator … the note is stale".
@@ -187,30 +239,6 @@ sends stimulus only — the other agents are not driven by that test.
   reader has step 9's rule in that section, which no generator may drop
   without `--allow-drop` — and its parenthesis says the untouched case
   changed. Scenario 18 asks both cases of the installed generator.
-- **#136** — the "copy the RTL last" sentences of the three parts, and the
-  order in `scripts/candy-sim.mjs`.
-
-- **#137** — `test:e2e` scenario 19 reads the item the predictor is typed
-  with against the agent the environment connects, and its line changes to
-  "typed with its SOURCE agent's item (fixed upstream)". From that version
-  on the `sb-source-not-first` finding is a FALSE error, with a repair that
-  reorders agents for nothing — unlike the reset's and the resolve fence's
-  walls it is not harmless afterwards. It must then be limited to the
-  generators before the fix (the host knows `quick-uvm --version`;
-  `generatorAtLeast` in `src/quickuvm.ts`), not dropped: the generators
-  Architect supports still have the defect (1.5.0 does). Nothing fails by
-  itself that day — the
-  scenario's line is the only signal. If the fix also moves the C bridge's
-  64-bit check to the source agent, `cPredictorBlocker`'s `agents[0]`
-  follows it, version for version. The scenario's other lines hold the
-  facts the repair rests on (the parameter wall, what a plain test runs)
-  and say so when one changes.
-
-- **#138** — if the fix is a refusal, nothing changes here: the finding and
-  the walls say the same thing earlier and stay (harmless on a generator
-  that refuses the file). `test:e2e` scenario 20 reads the tell — the file
-  written twice in one run — and its line changes to "REFUSED by the
-  generator (fixed upstream)".
 
 ## Seen by the student walk (2 Dec 2026), not filed
 
@@ -226,7 +254,8 @@ each reproduced once more by hand.
   `jelly_bean_taster.sv.bak.0`, the first free `.bak.<N>`). One file of 28 was written; nothing else
   changed. A reader who simulates right after the refusal compiles the stub.
   Next to #136 (the stub written back at every generation): there the run
-  succeeds, here it is refused and writes anyway. Part 1 now says so.
+  succeeds, here it is refused and writes anyway. FIXED in quick-uvm 1.6.0
+  (a refused generation writes nothing); part 1 says that now.
 - **The adapter's placeholder names fields the bench does not have.** The
   generated `reg_adapter.svh` carries one fixed example in the comments of
   its `reg2bus` / `bus2reg` sections (`tr.cmd_opcode`, `tr.cmd_addr`,

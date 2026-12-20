@@ -237,18 +237,20 @@ export function agentGeneratedNames(agent: string): string[] {
 /**
  * Why an agent cannot be NAMED `name`, as far as the sequence libraries go, or
  * null: a library sequence of the configuration already has one of the names
- * that agent would generate (`<name>_seq`, `<name>_driver`, …). quick-uvm 1.3.0
- * accepts it and writes the two classes into one file (exit 0) — the wall of
- * `sequenceNameBlocker`, seen from the other side.
+ * that agent would generate (`<name>_seq`, `<name>_driver`, …). The two classes
+ * would be one generated file, which quick-uvm refuses (since 1.6.0,
+ * QuickUVM#129; before, exit 0) — the wall of `sequenceNameBlocker`, seen from
+ * the other side.
  */
 export function agentNameVsSequences(
   agents: readonly unknown[] | undefined,
   name: string
 ): string | null {
-  const generated = new Set(agentGeneratedNames(name));
+  // file names: letter case apart, as quick-uvm compares them
+  const generated = new Set(agentGeneratedNames(name).map((n) => n.toLowerCase()));
   for (const a of Array.isArray(agents) ? agents : []) {
     for (const s of sequencesOf(a)) {
-      if (typeof s.name === "string" && generated.has(s.name)) {
+      if (typeof s.name === "string" && generated.has(s.name.toLowerCase())) {
         const owner = (a as { name?: unknown } | null)?.name;
         return `an agent "${name}" would generate a class "${s.name}", which is already a sequence of agent "${typeof owner === "string" ? owner : "?"}"`;
       }

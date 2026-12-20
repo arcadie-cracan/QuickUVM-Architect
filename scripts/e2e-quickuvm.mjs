@@ -4,7 +4,7 @@
 // Requires quick-uvm installed (or importable via python): npm run test:e2e
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -39,7 +39,7 @@ await esbuild.build({
 });
 const ops = await import(pathToFileURL(join(outDir, "yamlops.mjs")));
 
-// The extension supports quick-uvm 1.5.0 and newer (`MIN_GENERATOR`, D30): the
+// The extension supports quick-uvm 1.6.0 and newer (`MIN_GENERATOR`, D31): the
 // facts held here are that generator's, so an older one, or one whose version
 // cannot be read, is refused rather than half-tested. The version is said to the
 // rules as the extension says it (a rule limited to the generators before a
@@ -2114,7 +2114,10 @@ endpackage
     const d = mkdtempSync(join(tmpdir(), "quickuvm-e2e-candy-wall-"));
     writeFileSync(join(d, "b.quickuvm.yaml"), text);
     const r = quickUvm(["generate", "-c", join(d, "b.quickuvm.yaml"), "-o", join(d, "tb")], d);
-    return { status: r.status, out: (r.stdout ?? "") + (r.stderr ?? ""), dir: d };
+    const out = (r.stdout ?? "") + (r.stderr ?? "");
+    // a refused first run leaves no folder behind (quick-uvm 1.6.0)
+    assert.ok(r.status === 0 || !existsSync(join(d, "tb")), `the refused run wrote an output folder:\n${out.slice(-400)}`);
+    return { status: r.status, out, dir: d };
   };
   const read = (dir, f) => readFileSync(join(dir, "tb", f), "utf8");
   // the generated CODE of a file: the templates comment between statements
@@ -2281,27 +2284,45 @@ endpackage
     // the applier's own proof: a fragment for a section that does not exist is refused
     assert.throws(() => candy.applySeam("task t;\nendtask\n", { file: "x.svh", section: "body", code: "x" }), /no section/);
     console.log(`  ok    candy: ${count} code fragment(s) of the parts fit the marked sections they name (ready to simulate; not simulated here)`);
+
+    // "The copy stays" (parts 1–3): the real RTL copied over the generated stub
+    // is left alone by the next "Generate testbench" (quick-uvm 1.6.0,
+    // QuickUVM#136). Asked with each part's own design file — the generator
+    // tells a design from its stub by the file's lines.
+    for (const bench of candy.SIM_BENCHES) {
+      const dir = dirs[bench.name];
+      const dutFile = join(dir, "tb", basename(bench.rtl[0]));
+      const design = readFileSync(bench.rtl[0], "utf8");
+      assert.notEqual(readFileSync(dutFile, "utf8"), design, `${bench.name}: the generated stub is already the design`);
+      writeFileSync(dutFile, design);
+      const again = quickUvm(["generate", "-c", join(dir, `candy_${bench.name}.quickuvm.yaml`), "-o", join(dir, "tb")], dir);
+      const said = (again.stdout ?? "") + (again.stderr ?? "");
+      assert.equal(again.status, 0, `${bench.name}: generating over the copied design failed:\n${said.slice(-600)}`);
+      assert.equal(readFileSync(dutFile, "utf8"), design, `${bench.name}: the design copied over the stub was rewritten`);
+      assert.match(said, new RegExp(`\\[=\\][^\\n]*${basename(bench.rtl[0]).replace(".", "\\.")}`),
+        `${bench.name}: the kept design is not listed:\n${said.slice(-600)}`);
+    }
+    console.log(`  ok    candy: each part's real RTL, copied over the generated stub, is left alone by the next generation (${candy.SIM_BENCHES.length} benches)`);
   }
 
   // ------------------------------------------ the walls, in both directions
-  // (a) the sequence library's namespace: quick-uvm 1.3.0 exits 0 and writes ONE
-  //     file for two sequences of the same name — the mutation refuses first
+  // (a) the sequence library's namespace: two sequences of one name would be ONE
+  //     generated file. quick-uvm refuses it (since 1.6.0, QuickUVM#129; before,
+  //     exit 0 and the file included twice) — and the mutation refuses first
   const dupWall = sub.sequences.replace("- { name: three_beans, count: 3 }", "- { name: two_beans, count: 3 }");
   assert.notEqual(dupWall, sub.sequences);
   assert.throws(() => ops.addAgentSequence(sub.sequences, "jb2", { name: "two_beans", kind: "random" }),
     /already has a sequence/);
-  const dup = refused(dupWall);
-  if (dup.status === 0) {
-    const pkg = read(dup.dir, "jelly_bean_taster_subsystem_tb_pkg.sv");
-    assert.equal((pkg.match(/`include "two_beans\.svh"/g) ?? []).length, 2,
-      "expected the one file to be included twice (the gap the mutation guards)");
-    console.log("  ok    candy: one sequence name on two agents — the generator exits 0 and includes one file twice; the mutation refuses it");
-  } else {
-    console.log("  ok    candy: one sequence name on two agents is REFUSED by the generator (fixed upstream); the mutation refuses it too");
+  {
+    const dup = refused(dupWall);
+    assert.notEqual(dup.status, 0, "one sequence name on two agents: expected the generator to refuse it");
+    assert.match(dup.out, /Two generated files are named 'two_beans\.svh'/, `refused for another reason:\n${dup.out}`);
+    console.log("  ok    candy: one sequence name on two agents is refused by the generator (one file for two definitions) and by the mutation");
   }
-  // (a2) a constraint typed WITH its closing `;`: the generator appends one, so the
-  //      file's own makes `;;` — exit 0, an item that does not compile (QuickUVM#131).
-  //      The mutation writes the rule without it: typed either way, the same text.
+  // (a2) a constraint typed WITH its closing `;`: the generator renders ONE
+  //      statement either way (since 1.6.0, QuickUVM#131; before, `;;` — exit 0,
+  //      an item that does not compile). The mutation writes the rule without
+  //      it, so typed either way it is the same text.
   {
     assert.equal(
       ops.setAgentPortField(taster.final, "jb", "flavor", "constraint", `${candy.FLAVOR_RULE};`),
@@ -2310,22 +2331,34 @@ endpackage
     );
     const byHand = taster.final.replace(`constraint: ${candy.FLAVOR_RULE}`, `constraint: ${candy.FLAVOR_RULE};`);
     assert.notEqual(byHand, taster.final, "the hand-written semicolon was not applied");
-    // the repair of the `constraint-semicolon` finding brings the tutorial's text back
-    assert.equal(ops.stripConstraintSemicolons(byHand), taster.final,
-      "the repair of a hand-written semicolon must give back the bench the gestures write");
     const semi = refused(byHand);
-    if (semi.status !== 0) {
-      console.log("  ok    candy: a constraint that ends with ; is REFUSED by the generator (fixed upstream); the mutation writes it without");
-    } else if (code(semi.dir, "jb_seq_item.svh").includes(`${candy.FLAVOR_RULE};;`)) {
-      console.log("  ok    candy: a constraint that ends with ; — the generator exits 0 and renders ;; (it does not compile); the mutation writes it without");
-    } else {
-      assert.ok(code(semi.dir, "jb_seq_item.svh").includes(`${candy.FLAVOR_RULE};`), "the flavor rule is not in the generated item");
-      console.log("  ok    candy: a constraint that ends with ; is rendered with ONE semicolon by the generator (fixed upstream); the mutation writes it without");
-    }
+    assert.equal(semi.status, 0, `a constraint that ends with ; should generate:\n${semi.out}`);
+    const item = code(semi.dir, "jb_seq_item.svh");
+    assert.ok(item.includes(`${candy.FLAVOR_RULE};`), "the flavor rule is not in the generated item");
+    assert.ok(!item.includes(`${candy.FLAVOR_RULE};;`), "the generator doubled the semicolon of a hand-written constraint");
+    // ... and the item is the one the bench without the semicolon gets
+    const plain = refused(taster.final);
+    assert.equal(plain.status, 0, plain.out);
+    assert.equal(item, code(plain.dir, "jb_seq_item.svh"), "the two spellings of one rule should be one generated item");
+    console.log("  ok    candy: a constraint that ends with ; is rendered as ONE statement, the same item as without it (no finding needed); the mutation writes it without");
+    // ... two shapes where the `;` the user types is NOT the generator's own:
+    // a bare concatenation as the body of `->` is read as a constraint set and
+    // gets no `;`, so the mutation keeps the user's; a real set ends itself, and
+    // the mutation drops the `;` after its `}`
+    const rendered = (typed) => {
+      const r = refused(ops.setAgentPortField(taster.final, "jb", "flavor", "constraint", typed));
+      assert.equal(r.status, 0, `${typed}: should generate:\n${r.out}`);
+      return code(r.dir, "jb_seq_item.svh").replace(/\s+/g, " ");
+    };
+    const bare = rendered("sugar_free -> {flavor, color};");
+    assert.ok(/sugar_free -> \{flavor, color\};(?! ?;)/.test(bare), "the concatenation's statement has no `;` (or two)");
+    const set = rendered("if (sugar_free) { flavor != 0; };");
+    assert.ok(/if \(sugar_free\) \{ flavor != 0; \}(?! ?;)/.test(set), "a constraint set is followed by an empty statement");
+    console.log("  ok    candy: the `;` a bare concatenation needs is kept, the one after a constraint set's } is dropped");
   }
-  // (a3) two agents whose enumerations share a value name: both `typedef enum` land
-  //      in the flat bench's one package — exit 0, a package that does not compile
-  //      (QuickUVM#130; compiled by hand, `*E,DUPIDN`). The mutation refuses the
+  // (a3) two agents whose enumerations share a value name: both `typedef enum` would
+  //      land in the flat bench's one package. quick-uvm refuses it (since 1.6.0,
+  //      QuickUVM#130; before, exit 0 and `*E,DUPIDN`). The mutation refuses the
   //      second enum; written by hand it is the `enum-clash` finding.
   {
     const one = ops.setAgentPortField(sub.agents, "jb1", "jb1_flavor", "enum", { APPLE: 1, CHOCOLATE: 2 });
@@ -2338,17 +2371,9 @@ endpackage
     assert.deepEqual(ops.parseQuvm(byHand).agents[1].ports.inputs.find((p) => p.name === "jb2_flavor").enum,
       { APPLE: 1, CHOCOLATE: 2 }, "the hand-written clash was not applied");
     const dup = refused(byHand);
-    const declares = (f) => /\bAPPLE\s*=/.test(code(dup.dir, f));
-    if (dup.status !== 0) {
-      console.log("  ok    candy: one enum value name on two agents is REFUSED by the generator (fixed upstream); the mutation refuses it too");
-    } else if (declares("jb1_seq_item.svh") && declares("jb2_seq_item.svh")) {
-      const pkg = read(dup.dir, "jelly_bean_taster_subsystem_tb_pkg.sv");
-      assert.ok(/`include "jb1_seq_item\.svh"/.test(pkg) && /`include "jb2_seq_item\.svh"/.test(pkg),
-        "expected both item files in the bench's one package");
-      console.log("  ok    candy: one enum value name on two agents — the generator exits 0 and declares it twice in one package (it does not compile); the mutation refuses it");
-    } else {
-      console.log("  ok    candy: one enum value name on two agents is no longer declared twice by the generator (changed upstream); the mutation still refuses it");
-    }
+    assert.notEqual(dup.status, 0, "one enum value name on two agents: expected the generator to refuse it");
+    assert.match(dup.out, /enum value name '(APPLE|CHOCOLATE)' is declared twice in one package/, `refused for another reason:\n${dup.out}`);
+    console.log("  ok    candy: one enum value name on two agents of a flat bench is refused by the generator and by the mutation");
   }
   // (a4) `num_items` is read on the FIRST test only: the default sequence is one
   //      class, rendered once (QuickUVM#132). The Tests section's Items row says so
@@ -2422,7 +2447,7 @@ endpackage
   //      the one shape a C predictor is generated on, by an edit of an agent, a
   //      pin or the composition. Each leg: the mutation refuses the edit, and the
   //      text it would have written is given to the generator — which refuses it
-  //      for the C predictor's own reason (probed on quick-uvm 1.3.0). A generator
+  //      for the C predictor's own reason. A generator
   //      that accepts a shape prints another line: that wall of `cPredictorBlocker`
   //      may then go. The shapes that are NOT walls are held the other way round:
   //      the mutation writes them and the generator must produce the `.c` file.
@@ -2458,16 +2483,13 @@ endpackage
     };
     const cFiles = (dir) =>
       existsSync(join(dir, "tb")) ? listFiles(join(dir, "tb")).filter((f) => f.endsWith(".c")) : [];
-    const accepted = [];
-    /** a wall: refused by the mutation; by the generator too, or the leg says so */
+    /** a wall: refused by the mutation AND by the generator. (Asserted, not
+     *  reported: a bridge written for a field it cannot carry exits 0.) */
     const cWall = (label, mutate, shape, re, files = {}, said = /predicts in C/) => {
       assert.throws(mutate, said, `${label}: the mutation should refuse it`);
       const r = refusedWith(shape, files);
-      if (r.status !== 0) {
-        assert.match(r.out, re, `${label}: refused for another reason:\n${r.out}`);
-      } else {
-        accepted.push(label);
-      }
+      assert.notEqual(r.status, 0, `${label}: quick-uvm generates it now — read the bridge; if it is right, this wall of cPredictorBlocker goes`);
+      assert.match(r.out, re, `${label}: refused for another reason:\n${r.out}`);
     };
     /** not a wall: written by the mutation, generated with the bridge's .c file */
     const cLegal = (label, text, files = {}) => {
@@ -2480,7 +2502,9 @@ endpackage
     const one = svBench(false, "a");
     cLegal("the base: one agent, its only scoreboard in C", toC(one));
 
-    // a field of the FIRST agent wider than 64 bits — by each gesture that makes one
+    // a field of the scoreboard's SOURCE agent wider than 64 bits — by each
+    // gesture that makes one. (The bridge marshals the source agent's fields
+    // since quick-uvm 1.6.0, QuickUVM#137; before, the FIRST agent's.)
     cWall("a 65-bit field (the width)",
       () => ops.setAgentPortWidth(toC(one), "a", "x", 65),
       inC(ops.setAgentPortWidth(one, "a", "x", 65)), WIDE);
@@ -2490,15 +2514,21 @@ endpackage
       inC(ops.addAgentPorts(one, "a", widePin)), WIDE);
     const noAgent = `${dutOnly}analysis:\n  scoreboards:\n    - { name: sb1, source: a, reference_model: { language: c } }\n`;
     const wideA = { name: "a", inputs: [{ name: "x", width: 65 }], outputs: [] };
-    cWall("a first agent with a 65-bit field",
+    cWall("the scoreboard's agent created with a 65-bit field",
       () => ops.createAgent(noAgent, wideA),
       inC(ops.addScoreboard(ops.createAgent(dutOnly, wideA), { name: "sb1", source: "a" })), WIDE);
-    // ... and by the agent in front of a wide one going away
-    const wideSecond = ops.setAgentPortWidth(svBench(true, "b"), "b", "bx", 65);
-    cLegal("a 65-bit field on the SECOND agent, the scoreboard's own source", toC(wideSecond));
-    cWall("the first agent removed in front of a wide one",
-      () => ops.removeAgent(toC(wideSecond), "a"),
-      inC(ops.removeAgent(wideSecond, "a")), WIDE);
+    // ... on the SECOND agent when that is the source — and then the first
+    // agent may be as wide as it likes, and may go
+    const onSecond = svBench(true, "b");
+    cWall("a 65-bit field on the second agent, the scoreboard's own source",
+      () => ops.setAgentPortWidth(toC(onSecond), "b", "bx", 65),
+      inC(ops.setAgentPortWidth(onSecond, "b", "bx", 65)), WIDE);
+    const wideFirst = ops.setAgentPortWidth(toC(onSecond), "a", "x", 65);
+    cWall("the scoreboard's source moved to the agent with the 65-bit field",
+      () => ops.setScoreboardField(wideFirst, "sb1", "source", "a"),
+      wideFirst.replace("source: b", "source: a"), WIDE);
+    cLegal("a 65-bit field on the FIRST agent, the scoreboard on the second", wideFirst);
+    cLegal("the wide first agent removed in front of the source", ops.removeAgent(wideFirst, "a"));
 
     // a replicated agent
     cWall("replicas on the agent",
@@ -2558,11 +2588,7 @@ endpackage
     cLegal("a selftest",
       ops.setBenchField(ops.setBenchField(toC(one), "layout", "packaged"), "kind", "selftest"));
 
-    console.log(
-      accepted.length === 0
-        ? "  ok    candy: a C predictor's walls outside the scoreboard (a wide field by 4 gestures, replicas, a composition x2) are refused by the mutations and by the generator; type, enum, a wide second agent and a selftest generate"
-        : `  ok    candy: quick-uvm now GENERATES a C predictor on: ${accepted.join("; ")} (changed upstream) — those walls of cPredictorBlocker may go; the mutations still refuse them`
-    );
+    console.log("  ok    candy: a C predictor's walls outside the scoreboard (a wide field of the SOURCE agent by 5 gestures, replicas, a composition x2) are refused by the mutations and by the generator; type, enum, a wide agent the scoreboard does not read (first or second) and a selftest generate");
   }
 
   // (d) review: what a gesture ELSEWHERE can break is the generator's refusal too
@@ -2580,23 +2606,17 @@ endpackage
       "jb", "sour", "constraint", "sour == 1"),
     /per-field constraint/);
   wall("a virtual-sequence step on an agent made passive", ops.setAgentActive(sub.final, "jb2", false), /passive agent/);
-  // an agent named so that one of its classes is a library sequence's: exit 0, one file
+  // an agent named so that one of its classes is a library sequence's: one file
+  // for two definitions, refused by the generator and by the mutations
   assert.throws(() => ops.renameAgent(sub.sequences.replace("name: two_beans", "name: front_seq"), "jb2", "front"),
     /would generate a class "front_seq"/);
-  const clash = refused(
+  wall("an agent whose default sequence is a library sequence's name",
     sub.sequences
       .replace("name: two_beans", "name: front_seq")
       .replace(/\bjb2\b/g, "front")
-      .replace(/\bjb2_/g, "front_")
-  );
-  if (clash.status === 0) {
-    const pkg = read(clash.dir, "jelly_bean_taster_subsystem_tb_pkg.sv");
-    assert.equal((pkg.match(/`include "front_seq\.svh"/g) ?? []).length, 2,
-      "expected the library sequence and the agent's default sequence to share one file");
-    console.log("  ok    candy: an agent whose default sequence is a library sequence's name — the generator exits 0 with one file for both; the mutations refuse it");
-  } else {
-    console.log("  ok    candy: an agent whose default sequence is a library sequence's name is REFUSED by the generator (fixed upstream); the mutations refuse it too");
-  }
+      .replace(/\bjb2_/g, "front_"),
+    /Two generated files are named 'front_seq\.svh'/);
+  console.log("  ok    candy: an agent whose default sequence is a library sequence's name is refused by the generator and by the mutations");
 
   // (second review) a rename carries the agent's DEFAULT sequence in the steps of a
   // virtual sequence — left with the old name, the generator refuses the step
@@ -2610,15 +2630,13 @@ endpackage
       /not a library sequence of agent 'second'/);
     generate("candy_renamed_agent", ops.renameAgent(dflt, "jb2", "second"), ["second_seq.svh", "both.svh"]);
     // the generated register test is `class reg_test`: a test of that name is a
-    // second class of it (exit 0) — "Add test…" refuses the name on a RAL bench
+    // second class of it — refused by "Add test…" and by the generator on a RAL bench
     assert.throws(() => ops.addTest(reg.final, "reg_test"), /register model/);
-    const twice = refused(reg.final.replace("- { name: recipe_reg_test }", "- { name: reg_test }"));
-    if (twice.status === 0) {
-      const pkg = read(twice.dir, "jelly_bean_reg_taster_tb_pkg.sv");
-      assert.ok(/`include "reg_test\.svh"/.test(pkg) && /`include "jelly_bean_reg_taster_reg_test\.svh"/.test(pkg),
-        "expected a declared test reg_test next to the generated register test of the same class name");
-    }
-    console.log("  ok    candy: a renamed agent's default sequence follows it into the virtual sequences (the bench generates); a test named reg_test is refused on a RAL bench");
+    const regTwice = reg.final.replace("- { name: recipe_reg_test }", "- { name: reg_test }");
+    assert.notEqual(regTwice, reg.final, "the hand-written test name was not applied");
+    wall("a test named reg_test on a bench with a register model", regTwice,
+      /'reg_test' .* is also the name of a class the register model generates/);
+    console.log("  ok    candy: a renamed agent's default sequence follows it into the virtual sequences (the bench generates); a test named reg_test is refused on a RAL bench, by the mutation and by the generator");
   }
 
   // (e) the C predictor over a bench that is ALREADY generated (part 1, step 10):
@@ -2647,177 +2665,74 @@ endpackage
       writeFileSync(cfgFile, taster.cmodel);
       const over = gen();
       const out = (over.stdout ?? "") + (over.stderr ?? "");
-      const c = existsSync(join(d, "tb", "jelly_bean_taster_reference_model.c"));
-      return { refused: over.status !== 0 || !c, out, svh, gen, c: () => existsSync(join(d, "tb", "jelly_bean_taster_reference_model.c")) };
+      return { refused: over.status !== 0, out, svh, gen, c: () => existsSync(join(d, "tb", "jelly_bean_taster_reference_model.c")) };
     };
     // the step's case: the rule of step 9 is in the section
     const mine = switchToC(true);
-    if (mine.refused) {
-      assert.match(mine.out, /prediction_logic[\s\S]*no home|allow-drop/, "the regeneration failed for another reason");
-      rmSync(mine.svh);
-      const again = mine.gen();
-      assert.equal(again.status, 0, `after removing the file the bench should generate:\n${again.stdout}${again.stderr}`);
-      assert.ok(mine.c());
-    }
+    assert.ok(mine.refused, "the switch to C over step 9's rule generated: the rule is lost — re-read the step's warning");
+    assert.match(mine.out, /prediction_logic[\s\S]*no home|allow-drop/, "the regeneration failed for another reason");
+    rmSync(mine.svh);
+    const again = mine.gen();
+    assert.equal(again.status, 0, `after removing the file the bench should generate:\n${again.stdout}${again.stderr}`);
+    assert.ok(mine.c());
     // a section never edited: the parenthesis of the step
     const untouched = switchToC(false);
-    if (!mine.refused) {
-      console.log(`  ok    candy 1: on quick-uvm ${GEN} switching the predictor to C over a bench with step 9's rule regenerates as it is — the rule would be lost: re-read the step's warning`);
-    } else {
-      assert.ok(!untouched.refused, `quick-uvm ${GEN} refuses the switch over a section never edited — part 1 says it is replaced:\n${untouched.out.slice(-600)}`);
-      console.log(`  ok    candy 1: on quick-uvm ${GEN} switching the predictor to C over a generated bench is refused while step 9's rule is in the section (without the old file it generates), and goes through over a section never edited`);
-    }
+    assert.ok(!untouched.refused, `quick-uvm ${GEN} refuses the switch over a section never edited — part 1 says it is replaced:\n${untouched.out.slice(-600)}`);
+    assert.ok(untouched.c(), "the switch to C wrote no .c file");
+    console.log(`  ok    candy 1: on quick-uvm ${GEN} switching the predictor to C over a generated bench is refused while step 9's rule is in the section (without the old file it generates), and goes through over a section never edited`);
   }
 }
 
-// --- scenario 19 (Nov 2026): THE ONLY SCOREBOARD ON AN AGENT THAT IS NOT THE FIRST
-// (QuickUVM#137). quick-uvm 1.3.0 types a sole single-stream scoreboard with the
-// FIRST agent's item and connects the agent `source` names: exit 0, and the
-// bench does not elaborate (Xcelium: *E,TYCMPAT). No simulator runs here, so the
-// leg reads what a simulator would trip on — the item the predictor is typed
-// with against the agent the environment connects. The `sb-source-not-first`
-// finding rests on it, and its repair (`makeAgentFirst`) on the other half:
-// the reordered bench is typed with the source's item. A generator that follows
-// `source` prints another line: the finding may then go.
+// --- scenario 19 (Nov 2026; Dec 2026): THE ONLY SCOREBOARD ON AN AGENT THAT IS
+// NOT THE FIRST (QuickUVM#137). Up to quick-uvm 1.5.0 a sole single-stream
+// scoreboard was typed with the FIRST agent's item while the environment
+// connected the agent `source` names: exit 0, and the bench did not elaborate
+// (Xcelium: *E,TYCMPAT). The extension reported it (`sb-source-not-first`) and
+// offered to reorder the agents. quick-uvm 1.6.0 types it with its source, and
+// the finding and its repair are gone — which is right only while this holds.
+// No simulator runs here: the leg reads what a simulator would trip on, the
+// item the predictor is typed with against the agent the environment connects.
 {
   const dut = { module: "cbox", clock: "clk", reset: "rst_n", resetActiveLow: true, combinational: false };
   let two = ops.setDut(ops.newConfigText("cbox"), dut);
   two = ops.createAgent(two, { name: "a", inputs: [{ name: "ax", width: 4 }], outputs: [{ name: "ay", width: 4 }] });
   two = ops.createAgent(two, { name: "b", inputs: [{ name: "bx", width: 12 }], outputs: [{ name: "by", width: 12 }] });
   /** {item the predictor is typed with, agent whose port the env connects to the scoreboard} */
-  const typing = (label, text) => {
+  const typing = (label, text, sb = "sb1", files = null) => {
     const d = mkdtempSync(join(tmpdir(), "quickuvm-e2e-sbfirst-"));
+    if (files) {
+      cpSync(files, join(d, "vip"), { recursive: true });
+    }
     writeFileSync(join(d, "b.quickuvm.yaml"), text);
     const r = quickUvm(["generate", "-c", join(d, "b.quickuvm.yaml"), "-o", join(d, "tb")], d);
     assert.equal(r.status, 0, `${label}: should generate:\n${(r.stdout ?? "") + (r.stderr ?? "")}`);
-    const files = listFiles(join(d, "tb"));
+    const all = listFiles(join(d, "tb"));
     const read = (re) => {
-      const f = files.find((p) => re.test(basename(p)));
+      const f = all.find((p) => re.test(basename(p)));
       assert.ok(f, `${label}: no generated file matches ${re}`);
       return readFileSync(f, "utf8");
     };
     const item = /uvm_subscriber\s*#\((\w+)\)/.exec(read(/^cbox_predictor\.svh$/))?.[1];
-    const agent = /(\w+)_agnt\.ap\.connect\(sb1\.axp\)/.exec(read(/^cbox_env\.svh$/))?.[1];
+    const agent = new RegExp(`(\\w+)_agnt\\.ap\\.connect\\(${sb}\\.axp\\)`).exec(read(/^cbox_env\.svh$/))?.[1];
     assert.ok(item && agent, `${label}: the predictor's type or the env's connection was not found`);
     return { item, agent };
   };
-  const onB = ops.addScoreboard(two, { name: "sb1", source: "b" });
-  assert.deepEqual(ops.soleScoreboardOffFirst(ops.parseQuvm(onB)), { index: 0, name: "sb1", source: "b", first: "a" });
-  // the baseline: on the first agent the two agree
   assert.deepEqual(typing("on the first agent", ops.addScoreboard(two, { name: "sb1", source: "a" })),
     { item: "a_seq_item", agent: "a" });
-  // the gap: typed with a's item, connected to b
-  const gap = typing("on the second agent", onB);
-  assert.equal(gap.agent, "b");
-  // the repair: b first, typed with b's item
-  const repaired = ops.makeAgentFirst(onB, "b");
-  assert.equal(ops.soleScoreboardOffFirst(ops.parseQuvm(repaired)), null);
-  assert.deepEqual(typing("the source agent moved first", repaired), { item: "b_seq_item", agent: "b" });
-  if (gap.item === "a_seq_item") {
-    console.log("  ok    the only scoreboard on the second agent is typed with the FIRST agent's item and connected to its source (QuickUVM#137: generates, does not elaborate); with the source agent moved first the two agree");
-  } else {
-    assert.equal(gap.item, "b_seq_item");
-    console.log("  ok    the only scoreboard on the second agent is now typed with its SOURCE agent's item (QuickUVM#137 fixed upstream) — the sb-source-not-first finding is a FALSE error on this generator: limit it to the versions before the fix (1.3.0 stays supported), do not just drop it");
-  }
+  const onB = ops.addScoreboard(two, { name: "sb1", source: "b" });
+  assert.deepEqual(typing("on the second agent", onB), { item: "b_seq_item", agent: "b" },
+    "the only scoreboard should be typed with its SOURCE agent's item — if not, QuickUVM#137 is back and the extension no longer reports it");
+  // an unnamed entry is the scoreboard `sbd`
+  const unnamed = onB.replace("{ name: sb1, source: b }", "{ source: b }");
+  assert.notEqual(unnamed, onB, "the unnamed scoreboard was not written");
+  assert.deepEqual(typing("unnamed, on the second agent", unnamed, "sbd"), { item: "b_seq_item", agent: "b" });
+  // the packaged layout
+  assert.deepEqual(typing("packaged, on the second agent", ops.setBenchField(onB, "layout", "packaged")),
+    { item: "b_seq_item", agent: "b" });
+  // nothing is reported about it
+  console.log("  ok    the only scoreboard on the second agent is typed with its source agent's item and connected to it (flat, packaged, unnamed): no finding, no reordering");
 
-  const gen = (text, files = {}) => {
-    const d = mkdtempSync(join(tmpdir(), "quickuvm-e2e-sbfirst-"));
-    writeFileSync(join(d, "b.quickuvm.yaml"), text);
-    for (const [f, body] of Object.entries(files)) {
-      writeFileSync(join(d, f), body);
-    }
-    const r = quickUvm(["generate", "-c", join(d, "b.quickuvm.yaml"), "-o", join(d, "tb")], d);
-    return { status: r.status, out: (r.stdout ?? "") + (r.stderr ?? ""), dir: d };
-  };
-  const withParams = (text, agent) => {
-    const out = text.replace(`  - name: ${agent}\n`, `  - name: ${agent}\n    parameters: [ { name: W, default: 8 } ]\n`);
-    assert.notEqual(out, text, `the parameters of ${agent} were not written`);
-    return out;
-  };
-  const noAutoVseq = (text) => text.replace("project:", "auto_virtual_sequences: false\nproject:");
-  const offFirst = (text) => ops.soleScoreboardOffFirst(ops.parseQuvm(text));
-
-  // (b) the rule is SILENT where the generator refuses the file — "generates and
-  //     does not elaborate" is never said about a bench that does not generate.
-  //     Each must still be refused, or the silence hides the gap again.
-  const accepted = [];
-  for (const [label, text, why] of [
-    ["an empty monitor", onB.replace("source: b }", 'source: b, monitor: "" }'), /unknown monitor agent/],
-    ["a replicated agent next to a second one", ops.setAgentField(onB, "a", "replicas", 2), /SOLE agent/],
-    ["a parameterized agent that is not the first", noAutoVseq(withParams(onB, "b")), /only the FIRST agent/],
-  ]) {
-    assert.equal(offFirst(text), null, `${label}: the rule should be silent`);
-    const r = gen(text);
-    if (r.status !== 0) {
-      assert.match(r.out, why, `${label}: refused for another reason:\n${r.out.slice(-500)}`);
-    } else {
-      accepted.push(label);
-    }
-  }
-
-  // (c) the WALL of the repair: only the first agent may be parameterized. The
-  //     bench with a parameterized first agent generates (and has the gap); with
-  //     the source agent in front of it the generator refuses it — so the
-  //     mutation refuses the move and the finding offers no repair.
-  const paramFirst = noAutoVseq(withParams(onB, "a"));
-  assert.ok(offFirst(paramFirst), "the gap is reported on a parameterized first agent too");
-  const pf = gen(paramFirst);
-  assert.equal(pf.status, 0, `a parameterized first agent should generate:\n${pf.out.slice(-500)}`);
-  assert.match(ops.agentFirstEffects(ops.parseQuvm(paramFirst), "b").blocker, /parameterized/);
-  assert.throws(() => ops.makeAgentFirst(paramFirst, "b"), /parameterized/);
-  // (the text the move would have written: the same bench, the agents created the other way round)
-  let swapped = ops.setDut(ops.newConfigText("cbox"), dut);
-  swapped = ops.createAgent(swapped, { name: "b", inputs: [{ name: "bx", width: 12 }], outputs: [{ name: "by", width: 12 }] });
-  swapped = ops.createAgent(swapped, { name: "a", inputs: [{ name: "ax", width: 4 }], outputs: [{ name: "ay", width: 4 }] });
-  swapped = noAutoVseq(withParams(ops.addScoreboard(swapped, { name: "sb1", source: "b" }), "a"));
-  const sw = gen(swapped);
-  if (sw.status !== 0) {
-    assert.match(sw.out, /only the FIRST agent/, `refused for another reason:\n${sw.out.slice(-500)}`);
-  } else {
-    accepted.push("a parameterized agent behind the source agent (the wall of makeAgentFirst may go)");
-  }
-  console.log(
-    accepted.length === 0
-      ? "  ok    sb-source-not-first is silent on what the generator refuses (an empty monitor, replicas beside a second agent, a parameterized agent that is not the first), and the move is refused in front of a parameterized agent, as the generator refuses that bench"
-      : `  ok    quick-uvm now GENERATES: ${accepted.join("; ")} (changed upstream) — soleScoreboardOffFirst / agentFirstEffects are silent or refuse there for nothing`
-  );
-
-  // (d) what a PLAIN test runs follows the first agent that sends stimulus once
-  //     there is no auto virtual sequence — which a declared one turns off. The
-  //     move changes it with nothing in the YAML diff to say so: the host asks
-  //     first, on what `agentFirstEffects` predicts. Held here against the
-  //     generator, both ways.
-  const declared = ops.addVirtualSequence(onB, {
-    name: "both", mode: "parallel",
-    steps: [{ agent: "a", sequence: "a_seq" }, { agent: "b", sequence: "b_seq" }],
-  });
-  const plain = ops.parseQuvm(declared).tests[0].name;
-  const startsOn = (label, text) => {
-    const r = gen(text);
-    assert.equal(r.status, 0, `${label}: should generate:\n${r.out.slice(-500)}`);
-    const f = listFiles(join(r.dir, "tb")).find((p) => basename(p) === `${plain}.svh`);
-    assert.ok(f, `${label}: no generated ${plain}.svh`);
-    const at = /seq\.start\(e\.(\w+?)(?:_agnt\.sqr)?\)/.exec(readFileSync(f, "utf8"))?.[1];
-    assert.ok(at, `${label}: the test's seq.start was not found`);
-    return at;
-  };
-  assert.deepEqual(ops.agentFirstEffects(ops.parseQuvm(declared), "b").retargeted, { tests: [plain], from: "a", to: "b" });
-  const was = startsOn("a declared virtual sequence", declared);
-  const is = startsOn("a declared virtual sequence, moved", ops.makeAgentFirst(declared, "b"));
-  // with the auto virtual sequence nothing is predicted, and nothing changes
-  assert.equal(ops.agentFirstEffects(ops.parseQuvm(onB), "b").retargeted, null);
-  assert.equal(startsOn("the auto virtual sequence", onB), "vsqr");
-  assert.equal(startsOn("the auto virtual sequence, moved", repaired), "vsqr");
-  if (was === "a" && is === "b") {
-    console.log(`  ok    a test with no sequence of its own (${plain}) starts on the first agent that sends once a virtual sequence is declared: on a, and on b after the move — agentFirstEffects predicts it; with the auto virtual sequence it starts on the virtual sequencer in both orders`);
-  } else {
-    assert.equal(was, is, `the test moved from ${was} to ${is}, which agentFirstEffects did not predict`);
-    console.log(`  ok    a plain test no longer follows the order of the agents (it starts on ${was} in both orders: changed upstream) — agentFirstEffects' retargeted tests, and the host's question, may go`);
-  }
-
-  // (e) a VIP agent is no reason for silence: its item comes from the VIP's
-  //     package, the local agent's from its own — never one type (compiled
-  //     once by hand, both ways round; here the generated types are read)
+  // a VIP agent first: the local agent's item, not the VIP's
   {
     let vip = ops.setDut(ops.newConfigText("iovip"), { ...dut, module: "iovip" });
     vip = ops.createAgent(vip, { name: "io", inputs: [{ name: "din", width: 8 }], outputs: [{ name: "dout", width: 8 }] });
@@ -2825,40 +2740,27 @@ endpackage
     for (const tname of ops.parseQuvm(vip).tests.map((x) => x.name)) {
       vip = ops.removeTest(vip, tname);
     }
-    const v = gen(vip);
-    assert.equal(v.status, 0, `the VIP should generate:\n${v.out.slice(-500)}`);
-    const manifest = listFiles(join(v.dir, "tb")).find((f) => f.endsWith(".qvip"));
+    const vd = mkdtempSync(join(tmpdir(), "quickuvm-e2e-sbfirst-vip-"));
+    writeFileSync(join(vd, "b.quickuvm.yaml"), vip);
+    const v = quickUvm(["generate", "-c", join(vd, "b.quickuvm.yaml"), "-o", join(vd, "tb")], vd);
+    assert.equal(v.status, 0, `the VIP should generate:\n${(v.stdout ?? "") + (v.stderr ?? "")}`);
+    const manifest = listFiles(join(vd, "tb")).find((f) => f.endsWith(".qvip"));
     assert.ok(manifest, "the VIP emitted no manifest");
     let bench = ops.addVipAgent(ops.setDut(ops.newConfigText("cbox"), dut), "io", "vip/" + basename(manifest));
     bench = ops.createAgent(bench, { name: "b", inputs: [{ name: "bx", width: 12 }], outputs: [{ name: "by", width: 12 }] });
     bench = ops.addScoreboard(bench, { name: "sb1", source: "b" });
-    assert.deepEqual(offFirst(bench), { index: 0, name: "sb1", source: "b", first: "io" });
-    const d = mkdtempSync(join(tmpdir(), "quickuvm-e2e-sbfirst-vip-"));
-    cpSync(join(v.dir, "tb"), join(d, "vip"), { recursive: true });
-    writeFileSync(join(d, "b.quickuvm.yaml"), bench);
-    const r = quickUvm(["generate", "-c", join(d, "b.quickuvm.yaml"), "-o", join(d, "tb")], d);
-    assert.equal(r.status, 0, `the bench that consumes the VIP should generate:\n${(r.stdout ?? "") + (r.stderr ?? "")}`);
-    const read = (re) => readFileSync(listFiles(join(d, "tb")).find((p) => re.test(basename(p))), "utf8");
-    const item = /uvm_subscriber\s*#\((\w+)\)/.exec(read(/^cbox_predictor\.svh$/))?.[1];
-    const agent = /(\w+)_agnt\.ap\.connect\(sb1\.axp\)/.exec(read(/^cbox_env\.svh$/))?.[1];
-    assert.equal(agent, "b");
-    assert.ok(item, "the predictor's type was not found");
-    console.log(
-      item === "b_seq_item"
-        ? "  ok    with a VIP agent first, the only scoreboard is now typed with its source agent's item (QuickUVM#137 fixed upstream)"
-        : `  ok    with a VIP agent first, the only scoreboard is typed with the VIP's item (${item}) and connected to the local agent b: the same gap, and sb-source-not-first reports it`
-    );
+    assert.deepEqual(typing("a VIP agent first", bench, "sb1", join(vd, "tb")), { item: "b_seq_item", agent: "b" });
+    console.log("  ok    with a VIP agent first, the only scoreboard is typed with its source agent's item (the local agent's), not the VIP's");
   }
 }
 
-// --- scenario 20 (Nov 2026): TWO AGENTS THAT NAME ONE INTERFACE / SEQUENCE ITEM
-// (QuickUVM#138). quick-uvm 1.3.0 writes one file per name — the second agent's
-// over the first's — and exits 0; the bench does not compile (Xcelium:
-// *E,DUPIDN / *E,NOTCLM, by hand). No compiler runs here: the leg reads the
-// tell a fresh output folder shows, a `.bak.0` of a file written twice in ONE
-// run. The `agent-name-shared` finding rests on it; its repair
-// (`giveAgentOwnNames`) and the walls of `createAgent` / `renameAgent` on the
-// other half: with names of its own the bench has both files and no backup.
+// --- scenario 20 (Nov 2026; Dec 2026): TWO AGENTS THAT NAME ONE INTERFACE /
+// SEQUENCE ITEM (QuickUVM#138). Up to quick-uvm 1.5.0 the generator wrote one
+// file per name — the second agent's over the first's — and exited 0; the bench
+// did not compile. quick-uvm 1.6.0 refuses the configuration, names compared
+// without letter case on every platform. The `agent-name-shared` finding says
+// so before a generate; its repair (`giveAgentOwnNames`) and the walls of
+// `createAgent` / `renameAgent` are held here against the generator.
 {
   const dut = { module: "cbox", clock: "clk", reset: "rst_n", resetActiveLow: true, combinational: false };
   let two = ops.setDut(ops.newConfigText("cbox"), dut);
@@ -2869,7 +2771,10 @@ endpackage
     writeFileSync(join(d, "b.quickuvm.yaml"), text);
     const r = quickUvm(["generate", "-c", join(d, "b.quickuvm.yaml"), "-o", join(d, "tb")], d);
     const files = r.status === 0 ? listFiles(join(d, "tb")).map((f) => basename(f)) : [];
-    return { status: r.status, out: (r.stdout ?? "") + (r.stderr ?? ""), files };
+    const out = (r.stdout ?? "") + (r.stderr ?? "");
+    // a refused first run leaves no folder behind: asked of every refusal below
+    assert.ok(r.status === 0 || !existsSync(join(d, "tb")), `the refused run wrote an output folder:\n${out.slice(-400)}`);
+    return { status: r.status, out, files };
   };
   const hand = (from, to) => {
     const out = two.replace(from, to);
@@ -2883,25 +2788,15 @@ endpackage
   assert.deepEqual(control.files.filter((f) => f.includes(".bak")), []);
   assert.deepEqual(shared(two), []);
 
-  const met = [];
   for (const [label, text, file, finding] of [
     ["one sequence item", hand("sequence_item: b_seq_item", "sequence_item: a_seq_item"), "a_seq_item.svh", "b.sequence_item=a_seq_item"],
     ["one interface", hand("interface: b_if", "interface: a_if"), "a_if.sv", "b.interface=a_if"],
   ]) {
     assert.deepEqual(shared(text), [finding], label);
     const r = gen(text);
-    if (r.status === 0) {
-      // one file for the two definitions, its first version kept as a backup
-      assert.ok(r.files.includes(file), `${label}: no ${file}`);
-      assert.ok(r.files.some((f) => f.startsWith(`${file}.bak`)),
-        `${label}: ${file} was not written twice — the gap may be closed another way:\n${r.files.join(" ")}`);
-      met.push(`${label}: exit 0, ${file} written twice`);
-    } else {
-      // a refusal counts as the fix only if it is ABOUT the shared name
-      assert.match(r.out, new RegExp(file.replace(/\.svh?$/, "")),
-        `${label}: refused for another reason:\n${r.out.slice(-500)}`);
-      met.push(`${label}: REFUSED by the generator (fixed upstream)`);
-    }
+    assert.notEqual(r.status, 0, `${label}: expected the generator to refuse it`);
+    assert.match(r.out, new RegExp(`Two generated files are named '${file.replace(".", "\\.")}'`),
+      `${label}: refused for another reason:\n${r.out.slice(-500)}`);
     // the repair: names of its own, a file each, no backup, nothing reported
     const repaired = ops.giveAgentOwnNames(text, "b");
     assert.deepEqual(shared(repaired), [], label);
@@ -2919,7 +2814,14 @@ endpackage
   assert.throws(() => ops.createAgent(taken, { name: "c", inputs: [{ name: "cx", width: 2 }], outputs: [] }),
     /agent "b" already names the interface "c_if"/);
   assert.throws(() => ops.renameAgent(taken, "a", "c"), /agent "b" already names the interface "c_if"/);
-  console.log(`  ok    two agents that name ${met.join("; ")} (QuickUVM#138) — sharedAgentNames reports both, giveAgentOwnNames repairs them, createAgent / renameAgent refuse a taken name; an item named like another agent's interface is two files and is left alone`);
+  // NOT read by the extension, and refused by the generator all the same: an
+  // item named like one of the other agent's classes
+  const classy = hand("sequence_item: b_seq_item", "sequence_item: a_driver");
+  assert.deepEqual(shared(classy), []);
+  const cl = gen(classy);
+  assert.notEqual(cl.status, 0, "an item named like another agent's driver: expected the generator to refuse it");
+  assert.match(cl.out, /Two generated files are named 'a_driver\.svh'/, cl.out.slice(-500));
+  console.log(`  ok    two agents that name one sequence item / one interface are refused by the generator, nothing written (QuickUVM#138) — sharedAgentNames reports both, giveAgentOwnNames repairs them, createAgent / renameAgent refuse a taken name; an item named like another agent's interface is two files and is left alone`);
 
   // the repair must not trade one clash for another: with a probe named
   // `b_if` the name it would write is refused by the generator itself, so
@@ -2936,20 +2838,58 @@ endpackage
   }
 
   // letter case: names that differ only by it are ONE file where the file
-  // system ignores case — this machine, when it is Windows or macOS
+  // system ignores case, and a configuration travels — refused on every platform
   const cased = hand("interface: b_if", "interface: A_if");
   assert.deepEqual(ops.sharedAgentNames(ops.parseQuvm(cased)).map((x) => [x.field, x.name, x.otherName, x.caseOnly]),
     [["interface", "A_if", "a_if", true]]);
   const cr2 = gen(cased);
-  assert.equal(cr2.status, 0, `names that differ by case should generate:\n${cr2.out.slice(-400)}`);
-  const twice = cr2.files.some((f) => /^a_if\.sv\.bak/i.test(f));
-  if (process.platform === "win32" || process.platform === "darwin") {
-    assert.ok(twice, `on ${process.platform} A_if.sv and a_if.sv should be one file, written twice:\n${cr2.files.join(" ")}`);
-    console.log(`  ok    interfaces a_if and A_if are ONE file on ${process.platform} (written twice, exit 0): the case-only finding is an error here`);
-  } else {
-    assert.ok(!twice, "on a case-sensitive file system the two are two files");
-    console.log(`  ok    interfaces a_if and A_if are two files on ${process.platform}: the case-only finding is a warning here`);
+  assert.notEqual(cr2.status, 0, `interfaces a_if and A_if: expected the generator to refuse them on ${process.platform}`);
+  assert.match(cr2.out, /one file wherever letter case is not told\s+apart/, cr2.out.slice(-500));
+  // ... and the agents' own names (a and A, each with an interface and an item of its own)
+  const casedAgents = hand("  - name: b\n", "  - name: A\n");
+  assert.deepEqual(ops.sharedAgentNames(ops.parseQuvm(casedAgents)).map((x) => [x.field, x.caseOnly]), [["name", true]]);
+  const cr3 = gen(casedAgents);
+  assert.notEqual(cr3.status, 0, `agents a and A: expected the generator to refuse them on ${process.platform}`);
+  assert.match(cr3.out, /letter case/, cr3.out.slice(-500));
+  // two VIP references whose names differ only by case: each VIP's files are its
+  // own, the generator takes the bench, and nothing is reported; next to a LOCAL
+  // agent of that name it refuses, and the finding says so
+  {
+    const d = mkdtempSync(join(tmpdir(), "quickuvm-e2e-vipcase-"));
+    const vipOf = (n) => {
+      let v = ops.setDut(ops.newConfigText(`${n}vip`), { ...dut, module: `${n}vip` });
+      v = ops.createAgent(v, { name: n, inputs: [{ name: `${n}_d`, width: 8 }], outputs: [{ name: `${n}_q`, width: 8 }] });
+      v = ops.setBenchField(ops.setBenchField(v, "layout", "packaged"), "kind", "vip");
+      for (const t of ops.parseQuvm(v).tests.map((x) => x.name)) {
+        v = ops.removeTest(v, t);
+      }
+      const at = join(d, n === "io" ? "v1" : "v2");
+      mkdirSync(at);
+      writeFileSync(join(at, "b.quickuvm.yaml"), v);
+      const g = quickUvm(["generate", "-c", join(at, "b.quickuvm.yaml"), "-o", join(at, "gen")], at);
+      assert.equal(g.status, 0, `the VIP ${n} should generate:\n${(g.stdout ?? "") + (g.stderr ?? "")}`);
+      const m = listFiles(join(at, "gen")).find((f) => f.endsWith(".qvip"));
+      return `${basename(at)}/gen/${basename(m)}`;
+    };
+    const empty = ops.setDut(ops.newConfigText("cbox"), dut);
+    const oneVip = ops.addVipAgent(empty, "io", vipOf("io"));
+    const twoVips = ops.addVipAgent(oneVip, "Io", vipOf("Io"));
+    const ask = (text, out) => {
+      writeFileSync(join(d, "b.quickuvm.yaml"), text);
+      const r = quickUvm(["generate", "-c", join(d, "b.quickuvm.yaml"), "-o", join(d, out)], d);
+      return { status: r.status, out: (r.stdout ?? "") + (r.stderr ?? "") };
+    };
+    const v2 = ask(twoVips, "tb2");
+    assert.equal(v2.status, 0, `two VIP references io / Io should generate:\n${v2.out.slice(-500)}`);
+    assert.deepEqual(ops.sharedAgentNames(ops.parseQuvm(twoVips)), []);
+    const mixed = ops.addVipAgent(ops.createAgent(empty, { name: "Io", inputs: [{ name: "bx", width: 4 }], outputs: [] }), "io", "v1/gen/" + basename(ops.parseQuvm(oneVip).agents[0].from_vip));
+    assert.deepEqual(ops.sharedAgentNames(ops.parseQuvm(mixed)).map((x) => [x.field, x.caseOnly]), [["name", true]]);
+    const mx = ask(mixed, "tb3");
+    assert.notEqual(mx.status, 0, "a VIP reference io next to a local agent Io: expected the generator to refuse it");
+    assert.match(mx.out, /is also a file of agent 'io', which this bench consumes by reference/, mx.out.slice(-500));
+    console.log("  ok    two VIP references io / Io generate and are not reported; a VIP reference next to a local agent of that name is refused and reported");
   }
+  console.log(`  ok    names that differ only by letter case (interfaces a_if / A_if, agents a / A) are refused by the generator on ${process.platform} too: the case-only finding is an error everywhere`);
 }
 
 // --- scenario 22 (Nov 2026): WHAT A REGENERATION DOES TO THE MARKED SECTIONS.
@@ -3056,6 +2996,35 @@ endpackage
   assert.equal(run.status, 0, `a second clock domain over an untouched bench is refused:\n${run.out.slice(-600)}`);
   assert.match(r.read("tb_top.sv"), /\bclk2\b/);
   console.log(`  ok    a second clock domain over an untouched single-clock bench generates (1.3.0 refused it over its own reset generator)`);
+
+  // 4. the design copied over the DUT stub is the user's (quick-uvm 1.6.0,
+  // QuickUVM#136; before, every generation wrote the stub back over it): kept
+  // as it is, no backup, and said. The tutorials' "copy the real RTL" no longer
+  // has an order to keep.
+  const k = workspace();
+  assert.equal(k.generate(two).status, 0);
+  const design = "// the real design\nmodule cbox (input logic clk, input logic rst_n);\nendmodule\n";
+  writeFileSync(join(k.tb, "cbox.sv"), design);
+  run = k.generate(three);
+  assert.equal(run.status, 0, run.out.slice(-600));
+  assert.equal(readFileSync(join(k.tb, "cbox.sv"), "utf8"), design, "the design copied over the stub should be left alone");
+  assert.deepEqual(rels(k.tb).filter((f) => f.startsWith("cbox.sv.")), [], "no backup of a file that was not written");
+  assert.match(run.out, /\[=\][^\n]*cbox\.sv/, `quick-uvm ${GEN} keeps the design without saying so:\n${run.out.slice(-600)}`);
+  assert.match(k.read("tb_top.sv"), /\.cx\(/, "the rest of the bench should follow the configuration");
+  console.log(`  ok    a design copied over the DUT stub is left alone by the next generation (no backup, listed as kept), and the rest of the bench follows the configuration`);
+
+  // 5. a REFUSED generation writes nothing (quick-uvm 1.6.0; before, the files
+  // rendered ahead of the refusal — the DUT's among them — were already
+  // replaced): the predictor's section holds the user's code (leg 1), and a
+  // switch to a C predictor has no place for it
+  const snap = (dir) => Object.fromEntries(rels(dir).map((f) => [f, readFileSync(join(dir, f), "utf8")]));
+  const before = snap(w.tb);
+  const toC = ops.setScoreboardField(ops.addScoreboard(two, { name: "sbd", source: "a" }), "sbd", "reference_model.language", "c");
+  run = w.generate(toC);
+  assert.notEqual(run.status, 0, `the switch to C over a hand-written predictor should be refused:\n${run.out.slice(-600)}`);
+  assert.match(run.out, /Nothing was written/, run.out.slice(-600));
+  assert.deepEqual(snap(w.tb), before, "a refused generation changed the output folder");
+  console.log(`  ok    a refused generation (a C predictor over a hand-written prediction_logic) leaves the output folder exactly as it was, and says so`);
 }
 
 // --- scenario 21 (Nov 2026): "CREATE SUBENV" ON A BENCH THAT IS MORE THAN A SHELL.
@@ -3481,7 +3450,7 @@ endpackage
 // WITHOUT a reset, on a bench whose top drives one, exited 0 with a tb_top that
 // instantiated `io_if io_if_inst (.clk(clk), .rst_n(rst_n));` on the VIP's
 // `interface io_if (input clk);` (a port that does not exist — the bench did
-// not elaborate). quick-uvm 1.5.0 (D30 made it the minimum) refuses both ways and by
+// not elaborate). quick-uvm refuses both ways (since 1.5.0, QuickUVM#147) and by
 // name (QuickUVM#147), reads the reset of a VIP generated before 1.4.0 from its
 // interface, and judges a selftest by what its top writes. Architect refuses the
 // same in "Add VIP agent" (`vipResetConflict`), before the agent is written; every

@@ -3861,121 +3861,16 @@ export class Actions {
   }
 
   /**
-   * The repair of the `constraint-semicolon` finding — the badge's fix on the
-   * diagram and the Problems quick-fix are this one gesture: every closing `;`
-   * of the file's constraints goes in one edit (quick-uvm adds its own, and two
-   * do not compile).
-   */
-  async fixConstraints(cfg: TbEditTarget = this.config): Promise<void> {
-    try {
-      if (await cfg.apply((t) => ops.stripConstraintSemicolons(t))) {
-        this.log.appendLine("[actions] fixConstraints: closing semicolons removed");
-      }
-    } catch (e) {
-      void vscode.window.showWarningMessage(
-        vscode.l10n.t("QuickUVM Architect: {0}", (e as Error).message)
-      );
-    }
-  }
-
-  /**
-   * The repair of the `sb-source-not-first` finding — the badge's fix on the
-   * scoreboard's box and the Problems quick-fix are this one gesture: the agent
-   * moves to the front of `agents`.
-   *
-   * The first agent is quick-uvm's primary one, and a move can change what a
-   * TEST does with nothing in the YAML diff to say so (`agentFirstEffects`: a
-   * test that runs a default sequence starts it on another agent, a
-   * responder-only bench waits on another clock, a sequential auto virtual
-   * sequence runs in another order). Where it would, the gesture ASKS first,
-   * naming the tests; where it would not, it is one click.
-   */
-  async makeAgentFirst(agent: string, cfg: TbEditTarget = this.config): Promise<void> {
-    if (!agent) {
-      return;
-    }
-    const mutate = (t: string): string => ops.makeAgentFirst(t, agent);
-    try {
-      const fx = ops.agentFirstEffects(ops.parseQuvm(await cfg.readText()), agent);
-      const detail: string[] = [];
-      if (fx.retargeted) {
-        detail.push(
-          fx.retargeted.tests.length
-            ? vscode.l10n.t(
-                'A test with no sequence of its own runs the default sequence of the first agent that sends stimulus: {0} would run it on "{1}" instead of "{2}".',
-                fx.retargeted.tests.join(", "),
-                fx.retargeted.to,
-                fx.retargeted.from
-              )
-            : vscode.l10n.t(
-                'The default test runs the default sequence of the first agent that sends stimulus: it would run it on "{0}" instead of "{1}".',
-                fx.retargeted.to,
-                fx.retargeted.from
-              )
-        );
-      }
-      if (fx.waitClock) {
-        detail.push(
-          vscode.l10n.t(
-            'The bench sends no stimulus of its own, and its tests wait on the clock of the first agent: they would count the periods of the clock of "{0}" instead of "{1}".',
-            fx.waitClock.to,
-            fx.waitClock.from
-          )
-        );
-      }
-      if (fx.vseqOrder) {
-        detail.push(
-          vscode.l10n.t(
-            'The default virtual sequence is sequential and follows the order of the agents: "{0}" would run first.',
-            agent
-          )
-        );
-      }
-      if (fx.unsure && !fx.blocker) {
-        detail.push(
-          vscode.l10n.t(
-            "The mode of a VIP agent is in its own file: a test that runs a default sequence may start on another agent after the move."
-          )
-        );
-      }
-      if (detail.length && !fx.blocker) {
-        const go = await this.confirmMutation(cfg, mutate, {
-          message: vscode.l10n.t('Make "{0}" the first agent of the bench?', agent),
-          detail: detail.join("\n\n"),
-          verb: vscode.l10n.t("Move"),
-          title: vscode.l10n.t('Make "{0}" the first agent', agent),
-        });
-        if (!go) {
-          return;
-        }
-      }
-      if (await cfg.apply(mutate)) {
-        this.log.appendLine(`[actions] makeAgentFirst: ${agent} is the first agent`);
-        void vscode.window.showInformationMessage(
-          vscode.l10n.t(
-            'QuickUVM Architect: "{0}" is now the first agent of the bench — the one quick-uvm generates the only scoreboard for. If the bench was already generated, review the code in the marked sections of its predictor: the next generation keeps it as it was written.',
-            agent
-          )
-        );
-      }
-    } catch (e) {
-      void vscode.window.showWarningMessage(
-        vscode.l10n.t("QuickUVM Architect: {0}", (e as Error).message)
-      );
-    }
-  }
-
-  /**
    * The repair of the `agent-name-shared` finding — the badge's fix on the
    * agents' boxes and the Problems quick-fix are this one gesture: the agent
    * gets `<agent>_if` / `<agent>_seq_item` for the interface / sequence item
    * it shares with another agent. (`apply` shows a refusal itself.) The message
-   * says what the next generation over an EXISTING output folder does: the
-   * files of the shared name are written again as the other agent's and keep
+   * says what the next generation over an EXISTING output folder does — a
+   * bench generated before the name was shared, since quick-uvm refuses the
+   * shared one: the files of the shared name stay the other agent's and keep
    * whatever was typed in their marked sections, the renamed agent's files are
    * new, and an untouched marked section follows the configuration while an
-   * edited one is kept (quick-uvm 1.4.0, QuickUVM#139 — up to 1.3.0 tb_top's
-   * DUT connections were kept even untouched).
+   * edited one is kept (QuickUVM#139).
    */
   async giveAgentOwnNames(agent: string, cfg: TbEditTarget = this.config): Promise<void> {
     if (!agent) {
@@ -3985,7 +3880,7 @@ export class Actions {
       this.log.appendLine(`[actions] giveAgentOwnNames: ${agent}`);
       void vscode.window.showInformationMessage(
         vscode.l10n.t(
-          'QuickUVM Architect: "{0}" has an interface and a sequence item of its own now. If the bench was already generated, review it after the next generation: the new files of "{0}" start with empty marked sections, the files of the shared name keep the code typed into theirs (now the files of another agent), and a DUT connection edited by hand in tb_top is kept as it was.',
+          'QuickUVM Architect: "{0}" has an interface and a sequence item of its own now. If the bench was already generated, review it after the next generation: the new files of "{0}" start with empty marked sections, the files of the name it shared stay the other agent\'s, with the code typed into them, and a DUT connection edited by hand in tb_top is kept as it was.',
           agent
         )
       );

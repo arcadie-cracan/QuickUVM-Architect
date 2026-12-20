@@ -435,11 +435,13 @@ Where each of the original's classes went:
 the bench compiles on its own; to simulate, the real `jelly_bean_taster.sv` is
 copied over it.
 
-> **The stub comes back.** Every "Generate testbench" writes the stub again
-> (your copy of the real file is kept next to it, as
-> `jelly_bean_taster.sv.bak.0` — then `.bak.1`, one more each time): copy the real
-> source over the stub **after** each generation, as the last thing before a
-> run. The marked sections are a different matter — those the generator keeps.
+> **The copy stays.** A later "Generate testbench" leaves a design copied over
+> the stub alone: the generator recognises a file that is no longer its stub,
+> lists it as kept and generates the rest of the bench around it. (Delete the
+> file to get the stub back.) So the copy is made once, and its place among
+> the steps does not matter. The marked sections are a different matter — those
+> the generator merges: what you wrote in them is kept, the code around them
+> follows the configuration.
 
 The whole configuration, as the seven steps leave it:
 
@@ -560,7 +562,7 @@ generated loop with one that picks a flavour and keeps it:
 ```
 
 To run the bench: from `tb/`, with the real `jelly_bean_taster.sv` copied over
-the stub (again, if you have generated since),
+the stub,
 
 ```
 xrun -uvm -access +rwc -top tb_top -f run.f +UVM_TESTNAME=gift_box_test
@@ -597,8 +599,8 @@ listed in `run.f`; `…_reference_model.svh` becomes the bridge that calls it.
 > this change**, and rightly: the existing `…_reference_model.svh` has your rule
 > of step 9 in its `prediction_logic` section, and the bridge that would replace
 > it has no such section. quick-uvm does not overwrite a file when a marked
-> section the user wrote would be lost. (The refused run has nevertheless
-> written the stub over `tb/jelly_bean_taster.sv` again.) Keep the rule
+> section the user wrote would be lost. (A refused run writes nothing: the
+> bench is exactly as it was.) Keep the rule
 > elsewhere if you want it,
 > delete `tb/jelly_bean_taster_reference_model.svh`, and generate again. (A
 > section you never edited is no obstacle: quick-uvm simply replaces the
@@ -619,9 +621,9 @@ enumerations: flavour 4 is `CHOCOLATE`, taste 2 is `YUCKY`, 1 is `YUMMY`.
 
 (As generated, that section answers 0 — `UNKNOWN` — for every bean, so an
 unwritten C model fails by mismatching, not with the `UNFILLED_PREDICTOR` fatal
-of the SystemVerilog one. With the line above — and the real `jelly_bean_taster.sv`
-copied over the stub once more, this generation having rewritten it — both tests
-pass in simulation.)
+of the SystemVerilog one. With the line above both tests pass in simulation —
+the real `jelly_bean_taster.sv` is still in place of the stub, which this
+generation left alone.)
 
 The choice is offered only where QuickUVM can honour it: on the bench's **only**
 scoreboard, single-stream, with fields of at most 64 bits. Elsewhere the row is

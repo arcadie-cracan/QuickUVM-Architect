@@ -289,26 +289,6 @@ test("sequence-unusable: on the agent's box, a test's selector with its repair; 
   assert.ok(statusIdsTb(decos, new Set(["agent:cmd", "env"])).has("agent:cmd"));
 });
 
-// --- a constraint that ends with `;` (QuickUVM#131): the pin and the agent's box
-test("constraint-semicolon: on the port and the agent's box, one repair for the file", () => {
-  const decos = decosFromFindings([
-    F("constraint-semicolon", "error", { agent: "cmd", port: "op" }),
-    F("constraint-semicolon", "error", { agent: "cmd", index: 1 }),
-  ]);
-  assert.deepEqual(decos.map((d) => [d.scope, d.port, d.agent]), [
-    ["port", "op", undefined], ["agent", undefined, "cmd"], ["agent", undefined, "cmd"],
-  ]);
-  assert.match(decos[0].message, /the constraint of port "op" ends with ";"/);
-  assert.match(decos[2].message, /a constraint of agent "cmd" ends with ";"/);
-  for (const d of decos) {
-    assert.equal(d.severity, "error");
-    assert.deepEqual(d.fixes, [
-      { label: 'Remove the closing ";" from the constraints', action: "fixConstraints", args: {} },
-    ]);
-  }
-  assert.ok(statusIdsTb(decos, new Set(["agent:cmd", "env"])).has("agent:cmd"));
-});
-
 // --- two enumerations that share a value name (QuickUVM#130): the pin, both boxes
 test("enum-clash: on the later port's pin and on both agents' boxes, no one-click repair", () => {
   const decos = decosFromFindings([
@@ -325,7 +305,8 @@ test("enum-clash: on the later port's pin and on both agents' boxes, no one-clic
   ]);
   assert.ok(composed.every((d) => d.severity === "warning"));
   assert.match(composed[0].message, /composed into its parent bench each agent has its own package and this compiles/);
-  assert.doesNotMatch(composed[0].message, /the bench would not compile/);
+  assert.match(composed[0].message, /as a bench of its own, quick-uvm refuses this configuration/);
+  assert.match(decos[0].message, /quick-uvm refuses the configuration$/);
   // two ports of ONE agent: one box, and the message does not repeat the agent
   const same = decosFromFindings([
     F("enum-clash", "error", { agent: "a", port: "mode", otherAgent: "a", otherPort: "op", values: "IDLE" }),
@@ -333,44 +314,6 @@ test("enum-clash: on the later port's pin and on both agents' boxes, no one-clic
   assert.deepEqual(same.map((d) => [d.scope, d.agent]), [["port", undefined], ["agent", "a"]]);
   assert.doesNotMatch(same[0].message, /of agent/);
   assert.ok(statusIdsTb(decos, new Set(["agent:a", "agent:b", "env"])).has("agent:a"));
-});
-
-test("sb-source-not-first: on the scoreboard's box, with the move as its repair", () => {
-  const decos = decosFromFindings([
-    F("sb-source-not-first", "error", { sb: "sb1", named: 1, agent: "b", first: "a", node: "sb1" }),
-  ]);
-  assert.deepEqual(decos.map((d) => [d.scope, d.name, d.key]), [["scoreboard", "sb1", "sb1"]]);
-  assert.match(decos[0].message, /first agent \("a"\)/);
-  assert.match(decos[0].message, /generate and not elaborate/);
-  // the text beside the fix names BOTH ways out, as the Problems message does
-  assert.match(decos[0].message, /make "b" the first agent, or add a scoreboard on "a" as well/);
-  // where the move would be refused there is no fix, and the text says why
-  const blocked = decosFromFindings([
-    F("sb-source-not-first", "error", { sb: "sb1", named: 1, agent: "b", first: "a", node: "sb1", blocked: 1 }),
-  ]);
-  assert.deepEqual(blocked[0].fixes, []);
-  assert.match(blocked[0].message, /add a scoreboard on "a" as well \("b" cannot be moved first: "a" is parameterized\)/);
-  assert.doesNotMatch(blocked[0].message, /make "b" the first agent/);
-  assert.deepEqual(decos[0].fixes, [
-    { label: 'Make "b" the first agent', action: "makeAgentFirst", args: { agent: "b" } },
-  ]);
-  // at the Env level: the scoreboard's own box
-  const env = statusIdsTb(decos, new Set(["agent:a", "agent:b", "sb:sb1"]));
-  assert.equal(env.get("sb:sb1").severity, "error");
-  assert.equal(env.get("sb:sb1").fixes.length, 1);
-  // at the root the box is not drawn: Env carries it, named, with the repair
-  const root = statusIdsTb(decos, new Set(["dut", "env"]));
-  assert.match(root.get("env").messages[0], /^sb1: /);
-  assert.equal(root.get("env").fixes.length, 1);
-  // the tree: the scoreboard's row and Env above it
-  const tree = statusIdsTree(decos);
-  assert.ok(tree.has("sb:sb1") && tree.has("env"));
-  // an entry the diagram does not draw (no key) lands on Env, never on a box
-  const undrawn = decosFromFindings([
-    F("sb-source-not-first", "error", { sb: "sbd", named: 0, agent: "b", first: "a" }),
-  ]);
-  assert.equal(undrawn[0].key, undefined);
-  assert.deepEqual([...statusIdsTb(undrawn, new Set(["sb:sbd", "env"])).keys()], ["env"]);
 });
 
 test("agent-name-shared: on both agents' boxes, one repair however many names are shared", () => {
@@ -408,12 +351,12 @@ test("agent-name-shared: the fix names the agent it renames; no fix where neithe
   ]);
   assert.deepEqual(blocked.map((d) => d.fixes), [[], []]);
   assert.match(blocked[0].message, /name them apart in the YAML \(the names a new agent would get are taken too\)/);
-  // names that differ by letter case: both spellings, the platforms; the repair still offered
+  // names that differ by letter case: both spellings, refused on every platform; the repair still offered
   const cased = decosFromFindings([
-    F("agent-name-shared", "warning", { agent: "b", field: "interface", name: "bus_if", otherAgent: "a", otherName: "Bus_if", caseOnly: 1, repair: "b" }),
+    F("agent-name-shared", "error", { agent: "b", field: "interface", name: "bus_if", otherAgent: "a", otherName: "Bus_if", caseOnly: 1, repair: "b" }),
   ]);
-  assert.match(cased[0].message, /name the interface "Bus_if" and "bus_if", which differ only by letter case .*Windows, macOS/);
-  assert.equal(cased[0].severity, "warning");
+  assert.match(cased[0].message, /name the interface "Bus_if" and "bus_if", which differ only by letter case .*refuses the configuration on every platform/);
+  assert.equal(cased[0].severity, "error");
   assert.equal(cased[0].fixes.length, 1);
   // the agents' own names: no repair (a rename is the user's)
   const names = decosFromFindings([

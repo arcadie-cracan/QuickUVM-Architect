@@ -24,10 +24,14 @@ verbatim. Anything not verified is listed at the end under
 > `1.0.0` (the stable release, schema frozen with a teaching-error deprecation
 > policy).** Architect can gate on `quick-uvm --version` ≥ 1.0.0 for
 > everything in this document, including `dut.unverified_ports`. **Architect
-> itself requires 1.5.0** (D30, 2 Dec 2026; 1.4.0 from 30 Nov 2026, D29 —
-> `MIN_GENERATOR` in `src/quickuvm.ts`): it warns about an older generator and refuses to run it
-> for "Generate testbench", and the rules it kept only for the generators
-> before 1.4.0 are gone (the notes in §4 say which).
+> itself requires 1.6.0** (D31, 20 Dec 2026; 1.5.0 from 2 Dec 2026, D30; 1.4.0
+> from 30 Nov 2026, D29 — `MIN_GENERATOR` in `src/quickuvm.ts`): it warns about
+> an older generator and refuses to run it for "Generate testbench", and the
+> rules it kept only for the older generators are gone (the notes in §4 say
+> which for 1.4.0; with 1.6.0, the findings `sb-source-not-first` and
+> `constraint-semicolon`). **The rows below that quick-uvm 1.6.0 changed are
+> marked "1.6.0"**: several things that exited 0 are refused at load, and two
+> are rendered correctly.
 
 Changes that break or invalidate an Architect assumption, most impactful first:
 
@@ -247,14 +251,14 @@ on the last three, with a bench that does not elaborate or hangs.
 | key | type | default | notes |
 |-----|------|---------|-------|
 | `name` | str | **required** | SV identifier |
-| `interface` | str | **required** | no defaulting from `name`. **Not checked for uniqueness** (1.3.0, QuickUVM#138): two agents with one `interface` write `<interface>.sv` twice, exit 0, `*E,DUPIDN` on the instance in tb_top. Architect: `agent-name-shared`. |
-| `sequence_item` | str | **required** | no defaulting from `name`. **Not checked for uniqueness** (QuickUVM#138): two agents with one `sequence_item` write `<sequence_item>.svh` twice, exit 0 — `*E,DUPIDN` flat, `*E,NOTCLM` packaged; so does an item named like another agent's component class. A class and an interface of one name are two files and elaborate. |
+| `interface` | str | **required** | no defaulting from `name`. **Unique per bench, letter case ignored** (1.6.0, QuickUVM#138): `Two generated files are named 'a_if.sv': …` (two names that differ by case: `… — one file wherever letter case is not told apart (Windows, macOS)`); refused at load, on every platform. Up to 1.5.0 the file was written twice, exit 0, `*E,DUPIDN` on the instance in tb_top. Architect says it before a generate: `agent-name-shared`, with a repair. |
+| `sequence_item` | str | **required** | no defaulting from `name`. **Unique per bench, letter case ignored** (1.6.0, QuickUVM#138): two agents with one `sequence_item` are one `<sequence_item>.svh` and refused at load (`Two generated files are named …`), and so is an item named like another agent's component class (`a_driver`) or like a file of a `from_vip` agent. Up to 1.5.0: exit 0 — `*E,DUPIDN` flat, `*E,NOTCLM` packaged. Not refused: a class and an interface of one name (two files, `.svh` and `.sv`; they elaborate), and one item with one content for two agents that each have a package of their own (two boundary agents of a subsystem top with the same ports). |
 | `seq_item_style` | `manual` \| `field_macros` | `manual` | |
 | `active` | bool | `true` | |
 | `ports` | `{inputs:[], outputs:[], inouts:[]}` | all `[]` | see §1.5.1 |
 | `sequences` | list | `[]` | `{name (req), kind: random|incrementing|directed|reset|error|nested = random, count: 100, field, steps[]}` |
 | `fields` | list | `[]` | extra non-port item fields: `{name (req), element_width: 8, kind: dynamic|queue, randomize: true, min_size: 0, max_size: 64, bound_size: true}` |
-| `constraints` | list[str] | `[]` | verbatim SV constraint bodies, each WITHOUT its closing `;` — the generator appends one, and `x != 0;` is rendered `x != 0;;` (exit 0, does not compile; QuickUVM#131). Two consequences, both compiled: after a closing `//` comment the appended `;` is inside the comment, so the body needs its own; a body that ends with `}` cannot be written (the appended `;` after the brace is refused) |
+| `constraints` | list[str] | `[]` | verbatim SV constraint bodies, with or without the closing `;`: **each is rendered as one statement** (1.6.0, QuickUVM#131) — the `;` is added only where the statement needs one: not after the entry's own, not after the `}` of a constraint set (`if`, `else`, `foreach`, `->`), and before a trailing `//` comment, not inside it; a `}` that closes an expression (`inside {…}`, `dist {…}`) still gets it. Compiled and simulated (nine shapes). Three readings to know (generated and read, not compiled): a bare concatenation as the whole body (`en -> {b, c}`) is taken for a constraint set and gets NO `;` — end the entry yourself, or parenthesize it; a `;` written after a set's `}` (`if (en) { … };`) and a doubled one (`x != 0;;`) are written out as they are, an empty statement. Up to 1.5.0 one was appended whatever the entry was: `x != 0;` became `x != 0;;`, exit 0, and did not compile. Architect's gestures write the body without the `;` (one form in the file), and keep it where the generator would not add it back |
 | `emit_when` | str \| null | null | monitor gating expression |
 | `parameters` | list | `[]` | `{name (req), type: int, default (req int)}` |
 | `instances` | list | `[]` | per-instance param overrides `{name (req), values: {param: int}}`; requires `parameters` (`agent 'ch': `instances` requires `parameters` — each instance overrides the agent's parameter values.`) |
@@ -290,11 +294,11 @@ Missing manifest (CLI): `Error: Invalid config: agent 'io': VIP manifest not fou
 | `width_param` | str \| null | null | width from a declared parameter |
 | `randomize` / `rand_mode` | bool | `true` | |
 | `open_drain` | bool | `false` | inouts; `pullup: false` — a pullup is mandatory for open-drain nets (validator-enforced) |
-| `enum` | dict[str,int] \| null | null | symbolic values (also drives symbolic coverage bins). The value names are declared at PACKAGE level: two enums of one package cannot share a name — the whole bench in the flat layout, one agent in `layout: packaged` (exit 0, `*E,DUPIDN` at compile; QuickUVM#130; Architect: `enum-clash`). On an inout no typedef is generated |
+| `enum` | dict[str,int] \| null | null | symbolic values (also drives symbolic coverage bins). The value names are declared at PACKAGE level: two enums of one package cannot share a name — the whole bench in the flat layout, one agent in `layout: packaged` and in a block a subsystem composes. **Refused at load** (1.6.0, QuickUVM#130): `enum value name 'IDLE' is declared twice in one package: by … and by …`; the enum members of a `struct:` port count, and the covered enums of two probes are held to the same rule. Up to 1.5.0: exit 0, `*E,DUPIDN` at compile. Architect says it before a generate (`enum-clash`) and refuses the edit that introduces it. On an inout no typedef is generated |
 | `type` | str \| null | null | user SV type name |
 | `packed_dims` | list[int] \| null | null | |
 | `struct` | list \| null | null | inline struct members `{name, width: 1, packed_dims, struct, enum}` (recursive) |
-| `constraint` | str \| null | null | per-port constraint expression, without the closing `;` (the same `;;` as `constraints`; Architect's port editor strips it, and reports one written by hand — `constraint-semicolon`) |
+| `constraint` | str \| null | null | per-port constraint expression, with or without the closing `;` (rendered as one statement, like `constraints` — 1.6.0; Architect's port editor writes it without) |
 
 #### 1.5.2 The sequence library and a test's selector (probed on 1.3.0, Nov 2026) {#sequence-library}
 
@@ -317,19 +321,21 @@ What `generate` does with each shape (the messages verbatim):
 | `count: 0` | `sequence 's': count must be >= 1.` |
 | a name equal to the agent's `<agent>_seq` | `collides with the generated default sequence — choose another name.` |
 | a SystemVerilog keyword as name | `sequence name 'begin' is a SystemVerilog reserved word` |
-| **the same name on two agents** | **exit 0** — one `<name>.svh`, included twice in the package |
-| **a name that is a test, a virtual sequence, another agent's `<agent>_seq`** | **exit 0** — the two classes share one file name |
+| **the same name on two agents** | 1.6.0: `Two generated files are named '<name>.svh': sequence '<name>' of agent 'a', and sequence '<name>' of agent 'b'. …` (up to 1.5.0: exit 0 — one file, included twice in the package) |
+| **a name that is a test, a virtual sequence, another agent's `<agent>_seq`** | 1.6.0: the same refusal, naming whose the two files are (up to 1.5.0: exit 0 — the two classes shared one file name) |
+| a test or a sequence named `reg_test` (or `<dut>_reg_cg`, `<dut>_reg_cb`) on a bench with a `register_model` | 1.6.0: `'reg_test' (…) is also the name of a class the register model generates, in '<dut>_reg_test.svh'` — in the flat layout; a TEST named `reg_test` in the packaged one too |
 | test with `sequence` and `vseq` | `set either 'sequence' (single-agent) or 'vseq' (virtual sequence), not both.` |
 | test `sequence.count` on a nested sequence | `is a nested sequence-of-sequences and has no item count to override — set count on its steps instead.` |
 | test `sequence` on a passive agent | `sequence selector targets passive agent 'b' — a passive agent builds no sequencer to run on.` |
 | test `sequence` on an agent with `replicas` > 1 / `instances` | `a `sequence` selector is not supported on a multi-instance agent` (a sole replicated agent; next to a second agent the bench is refused earlier: `must be the SOLE agent for now`) |
-| an agent named `x` next to a library sequence `x_seq` (or `x_driver`, …) of another agent | **exit 0** — the agent's class and the sequence share one file |
+| an agent named `x` next to a library sequence `x_seq` (or `x_driver`, …) of another agent | 1.6.0: `Two generated files are named 'x_seq.svh': …` (up to 1.5.0: exit 0 — the agent's class and the sequence shared one file) |
 | `tests[].vseq` naming no declared virtual sequence | `vseq 'v' is not a declared vsequence` |
 | sequences declared on a passive agent | exit 0 (generated, nothing can run them) |
 
-The three **exit 0** rows are why Architect checks the names itself
-(`sequenceNameBlocker` and `agentNameVsSequences`, `src/yamlops.ts` /
-`src/sequences.ts`). Also measured: `<agent>_seq` repeats
+The rows marked 1.6.0 exited 0 up to quick-uvm 1.5.0 (QuickUVM#129), which is
+why Architect checks the names itself (`sequenceNameBlocker` and
+`agentNameVsSequences`, `src/yamlops.ts` / `src/sequences.ts`) — it still
+does, so the refusal comes with the gesture and not at the next generate. Also measured: `<agent>_seq` repeats
 `tests[0].num_items` times — the FIRST test's — whichever test starts it, so a
 later test's `num_items` does not shorten the default sequence it runs
 (QuickUVM#132; Architect says so on the test's Items row). The exception is a
@@ -363,13 +369,13 @@ Scoreboard entries (`ScoreboardSpec`):
 | key | type | default | rule (verbatim) |
 |-----|------|---------|------|
 | `name` | str | `sbd` | |
-| `source` | str | **required** | agent name, or on compositions `<subenv>.<agent>` / a boundary-agent name. `analysis.scoreboards 'sbd' references unknown source agent 'nope'.` **A sole single-stream scoreboard is typed with `agents[0]`'s item whatever `source` says** (1.3.0, QuickUVM#137): with `source` on another agent the bench generates and does not elaborate (`*E,TYCMPAT`). Two-stream scoreboards and benches with two or more scoreboards follow `source`. Architect reports it (`sb-source-not-first`) and repairs it by moving the agent first — where that is a bench quick-uvm accepts: **only the FIRST agent of a flat bench may be parameterized** (`only the FIRST agent of a flat bench may be parameterized … reorder it first`). |
+| `source` | str | **required** | agent name, or on compositions `<subenv>.<agent>` / a boundary-agent name. `analysis.scoreboards 'sbd' references unknown source agent 'nope'.` **Every scoreboard is typed with its `source` agent's item** (1.6.0, QuickUVM#137; simulated flat and packaged). Up to 1.5.0 a sole single-stream scoreboard was typed with `agents[0]`'s item whatever `source` said: with `source` on another agent the bench generated and did not elaborate (`*E,TYCMPAT`); Architect reported it (`sb-source-not-first`) until the 1.6.0 minimum. Unrelated to scoreboards, and still a rule: **only the FIRST agent of a flat bench may be parameterized** (`only the FIRST agent of a flat bench may be parameterized … reorder it first`). |
 | `monitor` | str \| null | null | absent ⇒ single-stream. `analysis.scoreboards 'sbd': monitor must differ from source (a two-stream scoreboard needs distinct in/out streams); omit monitor for a single-stream scoreboard.` |
 | `match` | `in_order` \| `out_of_order` | `in_order` | |
 | `match_key` | str \| null | null | `scoreboard 'sbd': match_key is only used with match='out_of_order'.` |
 | `max_latency` | int \| null | null | **works with both match modes** (new); `scoreboard 'sbd': max_latency must be >= 1 cycle.` |
 | `window` | `{boundary (req), length (req)}` \| null | null | windowed N:1 statistic checking (single-stream only) |
-| `reference_model` | `{language: sv|c}` | `{language: sv}` | per-scoreboard predict() language (C via DPI bridge). **`c` is legal on ONE shape** (probed on 1.3.0): the bench's sole scoreboard, single-stream, unwindowed, no `replicas` / `instances` / parameterized agent, not on a composition, the primary agent's fields ≤ 64 bits — `reference_model.language 'c' needs the SOLE scoreboard (multi-scoreboard benches emit one SV predict() per set — the language would be silently ignored).`, `a two-stream scoreboard requires reference_model.language 'sv'`, `a windowed scoreboard needs a SystemVerilog reference model`. Architect's `cPredictorBlocker` (`src/quickuvm.ts`) holds them. **The walls outside the scoreboard, each probed on 1.3.0** (a one-agent bench with a C scoreboard, then the one change): a field over 64 bits — input, output or inout, packed dimensions multiplied, struct members added — on the **first** agent, whichever agent the scoreboard names as its `source` (`reference_model.language='c': field 'x' is 65 bits, but the GENERATED DPI-C bridge marshals <=64-bit SCALARS by value.`; with two agents and the scoreboard on the second, 65 bits on the second **generates** and 65 bits on the first is refused); `replicas` / `instances` (`reference_model.language 'c' is not supported with `instances`/`replicas` (those paths emit per-instance SV predict() files — the language would be silently ignored).`); `parameters` on ANY agent (`a parameterized agent requires reference_model.language 'sv' (DPI-C marshaling needs concrete field widths).`); a composition — single-stream (`a composition scoreboard is two-stream — name a `monitor:` endpoint`, which a SystemVerilog scoreboard gets too) or cross-block (`match/match_key/max_latency/window/reference_model are not supported on a composition scoreboard yet`). **Not walls** (exit 0, the `.c` file generated): a port with `type:` or `enum:`, a second agent (wide or not), a `from_vip` agent, a passive agent, a responder, `seq_item_style: field_macros`, `layout: packaged`, `kind: selftest`, a probe, a register model, a second clock domain, a reset list. (`kind: vip` refuses any `analysis.scoreboards`, C or not.) Architect's mutations refuse an edit that introduces one of the walls (`assertCPredictors`, `src/yamlops.ts`; `test:e2e` scenario 18 asks the generator for each). |
+| `reference_model` | `{language: sv|c}` | `{language: sv}` | per-scoreboard predict() language (C via DPI bridge). **`c` is legal on ONE shape** (probed on 1.3.0, again on 1.6.0): the bench's sole scoreboard, single-stream, unwindowed, no `replicas` / `instances` / parameterized agent, not on a composition, the fields of the scoreboard's `source` agent ≤ 64 bits — `reference_model.language 'c' needs the SOLE scoreboard (multi-scoreboard benches emit one SV predict() per set — the language would be silently ignored).`, `a two-stream scoreboard requires reference_model.language 'sv'`, `a windowed scoreboard needs a SystemVerilog reference model`. Architect's `cPredictorBlocker` (`src/quickuvm.ts`) holds them. **The walls outside the scoreboard** (a one-agent bench with a C scoreboard, then the one change): a field over 64 bits — input, output or inout, packed dimensions multiplied, struct members added — on the scoreboard's **source** agent (`reference_model.language='c': field 'x' is 65 bits, but the GENERATED DPI-C bridge marshals <=64-bit SCALARS by value.`; 1.6.0: with two agents and the scoreboard on the second, 65 bits on the second is refused and 65 bits on the first **generates** — up to 1.5.0 the bridge carried the FIRST agent's fields, and it was the other way round); `replicas` / `instances` (`reference_model.language 'c' is not supported with `instances`/`replicas` (those paths emit per-instance SV predict() files — the language would be silently ignored).`); `parameters` on ANY agent (`a parameterized agent requires reference_model.language 'sv' (DPI-C marshaling needs concrete field widths).`); a composition — single-stream (`a composition scoreboard is two-stream — name a `monitor:` endpoint`, which a SystemVerilog scoreboard gets too) or cross-block (`match/match_key/max_latency/window/reference_model are not supported on a composition scoreboard yet`). **Not walls** (exit 0, the `.c` file generated): a port with `type:` or `enum:`, a second agent (wide or not), a `from_vip` agent, a passive agent, a responder, `seq_item_style: field_macros`, `layout: packaged`, `kind: selftest`, a probe, a register model, a second clock domain, a reset list. (`kind: vip` refuses any `analysis.scoreboards`, C or not.) Architect's mutations refuse an edit that introduces one of the walls (`assertCPredictors`, `src/yamlops.ts`; `test:e2e` scenario 18 asks the generator for each). |
 
 ### 1.7 `register_model:` (`RegisterModelConfig`)
 
@@ -671,7 +677,7 @@ generated trees on this commit.
 | `regress:` | presence adds `Makefile` (+ enables `tests[].seeds`) | file-set diff | removing it orphans `tests[].seeds` → now a **validation error** (§1.9); remove the seeds too |
 | `register_model:` | presence adds `reg_adapter.svh`, `<dut>_reg_test.svh` + env/test wiring | file-set diff | plain content key; safe to remove as a unit |
 | `clock:` / `reset:` | **mapping vs LIST are different modes** even at length 1 (list engages multi-domain nets/clkgen; proven: `clkgen.sv`+`tb_top.sv` differ) | tree diff | never collapse a 1-element list to a mapping (or vice versa) as a "cleanup" |
-| `reset: {external: …}` | **who drives the reset** (§1.4.1): `true` ⇒ tb_top's generated block; absent/`false` ⇒ an agent, which must declare the port — and if none does, a dangling reference, exit 0 | generate probe, Nov 2026 | never delete `external: true` as a "default cleanup" unless an agent declares the port |
+| `reset: {external: …}` | **who drives the reset** (§1.4.1): `true` ⇒ tb_top's generated block; absent ⇒ the same, unless an agent declares the port (since 1.2.0); `false` ⇒ an agent, refused if none declares the port (since 1.4.0). On 1.1.0 absent/`false` with no such agent was a dangling reference, exit 0 | generate probe, Nov 2026; 1.4.0 and 1.6.0, Dec 2026 | never delete `external: true` as a "default cleanup" unless an agent declares the port |
 | `layout:` / `kind:` / `top_name:` | plain value knobs | — | no presence semantics |
 
 ---
@@ -799,7 +805,14 @@ Commands: `generate`, `list`, `status`, `init`, `add-test` (click-based; `-h`,
 `project.output_dir` or `./tb`), `--dry-run`, `--only FILENAME`,
 `--allow-drop` (default **fail closed** when regeneration would orphan
 user-pragma content), `--no-backup` (default writes `<file>.bak` before
-overwriting).
+overwriting). **Since 1.6.0**: a refused generation writes nothing (every
+file is planned before the first is written; the message ends with "Nothing
+was written."; a refused FIRST run leaves no folder), and a `<dut>.sv` with
+content and none of QuickUVM's markers is taken for the user's design — not
+written, listed as `[=]` / `kept` (QuickUVM#136; up to 1.5.0 every generation
+wrote the stub back over it, the design in a `.bak`). The spacing of a
+section marker is free; a line that reads like a marker and is not one is
+refused, with its line number. `test:e2e` scenario 22 holds the first two.
 `init` options: `-n/--name` (required), `-o/--output FILE`, `--dut MODULE`.
 `list -c <yaml>`: template→output table, writes nothing.
 `status -c <yaml> -o <dir>`: drift report (`Clean: every file matches the generator (no user edits, no drift).`).

@@ -8,7 +8,6 @@ import {
   Document,
   isAlias,
   isMap,
-  isNode,
   isScalar,
   isSeq,
   parseDocument,
@@ -20,13 +19,11 @@ import {
 import { SV_IDENT_RE, SV_KEYWORDS } from "./heuristics";
 import {
   AGENT_FILE_NAMES,
-  agentFirstEffects,
   agentNaming,
   compositionViolations,
   cPredictorBlocker,
   constraintBody,
   describeComposition,
-  doubledSemicolon,
   enumClashes,
   resetDriver as resetDriverOf,
   ownAgentNames,
@@ -37,7 +34,6 @@ import {
 } from "./quickuvm";
 // the rule is quickuvm.ts's (the panel uses it too); re-exported for the host and the tests
 export {
-  agentFirstEffects,
   compositionBlockers,
   compositionForbids,
   compositionViolations,
@@ -60,7 +56,6 @@ export {
   parseGeneratorVersion,
   setGeneratorVersion,
   sharedAgentNames,
-  soleScoreboardOffFirst,
   resetDriver,
   testChoiceRemovalBlocker,
 } from "./quickuvm";
@@ -442,7 +437,8 @@ export function setDut(text: string, spec: DutSpec): string {
 export function createAgent(text: string, spec: AgentSpec): string {
   const doc = parse(text);
   // a library sequence may already have a name this agent would generate
-  // (`<name>_seq`, `<name>_driver`, …): one file for two classes, exit 0
+  // (`<name>_seq`, `<name>_driver`, …): one file for two classes, which
+  // quick-uvm refuses
   const clash = agentNameVsSequences(agentsOf(doc), spec.name);
   if (clash) {
     throw new Error(clash);
@@ -457,7 +453,7 @@ export function createAgent(text: string, spec: AgentSpec): string {
     }
   }
   // the names this agent's FILES take may already be another agent's, written
-  // by hand: one file for two definitions, exit 0 (QuickUVM#138)
+  // by hand: one file for two definitions, which quick-uvm refuses (QuickUVM#138)
   assertAgentNamesFree(text, spec.name, AGENT_FILE_NAMES);
 
   const port = (p: AgentPortSpec, out: boolean) => ({
@@ -493,7 +489,8 @@ export function createAgent(text: string, spec: AgentSpec): string {
     seq.add(node);
     doc.setIn(["agents"], seq);
   }
-  // a FIRST agent is the primary one, whose fields the C bridge marshals
+  // a C scoreboard may already name this agent as its source: the bridge
+  // carries that agent's fields
   return cGuarded(text, doc.toString(TO_STRING));
 }
 
@@ -758,10 +755,11 @@ function assertNotSameByCase(existing: unknown, name: string): void {
 /**
  * Throws when another agent already names the interface / sequence item that
  * an agent `agent` gets by `createAgent`'s convention (`<agent>_if`,
- * `<agent>_seq_item`): QuickUVM would write one file for the two definitions
- * and exit 0 (QuickUVM#138). The wall of the gestures that WRITE those names —
- * a new agent, a rename that carries them. Letter case apart: one file on
- * Windows and macOS. `except` is the agent being renamed.
+ * `<agent>_seq_item`): the two definitions would be one generated file, and
+ * quick-uvm refuses the configuration (since 1.6.0; QuickUVM#138). The wall of
+ * the gestures that WRITE those names — a new agent, a rename that carries
+ * them. Letter case apart: one file on Windows and macOS, and refused by
+ * quick-uvm on every platform. `except` is the agent being renamed.
  */
 function assertAgentNamesFree(
   text: string,
@@ -777,7 +775,7 @@ function assertAgentNamesFree(
       throw new Error(
         `agent "${by.agent}" already names the ${field === "interface" ? "interface" : "sequence item"} "${by.name}", which an agent "${agent}" would name too${
           by.name === own ? "" : ` ("${own}": the same file where letter case is ignored)`
-        } — QuickUVM writes one file for both; rename it in the YAML first`
+        } — the two would be one generated file, which quick-uvm refuses; rename it in the YAML first`
       );
     }
   }
@@ -874,131 +872,6 @@ export function giveAgentOwnNames(text: string, agent: string): string {
     throw shared;
   }
   return out;
-}
-
-/**
- * Moves an agent to the FRONT of `agents`: the first agent is the bench's
- * primary one, and QuickUVM generates a sole single-stream scoreboard for ITS
- * transactions whatever the scoreboard's `source` says (QuickUVM#137) — the
- * repair of the `sb-source-not-first` finding. The entry moves whole, with its
- * comments; nothing else in the file names an agent by position.
- *
- * More than the scoreboard follows the first agent (`agentFirstEffects`,
- * src/quickuvm.ts). Two of those are WALLS and are refused here, since a
- * mutation is the last place that can: a parameterized agent left behind
- * another (quick-uvm allows parameters on the first agent only) and a C
- * predictor whose bridge would marshal a field over 64 bits
- * (`assertCPredictors`). The others change what a test does and are the
- * HOST's to ask about before it calls this (`Actions.makeAgentFirst`).
- *
- * Comments: a comment line between `agents:` and the first entry is the
- * LIST's to the parser, not the entry's — it is handed to the entry it was
- * written above before another entry moves in, or it would head the wrong
- * agent. A comment on the `agents:` line itself is read into the same field
- * and stays with the list.
- *
- * Anchors: an entry that takes a value from an EARLIER entry through an alias
- * (`ports: *p`) cannot move in front of its anchor, and a re-used anchor name
- * would silently point an alias at another value. Neither is written: the
- * data of the result must be the data of the input, the order of `agents`
- * apart, or the move is refused.
- *
- * An agent already first returns the ORIGINAL text; a missing one throws.
- */
-export function makeAgentFirst(text: string, name: string): string {
-  const doc = parse(text);
-  const agents = doc.getIn(["agents"]);
-  const shared = new Error(
-    `"${name}" cannot be moved by this gesture: the agents of this file share values through YAML anchors (&name / *name), and the move would put an alias before its anchor or point it at another value — move the entry by hand`
-  );
-  // (an entry may itself be an alias, `- *b`: it is that agent to every reader,
-  // and it moves like one — the check on the result decides)
-  const at = isSeq(agents)
-    ? agents.items.findIndex((item) => {
-        const node = isAlias(item) ? item.resolve(doc) : item;
-        return isMap(node) && node.get("name") === name;
-      })
-    : -1;
-  if (!isSeq(agents) || at < 0) {
-    throw new Error(`agent "${name}" does not exist in the configuration`);
-  }
-  if (at === 0) {
-    return text;
-  }
-  const blocker = agentFirstEffects(parseQuvm(text), name).blocker;
-  if (blocker) {
-    throw new Error(`"${name}" cannot be made the first agent: ${blocker}`);
-  }
-  const wasFirst = agents.items[0];
-  const [entry] = agents.items.splice(at, 1);
-  if (isNode(wasFirst) && isNode(entry)) {
-    if (agents.commentBefore) {
-      const lines = agents.commentBefore.split("\n");
-      const onKeyLine = keyLineComment(doc, text, "agents") ? lines.shift() : undefined;
-      while (lines.length && !lines[0].trim()) {
-        lines.shift();
-      }
-      if (lines.length) {
-        wasFirst.commentBefore = wasFirst.commentBefore
-          ? `${lines.join("\n")}\n${wasFirst.commentBefore}`
-          : lines.join("\n");
-      }
-      agents.commentBefore = onKeyLine;
-    }
-    // the blank line that set the entry apart goes to the one that follows it now
-    const gap = entry.spaceBefore;
-    entry.spaceBefore = wasFirst.spaceBefore;
-    wasFirst.spaceBefore = gap;
-  }
-  agents.items.unshift(entry);
-  let out: string;
-  try {
-    out = doc.toString(TO_STRING);
-  } catch (e) {
-    if (/alias|anchor/i.test(String((e as Error).message))) {
-      throw shared;
-    }
-    throw e;
-  }
-  // the data of the result is the data of the input, the order of `agents` apart
-  const data = (t: string): { rest: string; agents: string[] } | null => {
-    try {
-      const js = (parse(t).toJS() ?? {}) as Record<string, unknown>;
-      const list = Array.isArray(js.agents) ? js.agents : [];
-      return {
-        rest: JSON.stringify({ ...js, agents: null }),
-        agents: list.map((a) => JSON.stringify(a)),
-      };
-    } catch {
-      return null;
-    }
-  };
-  const before = data(text);
-  const after = data(out);
-  const moved = before && [before.agents[at], ...before.agents.filter((_, i) => i !== at)];
-  if (
-    !before ||
-    !after ||
-    before.rest !== after.rest ||
-    JSON.stringify(moved) !== JSON.stringify(after.agents)
-  ) {
-    throw shared;
-  }
-  assertCPredictors(parse(text), parse(out));
-  return out;
-}
-
-/** Does the line of the top-level key `key` carry a comment (`agents:   # why`)?
- *  The parser folds it into the value's `commentBefore`, with any comment line
- *  written above the first entry — only the source text tells them apart. */
-function keyLineComment(doc: Document, text: string, key: string): boolean {
-  const top = doc.contents;
-  if (!isMap(top)) {
-    return false;
-  }
-  const pair = top.items.find((p) => isScalar(p.key) && p.key.value === key);
-  const range = pair && isScalar(pair.key) ? pair.key.range : undefined;
-  return Boolean(range) && /^[ \t]*:[ \t]*#/.test(text.slice(range![1]));
 }
 
 /** Deletes a connection (by the from/to pair) from `connections`. Idempotent. */
@@ -1251,11 +1124,14 @@ function assertCPredictors(before: Document, after: Document): void {
  * The result of an edit OUTSIDE the scoreboard, once it is known to put no C
  * predictor where QuickUVM refuses it. The walls of `cPredictorBlocker` are
  * about the whole bench, so the scoreboard's own edits are not the only way
- * into them (each probed on quick-uvm 1.3.0, scenario 18 of `test:e2e`): a
- * field of the PRIMARY agent made wider than 64 bits (`setAgentPortWidth`,
- * `addAgentPorts`, a first agent from `createAgent`, `removeAgent` when the
- * next agent becomes the primary one), `replicas` (`setAgentField`), a
- * composition (`createSubenvs`). Same rule as the scoreboard edits: only a
+ * into them (each held against the generator by scenario 18 of `test:e2e`): a
+ * field of the scoreboard's SOURCE agent made wider than 64 bits
+ * (`setAgentPortWidth`, `addAgentPorts`, the agent itself created wide by
+ * `createAgent` under a scoreboard that already names it), `replicas`
+ * (`setAgentField`), a composition (`createSubenvs`). (Up to quick-uvm 1.5.0
+ * the bridge followed the FIRST agent, QuickUVM#137, so `removeAgent` could
+ * walk into the wall by making another agent the first; it stays guarded, and
+ * can no longer introduce it.) Same rule as the scoreboard edits: only a
  * violation THIS edit introduces stops it.
  */
 function cGuarded(text: string, out: string): string {
@@ -1745,7 +1621,8 @@ export function removeAgent(text: string, name: string): string {
       }
     }
   }
-  // the agent after it becomes the primary one: its fields are the C bridge's now
+  // guarded like every mutation that touches agents (the bridge carries the
+  // SOURCE agent's fields, so a removal alone does not introduce a violation)
   return cGuarded(text, doc.toString(TO_STRING));
 }
 
@@ -1902,7 +1779,8 @@ export function renameAgent(text: string, oldName: string, newName: string): str
   if (doc.getIn(["register_model", "bus_agent"]) === oldName) {
     doc.setIn(["register_model", "bus_agent"], newName);
   }
-  return doc.toString(TO_STRING);
+  // a C scoreboard may name `newName` already (a source that named no agent)
+  return cGuarded(text, doc.toString(TO_STRING));
 }
 
 /**
@@ -2132,12 +2010,14 @@ export type SequenceField = "kind" | "count" | "field" | "steps";
  * Why `name` cannot be a library sequence of this configuration, or null.
  *
  * A library sequence becomes `class <name>` in `<name>.svh`, in the package every
- * other generated class lives in. quick-uvm 1.3.0 refuses only a duplicate INSIDE
- * the agent and the agent's own default (`<agent>_seq`); the rest it accepts and
- * then writes one file twice (probed: two agents with a sequence `smoke`, a
- * sequence named like a test, like another agent's default sequence, like a
- * virtual sequence — exit 0 each time, `smoke.svh` included twice or the test's
- * file overwritten). So the namespace is checked here, before the edit.
+ * other generated class lives in, so a name another definition has is one file
+ * for two classes: two agents with a sequence `smoke`, a sequence named like a
+ * test, like another agent's default sequence, like a virtual sequence.
+ * quick-uvm refuses them all since 1.6.0 (QuickUVM#129; before, only a
+ * duplicate INSIDE the agent and the agent's own `<agent>_seq` — the rest
+ * exited 0 with `smoke.svh` included twice or the test's file overwritten).
+ * The namespace is checked here too, before the edit is written — letter case
+ * apart, as quick-uvm compares the names of its files on every platform.
  * `except` = the sequence being renamed / re-validated, as `{agent, name}`.
  */
 export function sequenceNameBlocker(text: string, name: string): string | null {
@@ -2153,21 +2033,22 @@ export function sequenceNameBlocker(text: string, name: string): string | null {
   } catch {
     return null; // an unreadable file: the edit itself will say so
   }
+  const same = (other: unknown): boolean => typeof other === "string" && sameFileName(other, name);
   const agents = Array.isArray(cfg.agents) ? cfg.agents.filter((a) => a && typeof a === "object") : [];
   for (const a of agents) {
     const an = a.name ?? "";
     for (const s of sequencesOf(a)) {
-      if (s.name === name) {
-        return `agent "${an}" already has a sequence "${name}" — every sequence is a class of its own, whatever agent runs it`;
+      if (same(s.name)) {
+        return `agent "${an}" already has a sequence "${s.name}" — every sequence is a class of its own, whatever agent runs it`;
       }
     }
     if (!an) {
       continue;
     }
-    if (name === `${an}_seq`) {
+    if (same(`${an}_seq`)) {
       return `"${name}" is the default sequence QuickUVM generates for agent "${an}"`;
     }
-    if (agentGeneratedNames(an).includes(name) || name === a.sequence_item || name === a.interface) {
+    if (agentGeneratedNames(an).some(same) || same(a.sequence_item) || same(a.interface)) {
       return `"${name}" is a class QuickUVM generates for agent "${an}"`;
     }
   }
@@ -2177,25 +2058,25 @@ export function sequenceNameBlocker(text: string, name: string): string | null {
       .map((e) => (e !== null && typeof e === "object" ? (e as { name?: unknown }).name : undefined))
       .filter((n): n is string => typeof n === "string");
   const testNames = Array.isArray(cfg.tests) ? named(cfg.tests) : ["test1"]; // absent = the default test1
-  if (testNames.includes(name)) {
+  if (testNames.some(same)) {
     return `"${name}" is a test — the test and the sequence would be the same class`;
   }
-  if (named(cfg.virtual_sequences).includes(name)) {
+  if (named(cfg.virtual_sequences).some(same)) {
     return `"${name}" is a virtual sequence`;
   }
   const scoreboards = named(cfg.analysis?.scoreboards);
-  if (scoreboards.includes(name)) {
+  if (scoreboards.some(same)) {
     return `"${name}" is a scoreboard`;
   }
   const dut = cfg.dut?.name;
   const top = typeof (cfg as { top_name?: unknown }).top_name === "string"
     ? ((cfg as { top_name: string }).top_name)
     : "tb_top";
-  if (name === top || name === "clkgen" || name === "env_vseq_base") {
+  if (same(top) || same("clkgen") || same("env_vseq_base")) {
     return `"${name}" is a name QuickUVM generates in every bench`;
   }
   const taken = registerModelNames(cfg);
-  if (taken.includes(name)) {
+  if (taken.some(same)) {
     return `"${name}" is a class of the register model's wiring (the generated register test, the adapter, the model's own classes)`;
   }
   if (dut) {
@@ -2207,7 +2088,7 @@ export function sequenceNameBlocker(text: string, name: string): string | null {
       // with several scoreboards each one's files carry its name
       ...scoreboards.flatMap((sb) => parts.map((x) => `_${sb}_${x}`)),
     ].map((sfx) => `${dut}${sfx}`);
-    if (generated.includes(name)) {
+    if (generated.some(same)) {
       return `"${name}" is generated by QuickUVM for the DUT "${dut}"`;
     }
   }
@@ -3203,8 +3084,8 @@ function stringNode(value: string): Scalar {
 
 /**
  * Refuses an `enum` edit that makes two enumerations of one package share a
- * value name (`enumClashes`: QuickUVM generates both typedefs, exits 0, and the
- * package does not compile). Only what THIS edit introduces stops it — a name
+ * value name (`enumClashes`: both typedefs would declare it in one package, and
+ * quick-uvm refuses the configuration). Only what THIS edit introduces stops it — a name
  * the port already shared before is the file's state, which the
  * `enum-clash` finding reports, and an edit that leaves it must still be
  * possible (a clash is repaired one port at a time).
@@ -3234,7 +3115,7 @@ function assertNoNewEnumClash(
   for (const [value, where] of involving((after.toJS() ?? {}) as QuvmConfig)) {
     if (!was.has(value)) {
       throw new Error(
-        `enum value "${value}" is already a value of ${where} — both enumerations are generated into one package, where a value name can exist once (the bench would generate and not compile). Give it another name, for example ${agent.toUpperCase()}_${value}`
+        `enum value "${value}" is already a value of ${where} — both enumerations are generated into one package, where a value name can exist once (quick-uvm refuses the configuration). Give it another name, for example ${agent.toUpperCase()}_${value}`
       );
     }
   }
@@ -3254,8 +3135,9 @@ function assertNoNewEnumClash(
  *     struct are hand-written and are refused rather than silently dropped.
  *
  * A `constraint` is written WITHOUT its closing `;` (`constraintBody`): the
- * generator adds one, and a second is a bench that generates and does not
- * compile. A value that is the one the port already has is no edit at all — the
+ * generator ends the statement itself, and one form in the file keeps a rule
+ * retyped with or without the semicolon from being an edit. A value that is the
+ * one the port already has is no edit at all — the
  * ORIGINAL text comes back, so retyping the same rule with a semicolon does not
  * re-serialise a hand-formatted file.
  */
@@ -4395,82 +4277,6 @@ export function unignorePorts(text: string, ports: string[]): string {
   return doc.toString(TO_STRING);
 }
 
-/**
- * Removes the `;` the generator would double (`doubledSemicolon` — a closing
- * comment is not code, and a constraint that needs its own `;` keeps it) from
- * every constraint in the file — each port's
- * `constraint:` and each entry of an agent's `constraints:` list — in ONE
- * edit: the repair of the `constraint-semicolon` finding (src/configcheck.ts).
- * quick-uvm appends the semicolon itself, so the file's own is never needed,
- * rendered or not; the scalar keeps its style (quotes, comments, anchors), an
- * alias is repaired at its anchor. A constraint that was nothing but a
- * semicolon goes: the key of a port, the entry of a list (quick-uvm refuses
- * an empty entry), and a list THIS edit emptied. Nothing to strip returns the
- * ORIGINAL text.
- */
-export function stripConstraintSemicolons(text: string): string {
-  const doc = parse(text);
-  const deref = (n: unknown): unknown => (isAlias(n) ? n.resolve(doc) : n);
-  const stripped = (n: unknown): string | null => {
-    const s = deref(n);
-    if (!isScalar(s) || typeof s.value !== "string" || doubledSemicolon(s.value) < 0) {
-      return null;
-    }
-    const body = constraintBody(s.value);
-    s.value = body;
-    if ((s.type === undefined || s.type === Scalar.PLAIN) && yaml11Misread(body)) {
-      s.type = Scalar.QUOTE_DOUBLE; // `on;` must not become the boolean `on`
-    }
-    return body;
-  };
-  let changed = false;
-  const agents = deref(doc.get("agents", true));
-  for (const rawAgent of isSeq(agents) ? agents.items : []) {
-    const agent = deref(rawAgent);
-    if (!isMap(agent)) {
-      continue;
-    }
-    const ports = deref(agent.get("ports", true));
-    for (const side of isMap(ports) ? ["inputs", "outputs", "inouts"] : []) {
-      const list = deref((ports as YAMLMap).get(side, true));
-      for (const rawPort of isSeq(list) ? list.items : []) {
-        const port = deref(rawPort);
-        if (!isMap(port)) {
-          continue;
-        }
-        const body = stripped(port.get("constraint", true));
-        if (body === null) {
-          continue;
-        }
-        changed = true;
-        if (body === "") {
-          port.delete("constraint");
-        }
-      }
-    }
-    const list = deref(agent.get("constraints", true));
-    if (!isSeq(list)) {
-      continue;
-    }
-    let emptied = false;
-    for (let i = list.items.length - 1; i >= 0; i--) {
-      const body = stripped(list.items[i]);
-      if (body === null) {
-        continue;
-      }
-      changed = true;
-      if (body === "") {
-        list.items.splice(i, 1);
-        emptied = true;
-      }
-    }
-    if (emptied && list.items.length === 0) {
-      agent.delete("constraints");
-    }
-  }
-  return changed ? doc.toString(TO_STRING) : text;
-}
-
 /** Updates the width of an agent port (the quick-fix from docs/03). */
 export function setAgentPortWidth(
   text: string,
@@ -4499,7 +4305,7 @@ export function setAgentPortWidth(
           } else {
             p.delete("width");
           }
-          // the primary agent's fields are the C bridge's: 64 bits at most
+          // the C bridge carries the scoreboard's source agent's fields: 64 bits at most
           return cGuarded(text, textOrOriginal(text, doc));
         }
       }

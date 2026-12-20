@@ -190,8 +190,14 @@ designs — do not reintroduce the name collision.
 > (probed empirically on quick-uvm 1.0.0: verdicts A1–A26, key tables, the
 > error messages verbatim). The notes below mark locally what changed at 1.0;
 > on a conflict, the reference wins. **The minimum supported quick-uvm is
-> 1.5.0** (D30, 2 Dec 2026; it was 1.4.0 from 30 Nov 2026, D29 —
-> `MIN_GENERATOR` in `src/quickuvm.ts`). D30 removed no rule: 1.5.0 refuses
+> 1.6.0** (D31, 20 Dec 2026; it was 1.5.0 from 2 Dec 2026, D30, and 1.4.0
+> from 30 Nov 2026, D29 — `MIN_GENERATOR` in `src/quickuvm.ts`). D31 REMOVED
+> two findings with their repairs — `sb-source-not-first` (`makeAgentFirst`)
+> and `constraint-semicolon` (`fixConstraints`) — because 1.6.0 renders both
+> shapes correctly, and kept the ones 1.6.0 now refuses at load
+> (`agent-name-shared`, `enum-clash`, the name walls): the two pitfalls near
+> the end of this list say what went and what stayed. D30 removed no rule:
+> 1.5.0 refuses
 > the VIP-reset shapes 1.4.0 generated broken, whichever gesture wrote them
 > (the composition pitfall below). With D29 the
 > rules that existed only for older generators went — the
@@ -555,7 +561,7 @@ designs — do not reintroduce the name collision.
   `docs/upstream-quickuvm-reset-undriven.md` §3. Other ways into the shape
   ("Set as DUT" on a consumer, the reset gestures, a hand edit) are not
   guarded here — the manifest is another file, which only "Add VIP agent"
-  reads. That is why the minimum is 1.5.0 (D30): the generator refuses the
+  reads. That is why the minimum was raised to 1.5.0 (D30): the generator refuses the
   shape at `generate`, whichever way it was written (scenario 24 holds
   "Set as DUT" on a consumer, a manifest without the key and a selftest
   under a reset list). `vipResetConflict` stays, as the same refusal before
@@ -2003,8 +2009,11 @@ designs — do not reintroduce the name collision.
   (`sequencesOf`: `sequences:` is not one of the shapes `shapeError` reports —
   `sequences: 5` threw in "Add test…", silently). (8) Two agents with `enum`
   ports cannot share value names: both `typedef enum` land in one package
-  (exit 0; Xcelium refuses a minimal two-agent bench with `*E,DUPIDN`) —
-  quick-uvm does not check it (QuickUVM#130); Architect does, through
+  (up to quick-uvm 1.5.0: exit 0, and Xcelium refuses a minimal two-agent
+  bench with `*E,DUPIDN`; since 1.6.0 quick-uvm REFUSES the configuration at
+  load — QuickUVM#130, the same scopes, plus the enum members of a `struct:`
+  port and the covered enums of two probes, which are not read here).
+  Architect says it with the edit, through
   `enumClashes` (`src/quickuvm.ts`, pure, each shape COMPILED): the names
   meet where two typedefs share a package — the whole bench in the flat
   layout (outputs get a typedef too, an inout gets none), one agent in
@@ -2021,7 +2030,7 @@ designs — do not reintroduce the name collision.
   `setAgentPortField`'s `opts`; ConfigService scans the workspace only when
   the file has such a clash). Labels that are YAML 1.1 booleans (`ON`,
   `OFF`) are written quoted. Part 2 of the series still avoids enums and
-  says why. (9) **A C predictor
+  says why (the generator's refusal, now). (9) **A C predictor
   is legal on one shape only** — the bench's sole, single-stream, unwindowed
   scoreboard, no replicas / instances / parameters, fields ≤ 64 bits (packed
   dimensions multiply, struct members add up): the Predictor row offered C
@@ -2037,12 +2046,18 @@ designs — do not reintroduce the name collision.
   that can take a C bench off the shape passes its result through `cGuarded`
   (the same `assertCPredictors`, skipped when the text has no
   `reference_model`): `setAgentPortWidth`, `addAgentPorts`, `createAgent`
-  (a FIRST agent only matters), `removeAgent` (the next agent becomes the
-  first), `setAgentField` (`replicas`), `createSubenvs`. Each was PROBED
-  first, and the probes corrected two guesses: the 64-bit wall is on the FIRST
-  agent's fields whichever agent the scoreboard's `source` is (65 bits on
-  the scoreboard's own second agent generates), and `type:` / `enum:` on a
-  field, a VIP agent and `kind: selftest` are NOT walls — do not guard them.
+  (the agent a scoreboard names as its source), `removeAgent`,
+  `setAgentField` (`replicas`), `createSubenvs`. Each was PROBED
+  first, and the probes corrected two guesses: `type:` / `enum:` on a
+  field, a VIP agent and `kind: selftest` are NOT walls — do not guard them;
+  and the 64-bit wall was on the FIRST agent's fields whichever agent the
+  scoreboard's `source` was — true up to quick-uvm 1.5.0, where the bridge
+  carried the first agent's fields. **Since 1.6.0 (QuickUVM#137) it is on the
+  scoreboard's SOURCE agent**, and `cPredictorBlocker` reads that agent
+  (D31): with the scoreboard on the second agent, 65 bits on the second is
+  refused and 65 bits on the first generates — probed on 1.6.0, both ways,
+  and asserted by scenario 18. A wall copied from a generator DEFECT moves
+  with the fix; the probe says which side it is on, not the reasoning.
   `kind: vip` and a single-stream scoreboard on a composition are refused
   with or without C: not this guard's. No mutation writes `instances` or
   `parameters`; by hand they are the row's note and the generator's refusal.
@@ -2091,16 +2106,22 @@ designs — do not reintroduce the name collision.
   `<agent>_if` and `<agent>_seq_item`; `sequenceNameBlocker` and `addTest`
   know the register model's classes — the generated register test is `class
   reg_test` (its FILE is `<dut>_reg_test.svh`), a test or a sequence of that
-  name is a second class of it, exit 0. (15) `assertCPredictors` keys a
+  name is a second class of it (exit 0 up to 1.5.0; refused by 1.6.0, which
+  scenario 18 asserts). (15) `assertCPredictors` keys a
   violation by SCOREBOARD, not by reason: the blocker names the first wall
   only, and a repair that took one down "introduced" the next. (16) A vseq
   finding's span is the STEP; an aliased library falls back to the agent's
   entry (a null span is line 1, column 1); a count on a nested sequence is
-  repaired by dropping the count, not the selector. (17) **Every "Generate
-  testbench" rewrites the DUT stub** (`tb/<dut>.sv`; the real file copied over
-  it is kept as `.bak`): the parts say to copy the real RTL LAST, after each
-  generation — the first text put the copy before a regenerate, and the run
-  that followed would have compiled the stub. (18) On part 3's model the
+  repaired by dropping the count, not the selector. (17) **Up to quick-uvm
+  1.5.0 every "Generate testbench" rewrote the DUT stub** (`tb/<dut>.sv`; the
+  real file copied over it was kept as `.bak`), and the parts said to copy
+  the real RTL LAST, after each generation — the first text put the copy
+  before a regenerate, and the run that followed would have compiled the
+  stub. Since 1.6.0 (QuickUVM#136) a design copied over the stub is left
+  alone and listed as kept; the parts say "the copy stays", and scenario 18
+  asks the generator with EACH part's own design file (the generator tells a
+  design from its stub by the file's content, so "a small bench keeps it" —
+  scenario 22 — is not "the tutorial's file is kept"). (18) On part 3's model the
   generated `reg_test` cannot fail (a write-only register, a volatile one, no
   address): the parts say it shows the plumbing runs, not that the registers
   are right. **From the student walk** (2 Dec 2026: three
@@ -2132,10 +2153,11 @@ designs — do not reintroduce the name collision.
   IS written on such an entry (the first cut hid `match: in_order`, the one
   value quick-uvm accepts there, while its comment said no key is hidden —
   review), and four figures were recaptured (`npm run shots` is
-  deterministic: only they changed). (24) A REFUSED generation has
-  already written the DUT stub over the real design (part 1's step 10;
-  one file of 28; the copy goes to the first free `.bak.<N>`) — said in
-  the step, and in the upstream note as not filed. (25) What such a walk is good for and what it is not: it finds
+  deterministic: only they changed). (24) Up to quick-uvm 1.5.0 a REFUSED
+  generation had already written the DUT stub over the real design (part
+  1's step 10; one file of 28; the copy went to the first free `.bak.<N>`).
+  Since 1.6.0 a refused generation writes nothing — the step says that now,
+  and scenario 22 compares the folder before and after a refusal. (25) What such a walk is good for and what it is not: it finds
   what a reader cannot know from the page (terms, names, a missing "how to
   start"), and it cannot click — the after-step files it is given must
   follow the document's STEPS, not the fold's stages (part 3's first stage
@@ -2160,7 +2182,8 @@ designs — do not reintroduce the name collision.
   from those fragments (real RTL over the stub, `tb/simulate.sh`); the
   simulation is done by hand and RECORDED in `docs/tutorial-candy-lovers.md`
   ("What was simulated": Xcelium 25.09, 29 Nov 2026 on quick-uvm 1.3.0 and
-  again 1 Dec 2026 on the quick-uvm 1.5.0 candidate, nine runs, all
+  again 1 Dec 2026 on the quick-uvm 1.5.0 candidate and 20 Dec 2026 on the
+  1.6.0 candidate, nine runs, all
   passing; no QuickUVM release before it runs again on the candidate) —
   a record, not a gate: after changing a fold, a fragment or a fixture, build
   the folders again, and if they differ from what was run, the record is
@@ -2179,22 +2202,23 @@ designs — do not reintroduce the name collision.
   `;;` from a constraint that ends with `;` — the per-port key included;
   `setAgentPortField` therefore writes a constraint WITHOUT its closing `;`
   (`constraintBody` in `src/quickuvm.ts`, shared with the panel's field, which
-  shows what is written; the same rule retyped returns the ORIGINAL text), and
-  a hand-written one is the `constraint-semicolon` ERROR (`constraintSemicolons`
-  in `src/configcheck.ts`, `test:configcheck`) with ONE repair for the file —
-  the action `fixConstraints` / `stripConstraintSemicolons`, the badge's fix
-  and the Problems quick-fix alike. Only what the generator RENDERS is
-  reported (probed): a randomized input's `constraint:` and the entries of
-  the agent's `constraints:` list — a constraint on a non-randomized input or
-  an output is refused by quick-uvm for that reason, on an inout it is
-  rendered nowhere. The rule is `doubledSemicolon` (`src/quickuvm.ts`): it
-  asks whether the generator's `;` makes an empty statement, on the CODE —
-  the first cut tested the last character, raised the error on `x != 0; //
-  why` (which compiles: the generator's `;` lands in the comment) and its
-  repair then moved the statement's only semicolon into a comment (review,
-  reproduced; the shapes are compiled). A repaired body a YAML 1.1 loader
-  reads as a boolean is written quoted (`yaml11Misread`). A constraint that
-  ends with `}` is the generator's to fix. Writing that finding's test found two older throws in
+  shows what is written; the same rule retyped returns the ORIGINAL text).
+  Until D31 a hand-written `;` was the `constraint-semicolon` ERROR with one
+  repair for the file (`fixConstraints` / `stripConstraintSemicolons`); both
+  are REMOVED — quick-uvm 1.6.0 renders a constraint as one statement
+  (QuickUVM#131: with or without its `;`, ending with a `}` or with a
+  trailing comment; compiled and simulated), so the finding was a false error.
+  `constraintBody` stays: one form in the file — but it KEEPS the `;` of a
+  bare concatenation that is a whole body (`en -> {b, c};`,
+  `endsInBareBraces`): the generator reads that `{…}` as a constraint set
+  and adds none, so the gesture was removing the only one (review of D31).
+  Known and left, generated and read, not compiled, not filed upstream:
+  `x != 0;;` and a `;` after a set's `}` (`if (en) { … };`), by hand, are
+  written out as an empty statement; the port editor writes neither. Two lessons of that finding
+  outlive it. Its rule asked whether the generator's `;` makes an empty
+  statement, on the CODE — the first cut tested the last character, raised
+  the error on `x != 0; // why` (which compiled) and its repair moved the
+  statement's only semicolon into a comment. And writing its test found two older throws in
   `checkConfig`, which the host calls on EVERY edit with nothing around it:
   the merge-key test stringified the document, and `Document.toString()`
   throws on one with a syntax error (the diagnostics of a half-typed file
@@ -2204,102 +2228,103 @@ designs — do not reintroduce the name collision.
   `unverified_ports: 5`, `agents: 5` in `undrivenReset`): `checkConfig` now
   walks a `shaped` copy (lists of mappings, indices kept), and the host
   catches what is left and logs it. A new check there gets a junk list
-  WITH a syntax error in it —, `num_items` on the first test
+  WITH a syntax error in it (the junk shapes of the two removed findings
+  are kept in `test:configcheck` as "no finding, never throws" tests) —,
+  `num_items` on the first test
   only, the `<agent>_sequence` word in a message, the register read path,
   the refused language switch, the stub written back over the real DUT).
   `docs/upstream-quickuvm-candy-findings.md` says how far each was taken
-  (generated / compiled / simulated) and what changes here when one is
-  fixed; the Architect-side walls stay, as the reset's and the resolve
-  rule's did (the latter for a reason of its own now: the live text).
+  (generated / compiled / simulated), which are fixed (#135 in 1.4.0, the
+  others in 1.6.0; `num_items`, #132, and the read path, #134, are open)
+  and what changed
+  here with each; the Architect-side walls stay, as the reset's and the
+  resolve rule's did (the latter for a reason of its own now: the live
+  text).
 
-- **A bench's only single-stream scoreboard follows the FIRST agent, not its
-  `source`** (QuickUVM#137, found 29 Nov 2026 while a shape another session
-  had listed as "generates, not compiled" was compiled). quick-uvm 1.3.0
-  types the classes of a sole single-stream scoreboard with `agents[0]`'s
-  item (one line of `files_to_generate`; the two-stream and multi-scoreboard
-  paths look `source` up) and the environment connects the agent `source`
-  names: exit 0, `*E,TYCMPAT` at elaboration — on every shape tried (flat,
-  packaged, a selftest, three agents, a passive or responder first agent,
-  with coverage, unnamed, an agent-driven reset, in C, a VIP agent on
-  either side; `*E,NOTCLM` on a windowed one). The rule is
-  `soleScoreboardOffFirst` (`src/quickuvm.ts`, pure), the finding
-  `sb-source-not-first` (an ERROR on the scoreboard's box and on the
-  `source` value), the repair `makeAgentFirst` (`src/yamlops.ts`; action
-  and command of the same name). Decisions that are not obvious: (1) it is
-  a FINDING, not a wall — "Add scoreboard" on the second agent is also the
-  first step towards a scoreboard per agent, which is typed correctly; a
-  refusal would have forced an order on the user. (2) The repair moves the
-  agent; it does not touch the scoreboard (retargeting it would change
-  what is checked). (3) In the `yaml` library a comment between `agents:`
-  and the first entry is the LIST's `commentBefore`, not the entry's: a
-  plain splice left "# the command stream" heading the agent that moved
-  in. `makeAgentFirst` hands it to the entry it was written above first —
-  any future reorder of a sequence needs the same. A comment on the
-  `agents:` LINE is read into that same field: only the source text tells
-  the two apart (`keyLineComment`). (4) `test:e2e` scenario 19 holds the
-  facts against the generator by reading the generated types (no
-  simulator there) and prints another line when one changes. From the
-  adversarial review of the first cut (three reviewers; each item
-  reproduced, then locked): (5) **the first agent is the generator's
-  PRIMARY agent, and "move it first" is not a neutral edit**
-  (`agentFirstEffects`, `src/quickuvm.ts`). A WALL: only the first agent
-  of a flat bench may be parameterized — the first cut wrote a bench the
-  generator refuses (the mutation throws now, and the finding carries
-  `blocked`: no fix, the text names the second scoreboard alone). A SILENT
-  change of behaviour: once a virtual sequence is declared (or
-  `auto_virtual_sequences: false`, or fewer than two agents that send)
-  there is no auto virtual sequence, and a test with neither `vseq:` nor
-  `sequence:` runs the default sequence of the FIRST agent that sends
-  stimulus — so the repair moved every such test to another agent, on a
-  bench made with Architect's own gestures, with nothing in the YAML diff
-  to say so. A default sequence cannot be pinned (`sequence:` takes library
-  entries only), so the HOST asks first, naming the tests, through R19's
-  `confirmMutation`; also asked: a responder-only bench that would wait on
-  another clock, a sequential auto virtual sequence. The message after the
-  move says that code in the predictor's marked sections survives the next
-  generation as it was written (a C stub written for the other agent's
-  fields does not compile). A gesture that reorders a list the generator
-  reads by POSITION is probed for everything that position decides —
-  grep the generator for `agents[0]`, `primary`, `[1:]` first. (6) The
-  rule's first cut was silent on a VIP agent ("its item is in another
-  file") — but that is exactly why the types can never agree; compiled
-  both ways round, reported now. And it spoke where the generator REFUSES
-  the file, with a message about a bench that "generates": a `monitor`
-  that is there at all, even `""` (the generator tests `is not None`, the
-  rule tested truthiness), replicas / instances beside a second agent, a
-  parameterized agent that is not the first — silent there now. The first
-  agent is the first ENTRY (a null in front is a file the generator
-  refuses, not a list to read around; `checkConfig`'s shaped copy and the
-  raw rule disagreed, and the test that claimed to cover it tested
-  something else). (7) YAML anchors: an entry that takes a value from an
-  earlier entry (`ports: *p`) cannot move in front of its anchor (the
-  library throws its own sentence), and a RE-USED anchor name silently
-  points an alias at another value. `makeAgentFirst` refuses both with one
-  message, by one check: the data of the result must be the data of the
-  input, the order of `agents` apart. (8) `cPredictorViolations` skipped
-  an UNNAMED scoreboard (`&& sb.name`), so none of the C predictor's walls
-  was ever asked for one — the move wrote a 65-bit bridge. An unnamed
-  entry is a scoreboard (`sbd`); it is judged now, for every guarded
-  mutation. (9) `isCrossBlockSb` called `.split` on a `source` that is a
-  number (`source: 7` while typing): `checkConfig` threw and every finding
-  of the file went with it — a new check meets junk through the OLD
-  helpers it calls too; a junk list for a new finding includes non-string
-  endpoints. (10) When #137 is fixed the finding becomes a FALSE error
-  with a repair that reorders agents for nothing — unlike the reset's and
-  the resolve fence's walls it is not harmless afterwards, and nothing
-  fails by itself: limit it to the generators before the fix, do not drop
-  it (`docs/upstream-quickuvm-candy-findings.md`). Known and left: any
-  mutation re-serialises the whole document (flow spacing, CRLF), so the
-  "minimal edit" of a one-click repair on a hand-formatted file is larger
-  than a move; a file with a YAML error elsewhere offers the fix and the
-  mutation then fails with the library's sentence, as every mutation
-  does; a merge key anywhere in the file silences the finding. Not
-  exercised in a VS Code window: the badge's fix, the Problems quick fix,
-  the question and the message.
+- **A finding about a generator defect is removed when the defect is — the
+  sole scoreboard off the first agent** (QuickUVM#137; found 29 Nov 2026,
+  fixed in quick-uvm 1.6.0, removed here with D31 on 20 Dec 2026). Up to
+  1.5.0 a bench's only single-stream scoreboard was typed with `agents[0]`'s
+  item whatever its `source` said, and the environment connected the
+  `source` agent: exit 0, `*E,TYCMPAT` at elaboration. Architect reported it
+  (`sb-source-not-first`, rule `soleScoreboardOffFirst`) and repaired it by
+  moving the source agent first (`makeAgentFirst`, with a host question from
+  `agentFirstEffects` where the move changed which agent a plain test runs).
+  1.6.0 types every scoreboard with its source agent's item (simulated flat
+  and packaged), and the rule, the finding, the repair, the question, the
+  action and the command are GONE — not limited by version: the minimum is
+  1.6.0, and on it the finding was a false error whose one-click repair
+  reorders the agents. `test:e2e` scenario 19 asserts the generated types
+  (the predictor typed with the source agent's item, the environment
+  connecting that agent: flat, packaged, unnamed, a VIP agent first);
+  `test:configcheck` keeps the shape as a "no finding" test. Do not
+  reintroduce any of it for an older generator: the extension refuses to
+  run one. What the work taught and still holds, with nothing left of the
+  code: (1) **the first agent is the generator's PRIMARY agent**, and an
+  edit that reorders `agents` is not neutral — only the first agent of a
+  flat bench may be parameterized; once a virtual sequence is declared (or
+  `auto_virtual_sequences: false`, or fewer than two agents that send) a
+  test with neither `vseq:` nor `sequence:` runs the default sequence of
+  the FIRST agent that sends stimulus; implicit mode's scoreboard and
+  collector sit on it. A gesture that reorders a list the generator reads
+  by POSITION is probed for everything that position decides — grep the
+  generator for `agents[0]`, `primary`, `[1:]` first. (2) In the `yaml`
+  library a comment between a key and its first list entry is the LIST's
+  `commentBefore`, not the entry's, and a comment on the key's own LINE is
+  read into the same field (only the source text tells them apart): any
+  reorder of a sequence must hand the comment to the entry it was written
+  above. (3) YAML anchors: an entry that takes a value from an earlier
+  entry (`ports: *p`) cannot move in front of its anchor, and a RE-USED
+  anchor name silently points an alias at another value — a mutation that
+  moves or replaces nodes on a hand-written file checks its RESULT (the
+  data must be the input's, the intended change apart) and refuses
+  otherwise. (4) `cPredictorViolations` skipped an UNNAMED scoreboard
+  (`&& sb.name`): an unnamed entry is a scoreboard (`sbd`) and is judged
+  now, for every guarded mutation. (5) `isCrossBlockSb` called `.split` on
+  a `source` that is a number (`source: 7` while typing) and `checkConfig`
+  threw, taking every finding of the file with it — a new check meets junk
+  through the OLD helpers it calls; a junk list includes non-string
+  endpoints. (6) The rule was silent or wrong wherever the generator
+  REFUSES the file first (a `monitor` that is there at all, even `""` — the
+  generator tests `is not None`; replicas beside a second agent): a finding
+  that says "generates and does not elaborate" is checked against every
+  refusal that comes before it. (7) The pitfall's own item (10) said what
+  to do the day #137 was fixed — "limit it to the generators before the
+  fix, do not drop it" — and was right for as long as 1.5.0 was supported;
+  the decision to raise the minimum made dropping it the smaller change.
+  Write that note for every rule about a defect: nothing fails by itself
+  that day. From the adversarial review of D31 (three reviewers, each item
+  reproduced first): (8) **a wall that moves opens a new way in.** With the
+  64-bit limit on the SOURCE agent, `setScoreboardField("source")` and a
+  `renameAgent` onto a dangling source became ways into it; the first was
+  guarded and untested, the second not guarded, and the panel's Source
+  select went on showing the refused agent (it shows the YAML's value again
+  now, the Width field's rule). (9) **Deleting a finding deletes the tests
+  of the helpers it shared**: the unnamed C scoreboard, the comment rules of
+  `constraintBody` and the merge-key reading (`din << 1` is no merge key)
+  had been held only there. Before removing a test, list what it calls that
+  stays. (10) A test that says "is no finding" must look at findings of
+  EVERY severity, and an e2e branch that accepts either answer about a
+  supported generator is an assertion not written. (11) `cPredictorBlocker`
+  met a bare `-` in a port list and threw; a C predictor on a `from_vip`
+  source wider than 64 bits is refused by the generator and not seen here
+  (the width is in the VIP's manifest). (12) **The name walls are not the
+  generator's rule, only near it.** Sequence names are compared without
+  letter case now. Known and left: they refuse names 1.6.0 accepts (a
+  sequence `cmd_if` or `a_pkg` is a `.svh` beside a `.sv` — another name is
+  always free), and they miss some it refuses (`addTest("a_driver")`, an
+  agent `cmd` next to a test `cmd_seq`, a virtual sequence named like a
+  test, an interface named like the DUT): each is the generator's refusal at
+  load, with both owners named and nothing written — not a broken bench.
 
-- **Two agents may name one `interface` or one `sequence_item`, and
-  quick-uvm writes one file for both** (QuickUVM#138, Nov 2026; seen while
-  the rule above was probed). The second agent's file replaces the first's
+- **Two agents may name one `interface` or one `sequence_item`: one
+  generated file for both** (QuickUVM#138, Nov 2026; seen while the rule
+  above was probed). **quick-uvm 1.6.0 REFUSES the configuration at load**
+  (`Two generated files are named '<file>': …`, names compared without
+  letter case on every platform, nothing written); the finding, its repair
+  and the walls below STAY (D31) — they say it with the edit, and offer a
+  repair — and their texts say "quick-uvm refuses the configuration". Up
+  to 1.5.0 the second agent's file replaced the first's
   within the run: exit 0, "1 updated" and a `.bak.0` in an EMPTY output
   folder, and a bench that does not compile (the item: `*E,DUPIDN` flat,
   `*E,NOTCLM` packaged; the interface: `*E,DUPIDN` on `<iface>_inst` in
@@ -2317,11 +2342,11 @@ designs — do not reintroduce the name collision.
   agent's INTERFACE (`.svh` next to `.sv`), an interface named like
   another's item, an item named like the DUT all elaborate and are NOT
   reported. Not read, on purpose: an item named like another agent's
-  component class (`<agent>_driver` — one file again, compiled; nobody
-  types it by accident) and the shapes the generator refuses by accident
-  (the pragma guard trips on the second write: "Refusing to overwrite to
-  avoid losing hand-written code" in an empty folder). No simulator in
-  the suites: `test:e2e` scenario 20 reads the `.bak.0` of a fresh run.
+  component class (`<agent>_driver` — one file again; nobody types it by
+  accident, and 1.6.0 refuses it). No simulator in
+  the suites: `test:e2e` scenario 20 asserts the generator's refusals
+  (a shared item, a shared interface, an item named `a_driver`, names that
+  differ by case — each with nothing written).
   From the adversarial review of the first cut (three reviewers; each
   reproduced, then locked by a test that fails without the fix): (1) **a
   FILE name is compared without letter case.** On Windows and macOS
@@ -2329,10 +2354,11 @@ designs — do not reintroduce the name collision.
   file holding `interface bus_if`, a tb_top that instantiates `Bus_if`,
   defined nowhere; two agents `Tx` / `tx` lose nine files. The rule, the
   blocker and the walls compare with `sameFileName`; the finding is
-  `caseOnly`, an ERROR where the host's file system ignores case
-  (`checkConfig`'s `caseInsensitiveFs`, from `process.platform`) and a
-  warning elsewhere, since the same YAML is legal on Linux; the walls
-  refuse everywhere (a configuration travels). Any rule about generated
+  `caseOnly`, and an ERROR on every platform since D31: quick-uvm 1.6.0
+  compares the names without case wherever it runs (until then it was an
+  error where the host's file system ignores case and a warning elsewhere
+  — `checkConfig`'s `caseInsensitiveFs`, gone). The walls
+  always refused everywhere (a configuration travels). Any rule about generated
   FILES is a rule about file names, not identifiers. (2) **The repair is
   offered on the agent that CAN be renamed** (`repair` in the finding):
   with the copy written ABOVE the original the later agent already has
@@ -2358,9 +2384,16 @@ designs — do not reintroduce the name collision.
   (5) Silent where the generator refuses the file first: agents of one
   name (the first cut reported around them and "repaired" the wrong
   entry), replicas / instances beside another agent, a name YAML 1.1
-  reads as a boolean. And on a composition top two boundary agents with
-  the SAME ports and one item compile (each package includes the one,
-  identical file): left alone. (6) The message after the repair said the
+  reads as a boolean. And on a composition top two boundary agents whose
+  one item is the SAME CLASS compile (each package includes the one,
+  identical file): left alone. The class is compared (`itemContent`:
+  ports, constraints, fields, style; key order and a written `width: 1`
+  apart), not the ports' text: the first cut was a false error on the same
+  ports spelled in another order and silent when one agent had a constraint
+  the other had not (review of D31, both asked of 1.6.0). Two VIP
+  references whose names differ only by case generate (each VIP has its
+  own folder) and are not reported; next to a local agent of that name
+  they are refused, and are. (6) The message after the repair said the
   old files "stay in the output folder" — they do not just stay: at the
   next generation over an existing folder the files of the shared name
   are written again as the OTHER agent's and keep the code typed into
@@ -2393,8 +2426,8 @@ designs — do not reintroduce the name collision.
   itself (the filled-in predictor differs too), and a remembered state may
   turn a fact into a question, never the reverse. Known and left: a VIP
   agent's names are in its manifest, so a local agent that takes a VIP agent's
-  interface name generates two definitions that nothing here sees (and no
-  file is written twice to give it away); a merge key (`<<: *base` — the
+  interface name is seen by nothing here — quick-uvm 1.6.0 refuses it at
+  load, so it is a refusal at generate and not a broken bench; a merge key (`<<: *base` — the
   copied entry in its YAML-native form) silences the finding, as it
   silences the extension; the fix is offered on a file with a syntax
   error elsewhere and then fails with the library's sentence; the
@@ -2759,7 +2792,7 @@ the generator-side fix (arcadie-cracan/QuickUVM#119, released in quick-uvm
 **1.2.0** on 21 Nov 2026 — 1.1.0 and older do not have it), are in
 `docs/upstream-quickuvm-reset-undriven.md`. Architect still writes
 `external: true` (explicit, the same on every generator); since the 1.4.0
-minimum (D29; 1.5.0 since D30), `reset-undriven` reports only the shapes the generator refuses (an
+minimum (D29), `reset-undriven` reports only the shapes the generator refuses (an
 explicit `external: false` nobody backs, a `reset_port` next to an undeclared
 `dut.reset`) and a `dut.reset` the DUT does not have (Dec 2026).
 **Sprint R6–R9 (docs/08) is implemented** (Nov 2026): level of detail on zoom
@@ -2823,7 +2856,8 @@ hand-written register model, the adapter and the driver's read data as marked
 sections) — `docs/tutorial-candy-lovers*.md`, fixtures under `examples-candy/`,
 `test:e2e` scenario 18, the figures under `docs/tutorial-shots/candy/`,
 `backend/tests/test_candy_fixtures.py`, `npm run sim:candy`. The benches
-generate, and they were simulated by hand (Xcelium 25.09, on 1.3.0 and again
-on the 1.4.0 + QuickUVM#147 candidate; the record is in the series' index). The walk through the steps in the Extension Development
+generate, and they were simulated by hand (Xcelium 25.09, on 1.3.0, on the
+1.4.0 + QuickUVM#147 candidate and on the 1.6.0 candidate; the record is in
+the series' index). The walk through the steps in the Extension Development
 Host is the user's to do — none of the three parts has had it.
 The complete plan: `docs/06-plan-mvp.md`.

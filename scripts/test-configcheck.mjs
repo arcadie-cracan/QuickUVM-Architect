@@ -580,8 +580,10 @@ virtual_sequences:
   assert.equal(steps.slice(...f[0].span), "{ agent: a, sequence: nope }");
 });
 
-// ---- a constraint with its own closing semicolon (QuickUVM#131)
-test("constraint-semicolon: what quick-uvm renders is reported, what it refuses or ignores is not", () => {
+// ---- a constraint with its own closing semicolon: no finding (quick-uvm ends
+// the statement itself since 1.6.0, QuickUVM#131) — and the shapes of a file
+// being typed, which `checkConfig` must walk without throwing
+test("a constraint that ends with `;` is no finding; a file being typed never throws", () => {
   const cfg = (inputs, extra = "") => `dut: { name: soc_top, reset: '' }
 agents:
   - name: a
@@ -591,66 +593,25 @@ ${extra}    ports:
       inputs: [ ${inputs} ]
       outputs: [ { name: dout, width: 16, randomize: false } ]
 `;
-  const only = (r) => r.findings.filter((f) => f.kind === "constraint-semicolon");
-  // legal files first: no semicolon, a semicolon INSIDE; and a `;` that the
-  // generator's own does NOT double, because a comment is not code — after a
-  // closing `//` comment the generator's lands inside the comment, so the
-  // user's is the one that ends the statement (review: an ERROR on files that
-  // compile, and a repair that broke them)
+  const errors = (r) => r.findings.filter((f) => f.severity === "error");
+  // nothing of ANY severity that the same bench without the constraint does not have
+  const kinds = (r) => r.findings.map((f) => f.kind).sort();
+  const plain = kinds(check(cfg("{ name: din, width: 8 }"), MODEL));
+  const aboutIt = (r) => kinds(r).filter((k) => !plain.includes(k));
   for (const legal of [
     cfg("{ name: din, width: 8, constraint: 'din != 0' }"),
+    cfg("{ name: din, width: 8, constraint: 'din != 0;' }"),
+    cfg("{ name: din, width: 8, constraint: 'din != 0; ' }"),
     cfg("{ name: din, width: 8, constraint: 'din != 0; din != 3' }"),
     cfg("{ name: din, width: 8, constraint: 'din != 0; // was: din != 3;' }"),
+    cfg("{ name: din, width: 8, constraint: 'din != 0; /* why */' }"),
+    cfg("{ name: din, width: 8, constraint: 'if (din > 2) { din != 5; };' }"),
+    cfg("{ name: din, width: 8 }", "    constraints: [ 'din != 0;', 'din < 200', 'din != 7;' ]\n"),
     cfg("{ name: din, width: 8 }", "    constraints:\n      - |\n        din != 0\n        // din != 3;\n"),
-    cfg("{ name: din, width: 8 }", "    constraints: [ 'din != 0 /* a; b; */' ]\n"),
-    // not this finding (the generator's `;` after a `}` is its own matter)
-    cfg("{ name: din, width: 8, constraint: 'if (din > 2) { din != 5; }' }"),
-    cfg("{ name: din, width: 8 }", "    constraints: [ 'din != 0', 'din < 200' ]\n"),
-    cfg("{ name: din, width: 8 }"),
   ]) {
-    assert.deepEqual(only(check(legal, MODEL)), [], legal);
+    assert.deepEqual(errors(check(legal, MODEL)), [], legal);
+    assert.deepEqual(aboutIt(check(legal, MODEL)), [], legal);
   }
-  // a port's own constraint: an error on the scalar, with the quick-fix code
-  const port = check(cfg("{ name: din, width: 8, constraint: 'din != 0;' }"), MODEL);
-  const [pf] = only(port);
-  assert.deepEqual(pf.params, { agent: "a", port: "din" });
-  assert.equal(pf.severity, "error");
-  assert.equal(pf.code, "quickuvm.constraint-semicolon");
-  assert.equal(port.text.slice(...pf.span), "'din != 0;'", "the span is the constraint itself");
-  // the generator's `;` comes AFTER a closing block comment: still doubled
-  assert.equal(only(check(cfg("{ name: din, width: 8, constraint: 'din != 0; /* why */' }"), MODEL)).length, 1);
-  assert.equal(only(check(cfg("{ name: din, width: 8, constraint: 'if (din > 2) { din != 5; };' }"), MODEL)).length, 1);
-  // trailing white space counts: quick-uvm renders `din != 0; ;`
-  assert.equal(only(check(cfg("{ name: din, width: 8, constraint: 'din != 0; ' }"), MODEL)).length, 1);
-  // the agent's list: one finding per entry that ends with one, on the entry
-  const list = check(cfg("{ name: din, width: 8 }", "    constraints: [ 'din != 0;', 'din < 200', 'din != 7;' ]\n"), MODEL);
-  assert.deepEqual(only(list).map((f) => f.params), [{ agent: "a", index: 0 }, { agent: "a", index: 2 }]);
-  assert.deepEqual(only(list).map((f) => list.text.slice(...f.span)), ["'din != 0;'", "'din != 7;'"]);
-  // a passive agent's item is generated too
-  assert.equal(only(check(cfg("{ name: din, width: 8, constraint: 'din != 0;' }", "    active: false\n"), MODEL)).length, 1);
-  // NOT this finding — probed on quick-uvm 1.3.0: a non-randomized input with a
-  // constraint and a constraint on an output are REFUSED for that reason; a
-  // constraint on an inout is accepted and rendered nowhere
-  assert.deepEqual(only(check(cfg("{ name: din, width: 8, randomize: false, constraint: 'din != 0;' }"), MODEL)), []);
-  assert.deepEqual(only(check(cfg("{ name: din, width: 8, randomize: no, constraint: 'din != 0;' }"), MODEL)), []);
-  // … as the generator READS false: pydantic's lax boolean, and `rand_mode`
-  for (const off of ["randomize: 0", "randomize: '0'", "randomize: f", "randomize: 'off'", "rand_mode: false"]) {
-    assert.deepEqual(only(check(cfg(`{ name: din, width: 8, ${off}, constraint: 'din != 0;' }`), MODEL)), [], off);
-  }
-  const elsewhere = cfg("{ name: din, width: 8 }")
-    .replace("{ name: dout, width: 16, randomize: false }", "{ name: dout, width: 16, randomize: false, constraint: 'dout != 0;' }")
-    .replace("      outputs:", "      inouts: [ { name: io, constraint: 'io != 0;' } ]\n      outputs:");
-  assert.notEqual(elsewhere, cfg("{ name: din, width: 8 }"));
-  assert.deepEqual(only(check(elsewhere, MODEL)), []);
-  // a merge key is resolved by the generator and not here: the file is not judged
-  const merged = cfg("{ <<: *p, name: din, constraint: 'din != 0;' }").replace("agents:", "x: &p { width: 8 }\nagents:");
-  assert.deepEqual(only(check(merged, MODEL)), []);
-  const mergedBlock = `x: &p { width: 8 }\n${cfg("{ name: din, constraint: 'din != 0;' }")}`.replace(
-    "    interface: a_if\n", "    <<: *p\n    interface: a_if\n");
-  assert.ok(mergedBlock.includes("<<: *p"));
-  assert.deepEqual(only(check(mergedBlock, MODEL)), []);
-  // a shift in a constraint is not a merge key
-  assert.equal(only(check(cfg("{ name: din, width: 8, constraint: 'din << 1 != 0;' }"), MODEL)).length, 1);
   // a file being typed never throws
   for (const junk of [
     cfg("{ name: din, constraint: 5 }"),
@@ -674,7 +635,6 @@ ${extra}    ports:
     cfg("5, ~"),
   ]) {
     assert.doesNotThrow(() => check(junk, MODEL), junk);
-    assert.deepEqual(only(check(junk, MODEL)), [], junk);
   }
 });
 
@@ -764,8 +724,9 @@ ${tail}`;
   assert.doesNotThrow(() => check(two("", "enum: { IDLE: 0,"), MODEL));
 });
 
-// ---- the sole scoreboard on an agent that is not the first (QuickUVM#137)
-test("sb-source-not-first: the only single-stream scoreboard on another agent than the first", () => {
+// ---- the only scoreboard on an agent that is not the first: no finding (quick-uvm
+// types it with its source agent's item since 1.6.0, QuickUVM#137)
+test("a sole scoreboard on the second agent is no finding; junk scoreboard entries never throw", () => {
   const bench = (sbs, extra = "") => `dut: { name: soc_top, clock: clk, reset: '' }
 ${extra}agents:
   - name: a
@@ -780,33 +741,13 @@ analysis:
   scoreboards:
 ${sbs.map((s) => `    - ${s}`).join("\n")}
 `;
-  const only = (r) => r.findings.filter((f) => f.kind === "sb-source-not-first");
-  const bad = check(bench(["{ name: sb1, source: b }"]), MODEL);
-  const [f] = only(bad);
-  assert.equal(only(bad).length, 1);
-  assert.equal(f.severity, "error");
-  assert.deepEqual(f.params, { sb: "sb1", named: 1, agent: "b", first: "a", node: "sb1" });
-  // the quick fix needs the agent to move: it is in the code
-  assert.equal(f.code, "quickuvm.sb-source-not-first:b");
-  // on the `source` value, where the user reads the name
-  assert.equal(bad.text.slice(...f.span), "b");
-  // an unnamed entry is drawn as `sbd`
-  const [u] = only(check(bench(["{ source: b }"]), MODEL));
-  assert.deepEqual(u.params, { sb: "sbd", named: 0, agent: "b", first: "a", node: "sbd" });
-  // not this shape
-  for (const [why, sbs, extra] of [
-    ["on the first agent", ["{ name: sb1, source: a }"]],
-    ["two scoreboards", ["{ name: sb1, source: b }", "{ name: sb2, source: a }"]],
-    ["two-stream", ["{ name: sb1, source: b, monitor: a }"]],
-    ["a source that names nobody (sb-unknown-agent)", ["{ name: sb1, source: nobody }"]],
-    ["a VIP", ["{ name: sb1, source: b }"], "kind: vip\n"],
-  ]) {
-    assert.deepEqual(only(check(bench(sbs, extra ?? ""), MODEL)), [], why);
+  const errors = (r) => r.findings.filter((f) => f.severity === "error");
+  for (const sbs of [["{ name: sb1, source: b }"], ["{ source: b }"], ["{ name: sb1, source: a }"]]) {
+    assert.deepEqual(errors(check(bench(sbs), MODEL)), [], sbs[0]);
+    // ... of any severity about the scoreboards
+    const r = check(bench(sbs), MODEL);
+    assert.deepEqual(r.findings.filter((f) => /^sb-/.test(f.kind)), [], sbs[0]);
   }
-  // a merge key: the entry read here may not be the one generated
-  const merged = bench(["{ name: sb1, source: b }"], "x: &p { active: false }\n").replace(
-    "  - name: b\n", "  - <<: *p\n    name: b\n");
-  assert.deepEqual(only(check(merged, MODEL)), []);
   // junk, with and without a syntax error: no throw
   for (const junk of [
     bench(["5"]), bench([""]), bench(["{ source: }"]), bench(["{ name: sb1, source: b"]),
@@ -815,35 +756,10 @@ ${sbs.map((s) => `    - ${s}`).join("\n")}
     // took every finding of the file with it)
     bench(["{ source: 7 }"]), bench(["{ source: [ b ] }"]), bench(["{ source: { b: 1 } }"]),
     bench(["{ name: sb1, source: a, monitor: 7 }"]),
+    bench(["{ name: sb1, source: b }"]).replace("agents:\n", "agents:\n  -\n"),
   ]) {
     assert.doesNotThrow(() => check(junk, MODEL), junk);
   }
-  // the first agent is the first ENTRY: with a null in front the generator
-  // refuses the file, and the finding does not read around it
-  const nullFirst = bench(["{ name: sb1, source: b }"]).replace("agents:\n", "agents:\n  -\n");
-  assert.deepEqual(only(check(nullFirst, MODEL)), []);
-  // where quick-uvm would refuse the MOVED bench (a parameterized first agent)
-  // the repair is not offered: no code for the quick fix, `blocked` for the texts
-  const params = bench(["{ name: sb1, source: b }"]).replace(
-    "  - name: a\n", "  - name: a\n    parameters: [ { name: W, default: 8 } ]\n");
-  const [blocked] = only(check(params, MODEL));
-  assert.equal(blocked.params.blocked, 1);
-  assert.equal(blocked.code, undefined);
-  assert.equal(blocked.severity, "error");
-  // a VIP agent as the first one: reported (its item is another package's)
-  const vipFirst = `dut: { name: soc_top, clock: clk, reset: '' }
-layout: packaged
-agents:
-  - { name: io, from_vip: vip/io.qvip }
-  - name: b
-    interface: b_if
-    sequence_item: b_item
-    ports: { outputs: [ { name: dout, width: 16 } ] }
-analysis:
-  scoreboards:
-    - { name: sb1, source: b }
-`;
-  assert.deepEqual(only(check(vipFirst, MODEL)).map((x) => [x.params.agent, x.params.first]), [["b", "io"]]);
 });
 
 // ---- two agents that name one interface / one sequence item (QuickUVM#138)
@@ -909,7 +825,7 @@ test("agent-name-shared: the repair names the agent that CAN be renamed, or nobo
   assert.deepEqual(earlier.map((f) => [f.params.repair, f.code]), [["a", "quickuvm.agent-name-shared:a"]]);
 });
 
-test("agent-name-shared: letter case — an error where the file system ignores it, a warning elsewhere", () => {
+test("agent-name-shared: letter case — an error on every platform (quick-uvm refuses it since 1.6.0)", () => {
   const text = `dut: { name: soc_top, clock: clk, reset: '' }
 agents:
   - name: a
@@ -923,19 +839,37 @@ agents:
 `;
   const only = (r) => r.findings.filter((f) => f.kind === "agent-name-shared");
   const [here] = only(check(text, MODEL));
-  assert.equal(here.severity, "warning");
+  assert.equal(here.severity, "error");
   assert.deepEqual(here.params, { agent: "b", field: "interface", name: "bus_if", otherAgent: "a", otherName: "Bus_if", caseOnly: 1, repair: "b" });
   assert.equal(here.code, "quickuvm.agent-name-shared:b");
-  const [windows] = only(check(text, MODEL, { caseInsensitiveFs: true }));
-  assert.equal(windows.severity, "error");
-  // an exact share is an error on every platform
+  // an exact share is an error too
   assert.equal(only(check(text.replace("Bus_if", "bus_if"), MODEL))[0].severity, "error");
   // the agents' own names: reported on the name, with no repair to offer
   const names = text.replace("interface: Bus_if", "interface: a_if").replace("interface: bus_if", "interface: b_if").replace("- name: b\n", "- name: A\n");
-  const r = check(names, MODEL, { caseInsensitiveFs: true });
+  const r = check(names, MODEL);
   const byName = only(r).filter((f) => f.params.field === "name");
   assert.deepEqual(byName.map((f) => [f.severity, f.params.agent, f.params.otherAgent, f.params.blocked, f.code]), [["error", "A", "a", 1, undefined]]);
   assert.equal(r.text.slice(...byName[0].span), "A");
+  // a VIP reference next to a local agent of that name is refused too; two VIP
+  // references are not (each VIP's files are its own) — test:e2e scenario 20
+  const vip = (n) => `  - { name: ${n}, from_vip: ${n}/x.qvip }\n`;
+  const head = "dut: { name: soc_top, clock: clk, reset: '' }\nlayout: packaged\nagents:\n";
+  const local = "  - { name: Io, interface: Io_if, sequence_item: Io_item, ports: { inputs: [ { name: din, width: 8 } ] } }\n";
+  assert.equal(only(check(head + vip("io") + local, MODEL)).length, 1);
+  assert.deepEqual(only(check(head + vip("io") + vip("Io"), MODEL)), []);
+});
+
+test("a shift in a constraint is not a YAML merge key: the file is still judged", () => {
+  const text = (c) => `dut: { name: soc_top, clock: clk, reset: '' }
+agents:
+  - { name: a, interface: bus_if, sequence_item: a_item, ports: { inputs: [ { name: din, width: 8, constraint: '${c}' } ] } }
+  - { name: b, interface: bus_if, sequence_item: b_item, ports: { outputs: [ { name: dout, width: 16 } ] } }
+`;
+  const shared = (t) => check(t, MODEL).findings.filter((f) => f.kind === "agent-name-shared").length;
+  assert.equal(shared(text("din != 0")), 1);
+  assert.equal(shared(text("din << 1 != 0")), 1);
+  // a real one is (this parser does not resolve it)
+  assert.equal(shared(text("din != 0").replace("- { name: b,", "- { <<: {}, name: b,")), 0);
 });
 
 test("composition-refused: what quick-uvm >= 1.4.0 refuses on a composition's top, wherever it came from", () => {
@@ -955,7 +889,7 @@ ${extra}${agents ? `agents:
   const ps = { dut: { name: "blk", clock: "clk", reset: "rst_n" }, clock: { period: 4000, unit: "ps" }, agents: [{ name: "a" }] };
   const refused = (r) => r.findings.filter((f) => f.kind === "composition-refused").map((f) => [f.params.what, f.params.names]);
   try {
-    setGeneratorVersion("1.5.0");
+    setGeneratorVersion("1.6.0");
     // a passivated agent (no wall sees it): the tests have nothing to start
     const idle = check(top("auto_virtual_sequences: false\n"));
     assert.deepEqual(refused(idle), [["idle", "t1"]]);
@@ -972,7 +906,7 @@ ${extra}${agents ? `agents:
       assert.doesNotThrow(() => check(junk, undefined, { blocks: { p1: ps } }), junk);
     }
     // unknown, or a generator older than the minimum: judged as the minimum
-    for (const ver of [null, "1.3.0", "1.4.0"]) {
+    for (const ver of [null, "1.3.0", "1.4.0", "1.5.0", "1.6.0"]) {
       setGeneratorVersion(ver);
       assert.deepEqual(refused(check(top("auto_virtual_sequences: false\n"))), [["idle", "t1"]], String(ver));
     }
