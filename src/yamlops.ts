@@ -7,6 +7,7 @@
 import {
   Document,
   isAlias,
+  isCollection,
   isMap,
   isScalar,
   isSeq,
@@ -208,7 +209,37 @@ function parse(text: string): Document {
     // empty or scalar document: start from an empty map
     doc.contents = doc.createNode({}) as unknown as typeof doc.contents;
   }
+  keepKeyLineComments(doc, text);
   return doc;
+}
+
+/**
+ * The `yaml` library reads a comment written on a key's own line above a
+ * block collection (`agents: # the agents`), or above a scalar on the next
+ * line, into the value's `commentBefore`, the field of a comment written on
+ * the NEXT line, and prints it there: every gesture moved such a comment under
+ * its key (the validation checklist of Dec 2026). Only the source text tells
+ * the two apart, so the first line of that comment is handed back to the KEY,
+ * which prints it on its own line. A key followed by an anchor or a tag
+ * (`k: &a # c`) is left as the library prints it.
+ */
+function keepKeyLineComments(doc: Document, text: string): void {
+  visit(doc, {
+    Pair(_, pair) {
+      const value = pair.value;
+      const key = pair.key as { range?: [number, number, number]; comment?: string | null } | null;
+      if (!(isCollection(value) || isScalar(value)) || !value.commentBefore || !key?.range) {
+        return;
+      }
+      const eol = text.indexOf("\n", key.range[1]);
+      if (!/^[ \t]*:[ \t]*#/.test(text.slice(key.range[1], eol < 0 ? text.length : eol))) {
+        return;
+      }
+      const [first, ...more] = value.commentBefore.split("\n");
+      key.comment = key.comment ? `${key.comment}\n${first}` : first;
+      value.commentBefore = more.length ? more.join("\n") : null;
+    },
+  });
 }
 
 export function parseQuvm(text: string): QuvmConfig {
@@ -385,9 +416,9 @@ export function setDut(text: string, spec: DutSpec): string {
   if (!doc.hasIn(["project", "name"])) {
     doc.setIn(["project", "name"], spec.module);
   }
-  doc.setIn(["dut", "name"], spec.module);
+  setNameIn(doc, ["dut", "name"], spec.module);
   // the clock cadence exists even for a combinational DUT (QuickUVM docs / examples)
-  doc.setIn(["dut", "clock"], spec.clock ?? "clk");
+  setNameIn(doc, ["dut", "clock"], spec.clock ?? "clk");
   if (subenvCount(doc) >= 2) {
     // The top of a composition stays the combinational shell `createSubenvs`
     // made it, whatever the module's pins say: its tb_top instantiates the
@@ -397,7 +428,7 @@ export function setDut(text: string, spec: DutSpec): string {
     shellTop(doc);
     return doc.toString(TO_STRING);
   }
-  doc.setIn(["dut", "reset"], spec.reset ?? "");
+  setNameIn(doc, ["dut", "reset"], spec.reset ?? "");
   setOrDelete(doc, ["dut", "combinational"],
     spec.combinational ? true : undefined);
   // quick-uvm >= 1.0.0: the polarity/externality live in the TOP-LEVEL key
@@ -1004,15 +1035,77 @@ function aliasedElsewhere(doc: Document, node: unknown): boolean {
 const ANALYSIS_SHARED =
   "the `analysis:` value is shared with another key through a YAML anchor (&name / *name) — write it out in place first";
 
-/** a fresh mapping for `analysis:`, with the comments of the value it replaces */
+/**
+ * A list under `analysis:` (`coverage`, `scoreboards`) as the add gestures
+ * read it: `list` is the list the key RESOLVES to, `shared` says it is an alias
+ * of a list (`coverage: *c`) or a list another key aliases
+ * (`coverage: &c [a]`). The add mutations read the alias as "no list yet" and
+ * wrote a new one over it, dropping the aliased entries (left open by the
+ * review of the short forms, Dec 2026); adding to a list another key aliases
+ * adds to that key too. An alias of anything else (a null, a text, nothing)
+ * holds no entry: replacing it changes no other key, so it is no sharing.
+ */
+function analysisList(doc: Document, key: "coverage" | "scoreboards"): { list?: YAMLSeq; shared: boolean } {
+  const analysis = doc.get("analysis", true);
+  if (!isMap(analysis)) {
+    return { shared: false };
+  }
+  const node: unknown = analysis.get(key, true);
+  if (isAlias(node)) {
+    let target: unknown;
+    try {
+      target = node.resolve(doc);
+    } catch {
+      target = undefined;
+    }
+    return isSeq(target) ? { list: target, shared: true } : { shared: false };
+  }
+  if (!isSeq(node)) {
+    return { shared: false };
+  }
+  const anchor = node.anchor;
+  return { list: node, shared: typeof anchor === "string" && anchor !== "" && aliasedElsewhere(doc, node) };
+}
+
+/** a list entry, through an alias (`- *a`); an alias that resolves to nothing is itself */
+function resolvedItem(doc: Document, item: unknown): unknown {
+  if (!isAlias(item)) {
+    return item;
+  }
+  try {
+    return item.resolve(doc) ?? item;
+  } catch {
+    return item;
+  }
+}
+
+function analysisListShared(key: string): string {
+  return `\`analysis.${key}\` is shared with another key through a YAML anchor (&name / *name) — write it out in place first`;
+}
+
+/** a fresh mapping for `analysis:`, with the comments of the value it replaces —
+ *  the placeholder's line comment (`analysis: "" # to fill in`) stays on the
+ *  KEY's line: on the mapping it was printed after its last entry */
 function analysisMap(doc: Document, old: unknown): YAMLMap {
   const map = doc.createNode({}) as YAMLMap;
   const o = old as { comment?: string | null; commentBefore?: string | null } | undefined;
-  if (o?.comment) {
-    map.comment = o.comment;
+  // (a null's comment may run on over the comment lines that follow it: only
+  // the first line was on the key's). A placeholder with a comment above it,
+  // or under a key that has its own (`parse` gave it back to the key), was on
+  // a line of its own: its comment stays after those (review — they swapped).
+  const [first, ...more] = o?.comment ? o.comment.split("\n") : [];
+  const pair = (doc.contents as YAMLMap).items.find(
+    (p) => (isScalar(p.key) ? p.key.value : p.key) === "analysis"
+  );
+  const key = pair?.key as { comment?: string | null } | undefined;
+  if (first !== undefined && key && typeof key === "object" && !key.comment && !o?.commentBefore) {
+    key.comment = first;
+  } else if (first !== undefined) {
+    more.unshift(first);
   }
-  if (o?.commentBefore) {
-    map.commentBefore = o.commentBefore;
+  const before = [o?.commentBefore, ...more].filter((c) => c);
+  if (before.length) {
+    map.commentBefore = before.join("\n");
   }
   return map;
 }
@@ -1050,9 +1143,13 @@ function openAnalysis(doc: Document): void {
 export function addScoreboard(text: string, spec: ScoreboardSpec): string {
   const doc = parse(text);
   openAnalysis(doc);
+  if (analysisList(doc, "scoreboards").shared) {
+    throw new Error(analysisListShared("scoreboards"));
+  }
   const existing = doc.getIn(["analysis", "scoreboards"]);
   if (isSeq(existing)) {
-    for (const item of existing.items) {
+    for (const entry of existing.items) {
+      const item = resolvedItem(doc, entry); // `- *sb`: an entry through an alias is one too
       if (isMap(item) && item.get("name") === spec.name) {
         throw new Error(`scoreboard "${spec.name}" already exists in the configuration`);
       }
@@ -1301,11 +1398,14 @@ export function addCoverage(text: string, agent: string): string {
   // re-serialising a hand-formatted file is a phantom edit (the no-op invariant
   // every other mutation here keeps). Asked BEFORE `openAnalysis`, which
   // refuses a shared mapping: a gesture that writes nothing changes no key.
-  const before = doc.getIn(["analysis", "coverage"]);
-  if (isSeq(before) && before.items.some((item) => coversAgent(item, agent))) {
+  const before = analysisList(doc, "coverage");
+  if (before.list?.items.some((item) => coversAgent(resolvedItem(doc, item), agent))) {
     return text;
   }
   openAnalysis(doc);
+  if (before.shared) {
+    throw new Error(analysisListShared("coverage"));
+  }
   const existing = doc.getIn(["analysis", "coverage"]);
   if (isSeq(existing)) {
     existing.add(agent);
@@ -2894,6 +2994,7 @@ export function setProjectField(
   if (value === undefined || value === "") {
     doc.deleteIn(["project", field]);
   } else {
+    unquoteEmpty(doc.getIn(["project", field], true), value);
     doc.setIn(["project", field], value);
   }
   return doc.toString(TO_STRING);
@@ -3750,7 +3851,7 @@ export function collapseResets(text: string): string {
     map.active_low = only.get("active_low");
   }
   if (typeof name === "string" && name) {
-    doc.setIn(["dut", "reset"], name); // back to a PORT name
+    setNameIn(doc, ["dut", "reset"], name); // back to a PORT name
   }
   // an agent's `reset:` selects a domain — meaningless without a list
   const agents = doc.getIn(["agents"]);
@@ -4172,6 +4273,7 @@ function setScoreboardFieldRaw(
           item.delete("match_key");
         }
       } else {
+        unquoteEmpty(item.get(field, true), value);
         item.set(field, value);
         // adding a monitor makes the scoreboard two-stream, which a window cannot
         // be (1:1 vs N:1) — QuickUVM refuses the pair, so the window goes with it
@@ -4377,6 +4479,26 @@ export function setAgentPortWidth(
 }
 
 // ------------------------------------------------------------------ internal
+
+/**
+ * Sets a NAME over whatever the key holds. `setIn` keeps an existing scalar
+ * node and its style, and an empty string is always written quoted: "Set as
+ * DUT" over `dut.reset: ""` wrote `reset: "rst_n"` (the validation checklist
+ * of Dec 2026). The quotes of an empty value are the emptiness's, not the
+ * user's style, so they go with it; a name the user quoted stays quoted.
+ */
+function setNameIn(doc: Document, path: string[], value: string): void {
+  unquoteEmpty(doc.getIn(path, true), value);
+  doc.setIn(path, value);
+}
+
+/** drops the quote style of an empty scalar a text is about to be written
+ *  into (`setNameIn`; a mapping's own `set` keeps the node the same way) */
+function unquoteEmpty(node: unknown, value: unknown): void {
+  if (isScalar(node) && node.value === "" && typeof value === "string" && value !== "") {
+    node.type = undefined;
+  }
+}
 
 function setOrDelete(
   doc: Document,

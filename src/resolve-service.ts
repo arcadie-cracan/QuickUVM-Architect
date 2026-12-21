@@ -22,7 +22,7 @@ import * as path from "path";
 import * as vscode from "vscode";
 import { invokeQuickUvm } from "./generate";
 import { MIN_GENERATOR, parseGeneratorVersion } from "./quickuvm";
-import { parseResolved, type LiveResolve, type ResolvedConfig } from "./resolved";
+import { crashed, parseResolved, refusalReason, type LiveResolve, type ResolvedConfig } from "./resolved";
 
 /** a gesture waits for this answer: a Python that hangs must not hang it */
 const LIVE_RESOLVE_TIMEOUT_MS = 20000;
@@ -234,12 +234,12 @@ export class ResolveService implements vscode.Disposable {
         live = { resolved: null, why: "no-command" };
       } else if (r.enoent) {
         live = { resolved: null, why: "failed", detail: "quick-uvm could not be started" };
+      } else if (crashed(r.err)) {
+        // not a refusal: the remedy is not "fix the configuration"
+        live = { resolved: null, why: "failed", detail: refusalReason(r.err) };
       } else {
-        // pydantic prints the reason under an "Invalid config" heading: the
-        // first line that says something is the one to show
-        const lines = r.err.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-        const first = lines.find((l) => !/^(Error:|Traceback|\d+ validation error)/i.test(l)) ?? lines[0];
-        live = { resolved: null, why: "refused", detail: first?.slice(0, 240) };
+        // the reason, not the location line pydantic prints first (`refusalReason`)
+        live = { resolved: null, why: "refused", detail: refusalReason(r.err) };
       }
     } catch (e) {
       this.log.appendLine(`[resolve] the live text could not be resolved: ${String(e)}`);

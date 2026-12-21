@@ -370,6 +370,15 @@ designs — do not reintroduce the name collision.
   document its own `eol` decides (`docLineEnd`: an empty buffer has
   `files.eol`'s, CRLF on Windows, which no text can tell); a text equal to
   the old one is returned as it is (a mixed-ending file's no-op stayed one).
+  **A comment on a key's own line stays there** (`keepKeyLineComments`, in
+  yamlops' `parse`): the `yaml` library reads `agents: # c` above a block
+  value, or above a scalar on the next line, into the VALUE's
+  `commentBefore` — a comment written on the next line — and printed it
+  there, so every gesture moved it under its key (the checklist of Dec 2026,
+  on `analysis: "" # …`). Only the source text tells them apart; the first
+  line goes back to the key. A key followed by an anchor or a tag
+  (`k: &a # c`) is left to the library, and so is a NULL value's comment
+  that runs on over the next comment lines (the blank lines move with it).
 - `ConfigService.apply` must refresh SYNCHRONOUSLY (`await refresh()`): with a
   debounced refresh, `checkDut` read the old `current` right after "Set this
   module as DUT" and `createSubenv`/`createAgent` aborted silently (a real
@@ -1995,9 +2004,16 @@ designs — do not reintroduce the name collision.
   a value to the generator, never "a text"; an empty `!!str` value has a
   zero-length range, so the finding sits on the key; the message does not
   promise an inferred pair (a composition, a VIP, a replicated agent infer
-  nothing). Known and left: an alias on a CHILD of `analysis`
-  (`coverage: *c`) is written over by the add mutations, which then drop the
-  aliased entries.
+  nothing). An alias on a CHILD of `analysis` (`coverage: *c`), or a child
+  list another key aliases, is REFUSED by the add mutations with a sentence
+  (`analysisList`): read as "no list yet", it was written over and its entries
+  dropped (left open by that review, closed Dec 2026); an alias of a null or a
+  text holds no entry and is replaced, and an entry through an alias
+  (`- *a`) counts as one. The same class is still open elsewhere, found by
+  the review of that fix and left: `addProbe` over `probes: *p`, `addTest`
+  and `removeCoverage` on a list another key aliases (they change that key
+  too), `removeScoreboard` there (the library's "Unresolved alias"), and
+  `removeAgent`'s cascade through `coverage: *c` (skipped).
 
 - **The sequence library and the "Candy Lovers" series** (decision D28, Nov
   2026). An agent's `sequences:` and a test's `sequence:` have an editor (the
