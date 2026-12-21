@@ -861,6 +861,40 @@ function findingMessage(f: Finding): string {
       return p.where === "composed"
         ? vscode.l10n.t("Agent \"{0}\" has `replicas` / `instances`, and another bench composes this block: a composition carries one interface per block agent, whatever the block's own layout. quick-uvm refuses the parent. Take the replicas away, or do not compose this block.", String(p.agent))
         : vscode.l10n.t("Agent \"{0}\" has `replicas` / `instances` on a packaged bench: the packaged env package does not carry the per-replica components. quick-uvm refuses it. Switch the layout to flat, or take the replicas away.", String(p.agent));
+    case "replicas-refused":
+      switch (p.why) {
+        case "several":
+          return vscode.l10n.t("Agent \"{0}\" has `replicas`, and so does another agent: at most one agent of a bench may use `replicas`. quick-uvm refuses the configuration.", String(p.agent));
+        case "not-sole":
+          return vscode.l10n.t("Agent \"{0}\" has `replicas`, and the bench has other agents: a replicated agent must be the bench's only agent (the shared vectored DUT is not composed with other agents yet). quick-uvm refuses the configuration. Take the replicas away, or the other agents.", String(p.agent));
+        case "no-reset":
+          return vscode.l10n.t("Agent \"{0}\" has `replicas`, and the DUT has no reset port (or is combinational): a shared vectored DUT binds the testbench top's reset net. quick-uvm refuses the configuration. Take the replicas away, or give the DUT a reset port the top drives.", String(p.agent));
+        case "domains":
+          return vscode.l10n.t("Agent \"{0}\" has `replicas`, and the bench declares `clock:` / `reset:` lists: the shared-DUT array has one domain. quick-uvm refuses the configuration.", String(p.agent));
+        case "reset":
+          return vscode.l10n.t("Agent \"{0}\" has `replicas`, and the testbench top does not drive the reset: a shared vectored DUT binds the top's reset net. quick-uvm refuses the configuration. Give the bench `reset: {external: true}`.", String(p.agent));
+        case "inouts":
+          return vscode.l10n.t("Agent \"{0}\" has `replicas` and `inouts`: quick-uvm does not support the two together yet, and refuses the configuration.", String(p.agent));
+        case "coverage":
+          return vscode.l10n.t("Agent \"{0}\" has `replicas`, and the bench declares `analysis.coverage`: quick-uvm does not wire coverage next to replicas yet, and refuses the configuration.", String(p.agent));
+        case "scoreboard":
+          return vscode.l10n.t("Agent \"{0}\" has `replicas`, and a scoreboard is not a plain single-stream one (a monitor, a window, a match, a match_key or a max_latency): quick-uvm refuses the configuration.", String(p.agent));
+        default:
+          return vscode.l10n.t("Agent \"{0}\" has `replicas`, and the bench has other agents: a replicated agent must be the bench's only agent (the shared vectored DUT is not composed with other agents yet). quick-uvm refuses the configuration. Take the replicas away, or the other agents.", String(p.agent));
+      }
+    case "reset-port-refused":
+      switch (p.why) {
+        case "not-input":
+          return vscode.l10n.t("Agent \"{0}\": `reset_port` is not one of its input ports. quick-uvm refuses the configuration.", String(p.agent));
+        case "external":
+          return vscode.l10n.t("Agent \"{0}\" drives the reset through `reset_port`, and `reset: {external: true}` says the testbench top drives it: quick-uvm refuses the configuration. Remove the agent's `reset_port` (the top drives the reset), or remove `external: true` and name that port in `dut.reset` (the agent drives it).", String(p.agent));
+        case "lists":
+          return vscode.l10n.t("Agent \"{0}\" has `reset_port`, and the bench declares `clock:` / `reset:` lists: quick-uvm does not support the two together yet, and refuses the configuration.", String(p.agent));
+        case "active-low":
+          return vscode.l10n.t("Agent \"{0}\" has `reset_port_active_low` without `reset_port`: quick-uvm refuses the configuration.", String(p.agent));
+        default:
+          return vscode.l10n.t("Agent \"{0}\": `reset_port` is not one of its input ports. quick-uvm refuses the configuration.", String(p.agent));
+      }
     case "composition-refused": {
       const names = String(p.names ?? "");
       if (p.what === "idle") {

@@ -28,6 +28,8 @@ import {
   resetDriver as resetDriverOf,
   ownAgentNames,
   ownNamesBlocker,
+  REPLICAS_WHY,
+  replicasRefusal,
   replicasWherePackaged,
   sameFileName,
   type AgentFileName,
@@ -39,8 +41,10 @@ export {
   compositionViolations,
   autoVseqOffBlocker,
   replicasForbids,
+  replicasRefusal,
   replicasWherePackaged,
   replicatedAgents,
+  resetPortRefusals,
   compositionClockUnitMismatch,
   compositionGeneratedNames,
   compositionIdleTests,
@@ -490,8 +494,8 @@ export function createAgent(text: string, spec: AgentSpec): string {
     doc.setIn(["agents"], seq);
   }
   // a C scoreboard may already name this agent as its source: the bridge
-  // carries that agent's fields
-  return cGuarded(text, doc.toString(TO_STRING));
+  // carries that agent's fields; a replicated agent must stay the only one
+  return packagedReplicasGuarded(text, cGuarded(text, doc.toString(TO_STRING)));
 }
 
 /**
@@ -1145,20 +1149,51 @@ function cGuarded(text: string, out: string): string {
 
 /**
  * The result of an edit, once it puts no NEW replicated agent on a packaged
- * bench (`replicasWherePackaged`; QuickUVM#125, refused by 1.4.0). Same rule as
- * the other walls: what was already there (by hand) does not stop an edit, and
- * the repair — `replicas` back to 1, `layout` back to flat — is never refused.
+ * bench (`replicasWherePackaged`; QuickUVM#125, refused by 1.4.0) and breaks no
+ * NEW rule of `replicasRefusal` (quick-uvm 1.6.0's `validate_replicas`: the
+ * only agent, no domain lists, a top-driven reset, …; the checklist of Dec
+ * 2026, B3.3). Same rule as the other walls: what was already there (by hand)
+ * does not stop an edit — judged by agent and reason — and the repair
+ * (`replicas` back to 1, `layout` back to flat, the second agent removed) is
+ * never refused.
  */
 function packagedReplicasGuarded(text: string, out: string): string {
   if (out === text || !out.includes("replicas")) {
     return out;
   }
-  const had = new Set(replicasWherePackaged(configOf(parse(text))));
-  const fresh = replicasWherePackaged(configOf(parse(out))).filter((a) => !had.has(a));
+  const before = configOf(parse(text));
+  const after = configOf(parse(out));
+  const had = new Set(replicasWherePackaged(before));
+  const fresh = replicasWherePackaged(after).filter((a) => !had.has(a));
   if (fresh.length) {
     throw new Error(
       `\`replicas\` on agent${fresh.length > 1 ? "s" : ""} ${fresh.map((a) => `"${a}"`).join(", ")} needs the flat layout — the packaged env does not carry the per-replica components (quick-uvm refuses it)`
     );
+  }
+  // A refusal is "introduced" when the file had none, or when the edit ADDS a
+  // replicated agent or an agent. Compared reason against reason, the repair of
+  // two replicated agents — one taken back to 1 — moved the file from
+  // "several" to "not-sole" and was refused (review of the checklist fixes; the
+  // C predictor's lesson, item (15) of the sequence-library pitfall).
+  const now = replicasRefusal(after);
+  if (now) {
+    const was = replicasRefusal(before);
+    const count = (v: unknown): number =>
+      typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
+    const replicated = (c: QuvmConfig): Set<string> =>
+      new Set(
+        (Array.isArray(c.agents) ? c.agents : [])
+          .filter((a) => a && typeof a === "object" && count(a.replicas) > 1)
+          .map((a) => String(a.name))
+      );
+    const size = (c: QuvmConfig): number => (Array.isArray(c.agents) ? c.agents.length : 0);
+    const had = replicated(before);
+    const adds = [...replicated(after)].some((a) => !had.has(a)) || size(after) > size(before);
+    if (was === null || adds) {
+      throw new Error(
+        `\`replicas\` on agent "${now.agent}": ${REPLICAS_WHY[now.why]} (quick-uvm refuses it)`
+      );
+    }
   }
   return out;
 }
@@ -1428,14 +1463,14 @@ export function addVirtualSequence(text: string, spec: VseqSpec): string {
     );
   }
   const existing = doc.getIn(["virtual_sequences"]);
-  if (isSeq(existing)) {
-    for (const item of existing.items) {
-      if (isMap(item) && item.get("name") === spec.name) {
-        throw new Error(
-          `virtual sequence "${spec.name}" already exists in the configuration`
-        );
-      }
-    }
+  const twin = sameFileEntry(existing, spec.name);
+  if (twin === spec.name) {
+    throw new Error(`virtual sequence "${spec.name}" already exists in the configuration`);
+  }
+  if (twin !== null) {
+    throw new Error(
+      `virtual sequence "${twin}" already exists — "${spec.name}" differs from it only by letter case, and the two are one file on Windows and macOS`
+    );
   }
   const entry: Record<string, unknown> = {
     name: spec.name,
@@ -2118,10 +2153,33 @@ function registerModelNames(cfg: QuvmConfig): string[] {
 }
 
 /** the agent whose library has a sequence `name`, or null */
+/**
+ * The agent whose library has a sequence of this name, or null. Compared
+ * without letter case (`sameFileName`): every class is written to the file
+ * named after it, and quick-uvm 1.6.0 refuses two names that are one file on
+ * Windows and macOS, on every platform (QuickUVM#129). "Add test" accepted
+ * `One_Bean` next to the sequence `one_bean`, and the generation was refused
+ * (the checklist of Dec 2026, A1.13).
+ */
 function librarySequenceOwner(doc: Document, name: string): string | null {
   for (const a of agentsOf(doc) ?? []) {
-    if (sequencesOf(a).some((s) => s.name === name)) {
+    if (sequencesOf(a).some((s) => typeof s.name === "string" && sameFileName(s.name, name))) {
       return a.name ?? "?";
+    }
+  }
+  return null;
+}
+
+/** the name in a list of `{name}` entries that is this one's file, letter case
+ *  apart (`sameFileName`), or null */
+function sameFileEntry(list: unknown, name: string): string | null {
+  if (!isSeq(list)) {
+    return null;
+  }
+  for (const item of list.items) {
+    const n = isMap(item) ? item.get("name") : undefined;
+    if (typeof n === "string" && sameFileName(n, name)) {
+      return n;
     }
   }
   return null;
@@ -2854,7 +2912,7 @@ const TEST_DEFAULTS: Record<TestField, string | number> = {
  *  (and a declared test colliding with a generated one). */
 export function addTest(text: string, name: string): string {
   const doc = parse(text);
-  if (registerModelNames((doc.toJS() as QuvmConfig | null) ?? {}).includes(name)) {
+  if (registerModelNames((doc.toJS() as QuvmConfig | null) ?? {}).some((n) => sameFileName(n, name))) {
     // e.g. `reg_test`: the generated register test is a class of that name
     throw new Error(`"${name}" is a class the register model brings into the bench — choose another test name`);
   }
@@ -2864,12 +2922,14 @@ export function addTest(text: string, name: string): string {
     );
   }
   const existing = doc.getIn(["tests"]);
-  if (isSeq(existing)) {
-    for (const item of existing.items) {
-      if (isMap(item) && item.get("name") === name) {
-        throw new Error(`test "${name}" already exists in the configuration`);
-      }
-    }
+  const twin = sameFileEntry(existing, name);
+  if (twin === name) {
+    throw new Error(`test "${name}" already exists in the configuration`);
+  }
+  if (twin !== null) {
+    throw new Error(
+      `test "${twin}" already exists — "${name}" differs from it only by letter case, and the two are one file on Windows and macOS`
+    );
   }
   const node = doc.createNode({ name }) as YAMLMap;
   node.flow = true; // one line: `- { name: smoke_test }`

@@ -266,6 +266,36 @@ export function decosFromFindings(
         out.push({ scope: "agent", agent, severity: f.severity, message: msg, fixes: [] });
         break;
       }
+      case "replicas-refused": {
+        const why: Record<string, string> = {
+          several: "at most one agent of a bench may use replicas",
+          "not-sole": "a replicated agent must be the bench's only agent",
+          domains: "replicas is not supported with clock: / reset: lists",
+          reset: "replicas needs the reset driven by the testbench top (reset: {external: true})",
+          "no-reset": "replicas needs a DUT with a reset port driven by the testbench top, and this DUT has none",
+          inouts: "replicas does not support inouts yet",
+          coverage: "replicas does not wire coverage yet",
+          scoreboard: "next to replicas a scoreboard must be a plain single-stream one",
+        };
+        const msg = text(
+          `agent "${agent}" is replicated: ${why[String(f.params.why)] ?? "the bench breaks a rule of replicas"} — quick-uvm refuses the configuration`
+        );
+        out.push({ scope: "agent", agent, severity: f.severity, message: msg, fixes: [] });
+        break;
+      }
+      case "reset-port-refused": {
+        const why: Record<string, string> = {
+          "not-input": "its reset_port is not one of its input ports",
+          external: "it drives the reset through reset_port, and reset: {external: true} says the testbench top drives it",
+          lists: "reset_port is not supported with clock: / reset: lists",
+          "active-low": "reset_port_active_low needs a reset_port",
+        };
+        const msg = text(
+          `agent "${agent}": ${why[String(f.params.why)] ?? "its reset_port is refused"} — quick-uvm refuses the configuration`
+        );
+        out.push({ scope: "agent", agent, severity: f.severity, message: msg, fixes: [] });
+        break;
+      }
       case "composition-refused": {
         // the bench's, not an element's: on the Env box
         const what = String(f.params.what);

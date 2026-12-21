@@ -13,9 +13,11 @@ import {
   compositionClockUnitMismatch,
   compositionIdleTests,
   compositionVseqNameClashes,
+  replicasRefusal,
   replicasWherePackaged,
   replicatedAgents,
   resetDriver,
+  resetPortRefusals,
   enumClashes,
   isCrossBlockSb,
   ownNamesBlocker,
@@ -86,6 +88,19 @@ export type FindingKind =
    *  (QuickUVM#125); 1.3.0 generated a bench that did not compile. On the agent's
    *  `replicas` / `instances` key. No repair: the way out is a choice. */
   | "replicas-packaged"
+  /** an agent with `replicas` > 1 breaks a rule of quick-uvm 1.6.0's
+   *  `validate_replicas` other than the packaged layout's — {agent, why}
+   *  (`ReplicasWhy`): the bench's only agent, no domain lists, a top-driven
+   *  reset, no inouts, no coverage, plain scoreboards (`replicasRefusal`). On
+   *  the agent's `replicas` key. No repair: the way out is a choice. Found by
+   *  the validation checklist of Dec 2026 (B3.3). */
+  | "replicas-refused"
+  /** an agent's `reset_port` that quick-uvm 1.6.0 refuses — {agent, why}
+   *  (`ResetPortWhy`): not one of its input ports, next to
+   *  `reset: {external: true}`, next to domain lists, or a
+   *  `reset_port_active_low` without `reset_port` (`resetPortRefusals`). On
+   *  that key. No repair. Found by the checklist of Dec 2026 (C3.6). */
+  | "reset-port-refused"
   /** two agents name one `interface` or one `sequence_item` — {agent, field,
    *  name, otherAgent, repair? | blocked, otherName?, caseOnly?}, on the LATER
    *  agent. quick-uvm writes one file per name, so the two are one file, and
@@ -429,6 +444,37 @@ export function checkConfig(
         span: spanOf(node) ?? spanOf(ydoc.getIn(["agents", at, "name"], true)),
         severity: "error",
         params: { agent, where: composed.includes(agent) ? "composed" : "packaged" },
+      });
+    }
+  }
+  // the other rules of quick-uvm's `validate_replicas` (the checklist of Dec
+  // 2026, B3.3): `replicas` next to a second agent was written without a word
+  if (!usesMerge) {
+    const refusal = replicasRefusal(rawCfg);
+    // (an agent with no name is refused by the generator for that, first)
+    if (refusal && refusal.agent && !replicasWherePackaged(cfg).includes(refusal.agent)) {
+      const at = refusal.index;
+      findings.push({
+        kind: "replicas-refused",
+        span:
+          spanOf(ydoc.getIn(["agents", at, "replicas"], true)) ??
+          spanOf(ydoc.getIn(["agents", at, "name"], true)),
+        severity: "error",
+        params: { agent: refusal.agent, why: refusal.why },
+      });
+    }
+  }
+  // an agent-driven reset quick-uvm refuses (the checklist of Dec 2026, C3.6)
+  if (!usesMerge) {
+    for (const r of resetPortRefusals(cfg)) {
+      const key = r.why === "active-low" ? "reset_port_active_low" : "reset_port";
+      findings.push({
+        kind: "reset-port-refused",
+        span:
+          spanOf(ydoc.getIn(["agents", r.index, key], true)) ??
+          spanOf(ydoc.getIn(["agents", r.index, "name"], true)),
+        severity: "error",
+        params: { agent: r.agent, why: r.why },
       });
     }
   }

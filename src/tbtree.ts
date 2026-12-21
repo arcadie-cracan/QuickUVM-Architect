@@ -6,7 +6,7 @@
 import * as vscode from "vscode";
 import { genElementUri } from "./tbdecorations";
 import type { QuvmConfig } from "./quickuvm";
-import { buildVTree, VNode } from "./tbtree-build";
+import { buildVTree, VNode, generationContext, referencedAgents } from "./tbtree-build";
 
 export type { VNode };
 
@@ -19,6 +19,8 @@ export class VerificationProvider
   private roots: VNode[] = [];
   private byFocus = new Map<string, VNode>();
   private byIdent = new Map<string, VNode>();
+  /** the agents consumed by reference (`from_vip`, `referencedAgents`) */
+  private referenced = new Set<string>();
 
   /** docs/07 line 1+2 — the generation state, so a row's contextValue can carry it
    *  (`…-missing` / `…-stale` / `…-ok`) and the inline action can be Generate,
@@ -41,6 +43,7 @@ export class VerificationProvider
     this.roots = built.roots;
     this.byFocus = built.byFocus;
     this.byIdent = built.byIdent;
+    this.referenced = referencedAgents(config);
     this.changeEmitter.fire();
   }
 
@@ -81,32 +84,14 @@ export class VerificationProvider
     // the file decoration.
     const elementId = node.id.replace(/^v:/, "");
     item.resourceUri = genElementUri(elementId);
-    // docs/07 line 2 — mark the generatable elements so the item actions can target
-    // them (agents, scoreboards, probes, vsqr; NOT the agent-internal leaves
-    // `agent:<name>:u.driver`, which have a second colon). The contextValue carries
-    // the generation STATE too, so the inline action matches what is actually to be
-    // done: `-missing` -> Generate (▶), `-stale` -> Regenerate (⟳), `-ok` -> none.
-    const kind = /^agent:[^:]+$/.test(elementId)
-      ? "agent"
-      : /^sb:/.test(elementId)
-        ? "sb"
-        : elementId === "probes"
-          ? "probes"
-          : elementId === "vsqr"
-            ? "vsqr"
-            : null;
-    if (kind) {
-      // `new` and `missing` share the Generate action (generateItem saves the
-      // document first, so an unsaved element generates fine); they are kept apart
-      // so the row can say WHICH it is.
-      const state = this.unsaved().has(elementId)
-        ? "new"
-        : this.missing().has(elementId)
-          ? "missing"
-          : this.stale().has(elementId)
-            ? "stale"
-            : "ok";
-      item.contextValue = `vgen-${kind}-${state}`;
+    // docs/07 line 2 — the generation actions of the row (`generationContext`)
+    const context = generationContext(
+      elementId,
+      { unsaved: this.unsaved(), missing: this.missing(), stale: this.stale() },
+      this.referenced
+    );
+    if (context) {
+      item.contextValue = context;
     }
     item.command = {
       command: "quickuvm.revealTbComponent",

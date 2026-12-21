@@ -224,8 +224,25 @@ export class Actions {
       return;
     }
     const created = this.config.justCreated;
-    if (await this.config.apply((t) => ops.setDut(t, spec))) {
-      this.log.appendLine(`[actions] setDut ${inst.module} -> ${uri.fsPath}`);
+    const applied = await this.config.apply((t) => ops.setDut(t, spec));
+    // An intact shell is left as it is: `setDut` returns the same text, `apply`
+    // writes nothing and answers false — and the clock and reset the user just
+    // picked were dropped without a word (the message below sat inside the
+    // `if (applied)`). A REFUSED mutation answers false too, so "nothing to
+    // write" is asked of the mutation itself (validation, Dec 2026, B7.1).
+    let unchanged = false;
+    if (!applied) {
+      try {
+        const text = await this.config.readText();
+        unchanged = ops.setDut(text, spec) === text;
+      } catch {
+        unchanged = false;
+      }
+    }
+    if (applied || unchanged) {
+      if (applied) {
+        this.log.appendLine(`[actions] setDut ${inst.module} -> ${uri.fsPath}`);
+      }
       if ((this.config.current.subenvs?.length ?? 0) >= 2) {
         // the clock and the reset just picked were NOT written: the top of a
         // composition stays the shell (`setDut`), and a gesture that drops an
@@ -1249,6 +1266,19 @@ export class Actions {
   }
 
   /** a unique name for a new entry (`base`, then `base2`, `base3`…) */
+  /** is `v` in `names`, letter case apart? A test, a sequence or a virtual
+   *  sequence is a FILE named after it, and quick-uvm 1.6.0 refuses two names
+   *  that are one file on Windows and macOS (QuickUVM#129) */
+  private static hasFileName(names: ReadonlySet<string | undefined>, v: string): boolean {
+    const low = v.toLowerCase();
+    for (const n of names) {
+      if (typeof n === "string" && n.toLowerCase() === low) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private static uniqueName(base: string, taken: Set<string>): string {
     if (!taken.has(base)) {
       return base;
@@ -1690,13 +1720,13 @@ export class Actions {
       validateInput: (v) =>
         !SV_IDENT_RE.test(v)
           ? vscode.l10n.t("invalid SystemVerilog identifier")
-          : taken.has(v)
+          : Actions.hasFileName(taken, v)
             ? vscode.l10n.t("a virtual sequence with this name already exists")
-            : librarySequences.has(v)
+            : Actions.hasFileName(librarySequences, v)
               ? vscode.l10n.t(
                   "a sequence has this name — a virtual sequence and a sequence are both classes"
                 )
-              : generated.has(v)
+              : Actions.hasFileName(generated, v)
                 ? vscode.l10n.t(
                     "another generated file of this composition has this name — a composition is one folder and one name space"
                   )
@@ -2457,9 +2487,9 @@ export class Actions {
       validateInput: (v) =>
         !SV_IDENT_RE.test(v)
           ? vscode.l10n.t("SV identifier")
-          : taken.has(v)
+          : Actions.hasFileName(taken, v)
             ? vscode.l10n.t("a test with this name already exists")
-            : sequences.has(v)
+            : Actions.hasFileName(sequences, v)
               ? vscode.l10n.t("a sequence has this name — a test and a sequence are both classes")
               : undefined,
     });

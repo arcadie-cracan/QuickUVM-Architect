@@ -463,7 +463,11 @@ designs — do not reintroduce the name collision.
   bench): a check that cannot see the thing proves nothing. (c) **The
   shell has more than one way out**: `setDut` wrote the clock and the reset
   back on a composed top (it keeps the shell now, and the host says the
-  answers were not written); `setBenchField("layout", "flat")` passed the
+  answers were not written — on an INTACT shell too: there `setDut` returns
+  the same text, `apply` answers false as it does for a refusal, and the
+  message sat inside `if (applied)`; the host asks the mutation whether there
+  was nothing to write — the validation checklist of Dec 2026, B7.1);
+  `setBenchField("layout", "flat")` passed the
   mutation. A wall around a SHAPE lists every mutation that writes any key of
   the shape, not only those that add the forbidden things. (d) The shell comes
   with the SECOND block (`shellTop`): at one block it threw the reset and its
@@ -609,6 +613,11 @@ designs — do not reintroduce the name collision.
   `<top>_vseq` are `aggregate`, a `from_vip` agent has no file in the bench,
   and a flat bench's automatic sequence is `vseq:<dut>_vseq` — declared as
   `vseq:auto`, which no manifest says, each was ● for ever on a saved file.
+  For the same reason a `from_vip` agent's row in Verification Hierarchy has
+  no generation actions (`generationContext` / `referencedAgents`,
+  `src/tbtree-build.ts`, `test:tbtree`): "Regenerate This Item" was offered
+  there and failed with a message that blamed the generator's version (the
+  checklist of Dec 2026, D3.10).
   **`replicas` / `instances` need the FLAT env** (QuickUVM#125; 1.4.0
   refuses, 1.3.0 exits 0 with an env package that includes the single
   scoreboard's files it never wrote — a rule on every generator, so no
@@ -617,7 +626,24 @@ designs — do not reintroduce the name collision.
   and `addVipAgent`; `layoutBlockers` names it; `replicas-packaged` reports
   it, and a replicated agent in a block a parent composes (`composedChild`,
   which the host now also computes for a file with a replicated agent);
-  scenario 23 of `test:e2e`. Still open, by decision: a stale local copy of
+  scenario 23 of `test:e2e`. **The other rules of quick-uvm 1.6.0's
+  `validate_replicas`** (the checklist of Dec 2026, B3.3: `replicas` next to a
+  second agent was written without a word, then refused at generate) are
+  `replicasRefusal` (`src/quickuvm.ts`, the FIRST rule broken, as the
+  generator stops there): at most one replicated agent; it is the bench's
+  ONLY agent; no clock / reset lists; a top-driven reset (`resetDriver` =
+  `top` — `no-reset` apart from `reset`, because `external: true` is no way
+  out without a reset port or on a combinational DUT); no inouts; no
+  `analysis.coverage`; plain single-stream scoreboards. Each was asked of the
+  generator (scenario 25). The wall is `packagedReplicasGuarded`, applied in
+  `createAgent` too, and it refuses only what an edit ADDS — a replicated
+  agent or an agent — or a refusal on a file that had none: judged reason
+  against reason, the repair of TWO replicated agents (one back to 1) moved
+  the file from `several` to `not-sole` and was refused (review). The
+  finding is `replicas-refused` (not on a packaged agent — `replicas-packaged`
+  says it first — nor on a nameless one, nor on a composition, left to its
+  walls); the Replicas field's reason is `replicasForbids(config, agent)`.
+  Still open, by decision: a stale local copy of
   a VIP agent (refused by 1.4.0 at `generate`, with a message that names the
   file) is not known to Architect — knowing it means comparing the copy with
   the VIP's manifest, which the generator does authoritatively at the moment
@@ -734,7 +760,19 @@ designs — do not reintroduce the name collision.
   for a combinational DUT, `kind: selftest|vip`, any subsystem top (pure or
   hybrid — the generator neither infers nor refuses there), a bench with no
   agent yet (the generator's refusal needs agents), and a bench with a
-  `from_vip` agent. `setResetDomainField` and `clearDutReset`
+  `from_vip` agent. **An agent-driven reset the generator refuses** is
+  `reset-port-refused` (`resetPortRefusals`, `src/quickuvm.ts`; the checklist
+  of Dec 2026, C3.6): a `reset_port` that is not one of the agent's inputs,
+  one next to `reset: {external: true}` WRITTEN (an unset `external` is not
+  inferred next to a `reset_port`), one next to domain lists, a
+  `reset_port_active_low` alone — each a refusal of quick-uvm 1.6.0
+  (scenario 25). `resetDriver` answers `top` the moment `external` is
+  truthy, so `reset-undriven` never saw the first of them, and the "Driven
+  by" row and the Signals view still say "the top" there: the finding is
+  what says the file is refused. Its advice is "remove the agent's
+  `reset_port`, or remove `external: true` and name that port in
+  `dut.reset`" — removing `external` alone leaves a reset nobody drives
+  (review). `setResetDomainField` and `clearDutReset`
   return the ORIGINAL text on a no-op. Consequence for fixtures: a test config
   that is not about the reset says `reset: ''` (`test:configcheck`). (6)
   `test:e2e` lints every generated top (`lintDutConnections`: each signal
@@ -2310,7 +2348,11 @@ designs — do not reintroduce the name collision.
   source wider than 64 bits is refused by the generator and not seen here
   (the width is in the VIP's manifest). (12) **The name walls are not the
   generator's rule, only near it.** Sequence names are compared without
-  letter case now. Known and left: they refuse names 1.6.0 accepts (a
+  letter case now — and since the checklist of Dec 2026 (A1.13) so are a
+  test's and a virtual sequence's against the library sequences and against
+  each other (`librarySequenceOwner`, `sameFileEntry`, the host's input boxes
+  through `Actions.hasFileName`): `One_Bean` next to the sequence `one_bean`
+  was accepted and the generation refused. Known and left: they refuse names 1.6.0 accepts (a
   sequence `cmd_if` or `a_pkg` is a `.svh` beside a `.sv` — another name is
   always free), and they miss some it refuses (`addTest("a_driver")`, an
   agent `cmd` next to a test `cmd_seq`, a virtual sequence named like a

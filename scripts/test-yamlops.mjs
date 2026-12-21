@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import esbuild from "esbuild";
+import YAML from "yaml";
 
 const outDir = mkdtempSync(join(tmpdir(), "quickuvm-yamlops-"));
 const outFile = join(outDir, "yamlops.mjs");
@@ -2583,6 +2584,17 @@ test("removeAgentSequence: the cascade (nested steps, vseq steps, test selectors
   assert.equal(ops.parseQuvm(last).virtual_sequences.find((v) => v.name === "v_mixed").body.length, 1);
 });
 
+/** `replicas: 2` written BY HAND on an agent: on a bench with a second agent
+ *  the gesture refuses it (quick-uvm 1.6.0 does, `replicasRefusal`), and the
+ *  tests below need the shape to ask the OTHER walls about it */
+function byHandReplicas(text, agent) {
+  const doc = YAML.parseDocument(text);
+  const list = doc.get("agents");
+  const entry = list.items.find((a) => a.get("name") === agent);
+  entry.set("replicas", 2);
+  return doc.toString();
+}
+
 test("setTestSequence: exclusive with vseq, the walls of the selector, the no-op invariant", () => {
   let t = ops.addAgentSequence(seqBench(), "a", { name: "one", kind: "random" });
   t = ops.addAgentSequence(t, "a", { name: "box", kind: "nested", steps: ["one"] });
@@ -2610,7 +2622,7 @@ test("setTestSequence: exclusive with vseq, the walls of the selector, the no-op
   assert.throws(() => ops.setTestSequence(t, "t1", { agent: "a", name: "one", count: 0 }), />= 1/);
   const passive = ops.setAgentActive(t, "a", false);
   assert.throws(() => ops.setTestSequence(passive, "t1", { agent: "a", name: "one" }), /passive agent/);
-  const replicated = ops.setAgentField(t, "a", "replicas", 2);
+  const replicated = byHandReplicas(t, "a");
   assert.throws(() => ops.setTestSequence(replicated, "t1", { agent: "a", name: "one" }), /replicated/);
   const responder = ops.setAgentField(t, "a", "mode", "responder");
   assert.throws(() => ops.setTestSequence(responder, "t1", { agent: "a", name: "one" }), /responder/);
@@ -2648,7 +2660,7 @@ test("C predictor: legal on the bench's only single-stream scoreboard — every 
   assert.throws(() => ops.setScoreboardField(two, "sb2", "reference_model.language", "c"), /only scoreboard/);
   // the other shapes QuickUVM refuses
   assert.match(blocker(ops.setScoreboardField(one, "sb1", "monitor", "b"), "sb1"), /two-stream/);
-  assert.match(blocker(ops.setAgentField(one, "b", "replicas", 2), "sb1"), /replicated/);
+  assert.match(blocker(byHandReplicas(one, "b"), "sb1"), /replicated/);
   const wide = ops.setAgentPortWidth(one, "a", "x", 65);
   assert.match(blocker(wide, "sb1"), /at most 64 bits/);
   assert.equal(blocker(ops.setAgentPortWidth(one, "a", "x", 64), "sb1"), null);
@@ -2839,7 +2851,7 @@ test("review 2: a C scoreboard already in violation can be repaired one wall at 
   // two-stream AND a replicated agent: clearing the monitor uncovers the next reason
   let t = ops.addScoreboard(seqBench(), { name: "sb1", source: "a", monitor: "b" });
   t = t.replace("{ name: sb1, source: a, monitor: b }", "{ name: sb1, source: a, monitor: b, reference_model: { language: c } }");
-  t = ops.setAgentField(t, "b", "replicas", 2);
+  t = byHandReplicas(t, "b");
   const cleared = ops.setScoreboardField(t, "sb1", "monitor", "");
   assert.equal(ops.parseQuvm(cleared).analysis.scoreboards[0].monitor, undefined);
   const aliased = [
@@ -3290,10 +3302,12 @@ test("composition: a gesture that adds such a thing to a bench that already is a
     (t) => ops.addRegress(t),
     (t) => ops.addClockDomain(t, "clk2"),
     (t) => ops.addResetDomain(t, "rst2_n"),
-    (t) => ops.setAgentField(t, "cmd", "replicas", 2),
   ]) {
     assert.notEqual(edit(bench), bench);
   }
+  // replicas next to a second agent is refused on any bench — by another rule
+  // (quick-uvm 1.6.0: "must be the SOLE agent", `replicasRefusal`)
+  assert.throws(() => ops.setAgentField(bench, "cmd", "replicas", 2), /must be the bench's only agent/);
 });
 
 test("composition: a top that already has such things is edited and repaired one step at a time", () => {
@@ -3837,6 +3851,103 @@ test("vipResetConflict: a VIP and its consumer agree on the reset, both ways and
   assert.equal(ops.vipAgentConfig("agents: [", "io"), null);
 });
 
+
+// the shapes of the validation checklist of Dec 2026, each asked of quick-uvm
+// 1.6.0 (scenario 25 of test:e2e holds the generator's side)
+const qBench = (dut = "dut: {name: pipe, clock: clk, reset: rst_n}\nreset: {external: true}\n") =>
+  `project: {name: pipe}\nclock: {period: 10, unit: ns}\ntests: [{name: t1}]\n${dut}`;
+const qAgent = (name, extra = "", ports = null) =>
+  `  - name: ${name}\n    interface: ${name}_if\n    sequence_item: ${name}_item\n${extra}    ports:\n      ${
+    ports ?? `inputs: [{name: d_${name}, width: 8}]\n      outputs: [{name: q_${name}, width: 8, randomize: false}]`
+  }\n`;
+
+test("replicasRefusal (checklist B3.3): quick-uvm 1.6.0's validate_replicas, rule by rule, the first one", () => {
+  const r = (text) => ops.replicasRefusal(ops.parseQuvm(text));
+  const rep = (n) => qAgent(n, "    replicas: 2\n");
+  assert.equal(r(qBench() + "agents:\n" + rep("a")), null, "alone, top-driven reset: generates");
+  assert.equal(r(qBench("dut: {name: pipe, clock: clk, reset: rst_n}\n") + "agents:\n" + rep("a")), null, "an unset external is the top's reset");
+  assert.equal(r(qBench() + "agents:\n" + rep("a") + "analysis: {scoreboards: [{name: s, source: a}]}\n"), null, "a plain scoreboard");
+  assert.deepEqual(r(qBench() + "agents:\n" + rep("a") + qAgent("b")), { agent: "a", index: 0, why: "not-sole" });
+  assert.deepEqual(r(qBench() + "agents:\n" + rep("a") + rep("b")), { agent: "a", index: 0, why: "several" });
+  assert.deepEqual(r(qBench("dut: {name: pipe, clock: clk, reset: ''}\n") + "agents:\n" + rep("a")), { agent: "a", index: 0, why: "no-reset" });
+  // a reset port the top does not drive: `external: true` is the way out
+  assert.deepEqual(r(qBench("dut: {name: pipe, clock: clk, reset: rst_n}\nreset: {external: false}\n") + "agents:\n" + rep("a")), { agent: "a", index: 0, why: "reset" });
+  assert.deepEqual(r(qBench("dut: {name: pipe, combinational: true, reset: ''}\n") + "agents:\n" + rep("a")), { agent: "a", index: 0, why: "no-reset" });
+  assert.deepEqual(r(qBench() + "agents:\n" + rep("a") + "analysis: {coverage: [a]}\n"), { agent: "a", index: 0, why: "coverage" });
+  assert.deepEqual(r(qBench() + "agents:\n" + rep("a") + "analysis: {scoreboards: [{name: s, source: a, max_latency: 4}]}\n"), { agent: "a", index: 0, why: "scoreboard" });
+  assert.deepEqual(
+    r(qBench() + "agents:\n" + qAgent("a", "    replicas: 2\n", "inputs: [{name: d_a, width: 8}]\n      inouts: [{name: io_a, width: 1}]")),
+    { agent: "a", index: 0, why: "inouts" }
+  );
+  assert.deepEqual(
+    r(qBench("dut: {name: pipe, clock: clk, reset: rst_n}\n") + "clock: [{name: clk, period: 10}]\nreset: [{name: rst_n, clock: clk}]\nagents:\n" + rep("a")),
+    { agent: "a", index: 0, why: "domains" }
+  );
+  // read the generator's way: "2" is 2; replicas 1 is no replica
+  assert.deepEqual(r(qBench() + "agents:\n" + qAgent("a", "    replicas: \"2\"\n") + qAgent("b")), { agent: "a", index: 0, why: "not-sole" });
+  assert.equal(r(qBench() + "agents:\n" + qAgent("a", "    replicas: 1\n") + qAgent("b")), null);
+  for (const junk of [null, {}, { agents: 5 }, { agents: [null, { replicas: 2 }] }, { agents: [{ replicas: 2, ports: 5 }], analysis: 5 }]) {
+    assert.doesNotThrow(() => ops.replicasRefusal(junk), JSON.stringify(junk));
+  }
+});
+
+test("replicas (checklist B3.3): the wall refuses what it introduces, the repair goes through, and the panel says why", () => {
+  const two = qBench() + "agents:\n" + qAgent("a") + qAgent("b");
+  assert.throws(() => ops.setAgentField(two, "a", "replicas", 2), /must be the bench's only agent/);
+  const alone = ops.setAgentField(qBench() + "agents:\n" + qAgent("a"), "a", "replicas", 2);
+  assert.equal(ops.parseQuvm(alone).agents[0].replicas, 2);
+  // a second agent next to the replicated one: refused where it is created
+  assert.throws(() => ops.createAgent(alone, { name: "b", inputs: [{ name: "d_b", width: 8 }], outputs: [] }), /must be the bench's only agent/);
+  // the repair, from a file written by hand
+  const byHand = qBench() + "agents:\n" + qAgent("a", "    replicas: 2\n") + qAgent("b");
+  assert.equal(ops.parseQuvm(ops.setAgentField(byHand, "a", "replicas", 1)).agents[0].replicas, undefined);
+  assert.equal(ops.removeAgent(byHand, "b").includes("name: b"), false);
+  // an edit elsewhere on a file already in violation is not refused
+  assert.doesNotThrow(() => ops.addTest(byHand, "t2"));
+  // (review) the repair of TWO replicated agents, one step at a time: each step
+  // moves the file from one refusal to another, and adds nothing
+  const several = qBench() + "agents:\n" + qAgent("a", "    replicas: 2\n") + qAgent("b", "    replicas: 2\n");
+  assert.equal(ops.replicasRefusal(ops.parseQuvm(several)).why, "several");
+  const stepB = ops.setAgentField(several, "b", "replicas", 1);
+  assert.equal(ops.replicasRefusal(ops.parseQuvm(stepB)).why, "not-sole");
+  assert.doesNotThrow(() => ops.setAgentField(several, "a", "replicas", 1));
+  assert.equal(ops.replicasRefusal(ops.parseQuvm(ops.removeAgent(stepB, "b"))), null);
+  // ... while an edit that ADDS a replicated agent or an agent is refused
+  assert.throws(() => ops.setAgentField(stepB, "b", "replicas", 3), /must be the bench's only agent|at most one agent/);
+  assert.throws(() => ops.createAgent(stepB, { name: "c", inputs: [{ name: "d_c", width: 8 }], outputs: [] }), /must be the bench's only agent/);
+  // the panel: the Replicas field's reason, for the agent it belongs to
+  assert.match(ops.replicasForbids(ops.parseQuvm(two), "a"), /^not on this bench — the replicated agent must be the bench's only agent/);
+  assert.equal(ops.replicasForbids(ops.parseQuvm(qBench() + "agents:\n" + qAgent("a")), "a"), null);
+  assert.equal(ops.replicasForbids(ops.parseQuvm(two)), null, "no agent named: the layout's rule only");
+  assert.match(ops.replicasForbids(ops.parseQuvm("layout: packaged\n" + two), "a"), /^not on a packaged bench/);
+});
+
+test("resetPortRefusals (checklist C3.6): an agent-driven reset quick-uvm 1.6.0 refuses", () => {
+  const rp = (text) => ops.resetPortRefusals(ops.parseQuvm(text)).map((x) => [x.agent, x.why]);
+  const withPort = (port) => qAgent("a", `    reset_port: ${port}\n`, "inputs: [{name: d_a, width: 8}, {name: arst_n, width: 1}]");
+  const unset = qBench("dut: {name: pipe, clock: clk, reset: rst_n}\n");
+  assert.deepEqual(rp(unset + "agents:\n" + withPort("arst_n")), [], "an input port, no external: not this rule's (here `reset-undriven` reports that nobody drives dut.reset)");
+  assert.deepEqual(rp(qBench() + "agents:\n" + withPort("arst_n")), [["a", "external"]]);
+  assert.deepEqual(rp(qBench().replace("external: true", "external: yes") + "agents:\n" + withPort("arst_n")), [["a", "external"]], "YAML 1.1 truthy");
+  assert.deepEqual(rp(unset + "agents:\n" + withPort("nope")), [["a", "not-input"]]);
+  assert.deepEqual(rp(unset + "clock: [{name: clk, period: 10}]\nagents:\n" + withPort("arst_n")), [["a", "lists"]]);
+  assert.deepEqual(rp(unset + "agents:\n" + qAgent("a", "    reset_port_active_low: true\n")), [["a", "active-low"]]);
+  assert.deepEqual(rp(unset + "agents:\n" + qAgent("a", "    reset_port: null\n")), [], "null is not there");
+  for (const junk of [null, {}, { agents: 5 }, { agents: [null, { reset_port: "x", ports: 5 }] }, { reset: [], agents: [{ reset_port: 7 }] }]) {
+    assert.doesNotThrow(() => ops.resetPortRefusals(junk), JSON.stringify(junk));
+  }
+});
+
+test("addTest / addVirtualSequence (checklist A1.13): names are compared without letter case, as quick-uvm 1.6.0 does", () => {
+  const base = qBench() + "agents:\n" + qAgent("a", "    sequences:\n      - {name: one_bean, kind: random}\n") + "virtual_sequences:\n  - {name: two_beans, body: [{agent: a, sequence: one_bean}]}\n";
+  assert.throws(() => ops.addTest(base, "One_Bean"), /is a sequence of agent "a"/);
+  assert.throws(() => ops.addTest(base, "T1"), /test "t1" already exists — "T1" differs from it only by letter case/);
+  assert.throws(() => ops.addTest(base, "t1"), /test "t1" already exists in the configuration/);
+  assert.throws(() => ops.addVirtualSequence(base, { name: "One_Bean", mode: "sequential", steps: [{ agent: "a", sequence: "one_bean" }] }), /is a sequence of agent "a"/);
+  assert.throws(() => ops.addVirtualSequence(base, { name: "Two_Beans", mode: "sequential", steps: [{ agent: "a", sequence: "one_bean" }] }), /differs from it only by letter case/);
+  assert.doesNotThrow(() => ops.addTest(base, "other_test"));
+});
+
 test("replicas need the flat layout: the wall, both ways in, and the repair (QuickUVM#125)", () => {
   // quick-uvm 1.4.0: "`replicas` (agent 'cmd') is supported on the default
   // `layout: flat` only"; 1.3.0 generated a packaged env that did not compile
@@ -3844,10 +3955,13 @@ test("replicas need the flat layout: the wall, both ways in, and the repair (Qui
   const packaged = ops.setBenchField(flat, "layout", "packaged");
   assert.throws(() => ops.setAgentField(packaged, "cmd", "replicas", 2), /"cmd" needs the flat layout/);
   assert.throws(() => ops.setAgentField(packaged, "cmd", "replicas", "2"), /needs the flat layout/, "a count is read as the generator reads it");
-  const replicated = ops.setAgentField(flat, "cmd", "replicas", 2);
+  // (a replicated agent must also be the bench's only agent — `replicasRefusal`:
+  // the legal shapes below are built on the bench without `rsp`)
+  const solo = ops.removeAgent(flat, "rsp");
+  const replicated = ops.setAgentField(solo, "cmd", "replicas", 2);
   assert.throws(() => ops.setBenchField(replicated, "layout", "packaged"), /needs the flat layout/);
   // a VIP emits agent packages, no env package: not refused
-  const vip = ops.setBenchField(ops.setBenchField(flat, "kind", "vip"), "layout", "packaged");
+  const vip = ops.setBenchField(ops.setBenchField(solo, "kind", "vip"), "layout", "packaged");
   assert.equal(ops.parseQuvm(ops.setAgentField(vip, "cmd", "replicas", 2)).agents[0].replicas, 2);
   // by hand: another edit goes through, and so does each way out
   const hand = byHand(packaged, "    interface: cmd_if\n", "    interface: cmd_if\n    replicas: 3   # mine\n");
