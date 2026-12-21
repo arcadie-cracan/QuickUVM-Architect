@@ -5,6 +5,7 @@
 
 import * as path from "path";
 import * as vscode from "vscode";
+import { withLineEnds } from "./textedit";
 import {
   deriveConnections,
   directBlockChildren,
@@ -15,7 +16,7 @@ import {
   subenvName,
   type ComposeResult,
 } from "./compose";
-import { ConfigService, TbEditTarget } from "./config";
+import { ConfigService, TbEditTarget, docLineEnd } from "./config";
 // the name-based heuristics (including the _ni/_bi pitfall) live in heuristics (pure, tested)
 import { kindBlockers, layoutBlockers } from "./benchid";
 import { coveredAgent, parseBinSpec, scoreboardEndpoints } from "./coverage";
@@ -429,7 +430,7 @@ export class Actions {
         edit.replace(
           uri,
           new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length)),
-          c.text
+          withLineEnds(doc.getText(), c.text, docLineEnd(doc))
         );
       }
     }
@@ -3659,13 +3660,15 @@ export class Actions {
     }
 
     const edit = new vscode.WorkspaceEdit();
-    if (plan.topText !== topOld) {
-      edit.replace(topUri, fullRange(topDoc), plan.topText);
+    // the plan's texts are LF; each file keeps its own line ends (`withLineEnds`)
+    const topNew = withLineEnds(topOld, plan.topText, docLineEnd(topDoc));
+    if (topNew !== topOld) {
+      edit.replace(topUri, fullRange(topDoc), topNew);
     }
     for (const [key, text] of plan.childTexts) {
       const doc = childDocs.get(key);
       if (doc) {
-        edit.replace(doc.uri, fullRange(doc), text);
+        edit.replace(doc.uri, fullRange(doc), withLineEnds(doc.getText(), text, docLineEnd(doc)));
       }
     }
 

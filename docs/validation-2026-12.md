@@ -72,12 +72,14 @@ Still as they were (not fixed):
   offending field, not the reason (C1.2); a comment on `analysis: "" # …` ends
   up under the new mapping; "Set as DUT" over `dut.reset: ""` writes
   `reset: "rst_n"` quoted (D4.1).
-- Every mutation re-serialises a CRLF configuration with LF line ends, so the
-  minimal edit covers the whole file (from the first line end to the end): the
-  YAML link's highlight and the preview's counts with it — `+57 -56` where the
-  edit is `+1 -0`. Computed, not observed in VS Code. A configuration written by
-  a plain `Set-Content` on Windows is CRLF; the parts' own commands write LF on
-  purpose.
+- *(Fixed since, with the five above:)* every mutation re-serialised a CRLF
+  configuration with LF line ends, so the minimal edit covered the whole file —
+  the YAML link's highlight, the undo step and the preview's counts with it
+  (`+57 -56` where the edit is `+1 -0`). A gesture's text now keeps the line
+  ends of the file it changes (`withLineEnds`, `src/textedit.ts`). A
+  configuration written by a plain `Set-Content` on Windows is CRLF: worth one
+  gesture on such a file during the walk — the highlight should cover the
+  changed lines only.
 
 ---
 
@@ -482,7 +484,7 @@ Nothing of what quick-uvm 1.4.0+ removed is checked here. The `boundary-clock-un
 - `examples-candy/subsystem/` must hold no `*.quickuvm.yaml` and no `tb/` (both are git-ignored).
 - The configuration's editing controls (Width, Replicas, Mode, Layout, Auto vseq, the Tests rows, "Create subenv"…) are in the **Properties** view of the side bar, and they follow the diagram **panel**. Open the verification view from *Verification Hierarchy*, not from the file's own diagram editor.
 - To read or edit the YAML, use the **"Open Configuration as Text"** button in the title bar of the file's diagram editor.
-- The commands below write the configuration with **LF** line endings on purpose. A CRLF copy, which the r24 setup's plain extraction produces on a Windows checkout, makes every gesture rewrite the whole file. That case is listed under "Known gaps" at the end of this part. Before running a command that writes the file, make sure the file is saved in VS Code.
+- The commands below write the configuration with **LF** line endings. A CRLF copy (the r24 setup's plain extraction produces one on a Windows checkout) used to make every gesture rewrite the whole file; that is fixed (the document's header), so either works now. Before running a command that writes the file, make sure the file is saved in VS Code.
 
 Run this setup in a terminal at the repository root. It defines `$cfg` for later steps:
 
@@ -805,7 +807,7 @@ Remove-Item -Recurse -Force examples-candy\subsystem\tb, examples-candy\subsyste
 - *(B7.1 and B3.3, found here, are fixed — see the document's header.)*
 - **A coverage entry or a single-stream scoreboard typed by hand onto a composed top has no Problems entry.** `composition-refused` covers only `idle`, `vseq-name` and the clock unit. The walls are in the mutations, and quick-uvm refuses the rest at generate.
 - **B9: a block's `replicas-packaged` error appears only while that block is the active configuration.** The parent that composes it shows nothing.
-- **CRLF configurations.** The `yaml` serialisation writes LF, so on a CRLF file every gesture's text differs from the first line end on. Computed: `setBenchField` on a CRLF text returns LF only. The minimal edit, the YAML-link highlight and the preview's `+a -r` counts would then cover the whole file. Not run in VS Code, which converts inserted text to the document's line endings, so the content itself stays correct.
+- *(CRLF configurations — fixed since: a gesture's text keeps the file's line ends; see the document's header.)*
 
 ### How the expectations were computed
 

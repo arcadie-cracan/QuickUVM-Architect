@@ -18,7 +18,7 @@ await esbuild.build({
   platform: "node",
   logLevel: "silent",
 });
-const { changedSpan, minimalEdit, wholeLines } = await import(pathToFileURL(outFile));
+const { changedSpan, minimalEdit, wholeLines, lineEndOf, withLineEnds, gestureChange } = await import(pathToFileURL(outFile));
 
 let passed = 0;
 function test(name, fn) {
@@ -85,6 +85,65 @@ test("CRLF documents: the line widening stops at \\r", () => {
   assert.equal(e.text, "3");
   const wl = wholeLines(neu, changedSpan(e));
   assert.equal(neu.slice(wl.start, wl.end), "b: 3");
+});
+
+test("lineEndOf / withLineEnds: the file's line ends, whatever the mutation wrote", () => {
+  assert.equal(lineEndOf("a\r\nb\r\n"), "\r\n");
+  assert.equal(lineEndOf("a\nb\n"), "\n");
+  assert.equal(lineEndOf(""), "\n", "no line end: LF");
+  assert.equal(lineEndOf("one line"), "\n");
+  assert.equal(lineEndOf("a\r\nb\r\nc\n"), "\r\n", "mixed: the majority");
+  assert.equal(lineEndOf("a\r\nb\nc\n"), "\n");
+  assert.equal(withLineEnds("x\r\n", "a\nb\n"), "a\r\nb\r\n");
+  assert.equal(withLineEnds("x\r\n", "a\r\nb\n"), "a\r\nb\r\n", "no CR doubled");
+  assert.equal(withLineEnds("x\n", "a\r\nb\n"), "a\nb\n");
+  assert.equal(withLineEnds("", "a\nb"), "a\nb");
+});
+
+test("a gesture on a CRLF file (the validation checklist of Dec 2026): the minimal edit is the change, not the whole file", () => {
+  // the mutation's output is LF (the yaml library writes LF); the file is CRLF
+  const lf = "project:\n  name: d\ntests:\n  - { name: t1 }\nagents:\n  - name: cmd\n";
+  const old = lf.replace(/\n/g, "\r\n");
+  const mutated = lf.replace("  - { name: t1 }\n", "  - { name: t1 }\n  - { name: t2 }\n");
+  // without the line ends of the file: from the first line end to the end
+  const raw = minimalEdit(old, mutated);
+  assert.ok(raw.end - raw.start > old.length / 2, "the old behaviour covered most of the file");
+  // with them: one line inserted, nothing else touched
+  const e = minimalEdit(old, withLineEnds(old, mutated));
+  assert.equal(e.start, e.end, "a pure insertion");
+  assert.equal(e.text, "  - { name: t2 }\r\n");
+  // a mutation that changed nothing but the line ends is no edit at all
+  assert.equal(minimalEdit(old, withLineEnds(old, lf)), null);
+});
+
+test("gestureChange (review): the highlight is measured on the text that is written", () => {
+  const old = "dut:\r\n  name: x\r\nagents:\r\n  - name: cmd\r\n  - name: rsp\r\ncoverage: []\r\n";
+  const lf = old.replace(/\r\n/g, "\n");
+  const inserted = lf.replace("  - name: rsp\n", "  - name: mid\n  - name: rsp\n");
+  const c = gestureChange(old, inserted);
+  const after = old.slice(0, c.edit.start) + c.edit.text + old.slice(c.edit.end);
+  assert.equal(after.slice(c.span.start, c.span.end), "  - name: mid", "the inserted line, not a drifted span");
+  const deleted = lf.replace("  - name: cmd\n", "");
+  const d = gestureChange(old, deleted);
+  const afterD = old.slice(0, d.edit.start) + d.edit.text + old.slice(d.edit.end);
+  // the same lines as the same gesture on the LF file
+  const l = gestureChange(lf, deleted);
+  const afterL = lf.slice(0, l.edit.start) + l.edit.text + lf.slice(l.edit.end);
+  assert.equal(
+    afterD.slice(d.span.start, d.span.end).replace(/\r/g, ""),
+    afterL.slice(l.span.start, l.span.end),
+    "the deletion's highlight is on the same lines as on an LF file"
+  );
+  assert.equal(
+    afterD.slice(0, d.span.start).split("\n").length,
+    afterL.slice(0, l.span.start).split("\n").length,
+    "... starting on the same line"
+  );
+  // an empty CRLF buffer (VS Code gives it files.eol): the document's line end decides
+  assert.equal(gestureChange("", "a: 1\nb: 2\n", "\r\n").edit.text, "a: 1\r\nb: 2\r\n");
+  // a no-op stays one, mixed line ends included
+  assert.equal(gestureChange("a: 1\r\nb: 2\r\nc: 3\n", "a: 1\r\nb: 2\r\nc: 3\n"), null);
+  assert.equal(withLineEnds("a\r\nb\n", "a\r\nb\n"), "a\r\nb\n");
 });
 
 console.log(`\ntest-textedit: ${passed} tests passed.`);

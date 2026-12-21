@@ -7,6 +7,8 @@
 // which files actually change and how to describe the change in one line; the
 // diff tabs and the question are the host's part (src/previewdiff.ts).
 
+import { withLineEnds } from "./textedit";
+
 export interface FileChange {
   /** the display name (the file's basename) */
   label: string;
@@ -64,9 +66,17 @@ export function summarize(oldText: string, newText: string): ChangeSummary {
   return { removed: a.length - p - q, added: b.length - p - q };
 }
 
-/** the files the gesture actually changes, in the given order (a created file always counts) */
+/** a change with the line ends of the file it changes (`withLineEnds`: the
+ *  mutation writes LF, the file may be CRLF — or a no-op reads as a change of
+ *  every line). A created file is written as the mutation wrote it. */
+export function withFileLineEnds<T extends FileChange>(c: T): T {
+  return c.created ? c : { ...c, newText: withLineEnds(c.oldText, c.newText) };
+}
+
+/** the files the gesture actually changes, in the given order (a created file
+ *  always counts), each with the line ends of its file (`withFileLineEnds`) */
 export function changedFiles<T extends FileChange>(changes: readonly T[]): T[] {
-  return changes.filter((c) => c.created || c.oldText !== c.newText);
+  return changes.map(withFileLineEnds).filter((c) => c.created || c.oldText !== c.newText);
 }
 
 /** one line for a confirmation: `top.quickuvm.yaml (+3 -1), chan.quickuvm.yaml (new, +12)` */
