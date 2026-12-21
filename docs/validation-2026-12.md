@@ -66,13 +66,20 @@ does:
   VIP and failed with a message that blamed the generator's version; the row
   has no generation actions now.
 
-Still as they were (not fixed):
+Fixed since, after the five above:
 
-- Minor: the "refused" modal of the first `analysis:` entry names the
-  offending field, not the reason (C1.2); a comment on `analysis: "" # …` ends
-  up under the new mapping; "Set as DUT" over `dut.reset: ""` writes
-  `reset: "rst_n"` quoted (D4.1).
-- *(Fixed since, with the five above:)* every mutation re-serialised a CRLF
+- The "refused" modal of the first `analysis:` entry named the offending
+  field, not the reason (C1.2): it quotes quick-uvm's reason now
+  (`refusalReason`, `src/resolved.ts`). A comment on `analysis: "" # …` ended
+  up under the new mapping, and a comment written on any key's own line above
+  a block list or mapping (`agents: # …`) moved under the key at the first
+  gesture (the `yaml` library reads both into the same field); both stay on
+  the key's line now. "Set as DUT" over `dut.reset: ""` wrote
+  `reset: "rst_n"` quoted (D4.1); the quotes of an empty value go with it now.
+  "Add scoreboard" / "Coverage collector" wrote over an `analysis.coverage` /
+  `analysis.scoreboards` taken from an anchor (`coverage: *c`), dropping its
+  entries; they refuse it now, with a sentence.
+- Every mutation re-serialised a CRLF
   configuration with LF line ends, so the minimal edit covered the whole file —
   the YAML link's highlight, the undo step and the preview's counts with it
   (`+57 -56` where the edit is `+1 -0`). A gesture's text now keeps the line
@@ -896,7 +903,8 @@ Launch **"Run the extension (tutorial: yapp_buffer) -> docs/tutorial-yapp-buffer
   what this bench infers…" for about a second, then a **modal** warning:
   - message: "QuickUVM Architect: this bench has no \`analysis:\` block, so
     quick-uvm infers components for it — and what it infers could not be read."
-  - detail: "quick-uvm refuses the configuration as it stands (foo). Fix that
+  - detail: "quick-uvm refuses the configuration as it stands (foo: Extra
+    inputs are not permitted). Fix that
     and try again to have the inferred components kept. By default it is a
     scoreboard and a coverage collector on the first agent. Adding this entry
     declares \`analysis:\`, and whatever was inferred is no longer generated."
@@ -1318,7 +1326,7 @@ boxes from `buildTbScene` + `inferredComponents`. Every message is the English
 `src/generate.ts`, `src/previewdiff.ts`, or the panel's text in
 `src/webview/inspector-view.ts`, with the placeholders filled as the code fills
 them (the "kept …" sentence was rebuilt from `reportKept`; C1.2's detail from
-`resolveText`'s first-line rule applied to quick-uvm's real stderr). The
+`refusalReason` applied to quick-uvm's real stderr). The
 generator's verdicts quoted in C3 were obtained by running `quick-uvm generate`
 on each shape in a temporary folder. The UI interactions themselves (where a
 button sits, the order of QuickPicks) were read from the code, not run; C4 /
@@ -1559,8 +1567,8 @@ is another file); since D30 the generator refuses the shape at `generate`.
 
 - [ ] **D4.1 "Set as DUT" on the consumer.** With the bench of D3.9 (no reset,
   the reset-less VIP), right-click **`u_soc`** → **Set as DUT** again and accept
-  the same two rows. No refusal, no message: the YAML now has `reset: "rst_n"`
-  under `dut` (quoted — it keeps the quotes of the `""` it replaced) and, after
+  the same two rows. No refusal, no message: the YAML now has `reset: rst_n`
+  under `dut` (plain — the quotes of the `""` it replaced went with it) and, after
   the agent, `reset:` / `external: true`. Problems stays empty.
 - [ ] **D4.2 The generator's refusal.** **Generate testbench** → the modal
   (4 unmapped ports: din, sum, inv, ch_out) → **Generate**. An error

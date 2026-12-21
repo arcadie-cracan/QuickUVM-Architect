@@ -7,6 +7,7 @@
 import {
   Document,
   isAlias,
+  isCollection,
   isMap,
   isScalar,
   isSeq,
@@ -91,6 +92,29 @@ export {
 
 /** The serialization options: a larger width so the flow ports don't break. */
 const TO_STRING = { lineWidth: 100 } as const;
+
+/**
+ * The document as text. An edit that removes or replaces a node carrying an
+ * anchor another key still takes through an alias (`ports: &p` under an agent
+ * that is removed, `body: &b` emptied with its sequence) leaves that alias
+ * with nothing to name, and the library throws its own sentence ("Unresolved
+ * alias (the anchor must be set before the alias): p") — the review of the
+ * list guard, Dec 2026. Said here once, for every mutation, in the words of
+ * the file.
+ */
+function serialize(doc: Document): string {
+  try {
+    return doc.toString(TO_STRING);
+  } catch (e) {
+    const m = /Unresolved alias[^:]*:\s*(\S+)/.exec(String((e as Error)?.message ?? e));
+    if (m) {
+      throw new Error(
+        `the edit removes the value \`&${m[1]}\`, which another key takes through \`*${m[1]}\` — write that key out in place first`
+      );
+    }
+    throw e;
+  }
+}
 
 export interface DutSpec {
   module: string;
@@ -208,7 +232,37 @@ function parse(text: string): Document {
     // empty or scalar document: start from an empty map
     doc.contents = doc.createNode({}) as unknown as typeof doc.contents;
   }
+  keepKeyLineComments(doc, text);
   return doc;
+}
+
+/**
+ * The `yaml` library reads a comment written on a key's own line above a
+ * block collection (`agents: # the agents`), or above a scalar on the next
+ * line, into the value's `commentBefore`, the field of a comment written on
+ * the NEXT line, and prints it there: every gesture moved such a comment under
+ * its key (the validation checklist of Dec 2026). Only the source text tells
+ * the two apart, so the first line of that comment is handed back to the KEY,
+ * which prints it on its own line. A key followed by an anchor or a tag
+ * (`k: &a # c`) is left as the library prints it.
+ */
+function keepKeyLineComments(doc: Document, text: string): void {
+  visit(doc, {
+    Pair(_, pair) {
+      const value = pair.value;
+      const key = pair.key as { range?: [number, number, number]; comment?: string | null } | null;
+      if (!(isCollection(value) || isScalar(value)) || !value.commentBefore || !key?.range) {
+        return;
+      }
+      const eol = text.indexOf("\n", key.range[1]);
+      if (!/^[ \t]*:[ \t]*#/.test(text.slice(key.range[1], eol < 0 ? text.length : eol))) {
+        return;
+      }
+      const [first, ...more] = value.commentBefore.split("\n");
+      key.comment = key.comment ? `${key.comment}\n${first}` : first;
+      value.commentBefore = more.length ? more.join("\n") : null;
+    },
+  });
 }
 
 export function parseQuvm(text: string): QuvmConfig {
@@ -385,9 +439,9 @@ export function setDut(text: string, spec: DutSpec): string {
   if (!doc.hasIn(["project", "name"])) {
     doc.setIn(["project", "name"], spec.module);
   }
-  doc.setIn(["dut", "name"], spec.module);
+  setNameIn(doc, ["dut", "name"], spec.module);
   // the clock cadence exists even for a combinational DUT (QuickUVM docs / examples)
-  doc.setIn(["dut", "clock"], spec.clock ?? "clk");
+  setNameIn(doc, ["dut", "clock"], spec.clock ?? "clk");
   if (subenvCount(doc) >= 2) {
     // The top of a composition stays the combinational shell `createSubenvs`
     // made it, whatever the module's pins say: its tb_top instantiates the
@@ -395,9 +449,9 @@ export function setDut(text: string, spec: DutSpec): string {
     // guard). "Set as DUT" on a composed top used to write the clock and the
     // reset back — the bench "Create subenv" had just repaired (review).
     shellTop(doc);
-    return doc.toString(TO_STRING);
+    return serialize(doc);
   }
-  doc.setIn(["dut", "reset"], spec.reset ?? "");
+  setNameIn(doc, ["dut", "reset"], spec.reset ?? "");
   setOrDelete(doc, ["dut", "combinational"],
     spec.combinational ? true : undefined);
   // quick-uvm >= 1.0.0: the polarity/externality live in the TOP-LEVEL key
@@ -434,7 +488,7 @@ export function setDut(text: string, spec: DutSpec): string {
       doc.deleteIn(["reset"]);
     }
   }
-  return doc.toString(TO_STRING);
+  return serialize(doc);
 }
 
 /** Adds a new agent; throws Error on a duplicate name. */
@@ -447,7 +501,7 @@ export function createAgent(text: string, spec: AgentSpec): string {
   if (clash) {
     throw new Error(clash);
   }
-  const existing = doc.getIn(["agents"]);
+  const existing = ownList(doc, ["agents"]);
   if (isSeq(existing)) {
     for (const item of existing.items) {
       if (isMap(item) && item.get("name") === spec.name) {
@@ -495,7 +549,7 @@ export function createAgent(text: string, spec: AgentSpec): string {
   }
   // a C scoreboard may already name this agent as its source: the bridge
   // carries that agent's fields; a replicated agent must stay the only one
-  return packagedReplicasGuarded(text, cGuarded(text, doc.toString(TO_STRING)));
+  return packagedReplicasGuarded(text, cGuarded(text, serialize(doc)));
 }
 
 /**
@@ -566,7 +620,7 @@ export function addAgentPorts(
   append("inputs", spec.inputs, false);
   append("outputs", spec.outputs, true);
   append("inouts", spec.inouts ?? [], false);
-  return added ? cGuarded(text, doc.toString(TO_STRING)) : text;
+  return added ? cGuarded(text, serialize(doc)) : text;
 }
 
 export interface SubenvSpec {
@@ -630,7 +684,7 @@ export function createSubenvs(text: string, specs: SubenvSpec[]): string {
   }
   // what a composition's top cannot have (coverage, a single-stream scoreboard,
   // a probe, …), then the C predictor's own walls
-  return cGuarded(text, compGuarded(text, doc.toString(TO_STRING)));
+  return cGuarded(text, compGuarded(text, serialize(doc)));
 }
 
 /** the number of blocks a document composes */
@@ -681,9 +735,9 @@ export interface ConnSpec {
  */
 export function addConnections(text: string, conns: ConnSpec[]): string {
   const doc = parse(text);
-  const existing = doc.getIn(["connections"]);
+  const { list: existing, shared } = listAt(doc, ["connections"]);
   const seen = new Set<string>();
-  if (isSeq(existing)) {
+  if (existing) {
     for (const item of existing.items) {
       if (isMap(item)) {
         // the canonical `src`/`dst` keys count too (one shape, see parseQuvm)
@@ -695,6 +749,9 @@ export function addConnections(text: string, conns: ConnSpec[]): string {
   if (fresh.length === 0) {
     return text; // nothing new -> text unchanged (apply becomes a no-op)
   }
+  if (shared) {
+    throw new Error(listShared(["connections"]));
+  }
   const seq = isSeq(existing) ? existing : (doc.createNode([]) as YAMLSeq);
   for (const c of fresh) {
     const node = doc.createNode({ from: c.from, to: c.to }) as YAMLMap;
@@ -704,7 +761,7 @@ export function addConnections(text: string, conns: ConnSpec[]): string {
   if (!isSeq(existing)) {
     doc.setIn(["connections"], seq);
   }
-  return doc.toString(TO_STRING);
+  return serialize(doc);
 }
 
 /**
@@ -737,7 +794,7 @@ export function setAgentActive(
         } else {
           item.set("active", false);
         }
-        return doc.toString(TO_STRING);
+        return serialize(doc);
       }
     }
   }
@@ -846,7 +903,7 @@ export function giveAgentOwnNames(text: string, agent: string): string {
   );
   let out: string;
   try {
-    out = doc.toString(TO_STRING);
+    out = serialize(doc);
   } catch (e) {
     if (/alias|anchor/i.test(String((e as Error).message))) {
       throw shared;
@@ -881,8 +938,8 @@ export function giveAgentOwnNames(text: string, agent: string): string {
 /** Deletes a connection (by the from/to pair) from `connections`. Idempotent. */
 export function removeConnection(text: string, from: string, to: string): string {
   const doc = parse(text);
-  const seq = doc.getIn(["connections"]);
-  if (!isSeq(seq)) {
+  const { list: seq, shared } = listAt(doc, ["connections"]);
+  if (!seq) {
     return text;
   }
   const idx = seq.items.findIndex(
@@ -894,9 +951,12 @@ export function removeConnection(text: string, from: string, to: string): string
   if (idx < 0) {
     return text;
   }
+  if (shared) {
+    throw new Error(listShared(["connections"]));
+  }
   seq.delete(idx);
   pruneEmptySeq(doc, ["connections"]);
-  return doc.toString(TO_STRING);
+  return serialize(doc);
 }
 
 // ---------------------------------------------- the verification view (3b)
@@ -1004,15 +1064,112 @@ function aliasedElsewhere(doc: Document, node: unknown): boolean {
 const ANALYSIS_SHARED =
   "the `analysis:` value is shared with another key through a YAML anchor (&name / *name) — write it out in place first";
 
-/** a fresh mapping for `analysis:`, with the comments of the value it replaces */
+/**
+ * A list of the configuration (`tests`, `probes`, `analysis.coverage`, …) as
+ * the list mutations read it: `list` is the list the key RESOLVES to, `shared`
+ * says it is an alias of a list (`probes: *p`) or a list another key aliases
+ * (`probes: &p [...]`). The mutations read an alias as "no list yet" and wrote
+ * a new one over it, dropping the aliased entries, or as "nothing to remove";
+ * adding to or removing from a list another key aliases changed that key too,
+ * and emptying it left the alias dangling (the library's "Unresolved alias")
+ * — the review of the short forms of `analysis:` and of its fix, Dec 2026.
+ * An alias of anything else (a null, a text, nothing) holds no entry:
+ * replacing it changes no other key, so it is no sharing. The parent must be
+ * the document's own mapping (an aliased parent is the parent's rule).
+ */
+function listAt(doc: Document, path: string[]): { list?: YAMLSeq; shared: boolean } {
+  // the parents too: a list under an aliased mapping (`analysis: *a`) is the
+  // anchor's, and one under an anchored mapping another key aliases is that
+  // key's as well — a removal read "nothing there", or changed the other key
+  let node: unknown = doc.contents;
+  let shared = false;
+  for (const key of path) {
+    if (isAlias(node)) {
+      node = resolvedItem(doc, node);
+      shared = true;
+    }
+    if (!isMap(node)) {
+      return { shared: false };
+    }
+    if (anchoredAndAliased(doc, node)) {
+      shared = true;
+    }
+    node = node.get(key, true);
+  }
+  if (isAlias(node)) {
+    const target = resolvedItem(doc, node);
+    if (!isSeq(target)) {
+      return { shared: false };
+    }
+    // an alias of an EMPTY list holds no entry: replacing it changes no other
+    // key (under a shared parent it does)
+    return target.items.length === 0 && !shared ? { shared: false } : { list: target, shared: true };
+  }
+  if (!isSeq(node)) {
+    return { shared: false };
+  }
+  return { list: node, shared: shared || anchoredAndAliased(doc, node) };
+}
+
+/** a node another key shares: an alias, or an anchor an alias resolves to */
+function nodeShared(doc: Document, node: unknown): boolean {
+  return isAlias(node) || anchoredAndAliased(doc, node);
+}
+
+/** a node with an anchor that an alias somewhere resolves to */
+function anchoredAndAliased(doc: Document, node: unknown): boolean {
+  const anchor = (node as { anchor?: unknown } | null)?.anchor;
+  return typeof anchor === "string" && anchor !== "" && aliasedElsewhere(doc, node);
+}
+
+/** a list entry, through an alias (`- *a`); an alias that resolves to nothing is itself */
+function resolvedItem(doc: Document, item: unknown): unknown {
+  if (!isAlias(item)) {
+    return item;
+  }
+  try {
+    return item.resolve(doc) ?? item;
+  } catch {
+    return item;
+  }
+}
+
+function listShared(path: string[]): string {
+  return `\`${path.join(".")}\` is shared with another key through a YAML anchor (&name / *name) — write it out in place first`;
+}
+
+/** the list a mutation is about to CHANGE (`listAt`), refused when shared */
+function ownList(doc: Document, path: string[]): YAMLSeq | undefined {
+  const { list, shared } = listAt(doc, path);
+  if (shared) {
+    throw new Error(listShared(path));
+  }
+  return list;
+}
+
+/** a fresh mapping for `analysis:`, with the comments of the value it replaces —
+ *  the placeholder's line comment (`analysis: "" # to fill in`) stays on the
+ *  KEY's line: on the mapping it was printed after its last entry */
 function analysisMap(doc: Document, old: unknown): YAMLMap {
   const map = doc.createNode({}) as YAMLMap;
   const o = old as { comment?: string | null; commentBefore?: string | null } | undefined;
-  if (o?.comment) {
-    map.comment = o.comment;
+  // (a null's comment may run on over the comment lines that follow it: only
+  // the first line was on the key's). A placeholder with a comment above it,
+  // or under a key that has its own (`parse` gave it back to the key), was on
+  // a line of its own: its comment stays after those (review — they swapped).
+  const [first, ...more] = o?.comment ? o.comment.split("\n") : [];
+  const pair = (doc.contents as YAMLMap).items.find(
+    (p) => (isScalar(p.key) ? p.key.value : p.key) === "analysis"
+  );
+  const key = pair?.key as { comment?: string | null } | undefined;
+  if (first !== undefined && key && typeof key === "object" && !key.comment && !o?.commentBefore) {
+    key.comment = first;
+  } else if (first !== undefined) {
+    more.unshift(first);
   }
-  if (o?.commentBefore) {
-    map.commentBefore = o.commentBefore;
+  const before = [o?.commentBefore, ...more].filter((c) => c);
+  if (before.length) {
+    map.commentBefore = before.join("\n");
   }
   return map;
 }
@@ -1050,9 +1207,13 @@ function openAnalysis(doc: Document): void {
 export function addScoreboard(text: string, spec: ScoreboardSpec): string {
   const doc = parse(text);
   openAnalysis(doc);
+  if (listAt(doc, ["analysis", "scoreboards"]).shared) {
+    throw new Error(listShared(["analysis", "scoreboards"]));
+  }
   const existing = doc.getIn(["analysis", "scoreboards"]);
   if (isSeq(existing)) {
-    for (const item of existing.items) {
+    for (const entry of existing.items) {
+      const item = resolvedItem(doc, entry); // `- *sb`: an entry through an alias is one too
       if (isMap(item) && item.get("name") === spec.name) {
         throw new Error(`scoreboard "${spec.name}" already exists in the configuration`);
       }
@@ -1073,7 +1234,7 @@ export function addScoreboard(text: string, spec: ScoreboardSpec): string {
     doc.setIn(["analysis", "scoreboards"], seq);
   }
   assertCPredictors(parse(text), doc);
-  return compGuarded(text, doc.toString(TO_STRING));
+  return compGuarded(text, serialize(doc));
 }
 
 /** the C predictors of a document that sit where QuickUVM refuses them, as
@@ -1276,7 +1437,7 @@ export function compositionRefusal(text: string): string | null {
  * a phantom edit. Judged on what the parser read, not on the bytes.
  */
 function textOrOriginal(text: string, doc: Document): string {
-  return unchangedAsOriginal(text, doc.toString(TO_STRING));
+  return unchangedAsOriginal(text, serialize(doc));
 }
 
 /** `textOrOriginal` for a text that is already serialised */
@@ -1301,21 +1462,24 @@ export function addCoverage(text: string, agent: string): string {
   // re-serialising a hand-formatted file is a phantom edit (the no-op invariant
   // every other mutation here keeps). Asked BEFORE `openAnalysis`, which
   // refuses a shared mapping: a gesture that writes nothing changes no key.
-  const before = doc.getIn(["analysis", "coverage"]);
-  if (isSeq(before) && before.items.some((item) => coversAgent(item, agent))) {
+  const before = listAt(doc, ["analysis", "coverage"]);
+  if (before.list?.items.some((item) => coversAgent(resolvedItem(doc, item), agent))) {
     return text;
   }
   openAnalysis(doc);
+  if (before.shared) {
+    throw new Error(listShared(["analysis", "coverage"]));
+  }
   const existing = doc.getIn(["analysis", "coverage"]);
   if (isSeq(existing)) {
     existing.add(agent);
     existing.flow = true;
-    return compGuarded(text, doc.toString(TO_STRING));
+    return compGuarded(text, serialize(doc));
   }
   const seq = doc.createNode([agent]) as YAMLSeq;
   seq.flow = true;
   doc.setIn(["analysis", "coverage"], seq);
-  return compGuarded(text, doc.toString(TO_STRING));
+  return compGuarded(text, serialize(doc));
 }
 
 /** what a gesture declares next to its own first `analysis:` entry: the
@@ -1444,7 +1608,7 @@ export function materializeAnalysis(text: string, spec: MaterializeSpec): string
     analysis.flow = true; // `analysis: {}`
   }
   doc.setIn(["analysis"], analysis);
-  return compGuarded(text, doc.toString(TO_STRING));
+  return compGuarded(text, serialize(doc));
 }
 
 export interface VseqSpec {
@@ -1462,8 +1626,8 @@ export function addVirtualSequence(text: string, spec: VseqSpec): string {
       `"${spec.name}" is a sequence of agent "${librarySequenceOwner(doc, spec.name)}" — a virtual sequence and a sequence are both classes of that name`
     );
   }
-  const existing = doc.getIn(["virtual_sequences"]);
-  const twin = sameFileEntry(existing, spec.name);
+  const existing = ownList(doc, ["virtual_sequences"]);
+  const twin = sameFileEntry(doc, existing, spec.name);
   if (twin === spec.name) {
     throw new Error(`virtual sequence "${spec.name}" already exists in the configuration`);
   }
@@ -1492,7 +1656,7 @@ export function addVirtualSequence(text: string, spec: VseqSpec): string {
     doc.setIn(["virtual_sequences"], seq);
   }
   // a composition gives a declared virtual sequence no file
-  return compGuarded(text, doc.toString(TO_STRING));
+  return compGuarded(text, serialize(doc));
 }
 
 /** Deletes a scoreboard by name from `analysis.scoreboards` (slice 2); cleans up
@@ -1507,7 +1671,7 @@ export function removeScoreboard(text: string, name: string): string {
   pruneEmptySeq(doc, ["analysis", "scoreboards"]);
   // ATTENTION: the `analysis` block is NOT deleted even if it stays empty — see
   // `keepAnalysis` below (the presence of the key switches QuickUVM implicit->explicit)
-  return doc.toString(TO_STRING);
+  return serialize(doc);
 }
 
 /** Deletes an agent's coverage collector from `analysis.coverage`, in either form
@@ -1515,11 +1679,14 @@ export function removeScoreboard(text: string, name: string): string {
  *  byte-identical text). */
 export function removeCoverage(text: string, agent: string): string {
   const doc = parse(text);
-  const seq = doc.getIn(["analysis", "coverage"]);
+  const { list: seq, shared } = listAt(doc, ["analysis", "coverage"]);
   let removed = false;
-  if (isSeq(seq)) {
+  if (seq) {
     for (let i = seq.items.length - 1; i >= 0; i--) {
-      if (coversAgent(seq.items[i], agent)) {
+      if (coversAgent(resolvedItem(doc, seq.items[i]), agent)) {
+        if (shared) {
+          throw new Error(listShared(["analysis", "coverage"]));
+        }
         seq.delete(i);
         removed = true;
       }
@@ -1530,7 +1697,7 @@ export function removeCoverage(text: string, agent: string): string {
   }
   pruneEmptySeq(doc, ["analysis", "coverage"]);
   // the `analysis` block stays even when empty — see `keepAnalysis`
-  return doc.toString(TO_STRING);
+  return serialize(doc);
 }
 
 /** Deletes a virtual sequence by name from `virtual_sequences`. Idempotent
@@ -1542,18 +1709,22 @@ export function removeVirtualSequence(text: string, name: string): string {
   }
   pruneEmptySeq(doc, ["virtual_sequences"]);
   dropTestVseqs(doc, new Set([name]));
-  return doc.toString(TO_STRING);
+  return serialize(doc);
 }
 
 /** the tests that ran one of the removed virtual sequences go back to the
  *  default stimulus: QuickUVM refuses a `vseq:` that names no declared one.
  *  Returns their names. */
-function dropTestVseqs(doc: Document, removed: ReadonlySet<string>): string[] {
+function dropTestVseqs(doc: Document, removed: ReadonlySet<string>, refusal = ""): string[] {
   const out: string[] = [];
-  const tests = doc.getIn(["tests"]);
-  if (removed.size && isSeq(tests)) {
-    for (const t of tests.items) {
+  const { list: tests, shared } = listAt(doc, ["tests"]);
+  if (removed.size && tests) {
+    for (const rawT of tests.items) {
+      const t = resolvedItem(doc, rawT);
       if (isMap(t) && removed.has(String(t.get("vseq")))) {
+        if (shared || nodeShared(doc, rawT)) {
+          throw new Error(refusal + listShared(["tests"]));
+        }
         t.delete("vseq");
         out.push(String(t.get("name") ?? ""));
       }
@@ -1577,24 +1748,41 @@ export function removeAgent(text: string, name: string): string {
     return text; // the agent does not exist -> nothing to do (no cascade)
   }
   pruneEmptySeq(doc, ["agents"]);
+  // every list the cascade changes is its own (`listAt`): through an alias the
+  // cascade was skipped, and a removal from a shared list changed another key
+  const cascade = (path: string[]) => {
+    const at = listAt(doc, path);
+    return {
+      list: at.list,
+      changing: () => {
+        if (at.shared) {
+          throw new Error(`agent "${name}" cannot be removed: ${listShared(path)}`);
+        }
+      },
+    };
+  };
   // coverage: bare names AND rich models
-  const cov = doc.getIn(["analysis", "coverage"]);
+  const covAt = cascade(["analysis", "coverage"]);
+  const cov = covAt.list;
   let covChanged = false;
-  if (isSeq(cov)) {
+  if (cov) {
     for (let i = cov.items.length - 1; i >= 0; i--) {
-      if (coversAgent(cov.items[i], name)) {
+      if (coversAgent(resolvedItem(doc, cov.items[i]), name)) {
+        covAt.changing();
         cov.delete(i);
         covChanged = true;
       }
     }
   }
   // scoreboards: source or monitor == agent
-  const sbs = doc.getIn(["analysis", "scoreboards"]);
+  const sbAt = cascade(["analysis", "scoreboards"]);
+  const sbs = sbAt.list;
   let sbChanged = false;
-  if (isSeq(sbs)) {
+  if (sbs) {
     for (let i = sbs.items.length - 1; i >= 0; i--) {
-      const it = sbs.items[i];
+      const it = resolvedItem(doc, sbs.items[i]);
       if (isMap(it) && (it.get("source") === name || it.get("monitor") === name)) {
+        sbAt.changing();
         sbs.delete(i);
         sbChanged = true;
       }
@@ -1610,21 +1798,34 @@ export function removeAgent(text: string, name: string): string {
   }
   // vseq: remove the steps that use the agent; the sequence disappears only if steps
   // were removed AND the body was left empty (a pre-existing `body: []` stays)
-  const vseqs = doc.getIn(["virtual_sequences"]);
+  const vsAt = cascade(["virtual_sequences"]);
+  const vseqs = vsAt.list;
   let vseqChanged = false;
   const removedVseqs = new Set<string>();
-  if (isSeq(vseqs)) {
+  if (vseqs) {
     for (let i = vseqs.items.length - 1; i >= 0; i--) {
-      const vs = vseqs.items[i];
+      const rawVs = vseqs.items[i];
+      const vs = resolvedItem(doc, rawVs);
       if (!isMap(vs)) {
         continue;
       }
-      const body = vs.get("body", true);
+      // a sequence or a body another key shares (`- *v`, `body: *b`, `body: &b`
+      // aliased elsewhere): its steps were skipped through an alias, and a
+      // removal changed the other key too
+      const rawBody = vs.get("body", true);
+      const body = resolvedItem(doc, rawBody);
+      const shared = nodeShared(doc, rawVs) || nodeShared(doc, rawBody);
       if (isSeq(body)) {
         let stepsRemoved = 0;
         for (let j = body.items.length - 1; j >= 0; j--) {
-          const st = body.items[j];
+          const st = resolvedItem(doc, body.items[j]);
           if (isMap(st) && st.get("agent") === name) {
+            vsAt.changing();
+            if (shared) {
+              throw new Error(
+                `agent "${name}" cannot be removed: the body of virtual sequence "${String(vs.get("name") ?? "")}" is shared with another key through a YAML anchor (&name / *name) — write it out in place first`
+              );
+            }
             body.delete(j);
             stepsRemoved += 1;
           }
@@ -1643,22 +1844,34 @@ export function removeAgent(text: string, name: string): string {
     pruneEmptySeq(doc, ["virtual_sequences"]);
   }
   // ... and the tests that ran a virtual sequence which went with the agent
-  dropTestVseqs(doc, removedVseqs);
+  dropTestVseqs(doc, removedVseqs, `agent "${name}" cannot be removed: `);
   // tests: a `sequence:` selector of the agent's library (it went with the agent) —
   // QuickUVM refuses a selector that "references unknown agent"; the test runs the
   // default sequence again
-  const tests = doc.getIn(["tests"]);
-  if (isSeq(tests)) {
-    for (const t of tests.items) {
-      const sel = isMap(t) ? t.get("sequence", true) : undefined;
+  const testsAt = cascade(["tests"]);
+  const tests = testsAt.list;
+  if (tests) {
+    for (const rawT of tests.items) {
+      const t = resolvedItem(doc, rawT);
+      const rawSel = isMap(t) ? t.get("sequence", true) : undefined;
+      const sel = resolvedItem(doc, rawSel);
       if (isMap(t) && isMap(sel) && sel.get("agent") === name) {
+        testsAt.changing();
+        if (nodeShared(doc, rawT)) {
+          throw new Error(
+            `agent "${name}" cannot be removed: test "${String(t.get("name") ?? "")}" is shared with another key through a YAML anchor (&name / *name) — write it out in place first`
+          );
+        }
+        // the selector itself may be an alias or an anchor: deleting the KEY
+        // drops only this test's copy (an anchor aliased elsewhere is the
+        // serializer's sentence)
         t.delete("sequence");
       }
     }
   }
   // guarded like every mutation that touches agents (the bridge carries the
   // SOURCE agent's fields, so a removal alone does not introduce a violation)
-  return cGuarded(text, doc.toString(TO_STRING));
+  return cGuarded(text, serialize(doc));
 }
 
 // ------------------------------------------------ in-place rename (docs/08 R14)
@@ -1815,7 +2028,7 @@ export function renameAgent(text: string, oldName: string, newName: string): str
     doc.setIn(["register_model", "bus_agent"], newName);
   }
   // a C scoreboard may name `newName` already (a source that named no agent)
-  return cGuarded(text, doc.toString(TO_STRING));
+  return cGuarded(text, serialize(doc));
 }
 
 /**
@@ -1841,7 +2054,7 @@ export function renameScoreboardAt(text: string, index: number, newName: string)
     }
   }
   target.set("name", newName);
-  return doc.toString(TO_STRING);
+  return serialize(doc);
 }
 
 /** Renames the FIRST scoreboard named `oldName` (see `renameScoreboardAt`). */
@@ -1906,7 +2119,7 @@ export function renameSubenv(text: string, oldName: string, newName: string): st
       }
     }
   }
-  return doc.toString(TO_STRING);
+  return serialize(doc);
 }
 
 /** docs/07 line 3 (P1) — the agent fields the inspector edits. `active` is NOT here:
@@ -2172,11 +2385,12 @@ function librarySequenceOwner(doc: Document, name: string): string | null {
 
 /** the name in a list of `{name}` entries that is this one's file, letter case
  *  apart (`sameFileName`), or null */
-function sameFileEntry(list: unknown, name: string): string | null {
+function sameFileEntry(doc: Document, list: unknown, name: string): string | null {
   if (!isSeq(list)) {
     return null;
   }
-  for (const item of list.items) {
+  for (const entry of list.items) {
+    const item = resolvedItem(doc, entry);
     const n = isMap(item) ? item.get("name") : undefined;
     if (typeof n === "string" && sameFileName(n, name)) {
       return n;
@@ -2295,7 +2509,7 @@ export function addAgentSequence(text: string, agent: string, spec: SequenceSpec
     seq.add(node);
     map.set("sequences", seq);
   }
-  return doc.toString(TO_STRING);
+  return serialize(doc);
 }
 
 /** what removing a library sequence takes with it (the confirmation's detail) */
@@ -2436,7 +2650,7 @@ export function sequenceCascade(text: string, agent: string, name: string): Sequ
  */
 export function removeAgentSequence(text: string, agent: string, name: string): string {
   const doc = parse(text);
-  return removeSequenceIn(doc, agent, name) === null ? text : doc.toString(TO_STRING);
+  return removeSequenceIn(doc, agent, name) === null ? text : serialize(doc);
 }
 
 /**
@@ -2550,7 +2764,7 @@ export function setAgentSequenceField(
       }
     }
   }
-  return doc.toString(TO_STRING);
+  return serialize(doc);
 }
 
 /** a test's selection of ONE library sequence (QuickUVM's `tests[].sequence`) */
@@ -2587,7 +2801,7 @@ export function setTestSequence(
       return text;
     }
     node.delete("sequence");
-    return doc.toString(TO_STRING);
+    return serialize(doc);
   }
   const agent = (agentsOf(doc) ?? []).find((a) => a.name === sel.agent);
   const why = testSequenceBlocker(agent);
@@ -2632,7 +2846,7 @@ export function setTestSequence(
   }
   node.delete("vseq"); // QuickUVM: "set either 'sequence' or 'vseq', not both"
   // on a composition, taking a test's choice away may leave it nothing to start
-  return compGuarded(text, doc.toString(TO_STRING));
+  return compGuarded(text, serialize(doc));
 }
 
 // -------------------------------------- bench-level config (docs/07 line 3, P2)
@@ -2700,7 +2914,7 @@ export function addRegisterModel(text: string, spec: RegisterModelSpec): string 
     block: spec.block,
     bus_agent: spec.bus_agent,
   }));
-  return compGuarded(text, doc.toString(TO_STRING));
+  return compGuarded(text, serialize(doc));
 }
 
 /** Deletes the whole `register_model:` block (leaves RAL mode). Idempotent. */
@@ -2710,7 +2924,7 @@ export function removeRegisterModel(text: string): string {
     return text; // byte-identical no-op
   }
   doc.deleteIn(["register_model"]);
-  return doc.toString(TO_STRING);
+  return serialize(doc);
 }
 
 /**
@@ -2750,7 +2964,7 @@ export function setRegisterModelField(
   } else {
     rm.set(field, value);
   }
-  return doc.toString(TO_STRING);
+  return serialize(doc);
 }
 
 export type RegressField = "simulator" | "filelist" | "seeds" | "coverage";
@@ -2771,7 +2985,7 @@ export function addRegress(text: string): string {
   }
   // written empty: every field has a default, so the block carries no noise
   doc.setIn(["regress"], doc.createNode({}));
-  return compGuarded(text, doc.toString(TO_STRING));
+  return compGuarded(text, serialize(doc));
 }
 
 /**
@@ -2795,7 +3009,7 @@ export function removeRegress(text: string): string {
       }
     }
   }
-  return doc.toString(TO_STRING);
+  return serialize(doc);
 }
 
 /** Edits one field of `regress:`; a default value deletes the key. */
@@ -2814,7 +3028,7 @@ export function setRegressField(
   } else {
     rg.set(field, value);
   }
-  return doc.toString(TO_STRING);
+  return serialize(doc);
 }
 
 /** docs/07 P2 — bench identity + project metadata (plain top-level scalars). */
@@ -2894,9 +3108,10 @@ export function setProjectField(
   if (value === undefined || value === "") {
     doc.deleteIn(["project", field]);
   } else {
+    unquoteEmpty(doc.getIn(["project", field], true), value);
     doc.setIn(["project", field], value);
   }
-  return doc.toString(TO_STRING);
+  return serialize(doc);
 }
 
 /** `sequence` (the library sequence a test runs) has its own op, `setTestSequence` */
@@ -2921,8 +3136,8 @@ export function addTest(text: string, name: string): string {
       `"${name}" is a sequence of agent "${librarySequenceOwner(doc, name)}" — a test and a sequence are both classes of that name`
     );
   }
-  const existing = doc.getIn(["tests"]);
-  const twin = sameFileEntry(existing, name);
+  const existing = ownList(doc, ["tests"]);
+  const twin = sameFileEntry(doc, existing, name);
   if (twin === name) {
     throw new Error(`test "${name}" already exists in the configuration`);
   }
@@ -2941,7 +3156,7 @@ export function addTest(text: string, name: string): string {
   // on a composition a test named like a declared virtual sequence is that
   // name taken twice, and a new test may be one with nothing to start
   // (quick-uvm >= 1.4.0, `compositionViolations`)
-  return compGuarded(text, doc.toString(TO_STRING));
+  return compGuarded(text, serialize(doc));
 }
 
 /**
@@ -2953,19 +3168,22 @@ export function addTest(text: string, name: string): string {
  */
 export function removeTest(text: string, name: string): string {
   const doc = parse(text);
-  const seq = doc.getIn(["tests"]);
-  if (!isSeq(seq)) {
+  const { list: seq, shared } = listAt(doc, ["tests"]);
+  if (!seq) {
     return text;
   }
   const idx = seq.items.findIndex((i) => isMap(i) && i.get("name") === name);
   if (idx < 0) {
     return text; // byte-identical no-op
   }
+  if (shared) {
+    throw new Error(listShared(["tests"]));
+  }
   seq.delete(idx);
   if (seq.items.length === 0) {
     doc.deleteIn(["tests"]); // NOT `tests: []` — that would be a bench with no test
   }
-  return doc.toString(TO_STRING);
+  return serialize(doc);
 }
 
 /**
@@ -3001,7 +3219,7 @@ export function setTestField(
           }
         }
         // on a composition, taking a test's choice away may leave it nothing to start
-        return compGuarded(text, doc.toString(TO_STRING));
+        return compGuarded(text, serialize(doc));
       }
     }
   }
@@ -3045,7 +3263,7 @@ export function addVipAgent(text: string, name: string, manifest: string): strin
   }
   // a composition generates a boundary agent again instead of referencing it;
   // the packaged layout it sets carries no replicated agent
-  return packagedReplicasGuarded(text, compGuarded(text, doc.toString(TO_STRING)));
+  return packagedReplicasGuarded(text, compGuarded(text, serialize(doc)));
 }
 
 /**
@@ -3072,7 +3290,7 @@ export function setSubenvNamespace(
         } else {
           item.set("namespace", value);
         }
-        return doc.toString(TO_STRING);
+        return serialize(doc);
       }
     }
   }
@@ -3240,7 +3458,7 @@ export function setAgentPortField(
       p.delete("open_drain");
       p.delete("pullup");
     }
-    return doc.toString(TO_STRING);
+    return serialize(doc);
   }
   if (field === "pullup") {
     if (value !== true && p.get("open_drain") === true) {
@@ -3253,7 +3471,7 @@ export function setAgentPortField(
     } else {
       p.delete("pullup");
     }
-    return doc.toString(TO_STRING);
+    return serialize(doc);
   }
   if (field === "enum" || field === "type") {
     for (const hand of ["packed_dims", "struct"] as const) {
@@ -3282,7 +3500,7 @@ export function setAgentPortField(
         p.set("type", value);
       }
     }
-    return doc.toString(TO_STRING);
+    return serialize(doc);
   }
   if (field === "constraint" && (empty ? !p.has("constraint") : p.get("constraint") === value)) {
     return text;
@@ -3293,7 +3511,7 @@ export function setAgentPortField(
   } else {
     p.set(field, field === "constraint" && typeof value === "string" ? stringNode(value) : value);
   }
-  return doc.toString(TO_STRING);
+  return serialize(doc);
 }
 
 // -------------------------------------- multi-clock domains (docs/07 line 3, P4)
@@ -3334,7 +3552,7 @@ export function addClockDomain(text: string, name: string): string {
     const node = doc.createNode({ name }) as YAMLMap;
     node.flow = true;
     clock.add(node);
-    return compGuarded(text, doc.toString(TO_STRING));
+    return compGuarded(text, serialize(doc));
   }
   // mapping (or absent) -> a two-domain list: the existing single clock + the new one
   const first: Record<string, unknown> = { name: singleClockName(doc) };
@@ -3354,7 +3572,7 @@ export function addClockDomain(text: string, name: string): string {
     (item as YAMLMap).flow = true;
   }
   doc.setIn(["clock"], seq);
-  return compGuarded(text, doc.toString(TO_STRING));
+  return compGuarded(text, serialize(doc));
 }
 
 /**
@@ -3389,7 +3607,7 @@ export function removeClockDomain(text: string, name: string): string {
     );
   }
   clock.delete(idx);
-  return doc.toString(TO_STRING);
+  return serialize(doc);
 }
 
 /** Edits a clock domain's field. Works on a LIST domain (by name) or the single
@@ -3435,7 +3653,7 @@ export function setClockDomainField(
   } else {
     target.set(field, value);
   }
-  return doc.toString(TO_STRING);
+  return serialize(doc);
 }
 
 /**
@@ -3467,7 +3685,7 @@ export function collapseClocks(text: string): string {
     map[key] = item.value;
   }
   doc.setIn(["clock"], doc.createNode(map));
-  return doc.toString(TO_STRING);
+  return serialize(doc);
 }
 
 // -------------------------------------- multi-reset domains (docs/07 line 3, P4b)
@@ -3503,7 +3721,7 @@ export function addResetDomain(text: string, name: string): string {
     const node = doc.createNode({ name }) as YAMLMap;
     node.flow = true;
     reset.add(node);
-    return compGuarded(text, doc.toString(TO_STRING));
+    return compGuarded(text, serialize(doc));
   }
   const dutReset = doc.getIn(["dut", "reset"]);
   const firstName =
@@ -3527,7 +3745,7 @@ export function addResetDomain(text: string, name: string): string {
   doc.setIn(["reset"], seq);
   // `dut.reset` now selects a DOMAIN; it already reads `firstName`, so the binding
   // survives the mode switch unchanged
-  return compGuarded(text, doc.toString(TO_STRING));
+  return compGuarded(text, serialize(doc));
 }
 
 /**
@@ -3562,7 +3780,7 @@ export function resetAsList(text: string): string {
   const seq = doc.createNode([first]) as YAMLSeq;
   (seq.items[0] as YAMLMap).flow = true;
   doc.setIn(["reset"], seq);
-  return compGuarded(text, doc.toString(TO_STRING));
+  return compGuarded(text, serialize(doc));
 }
 
 /**
@@ -3600,7 +3818,7 @@ export function removeResetDomain(text: string, name: string): string {
     );
   }
   reset.delete(idx);
-  return doc.toString(TO_STRING);
+  return serialize(doc);
 }
 
 /**
@@ -3658,7 +3876,7 @@ export function setResetDomainField(
         }
       }
     }
-    return doc.toString(TO_STRING);
+    return serialize(doc);
   }
   if (field === "external" && isList) {
     // the LIST entry schema is {name, active_low, clock} — QuickUVM rejects `external`
@@ -3695,7 +3913,7 @@ export function setResetDomainField(
   if (!isList && isMap(reset) && reset.items.length === 0) {
     doc.deleteIn(["reset"]);
   }
-  return doc.toString(TO_STRING);
+  return serialize(doc);
 }
 
 /**
@@ -3723,7 +3941,7 @@ export function clearDutReset(text: string): string {
   if (dropMapping) {
     doc.deleteIn(["reset"]);
   }
-  return doc.toString(TO_STRING);
+  return serialize(doc);
 }
 
 /** Collapses a ONE-element reset list back into the single mapping. The domain's
@@ -3750,7 +3968,7 @@ export function collapseResets(text: string): string {
     map.active_low = only.get("active_low");
   }
   if (typeof name === "string" && name) {
-    doc.setIn(["dut", "reset"], name); // back to a PORT name
+    setNameIn(doc, ["dut", "reset"], name); // back to a PORT name
   }
   // an agent's `reset:` selects a domain — meaningless without a list
   const agents = doc.getIn(["agents"]);
@@ -3769,7 +3987,7 @@ export function collapseResets(text: string): string {
   } else {
     doc.deleteIn(["reset"]);
   }
-  return doc.toString(TO_STRING);
+  return serialize(doc);
 }
 
 // ----------------------------- rich functional coverage (docs/07 line 3, P3b)
@@ -3824,7 +4042,7 @@ export function upgradeCoverage(text: string, agent: string, field: string): str
     coverpoints: [{ field, bins: [] }],
   }) as YAMLMap;
   found.seq.set(found.idx, node);
-  return doc.toString(TO_STRING);
+  return serialize(doc);
 }
 
 /** Turns a rich model back into a bare agent name (keeps the routing, drops the
@@ -3836,7 +4054,7 @@ export function downgradeCoverage(text: string, agent: string): string {
     return text; // byte-identical no-op
   }
   found.seq.set(found.idx, doc.createNode(agent));
-  return doc.toString(TO_STRING);
+  return serialize(doc);
 }
 
 /** Adds a coverpoint on `field`. Throws on a duplicate — QuickUVM gives each field
@@ -3855,7 +4073,7 @@ export function addCoverpoint(text: string, agent: string, field: string): strin
   if (!isSeq(cps)) {
     entry.set("coverpoints", seq);
   }
-  return doc.toString(TO_STRING);
+  return serialize(doc);
 }
 
 /**
@@ -3898,7 +4116,7 @@ export function removeCoverpoint(text: string, agent: string, field: string): st
       entry.delete("crosses");
     }
   }
-  return doc.toString(TO_STRING);
+  return serialize(doc);
 }
 
 /** Adds/replaces a named bin on a coverpoint. `spec` is one of the three legal
@@ -3941,7 +4159,7 @@ export function setCoverageBin(
   if (!isSeq(bins)) {
     cp.set("bins", seq);
   }
-  return doc.toString(TO_STRING);
+  return serialize(doc);
 }
 
 /** Removes a named bin from a coverpoint. Idempotent. */
@@ -3970,7 +4188,7 @@ export function removeCoverageBin(
     return text; // byte-identical no-op
   }
   bins.delete(idx);
-  return doc.toString(TO_STRING);
+  return serialize(doc);
 }
 
 /** Adds a cross over >= 2 declared coverpoints (the plain field-list form). */
@@ -3985,7 +4203,7 @@ export function addCross(text: string, agent: string, fields: string[]): string 
   if (!isSeq(crosses)) {
     entry.set("crosses", seq);
   }
-  return doc.toString(TO_STRING);
+  return serialize(doc);
 }
 
 /** Removes a cross by its covergroup name (`<f1>_x_<f2>` or an explicit `name`). */
@@ -4017,7 +4235,7 @@ export function removeCross(text: string, agent: string, name: string): string {
   if (crosses.items.length === 0) {
     entry.delete("crosses");
   }
-  return doc.toString(TO_STRING);
+  return serialize(doc);
 }
 
 /** Sets the covergroup closure target (`option.goal`, a percent 1..100); empty
@@ -4037,7 +4255,7 @@ export function setCoverageGoal(
     }
     entry.set("goal", goal);
   }
-  return doc.toString(TO_STRING);
+  return serialize(doc);
 }
 
 export type ScoreboardField =
@@ -4121,13 +4339,13 @@ function setScoreboardFieldRaw(
           node.flow = true;
           item.set("reference_model", node);
         }
-        return doc.toString(TO_STRING);
+        return serialize(doc);
       }
       if (field === "window.boundary" || field === "window.length") {
         const win = item.get("window");
         if (field === "window.boundary" && empty) {
           item.delete("window"); // no boundary, no window
-          return doc.toString(TO_STRING);
+          return serialize(doc);
         }
         // a window folds N samples into ONE verdict, which only a single-stream
         // scoreboard can absorb — QuickUVM refuses it with a monitor present
@@ -4145,7 +4363,7 @@ function setScoreboardFieldRaw(
               // a window with no boundary is no window (hand-written): its
               // length is all there is to reset, and the key goes with it
               item.delete("window");
-              return doc.toString(TO_STRING);
+              return serialize(doc);
             }
             return text; // clearing the length alone would leave an invalid window
           }
@@ -4157,7 +4375,7 @@ function setScoreboardFieldRaw(
           node.flow = true;
           item.set("window", node);
         }
-        return doc.toString(TO_STRING);
+        return serialize(doc);
       }
       const isDefault = empty || (field === "match" && value === "in_order");
       if (isDefault) {
@@ -4172,6 +4390,7 @@ function setScoreboardFieldRaw(
           item.delete("match_key");
         }
       } else {
+        unquoteEmpty(item.get(field, true), value);
         item.set(field, value);
         // adding a monitor makes the scoreboard two-stream, which a window cannot
         // be (1:1 vs N:1) — QuickUVM refuses the pair, so the window goes with it
@@ -4179,7 +4398,7 @@ function setScoreboardFieldRaw(
           item.delete("window");
         }
       }
-      return doc.toString(TO_STRING);
+      return serialize(doc);
     }
   }
   throw new Error(`scoreboard "${name}" does not exist in the configuration`);
@@ -4217,9 +4436,10 @@ export interface ProbeSpec {
  */
 export function addProbe(text: string, spec: ProbeSpec): string {
   const doc = parse(text);
-  const existing = doc.getIn(["probes"]);
+  const existing = ownList(doc, ["probes"]);
   if (isSeq(existing)) {
-    for (const item of existing.items) {
+    for (const entry of existing.items) {
+      const item = resolvedItem(doc, entry);
       if (isMap(item) && item.get("name") === spec.name) {
         throw new Error(`probe "${spec.name}" already exists in the configuration`);
       }
@@ -4249,7 +4469,7 @@ export function addProbe(text: string, spec: ProbeSpec): string {
   if (!isSeq(existing)) {
     doc.setIn(["probes"], seq);
   }
-  return compGuarded(text, doc.toString(TO_STRING));
+  return compGuarded(text, serialize(doc));
 }
 
 /** Deletes a probe by name from `probes`. Idempotent (no-op = original text). */
@@ -4259,7 +4479,7 @@ export function removeProbe(text: string, name: string): string {
     return text;
   }
   pruneEmptySeq(doc, ["probes"]);
-  return doc.toString(TO_STRING);
+  return serialize(doc);
 }
 
 /** path normalization for comparisons: single separators + ./ and ../ */
@@ -4326,7 +4546,7 @@ export function ignorePorts(text: string, ports: string[]): string {
   const current = readIgnored(doc);
   const merged = [...new Set([...current, ...ports])].sort();
   writeIgnored(doc, merged);
-  return doc.toString(TO_STRING);
+  return serialize(doc);
 }
 
 /** Removes ports from the ignored list; the block disappears when it stays empty. */
@@ -4334,7 +4554,7 @@ export function unignorePorts(text: string, ports: string[]): string {
   const doc = parse(text);
   const drop = new Set(ports);
   writeIgnored(doc, readIgnored(doc).filter((p) => !drop.has(p)));
-  return doc.toString(TO_STRING);
+  return serialize(doc);
 }
 
 /** Updates the width of an agent port (the quick-fix from docs/03). */
@@ -4378,6 +4598,26 @@ export function setAgentPortWidth(
 
 // ------------------------------------------------------------------ internal
 
+/**
+ * Sets a NAME over whatever the key holds. `setIn` keeps an existing scalar
+ * node and its style, and an empty string is always written quoted: "Set as
+ * DUT" over `dut.reset: ""` wrote `reset: "rst_n"` (the validation checklist
+ * of Dec 2026). The quotes of an empty value are the emptiness's, not the
+ * user's style, so they go with it; a name the user quoted stays quoted.
+ */
+function setNameIn(doc: Document, path: string[], value: string): void {
+  unquoteEmpty(doc.getIn(path, true), value);
+  doc.setIn(path, value);
+}
+
+/** drops the quote style of an empty scalar a text is about to be written
+ *  into (`setNameIn`; a mapping's own `set` keeps the node the same way) */
+function unquoteEmpty(node: unknown, value: unknown): void {
+  if (isScalar(node) && node.value === "" && typeof value === "string" && value !== "") {
+    node.type = undefined;
+  }
+}
+
 function setOrDelete(
   doc: Document,
   path: (string | number)[],
@@ -4393,18 +4633,22 @@ function setOrDelete(
 /** Deletes from the seq at `path` the first map-entry with the given `name`; returns
  *  `true` if it deleted something (no-op + `false` if the seq is missing or the name
  *  is not found — the caller can short-circuit to unchanged text). */
-function removeNamedFromSeq(
-  doc: Document,
-  path: (string | number)[],
-  name: string
-): boolean {
-  const seq = doc.getIn(path);
-  if (!isSeq(seq)) {
+function removeNamedFromSeq(doc: Document, path: string[], name: string): boolean {
+  const { list: seq, shared } = listAt(doc, path);
+  if (!seq) {
     return false;
   }
-  const idx = seq.items.findIndex((i) => isMap(i) && i.get("name") === name);
+  const idx = seq.items.findIndex((entry) => {
+    const i = resolvedItem(doc, entry); // `- *a`: an entry through an alias is one too
+    return isMap(i) && i.get("name") === name;
+  });
   if (idx < 0) {
     return false;
+  }
+  if (shared) {
+    // nothing to remove is no refusal; removing from a shared list changes
+    // the other key (or reads as "nothing there" through an alias)
+    throw new Error(listShared(path));
   }
   seq.delete(idx);
   return true;

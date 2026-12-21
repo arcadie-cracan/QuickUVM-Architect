@@ -370,6 +370,15 @@ designs — do not reintroduce the name collision.
   document its own `eol` decides (`docLineEnd`: an empty buffer has
   `files.eol`'s, CRLF on Windows, which no text can tell); a text equal to
   the old one is returned as it is (a mixed-ending file's no-op stayed one).
+  **A comment on a key's own line stays there** (`keepKeyLineComments`, in
+  yamlops' `parse`): the `yaml` library reads `agents: # c` above a block
+  value, or above a scalar on the next line, into the VALUE's
+  `commentBefore` — a comment written on the next line — and printed it
+  there, so every gesture moved it under its key (the checklist of Dec 2026,
+  on `analysis: "" # …`). Only the source text tells them apart; the first
+  line goes back to the key. A key followed by an anchor or a tag
+  (`k: &a # c`) is left to the library, and so is a NULL value's comment
+  that runs on over the next comment lines (the blank lines move with it).
 - `ConfigService.apply` must refresh SYNCHRONOUSLY (`await refresh()`): with a
   debounced refresh, `checkDut` read the old `current` right after "Set this
   module as DUT" and `createSubenv`/`createAgent` aborted silently (a real
@@ -1995,9 +2004,37 @@ designs — do not reintroduce the name collision.
   a value to the generator, never "a text"; an empty `!!str` value has a
   zero-length range, so the finding sits on the key; the message does not
   promise an inferred pair (a composition, a VIP, a replicated agent infer
-  nothing). Known and left: an alias on a CHILD of `analysis`
-  (`coverage: *c`) is written over by the add mutations, which then drop the
-  aliased entries.
+  nothing). An alias on a CHILD of `analysis` (`coverage: *c`), or a child
+  list another key aliases, is REFUSED by the add mutations with a sentence
+  (`listAt` / `ownList`): read as "no list yet", it was written over and its
+  entries dropped (left open by that review, closed Dec 2026); an alias of a
+  null or a text holds no entry and is replaced, and an entry through an alias
+  (`- *a`) counts as one. The review of that fix found the same class on
+  every list mutation, and the one guard now covers them: `addProbe`,
+  `addTest`, `addVirtualSequence`, `createAgent`, `addConnections` and the
+  removals (`removeNamedFromSeq`, `removeCoverage`, `removeTest`,
+  `removeConnection`, `removeAgent`'s cascade) refuse to CHANGE a list that is
+  an alias or that another key aliases — an alias was written over or read as
+  "nothing to remove", an anchored list was changed under the other key too,
+  and one emptied threw the library's "Unresolved alias". Nothing to do is no
+  refusal. The review of THAT found the rest of the class, and four more
+  rules hold it: `listAt` walks the PARENTS too (`analysis: *a`, or an
+  anchored `analysis` another key aliases, shares its lists — a removal read
+  "nothing there" or changed the other key), and an alias of an EMPTY list is
+  replaced, like one of a null; `removeAgent`'s cascade resolves a virtual
+  sequence's `body` and a test's `sequence:` and refuses to change one that
+  is shared; the duplicate checks and `removeNamedFromSeq` resolve `- *a`
+  entries; and every mutation serialises through `serialize`, which turns the
+  library's "Unresolved alias" — an edit that removed a node another key
+  still names (`inputs: &pp` of a removed agent) — into a sentence naming the
+  anchor. A refusal on the wiring path is shown (`applyWirePlan` called
+  `planWireEdits` bare, from a `void` command: an unhandled rejection). Not
+  covered: the edits INSIDE an item of such a list (a rename, a field), the
+  domain lists (`clock:` / `reset:`), `createSubenvs` over an aliased
+  `subenvs:`, `addAgentPorts` over aliased port lists, `removeAgentSequence`
+  over an aliased library, and the merge keys (the blind spot of the whole
+  extension) — an anchor ANOTHER key loses is still said, by `serialize`; a
+  change made under an alias to a value another key shares is not.
 
 - **The sequence library and the "Candy Lovers" series** (decision D28, Nov
   2026). An agent's `sequences:` and a test's `sequence:` have an editor (the

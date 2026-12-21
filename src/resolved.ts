@@ -298,3 +298,56 @@ export function parseResolved(stdout: string): ResolvedConfig | null {
     return null;
   }
 }
+
+/**
+ * The reason quick-uvm gave for refusing a configuration, from its stderr, in
+ * one line — for the modal of the first `analysis:` entry. pydantic prints
+ * `Error: Invalid config: N validation error for ProjectConfig`, then the
+ * LOCATION on a line of its own (`foo`, or nothing for a model rule), then the
+ * message indented, ended by `[type=…]`, then a "For further information"
+ * line. The first cut took the first line after the heading: the location
+ * (`foo`), never the reason (the checklist of Dec 2026, C1.2). The message is
+ * `<location>: <message>` when there is a location. A message may run over
+ * several lines (the C predictor's width refusal is four paragraphs), with
+ * `[type=…]` on its LAST: the reason is its FIRST line, the indented one under
+ * the location (review: the last paragraph was taken, a pointer to an example).
+ * A refusal that is no pydantic error is its `Error:` line, prefixes cut — not
+ * the first line, which may be a Python warning or click's `Usage:` — and a
+ * Python traceback is its last line, the exception (`crashed`).
+ */
+export function refusalReason(stderr: string): string | undefined {
+  const lines = stderr.split(/\r?\n/);
+  const heading = (l: string) => /validation error/i.test(l) || /^Error:/.test(l);
+  const at = lines.findIndex((l) => /\[type=[\w.]+/.test(l));
+  if (at >= 0) {
+    // back to the indented line that starts the message
+    let start = at;
+    while (start > 0 && !/^\s/.test(lines[start]) && !heading(lines[start - 1])) {
+      start--;
+    }
+    if (!/^\s/.test(lines[start])) {
+      start = at;
+    }
+    const message = lines[start]
+      .trim()
+      .replace(/\s*\[type=.*$/, "")
+      .replace(/^Value error,\s*/, "");
+    const before = start > 0 ? lines[start - 1] : "";
+    const location = before && !/^\s/.test(before) && !heading(before) ? before.trim() : "";
+    return (location ? `${location}: ${message}` : message).slice(0, 240);
+  }
+  const text = lines.map((l) => l.trim()).filter((l) => l);
+  if (crashed(stderr)) {
+    return text[text.length - 1]?.slice(0, 240);
+  }
+  const line =
+    text.find((l) => /^Error:/.test(l)) ?? text.find((l) => !/^(\d+ validation error)/i.test(l));
+  return line?.replace(/^Error:\s*/, "").replace(/^Invalid config:\s*/, "").slice(0, 240);
+}
+
+/** a Python traceback on stderr: quick-uvm crashed, or is not installed under
+ *  the `python -c` fallback (`ModuleNotFoundError`) — no refusal of the
+ *  configuration */
+export function crashed(stderr: string): boolean {
+  return /^Traceback \(most recent call last\):/m.test(stderr);
+}

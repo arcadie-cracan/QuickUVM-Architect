@@ -25,7 +25,7 @@ await esbuild.build({
   platform: "node",
   logLevel: "silent",
 });
-const { inferredComponents, parseResolved, keepOnFirstAnalysis, inferenceIsReal } = await import(pathToFileURL(outFile));
+const { inferredComponents, parseResolved, keepOnFirstAnalysis, inferenceIsReal, refusalReason, crashed } = await import(pathToFileURL(outFile));
 
 let passed = 0;
 function test(name, fn) {
@@ -273,6 +273,54 @@ test("inferredComponents: with the live config, nothing on a shape where the rep
   ]) {
     assert.deepEqual(inferredComponents(IMPLICIT, cfg), []);
   }
+});
+
+test("refusalReason (checklist C1.2): the reason quick-uvm gave, not the location line", () => {
+  // as quick-uvm 1.6.0 prints them (resolve -c on each shape)
+  const extra = [
+    "Error: Invalid config: 1 validation error for ProjectConfig",
+    "foo",
+    "  Extra inputs are not permitted [type=extra_forbidden, input_value=1, input_type=int]",
+    "    For further information visit https://errors.pydantic.dev/2.13/v/extra_forbidden",
+  ].join("\n");
+  assert.equal(refusalReason(extra), "foo: Extra inputs are not permitted");
+  const rule = [
+    "Error: Invalid config: 1 validation error for ProjectConfig",
+    "  Value error, Agent names must be unique. [type=value_error, input_value={'project': {}}, input_type=dict]",
+    "    For further information visit https://errors.pydantic.dev/2.13/v/value_error",
+  ].join("\r\n");
+  assert.equal(refusalReason(rule), "Agent names must be unique.");
+  // a message over several paragraphs, `[type=…]` on the last (the shape of
+  // 1.6.0's C predictor width refusal, shortened): its FIRST line is the reason
+  const paragraphs = [
+    "Error: Invalid config: 1 validation error for ProjectConfig",
+    "  Value error, reference_model.language='c': field 'd' is 65 bits, but the bridge marshals <=64-bit scalars.",
+    "",
+    "That bridge exists for a simple model.",
+    "",
+    "Worked example: examples/hmac/. [type=value_error, input_value={}, input_type=dict]",
+    "    For further information visit https://errors.pydantic.dev/2.13/v/value_error",
+  ].join("\r\n");
+  assert.equal(refusalReason(paragraphs), "reference_model.language='c': field 'd' is 65 bits, but the bridge marshals <=64-bit scalars.");
+  assert.equal(
+    refusalReason("Error: Invalid config: 1 validation error for ProjectConfig\nagents.0\n  Value error, line one\nline two [type=value_error, input_value=1, input_type=int]\n"),
+    "agents.0: line one",
+    "the location of a multi-line message is the line above its first"
+  );
+  // two errors: the first
+  assert.equal(refusalReason(`${extra}\nbar\n  Field required [type=missing, input_value={}, input_type=dict]\n`), "foo: Extra inputs are not permitted");
+  // not a pydantic error: the `Error:` line, its prefixes cut — not a warning
+  // or click's usage line printed before it
+  assert.equal(refusalReason("Error: Invalid config: agent 'a': VIP manifest not found: x.qvip\n"), "agent 'a': VIP manifest not found: x.qvip");
+  assert.equal(refusalReason("C:\\x\\y.py:3: DeprecationWarning: old\n  import z\nError: Invalid config: two agents named 'a'\n"), "two agents named 'a'");
+  assert.equal(refusalReason("Usage: quick-uvm resolve [OPTIONS]\nTry 'quick-uvm resolve --help' for help.\n\nError: No such option: --bogus\n"), "No such option: --bogus");
+  // a traceback is no refusal (the `python -c` fallback without quick_uvm): its exception
+  const tb = 'Traceback (most recent call last):\n  File "<string>", line 1, in <module>\nModuleNotFoundError: No module named \'quick_uvm\'\n';
+  assert.equal(crashed(tb), true);
+  assert.equal(crashed(paragraphs), false);
+  assert.equal(refusalReason(tb), "ModuleNotFoundError: No module named 'quick_uvm'");
+  assert.equal(refusalReason(""), undefined);
+  assert.ok(refusalReason("x".repeat(500)).length <= 240);
 });
 
 console.log(`\ntest-resolved: ${passed} tests passed.`);
