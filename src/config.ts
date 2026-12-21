@@ -17,7 +17,7 @@ import {
 import { ProjectModel } from "./model";
 import { OverlayConfig, StatusDeco } from "./protocol";
 import { decosFromFindings, statusIdsTree, type ElementStatus } from "./status";
-import { changedSpan, minimalEdit, wholeLines } from "./textedit";
+import { gestureChange } from "./textedit";
 import { overlayOf } from "./overlay";
 import { QuvmConfig } from "./quickuvm";
 import { docParseError, parseQuvm, type QuvmParseError } from "./yamlops";
@@ -66,10 +66,12 @@ export async function applyTextChange(
   oldText: string,
   newText: string
 ): Promise<boolean> {
-  const e = minimalEdit(oldText, newText);
-  if (!e) {
+  // the mutation writes LF; the file keeps its own line ends (`gestureChange`)
+  const change = gestureChange(oldText, newText, docLineEnd(doc));
+  if (!change) {
     return false; // a no-op text is no WorkspaceEdit at all
   }
+  const e = change.edit;
   const edit = new vscode.WorkspaceEdit();
   edit.replace(
     doc.uri,
@@ -85,10 +87,16 @@ export async function applyTextChange(
   }
   gestureEmitter.fire({
     uri: doc.uri,
-    span: wholeLines(newText, changedSpan(e)),
+    span: change.span,
     version: doc.version,
   });
   return true;
+}
+
+/** a document's line end, as VS Code keeps it (a buffer with no line end yet
+ *  has `files.eol`'s) */
+export function docLineEnd(doc: vscode.TextDocument): "\r\n" | "\n" {
+  return doc.eol === vscode.EndOfLine.CRLF ? "\r\n" : "\n";
 }
 
 export function autoSaveConfig(): boolean {

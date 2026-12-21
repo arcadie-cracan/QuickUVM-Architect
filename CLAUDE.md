@@ -352,7 +352,24 @@ designs — do not reintroduce the name collision.
   the visible editors, or open beside per `quickuvm.openYamlBeside`). The old
   replace-all hid WHAT changed, churned undo and the editor's view, and would
   have made the highlight the whole file. A mutation that returns the same text
-  is still no WorkspaceEdit at all (the no-op invariant).
+  is still no WorkspaceEdit at all (the no-op invariant). **The text keeps the
+  FILE's line ends** (`withLineEnds`, `src/textedit.ts`, `test:textedit`): the
+  `yaml` library writes LF, and on a CRLF file — every file typed or written
+  with `Set-Content` on Windows — the "minimal" edit ran from the first line
+  end to the last, and the highlight, the undo step and the preview's counts
+  with it (`+57 -56` for one added line; the validation checklist of Dec
+  2026). It is applied where a gesture's text meets a document:
+  `applyTextChange`, the two multi-file writes of `actions.ts` ("New
+  testbench", "Wire connections") and the preview (`withFileLineEnds` in
+  `changedFiles`, `test:preview`). A mutation's own no-op check still compares
+  its LF output with a CRLF input; after `withLineEnds` such a "change" is no
+  edit at all. A new file is written LF, as the mutation wrote it. From the
+  review: the edit AND the highlight are measured on the same text
+  (`gestureChange`) — measured on the mutation's LF text, the highlight
+  drifted one character per line above the change; where there is a
+  document its own `eol` decides (`docLineEnd`: an empty buffer has
+  `files.eol`'s, CRLF on Windows, which no text can tell); a text equal to
+  the old one is returned as it is (a mixed-ending file's no-op stayed one).
 - `ConfigService.apply` must refresh SYNCHRONOUSLY (`await refresh()`): with a
   debounced refresh, `checkDut` read the old `current` right after "Set this
   module as DUT" and `createSubenv`/`createAgent` aborted silently (a real

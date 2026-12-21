@@ -113,4 +113,18 @@ test("changesLabel: +/- per changed file, `new` for a created one", () => {
   assert.equal(changesLabel([FILES[1]]), "");
 });
 
+test("a CRLF file (the validation checklist of Dec 2026): counted with its own line ends", () => {
+  // the mutation writes LF: counted raw, every line of a CRLF file changed
+  const lf = "project:\n  name: d\ntests:\n  - { name: t1 }\n";
+  const old = lf.replace(/\n/g, "\r\n");
+  const mutated = lf + "  - { name: t2 }\n";
+  assert.equal(changesLabel([{ label: "b.quickuvm.yaml", oldText: old, newText: mutated }]), "b.quickuvm.yaml (+1 -0)");
+  // a change of line ends alone is no change
+  assert.deepEqual(changedFiles([{ label: "b.quickuvm.yaml", oldText: old, newText: lf }]), []);
+  // the text the preview shows (and the host writes) has the file's line ends
+  assert.equal(changedFiles([{ label: "b.quickuvm.yaml", oldText: old, newText: mutated }])[0].newText, mutated.replace(/\n/g, "\r\n"));
+  // a created file is shown as written
+  assert.equal(changedFiles([{ label: "n.quickuvm.yaml", oldText: "", newText: "a\n", created: true }])[0].newText, "a\n");
+});
+
 console.log(`\ntest-preview: ${passed} tests passed.`);

@@ -154,3 +154,63 @@ export function wholeLines(
   }
   return { start, end };
 }
+
+/** the line end a text mostly uses: `"\r\n"` when its CRLF line ends outnumber
+ *  its lone LF ones, else `"\n"` (a text with no line end is LF) */
+export function lineEndOf(text: string): "\r\n" | "\n" {
+  let crlf = 0;
+  let lf = 0;
+  for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) {
+    if (i > 0 && text.charCodeAt(i - 1) === 13) {
+      crlf++;
+    } else {
+      lf++;
+    }
+  }
+  return crlf > lf ? "\r\n" : "\n";
+}
+
+/**
+ * `newText` with the line ends `oldText` uses. A gesture's mutation goes
+ * through the `yaml` library, which writes LF: on a CRLF file — every file
+ * typed or written with `Set-Content` on Windows — the "minimal" edit then
+ * covered the whole file, from the first line end to the last, and so did the
+ * YAML link's highlight, the undo step and the preview's counts (`+57 -56`
+ * where the gesture adds one line; the validation checklist of Dec 2026). The
+ * text is the mutation's, its line ends are the file's. Applied wherever a
+ * gesture's text meets a document: `applyTextChange`, the multi-file writes,
+ * the preview (`src/preview.ts`).
+ */
+export function withLineEnds(
+  oldText: string,
+  newText: string,
+  /** the document's own line end, when there is a document: a text with no
+   *  line end yet (an empty file) tells nothing, and VS Code gives such a
+   *  buffer `files.eol` (CRLF on Windows) — review finding */
+  eol: "\r\n" | "\n" = lineEndOf(oldText)
+): string {
+  if (newText === oldText) {
+    return oldText; // a mutation's no-op stays one, mixed line ends included
+  }
+  const lf = newText.replace(/\r\n/g, "\n");
+  return eol === "\r\n" ? lf.replace(/\n/g, "\r\n") : lf;
+}
+
+/**
+ * What a gesture writes into a document: the minimal edit between the
+ * document's text and the mutation's, the latter with the document's line ends
+ * (`withLineEnds`), and the span of the NEW text to highlight (`wholeLines`).
+ * Both are measured on the same text — the first cut measured the span on the
+ * mutation's LF text while the edit was the CRLF one, and on a CRLF file the
+ * highlight drifted one character per line above the change (review finding).
+ * Null when nothing changes.
+ */
+export function gestureChange(
+  oldText: string,
+  newText: string,
+  eol?: "\r\n" | "\n"
+): { edit: MinimalEdit; span: { start: number; end: number } } | null {
+  const applied = withLineEnds(oldText, newText, eol);
+  const edit = minimalEdit(oldText, applied);
+  return edit ? { edit, span: wholeLines(applied, changedSpan(edit)) } : null;
+}
