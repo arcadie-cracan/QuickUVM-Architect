@@ -3165,9 +3165,13 @@ endpackage
     /the parameterized agent "cmd"/, /parameters\/instances\/replicas are not supported at a subsystem top/, true);
   // (the top is packaged: `replicas` there is refused by a wall of its own —
   // QuickUVM#125, scenario 23 — so the shape is written by hand)
-  wall("a replicated agent", (t) => ops.setAgentField(t, "cmd", "replicas", 2),
-    /the replicated agent "cmd"/, /replicas/, false,
-    (t) => byHand(t, "    interface: cmd_if\n", "    interface: cmd_if\n    replicas: 2\n"));
+  // (on the bench, `replicas` next to a second agent is refused by the gesture
+  // itself — `replicasRefusal`, scenario 25 — so the bench side is written by
+  // hand; on the composition the gesture meets the composition's wall first)
+  wall("a replicated agent", (t) => byHand(t, "    interface: cmd_if\n", "    interface: cmd_if\n    replicas: 2\n"),
+    /the replicated agent "cmd"/, /replicas/, true);
+  assert.throws(() => ops.setAgentField(composed, "cmd", "replicas", 2), /the replicated agent "cmd"/,
+    "a replicated agent: added to a composition, the mutation should refuse it");
   wall("kind: vip", (t) => ops.setBenchField(ops.setBenchField(t, "layout", "packaged"), "kind", "vip"),
     /`kind: vip`/, /kind: vip/);
   // refused only once the shell has taken the top's reset away: on the bench
@@ -3605,6 +3609,73 @@ endpackage
 
   console.log(
     `  ok    VIP reset: on quick-uvm ${GEN} a VIP and its consumer agree both ways and by name — refused by the generator and by Architect's "Add VIP agent"; "Set as DUT" on a consumer is refused by the generator; a pre-1.4.0 VIP is read from its interface; a selftest under a reset list takes only a VIP without a reset; a reset list reaches the interfaces whatever dut.reset says`
+  );
+}
+
+// --- scenario 25 (Dec 2026): WHAT THE VALIDATION CHECKLIST FOUND (docs/validation-2026-12.md).
+// Three shapes the extension wrote or let through without a word, each refused
+// by quick-uvm at load: `replicas` next to a second agent (and the other rules of
+// `validate_replicas`), an agent's `reset_port` next to `reset: {external: true}`,
+// a test named like a library sequence with another letter case. Each rule is
+// asked of the generator, with a CONTROL the generator accepts.
+{
+  const askGen = (text) => {
+    const d = mkdtempSync(join(tmpdir(), "quickuvm-e2e-checklist-"));
+    writeFileSync(join(d, "pipe.quickuvm.yaml"), text);
+    const r = quickUvm(["generate", "-c", join(d, "pipe.quickuvm.yaml"), "-o", join(d, "tb")], d);
+    return { status: r.status, out: (r.stdout ?? "") + (r.stderr ?? "") };
+  };
+  let solo = ops.setDut(ops.newConfigText("pipe"), { module: "pipe", clock: "clk", reset: "rst_n", resetActiveLow: true, combinational: false });
+  solo = ops.createAgent(solo, { name: "a", inputs: [{ name: "d_a", width: 8 }], outputs: [{ name: "q_a", width: 8 }] });
+  const two = ops.createAgent(solo, { name: "b", inputs: [{ name: "d_b", width: 8 }], outputs: [{ name: "q_b", width: 8 }] });
+
+  // (1) replicas: the control generates; next to a second agent it is refused
+  //     by the gesture, reported by the finding, refused by the generator
+  const replicated = ops.setAgentField(solo, "a", "replicas", 2);
+  const control = askGen(replicated);
+  assert.equal(control.status, 0, `a sole replicated agent no longer generates:\n${control.out.slice(-500)}`);
+  assert.throws(() => ops.setAgentField(two, "a", "replicas", 2), /must be the bench's only agent/);
+  const doc2 = two.replace("    interface: a_if\n", "    interface: a_if\n    replicas: 2\n");
+  assert.notEqual(doc2, two);
+  assert.deepEqual(ops.replicasRefusal(ops.parseQuvm(doc2)), { agent: "a", index: 0, why: "not-sole" });
+  const notSole = askGen(doc2);
+  assert.notEqual(notSole.status, 0, `quick-uvm ${GEN} generates replicas next to a second agent — replicasRefusal's "not-sole" may go`);
+  assert.match(notSole.out, /must be the SOLE agent/);
+  //     the other rules of validate_replicas, each with the reason it names
+  const otherRules = [
+    ["coverage", ops.addCoverage(solo, "a").replace("    interface: a_if\n", "    interface: a_if\n    replicas: 2\n"), /does not yet wire coverage/],
+    ["no-reset", ops.clearDutReset(replicated), /needs `reset: \{external: true\}`/],
+  ];
+  for (const [why, text, re] of otherRules) {
+    assert.equal(ops.replicasRefusal(ops.parseQuvm(text))?.why, why, why);
+    const g = askGen(text);
+    assert.notEqual(g.status, 0, `quick-uvm ${GEN} generates replicas with "${why}" — replicasRefusal may go`);
+    assert.match(g.out, re, why);
+  }
+
+  // (2) reset_port next to external: true — refused; the control, the same bench
+  //     without the agent's reset_port, generates (the message's first way out)
+  const withPort = ops.createAgent(
+    ops.setDut(ops.newConfigText("pipe"), { module: "pipe", clock: "clk", reset: "rst_n", resetActiveLow: true, combinational: false }),
+    { name: "a", inputs: [{ name: "d_a", width: 8 }, { name: "arst_n", width: 1 }], outputs: [] }
+  ).replace("    interface: a_if\n", "    interface: a_if\n    reset_port: arst_n\n");
+  assert.deepEqual(ops.resetPortRefusals(ops.parseQuvm(withPort)).map((r) => r.why), ["external"]);
+  const portExternal = askGen(withPort);
+  assert.notEqual(portExternal.status, 0, `quick-uvm ${GEN} takes reset_port next to external: true — resetPortRefusals may go`);
+  assert.match(portExternal.out, /reset_port is an AGENT-DRIVEN reset/);
+  const withoutPort = askGen(withPort.replace("    reset_port: arst_n\n", ""));
+  assert.equal(withoutPort.status, 0, `the bench without reset_port no longer generates:\n${withoutPort.out.slice(-500)}`);
+
+  // (3) a test named like a library sequence, letter case apart
+  const withSeq = ops.addAgentSequence(solo, "a", { name: "one_bean", kind: "random" });
+  assert.throws(() => ops.addTest(withSeq, "One_Bean"), /is a sequence of agent "a"/);
+  const byHand = withSeq.replace(/tests:\n/, "tests:\n  - { name: One_Bean }\n");
+  assert.notEqual(byHand, withSeq);
+  const caseOnly = askGen(byHand);
+  assert.notEqual(caseOnly.status, 0, `quick-uvm ${GEN} takes a test named like a sequence by letter case — the name walls may compare exactly again`);
+  assert.match(caseOnly.out, /Two generated files are named/);
+  console.log(
+    `  ok    checklist (Dec 2026): on quick-uvm ${GEN} replicas next to a second agent, without a top-driven reset or with coverage, reset_port next to external: true, and a test named like a sequence by letter case are refused by the generator, and Architect says so first`
   );
 }
 

@@ -408,4 +408,17 @@ test("analysis-not-mapping: on the Env box, no repair, names what the value is",
   assert.match(decos[1].message, /analysis: is a list,/);
 });
 
+test("replicas-refused and reset-port-refused: on the agent's box, no repair, the reason said", () => {
+  const decos = decosFromFindings([
+    F("replicas-refused", "error", { agent: "a", why: "not-sole" }),
+    F("reset-port-refused", "error", { agent: "rsp", why: "external" }),
+  ]);
+  assert.deepEqual(decos.map((d) => [d.scope, d.agent, d.severity, d.fixes.length]), [
+    ["agent", "a", "error", 0],
+    ["agent", "rsp", "error", 0],
+  ]);
+  assert.match(decos[0].message, /agent "a" is replicated: a replicated agent must be the bench's only agent — quick-uvm refuses/);
+  assert.match(decos[1].message, /agent "rsp": it drives the reset through reset_port, and reset: \{external: true\} says the testbench top drives it/);
+});
+
 console.log(`\ntest-status: ${passed} tests passed.`);

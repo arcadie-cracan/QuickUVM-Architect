@@ -17,7 +17,7 @@ await esbuild.build({
   platform: "node",
   logLevel: "silent",
 });
-const { buildVTree } = await import(pathToFileURL(outFile));
+const { buildVTree, generationContext, referencedAgents } = await import(pathToFileURL(outFile));
 
 let passed = 0;
 function test(name, fn) {
@@ -91,6 +91,40 @@ test("passive agent: monitor only; empty config -> empty tree", () => {
   const rsp = find(roots, (n) => n.focus === "agent:rsp");
   assert.deepEqual(rsp.children.map((c) => c.label), ["monitor"]);
   assert.deepEqual(buildVTree({}, null).roots, []);
+});
+
+test("generationContext: the rows the per-element generation targets, with their state", () => {
+  const none = { unsaved: new Set(), missing: new Set(), stale: new Set() };
+  assert.equal(generationContext("agent:cmd", none), "vgen-agent-ok");
+  assert.equal(generationContext("sb:sbd", none), "vgen-sb-ok");
+  assert.equal(generationContext("probes", none), "vgen-probes-ok");
+  assert.equal(generationContext("vsqr", none), "vgen-vsqr-ok");
+  // an agent's internals, the env, the DUT: no generation actions
+  for (const id of ["agent:cmd:u.driver", "env", "dut", "cov:cmd"]) {
+    assert.equal(generationContext(id, none), null, id);
+  }
+  // precedence, most urgent first: unsaved > missing > stale
+  const all = { unsaved: new Set(["agent:a"]), missing: new Set(["agent:a", "agent:b"]), stale: new Set(["agent:a", "agent:b", "agent:c"]) };
+  assert.equal(generationContext("agent:a", all), "vgen-agent-new");
+  assert.equal(generationContext("agent:b", all), "vgen-agent-missing");
+  assert.equal(generationContext("agent:c", all), "vgen-agent-stale");
+});
+
+test("generationContext (checklist D3.10): an agent consumed from a VIP gets no generation actions", () => {
+  // it owns no file in the bench: "Regenerate This Item" failed on it with a
+  // message that blamed the generator's version
+  const none = { unsaved: new Set(), missing: new Set(), stale: new Set() };
+  const cfg = {
+    agents: [{ name: "io", from_vip: "vip/gen/iovip.qvip" }, { name: "cmd" }, null, { name: 5, from_vip: "x" }, { name: "e", from_vip: "" }],
+  };
+  const refs = referencedAgents(cfg);
+  assert.deepEqual([...refs], ["io"]);
+  assert.equal(generationContext("agent:io", none, refs), null);
+  assert.equal(generationContext("agent:cmd", none, refs), "vgen-agent-ok");
+  assert.equal(generationContext("agent:e", none, refs), "vgen-agent-ok", "an empty from_vip is no reference");
+  for (const junk of [null, undefined, {}, { agents: 5 }]) {
+    assert.deepEqual([...referencedAgents(junk)], []);
+  }
 });
 
 console.log(`\ntest-tbtree: ${passed} tests passed.`);

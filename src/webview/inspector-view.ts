@@ -1923,7 +1923,7 @@ function tbAgentEditor(agent: QuvmAgent): void {
           (agent.replicas ?? 1) > 1
             ? null
             : (compositionForbids(ctx.state.config, "replicated") ??
-              replicasForbids(ctx.state.config));
+              replicasForbids(ctx.state.config, agent.name));
         if (noReplicas) {
           repIn.disabled = true;
           repIn.title = noReplicas;

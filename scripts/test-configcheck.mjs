@@ -941,6 +941,33 @@ ${extra}    ports: { inputs: [ { name: x, width: 8 } ] }
   }
 });
 
+test("replicas-refused and reset-port-refused (checklist B3.3, C3.6): on the key, no repair, silent when legal", () => {
+  const head = "dut: { name: d, clock: clk, reset: rst_n }\nreset: { external: true }\ntests: [ { name: t1 } ]\nagents:\n";
+  const ag = (n, extra = "") => `  - { name: ${n}, interface: ${n}_if, sequence_item: ${n}_item${extra}, ports: { inputs: [ { name: x_${n}, width: 8 }, { name: ar_${n}, width: 1 } ] } }\n`;
+  const found = (r, kind) => r.findings.filter((f) => f.kind === kind);
+  const two = check(head + ag("a", ", replicas: 2") + ag("b"));
+  assert.deepEqual(found(two, "replicas-refused").map((f) => [f.severity, f.params.agent, f.params.why, f.code]), [["error", "a", "not-sole", undefined]]);
+  assert.equal(two.text.slice(...found(two, "replicas-refused")[0].span), "2");
+  assert.deepEqual(found(check(head + ag("a", ", replicas: 2")), "replicas-refused"), [], "alone: legal");
+  // a packaged bench keeps its own finding, not two
+  const pk = check("layout: packaged\n" + head + ag("a", ", replicas: 2") + ag("b"));
+  assert.equal(found(pk, "replicas-refused").length, 0);
+  assert.equal(found(pk, "replicas-packaged").length, 1);
+  const port = check(head + ag("a", ", reset_port: ar_a"));
+  assert.deepEqual(found(port, "reset-port-refused").map((f) => [f.params.agent, f.params.why]), [["a", "external"]]);
+  assert.equal(port.text.slice(...found(port, "reset-port-refused")[0].span), "ar_a");
+  assert.deepEqual(found(check(head.replace("reset: { external: true }\n", "") + ag("a", ", reset_port: ar_a")), "reset-port-refused"), []);
+  // (review) a nameless replicated agent: the generator refuses the name first, no finding on line 1
+  assert.deepEqual(found(check(head + "  - { replicas: 3 }\n" + ag("b")), "replicas-refused"), []);
+  // the finding sits on the replicated agent's own key, whatever its place
+  const second = check(head + ag("b") + ag("a", ", replicas: 2"));
+  assert.deepEqual(found(second, "replicas-refused").map((f) => f.params.agent), ["a"]);
+  assert.equal(second.text.slice(...found(second, "replicas-refused")[0].span), "2");
+  for (const junk of [head + "  -\n  - { replicas: 2 }\n", head + "  - { name: a, reset_port: 7, ports: 5 }\n", "agents: 5\nreset: 5\n"]) {
+    assert.doesNotThrow(() => check(junk), junk);
+  }
+});
+
 test("analysis-not-mapping: what quick-uvm refuses under analysis: (probed on 1.4.0), on the value, no repair", () => {
   const bench = (tail) => `dut: { name: d, clock: clk, reset: '' }
 tests: [ { name: t1, vseq: &n ~ } ]

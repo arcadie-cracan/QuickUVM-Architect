@@ -43,26 +43,31 @@ read from the code; they are the least certain.
 | C | the first `analysis:` entry, its short forms, the reset rules, flag alignment, the side bar's actions | #83, #84, #94, #95, #99 | tutorial: yapp_buffer; examples/ |
 | D | the generator's version and "Add VIP agent" | #91, #93, #96, #102, #104 | examples/ |
 
-**Found while the steps were computed.** Computing the expectations turned up
-behaviour that looks wrong, and an independent review reproduced each item
-(with the pure modules and quick-uvm 1.6.0, not in VS Code). None of it was
-changed: each is written into its step as what the current code does, so the
-walk sees it on screen:
+**Found while the steps were computed — fixed since.** Computing the
+expectations turned up five behaviours that were wrong; an independent review
+reproduced each (with the pure modules and quick-uvm 1.6.0), and the change
+that followed this document fixed them. Their steps say what the FIXED code
+does:
 
-- **B7.1** — "Set as DUT" on an intact composed top writes nothing and says
-  nothing: the message that the clock and reset answers were not written is
-  shown only when an edit was applied.
-- **B3.3** — `replicas` on an agent next to a second agent is written, with no
-  finding; quick-uvm 1.6.0 refuses it ("must be the SOLE agent").
-- **C3.6** — an agent's `reset_port` next to `reset: {external: true}` gets no
-  finding, and the "Driven by" row and the Signals view say the top drives the
-  reset; quick-uvm 1.6.0 refuses the file.
-- **A1.13** — "Add test…" (and "Add virtual sequence") compare names with
-  letter case: `One_Bean` next to the sequence `one_bean` is accepted, and
-  quick-uvm 1.6.0 refuses the configuration (one file on Windows and macOS).
-- **D3.10** — "Regenerate This Item" is offered on an agent consumed from a
-  VIP, which owns no file in the bench; it fails with a message that blames the
-  generator's version.
+- **B7.1** — "Set as DUT" on an intact composed top wrote nothing and said
+  nothing; it now says that the clock and reset answers were not written.
+- **B3.3** — `replicas` next to a second agent was written with no finding;
+  quick-uvm 1.6.0 refuses it ("must be the SOLE agent"). The gesture refuses it
+  now, and `replicas-refused` reports it — with quick-uvm's other `replicas`
+  rules (one replicated agent, no domain lists, a top-driven reset, no inouts,
+  no coverage, plain scoreboards).
+- **C3.6** — an agent's `reset_port` next to `reset: {external: true}` had no
+  finding, though quick-uvm 1.6.0 refuses the file; `reset-port-refused`
+  reports it now (and a `reset_port` that is not an input port, next to domain
+  lists, or a `reset_port_active_low` alone).
+- **A1.13** — "Add test…" and "Add virtual sequence" compared names with
+  letter case; they compare without it now, as quick-uvm does.
+- **D3.10** — "Regenerate This Item" was offered on an agent consumed from a
+  VIP and failed with a message that blamed the generator's version; the row
+  has no generation actions now.
+
+Still as they were (not fixed):
+
 - Minor: the "refused" modal of the first `analysis:` entry names the
   offending field, not the reason (C1.2); a comment on `analysis: "" # …` ends
   up under the new mapping; "Set as DUT" over `dut.reset: ""` writes
@@ -212,14 +217,11 @@ agent `jb`, the enumerations and constraints).
 - [ ] **A1.13 A test named like a sequence, letter case apart.** Tests → "Add
   test…" (input box "New test", prefilled `jelly_bean_taster_test`): `one_bean`
   is refused with "a sequence has this name — a test and a sequence are both
-  classes". Now type `One_Bean`. *Expected by the current code:* it is
-  accepted and written; "Generate testbench" then fails ("QuickUVM Architect:
-  quick-uvm failed (code 1) — details in the Problems panel and in the QuickUVM
-  Architect output channel.") and Problems quotes quick-uvm: "Invalid config:
-  Two generated files are named 'one_bean.svh' and 'One_Bean.svh' — one file
-  wherever letter case is not told apart (Windows, macOS): sequence 'one_bean'
-  of agent 'jb', and test 'One_Bean'. …"; `tb/` is unchanged. (The sequence
-  side compares without case since #104, the test side does not — write down
+  classes". Now type `One_Bean`: refused with the same message — the two names
+  are one file on Windows and macOS, and quick-uvm 1.6.0 refuses them on every
+  platform ("Two generated files are named 'one_bean.svh' and
+  'One_Bean.svh' …"). (Until the fix of Dec 2026 `One_Bean` was accepted and
+  the generation refused — write down
   whether you consider it a finding.) Delete the test `One_Bean`.
 - [ ] **A1.14 "Design" returns to "ports only"** (#88 item 6). In Design
   Hierarchy click the name **`jelly_bean_taster`** (under "top module"): the
@@ -588,7 +590,7 @@ Go back to the tutorial bench: run `Write-TutorialBench`.
   2. Open the Layout select again. "Packaged" is now disabled, with the note:
      ``agent `replicas` require the flat layout (jb1) — the packaged env does not carry the per-replica components``
 
-  *Expected gap, not part of #91:* on this flat bench Problems shows **nothing**, yet quick-uvm 1.6.0 refuses the file: `` `replicas` (agent 'jb1') must be the SOLE agent for now``. See "Known gaps" below.
+  On this flat bench quick-uvm 1.6.0 still refuses the file — `` `replicas` (agent 'jb1') must be the SOLE agent for now`` — and Problems says so: an error on the `2`: `Agent "jb1" has `replicas`, and the bench has other agents: a replicated agent must be the bench's only agent (the shared vectored DUT is not composed with other agents yet). quick-uvm refuses the configuration. Take the replicas away, or the other agents.` The `jb1` box carries the badge `agent "jb1" is replicated: a replicated agent must be the bench's only agent — quick-uvm refuses the configuration`. (Until the fix of Dec 2026, nothing was reported here.)
 
   3. Delete the `replicas: 2` line.
 
@@ -733,7 +735,7 @@ The choices are disabled and the value a control already shows is not. Each reas
   1. In the subsystem's schematic, with nothing selected, press **"Set as DUT"**.
   2. The QuickPick "Set as DUT: jelly_bean_taster_subsystem" offers `Clock: clk` ("heuristic — uncheck if this is not the clock") and `Reset: rst_n (active on 0)`, both checked. Press Enter.
 
-  Expected by the code: nothing is written, **and no message appears**. The information message below is shown only when the gesture changes the text, and on an intact shell `setDut` returns it unchanged. **This is the likely bug** listed under "Known gaps": #90 says the host tells you the answers were not written. Note what you see.
+  Expected: nothing is written, and an information message says `QuickUVM Architect: “jelly_bean_taster_subsystem” is the top of a composition — it stays a combinational shell (no clock or reset of its own: the blocks carry theirs).` (Until the fix of Dec 2026 no message appeared on an intact shell.)
 - [ ] **B7.2 A shell broken by hand.** In the YAML, replace the two lines `  reset: ""` / `  combinational: true` under `dut:` with:
 
   ```yaml
@@ -800,8 +802,7 @@ Remove-Item -Recurse -Force examples-candy\subsystem\tb, examples-candy\subsyste
 
 ### Known gaps (found while computing, not fixed)
 
-- **B7.1: "Set as DUT" on an intact shell says nothing.** The message that the clock and reset were not written sits inside `if (await this.config.apply(...))` (`src/actions.ts`). `apply` returns false for an unchanged text (`applyTextChange`, `src/config.ts`), and `setDut` on an intact shell returns the text unchanged. So the message appears only when the shell had been broken by hand.
-- **B3.3: `replicas` next to a second agent.** No wall, no finding. `setAgentField` writes it, and quick-uvm 1.6.0 refuses the file at load (`must be the SOLE agent for now`). The comment of `hostCheckedCount` (`src/webview/inspector-view.ts`) lists "`replicas` next to a second agent" among the host's refusals, but no such check exists.
+- *(B7.1 and B3.3, found here, are fixed — see the document's header.)*
 - **A coverage entry or a single-stream scoreboard typed by hand onto a composed top has no Problems entry.** `composition-refused` covers only `idle`, `vseq-name` and the clock unit. The walls are in the mutations, and quick-uvm refuses the rest at generate.
 - **B9: a block's `replicas-packaged` error appears only while that block is the active configuration.** The parent that composes it shows nothing.
 - **CRLF configurations.** The `yaml` serialisation writes LF, so on a CRLF file every gesture's text differs from the first line end on. Computed: `setBenchField` on a CRLF text returns LF only. The minimal edit, the YAML-link highlight and the preview's `+a -r` counts would then cover the whole file. Not run in VS Code, which converts inserted text to the document's line endings, so the content itself stays correct.
@@ -1097,14 +1098,19 @@ after it (Ctrl+Z).
     says "no reset port on the DUT". Undo back to the listing (check that
     `reset_port` is gone and `reset: {external: true}` is back).
 
-- [ ] **C3.6 (gap check) `reset_port` next to `external: true`.** From the
-  listing, add only the `    reset_port: out_ready` line under `rsp`. Expected
-  from the code: **nothing** in Problems, no badge, Driven by "The testbench
-  top" with no note, Signals "driven by the testbench top" — while quick-uvm
-  1.6.0 refuses the file: "agent 'rsp': reset_port is an AGENT-DRIVEN reset and
-  cannot be combined with \`reset: {external: true}\` …" ("Generate testbench"
-  fails with code 1). This is a hole in the rule (`resetDriver` answers `top`
-  as soon as `external` is true); record what you see. Undo.
+- [ ] **C3.6 `reset_port` next to `external: true`.** From the listing, add
+  only the `    reset_port: out_ready` line under `rsp`. quick-uvm 1.6.0
+  refuses the file ("agent 'rsp': reset_port is an AGENT-DRIVEN reset and
+  cannot be combined with \`reset: {external: true}\` …"), and Problems says
+  so first: an error on `out_ready`: `Agent "rsp" drives the reset through
+  `reset_port`, and `reset: {external: true}` says the testbench top drives it:
+  quick-uvm refuses the configuration. Remove the agent's `reset_port` (the top
+  drives the reset), or remove `external: true` and name that port in
+  `dut.reset` (the agent drives it).` The `rsp` box carries the badge `agent
+  "rsp": it drives the reset through reset_port, and reset: {external: true}
+  says the testbench top drives it — quick-uvm refuses the configuration`.
+  Driven by and Signals still say the top drives the reset (they read
+  `external`). (Until the fix of Dec 2026, nothing was reported.) Undo.
 
 - [ ] **C3.7 A `dut.reset` the DUT does not have.** Change `dut.reset: rst_n`
   to `reset: rst` (line 15), keeping `external: true`.
@@ -1536,15 +1542,13 @@ dut:
   testbench**: the modal now lists 5 unmapped ports (rst_n, din, sum, inv,
   ch_out) → **Generate** → exit 0, `0 created, 4 updated, 12 unchanged.`, and
   `tb_top.sv` has `io_if io_if_inst (clk);`.
-- [ ] **D3.10 (looks wrong — note what you see) Per-element generate on an
-  agent by reference.** In *Verification Hierarchy* right-click the agent
-  **`io`**. Computed from the code: the menu offers **Regenerate This Item**
-  (the row's state is "ok": the agent is no owner in the manifest), and
-  choosing it shows the warning "QuickUVM Architect: could not resolve the
-  files for this element — see the QuickUVM Architect output channel (needs
-  quick-uvm >= 1.1.0)." and opens the Output channel — an action offered for
-  an element with no file in this bench, and a message that blames the
-  generator's version. If the menu does not offer it, tick the box.
+- [ ] **D3.10 No per-element generate on an agent by reference.** In
+  *Verification Hierarchy* right-click the agent **`io`**: the menu offers
+  neither "Regenerate This Item" nor "Open Generated Code" — the agent owns no
+  file in this bench — and its row has no inline generate button. The other
+  agents' rows keep theirs. (Until the fix of Dec 2026 the menu offered
+  "Regenerate This Item", which failed with a message that blamed the
+  generator's version.)
 
 ### D4. The generator refuses what "Add VIP agent" never sees
 

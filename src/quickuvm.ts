@@ -901,11 +901,190 @@ export function replicatedAgents(config: QuvmConfig | null | undefined): string[
     .map((a) => (typeof a.name === "string" ? a.name : ""));
 }
 
-/** Why `replicas` > 1 is not offered on this bench, or null (`replicasWherePackaged`) */
-export function replicasForbids(config: QuvmConfig | null | undefined): string | null {
-  return config && config.layout === "packaged" && config.kind !== "vip"
-    ? "not on a packaged bench — the packaged env does not carry the per-replica components: switch the layout to flat first"
+/**
+ * Why `replicas` > 1 is not offered on this bench, or null: the packaged env
+ * (`replicasWherePackaged`), and — given the agent the field belongs to — the
+ * first rule of `replicasRefusal` that the count would break.
+ */
+export function replicasForbids(
+  config: QuvmConfig | null | undefined,
+  agent?: string
+): string | null {
+  if (config && config.layout === "packaged" && config.kind !== "vip") {
+    return "not on a packaged bench — the packaged env does not carry the per-replica components: switch the layout to flat first";
+  }
+  if (!config || agent === undefined) {
+    return null;
+  }
+  const agents = Array.isArray(config.agents) ? config.agents : [];
+  if (!agents.some((a) => a && typeof a === "object" && a.name === agent)) {
+    return null;
+  }
+  const tried: QuvmConfig = {
+    ...config,
+    agents: agents.map((a) =>
+      a && typeof a === "object" && a.name === agent ? { ...a, replicas: 2 } : a
+    ),
+  };
+  const r = replicasRefusal(tried);
+  return r ? `not on this bench — ${REPLICAS_WHY[r.why]}` : null;
+}
+
+/** what quick-uvm refuses about `replicas` > 1 (`validate_replicas`, 1.6.0),
+ *  in the order it asks; the packaged layout is `replicasWherePackaged`'s */
+export type ReplicasWhy =
+  | "several"
+  | "not-sole"
+  | "domains"
+  | "reset"
+  | "no-reset"
+  | "inouts"
+  | "coverage"
+  | "scoreboard";
+
+/** the reason of each `ReplicasWhy`, as a phrase (the panel's note, the wall) */
+export const REPLICAS_WHY: Record<ReplicasWhy, string> = {
+  several: "at most one agent of a bench may use `replicas`",
+  "not-sole": "the replicated agent must be the bench's only agent (the shared vectored DUT is not composed with other agents yet)",
+  domains: "`replicas` is not supported with `clock:` / `reset:` lists — the shared-DUT array has one domain",
+  reset: "`replicas` needs the reset driven by the testbench top (`reset: {external: true}`) — a shared vectored DUT binds the top's reset net",
+  "no-reset": "`replicas` needs a DUT with a reset port driven by the testbench top — a shared vectored DUT binds the top's reset net, and this DUT has none (or is combinational)",
+  inouts: "`replicas` does not support `inouts` yet",
+  coverage: "`replicas` does not wire coverage yet — no `analysis.coverage` next to it",
+  scoreboard: "next to `replicas` a scoreboard must be a plain single-stream one (no monitor, window, match, match_key or max_latency)",
+};
+
+/**
+ * What quick-uvm 1.6.0 refuses about an agent with `replicas` > 1
+ * (`ProjectConfig.validate_replicas`), or null — the FIRST rule it breaks, as
+ * the generator stops at the first. Mirrored rule by rule: at most one
+ * replicated agent; it is the bench's ONLY agent; no clock / reset LISTS; the
+ * reset is driven by the testbench top (`resetDriver` = `top`); no `inouts`; no
+ * `analysis.coverage`; every scoreboard plain single-stream. The packaged
+ * layout is `replicasWherePackaged`'s (its own finding). A composition's top is
+ * left to the composition walls. `instances` is not this rule's (the generator
+ * reads `replicas` only here). Found by the validation checklist of Dec 2026
+ * (B3.3): only the packaged rule was known here, and `replicas` next to a
+ * second agent was written without a word, then refused at generate.
+ */
+export function replicasRefusal(
+  config: QuvmConfig | null | undefined
+): { agent: string; index: number; why: ReplicasWhy } | null {
+  if (!config || isComposition(config)) {
+    return null;
+  }
+  const count = (v: unknown): number =>
+    typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
+  const all: unknown[] = Array.isArray(config.agents) ? config.agents : [];
+  const index = all.findIndex(
+    (a) => a !== null && typeof a === "object" && count((a as QuvmAgent).replicas) > 1
+  );
+  if (index < 0) {
+    return null;
+  }
+  const replicated = mappings<QuvmAgent>(all).filter((a) => count(a.replicas) > 1);
+  const agent = typeof replicated[0].name === "string" ? replicated[0].name : "";
+  const refuse = (why: ReplicasWhy) => ({ agent, index, why });
+  if (replicated.length > 1) {
+    return refuse("several");
+  }
+  if (all.length !== 1) {
+    return refuse("not-sole");
+  }
+  const nonEmptyList = (v: unknown): boolean => Array.isArray(v) && v.length > 0;
+  if (nonEmptyList(config.clock) || nonEmptyList(config.reset)) {
+    return refuse("domains");
+  }
+  const driver = resetDriver(config);
+  if (driver !== "top") {
+    // no reset port, or a combinational DUT: `external: true` is no way out
+    // there (quick-uvm refuses it without a `dut.reset`, and next to
+    // `combinational`) — the advice differs (review of the checklist fixes)
+    return refuse(driver === "none" ? "no-reset" : "reset");
+  }
+  const inouts = replicated[0].ports?.inouts;
+  if (Array.isArray(inouts) && inouts.length > 0) {
+    return refuse("inouts");
+  }
+  const analysis: unknown = config.analysis;
+  const an = analysis !== null && typeof analysis === "object" && !Array.isArray(analysis)
+    ? (analysis as { coverage?: unknown; scoreboards?: unknown })
     : null;
+  const coverageModels: unknown = (config as { coverage_models?: unknown }).coverage_models;
+  if ((an && nonEmptyList(an.coverage)) || nonEmptyList(coverageModels)) {
+    return refuse("coverage");
+  }
+  for (const sb of mappings<{
+    monitor?: unknown;
+    window?: unknown;
+    match?: unknown;
+    match_key?: unknown;
+    max_latency?: unknown;
+  }>(an?.scoreboards)) {
+    const match = sb.match === undefined || sb.match === null ? "in_order" : sb.match;
+    if (sb.monitor || sb.window || match !== "in_order" || sb.match_key || sb.max_latency) {
+      return refuse("scoreboard");
+    }
+  }
+  return null;
+}
+
+/** what quick-uvm 1.6.0 refuses about an agent's `reset_port` */
+export type ResetPortWhy = "not-input" | "external" | "lists" | "active-low";
+
+/**
+ * The agents whose agent-driven reset quick-uvm 1.6.0 refuses (`ProjectConfig`'s
+ * per-agent reset-port rules), each with the first rule it breaks: `reset_port`
+ * that is not one of the agent's own input ports; `reset_port` next to
+ * `reset: {external: true}` (written — an UNSET `external` is not inferred
+ * next to a `reset_port`, `resetDriver`); `reset_port` next to `clock:` /
+ * `reset:` LISTS; `reset_port_active_low` without `reset_port`. A key is
+ * "there" when it is written and not null, as the generator reads it. Found by
+ * the validation checklist of Dec 2026 (C3.6): next to `external: true` the
+ * bench was refused, and nothing here said so — `resetDriver` answers `top`
+ * the moment `external` is truthy.
+ */
+export function resetPortRefusals(
+  config: QuvmConfig | null | undefined
+): { agent: string; index: number; why: ResetPortWhy }[] {
+  if (!config) {
+    return [];
+  }
+  const reset: unknown = config.reset;
+  const external =
+    reset !== null &&
+    typeof reset === "object" &&
+    !Array.isArray(reset) &&
+    yes((reset as { external?: unknown }).external);
+  const nonEmptyList = (v: unknown): boolean => Array.isArray(v) && v.length > 0;
+  const multi = nonEmptyList(config.clock) || nonEmptyList(config.reset);
+  const out: { agent: string; index: number; why: ResetPortWhy }[] = [];
+  (Array.isArray(config.agents) ? config.agents : []).forEach((raw: unknown, index: number) => {
+    if (raw === null || typeof raw !== "object") {
+      return;
+    }
+    const a = raw as QuvmAgent & { reset_port?: unknown; reset_port_active_low?: unknown };
+    const agent = typeof a.name === "string" ? a.name : "";
+    const port = a.reset_port;
+    if (port !== undefined && port !== null) {
+      const inputs = Array.isArray(a.ports?.inputs) ? a.ports?.inputs ?? [] : [];
+      const names = inputs
+        .filter((p) => p !== null && typeof p === "object")
+        .map((p) => p.name);
+      if (!names.includes(port as string)) {
+        out.push({ agent, index, why: "not-input" });
+      } else if (external) {
+        out.push({ agent, index, why: "external" });
+      } else if (multi) {
+        out.push({ agent, index, why: "lists" });
+      }
+      return;
+    }
+    if (a.reset_port_active_low !== undefined && a.reset_port_active_low !== null) {
+      out.push({ agent, index, why: "active-low" });
+    }
+  });
+  return out;
 }
 
 /** the entries of a list that are mappings (a half-typed file has others) */

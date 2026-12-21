@@ -228,3 +228,61 @@ function coordinatedCount(config: QuvmConfig): number {
     ? active.length
     : 0;
 }
+
+/** the agents consumed by reference (`from_vip`): they own no file in this
+ *  bench (the manifest names no `agent:<name>` owner) */
+export function referencedAgents(config: QuvmConfig | null | undefined): Set<string> {
+  const agents: unknown = config?.agents;
+  const out = new Set<string>();
+  for (const a of Array.isArray(agents) ? agents : []) {
+    if (a !== null && typeof a === "object") {
+      const { name, from_vip } = a as { name?: unknown; from_vip?: unknown };
+      if (typeof name === "string" && typeof from_vip === "string" && from_vip !== "") {
+        out.add(name);
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * The context value of a Verification Hierarchy row that the per-element
+ * generation actions target (docs/07 line 2), or null: agents, scoreboards,
+ * probes and vsqr — NOT the agent-internal leaves `agent:<name>:u.driver`
+ * (a second colon). It carries the generation STATE, so the inline action
+ * matches what is to be done: `new` / `missing` -> Generate, `stale` ->
+ * Regenerate, `ok` -> none inline. An agent consumed from a VIP gets none:
+ * it owns no file here, and "Regenerate This Item" failed on it with a
+ * message that blamed the generator's version (the checklist of Dec 2026,
+ * D3.10). Precedence, most urgent first: unsaved > missing > stale.
+ */
+export function generationContext(
+  elementId: string,
+  states: {
+    unsaved: ReadonlySet<string>;
+    missing: ReadonlySet<string>;
+    stale: ReadonlySet<string>;
+  },
+  referenced: ReadonlySet<string> = new Set()
+): string | null {
+  const kind = /^agent:[^:]+$/.test(elementId)
+    ? "agent"
+    : /^sb:/.test(elementId)
+      ? "sb"
+      : elementId === "probes"
+        ? "probes"
+        : elementId === "vsqr"
+          ? "vsqr"
+          : null;
+  if (kind === null || (kind === "agent" && referenced.has(elementId.slice("agent:".length)))) {
+    return null;
+  }
+  const state = states.unsaved.has(elementId)
+    ? "new"
+    : states.missing.has(elementId)
+      ? "missing"
+      : states.stale.has(elementId)
+        ? "stale"
+        : "ok";
+  return `vgen-${kind}-${state}`;
+}
