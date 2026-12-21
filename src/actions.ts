@@ -3611,7 +3611,18 @@ export class Actions {
         // missing/unreadable file: the planner puts it under `manual`
       }
     }
-    const plan = planWireEdits(topOld, subenvs, derived, children);
+    // a mutation may refuse (a `connections:` list shared through an anchor):
+    // the callers are `void`, so a throw here was an unhandled rejection the
+    // user never saw
+    let plan: ReturnType<typeof planWireEdits>;
+    try {
+      plan = planWireEdits(topOld, subenvs, derived, children);
+    } catch (e) {
+      void vscode.window.showErrorMessage(
+        vscode.l10n.t("QuickUVM Architect: {0}", String(e instanceof Error ? e.message : e))
+      );
+      return;
+    }
     const { passivated, manual } = plan;
 
     // docs/08 R19: the effect lands in files the user is not looking at (the

@@ -2006,14 +2006,35 @@ designs — do not reintroduce the name collision.
   promise an inferred pair (a composition, a VIP, a replicated agent infer
   nothing). An alias on a CHILD of `analysis` (`coverage: *c`), or a child
   list another key aliases, is REFUSED by the add mutations with a sentence
-  (`analysisList`): read as "no list yet", it was written over and its entries
-  dropped (left open by that review, closed Dec 2026); an alias of a null or a
-  text holds no entry and is replaced, and an entry through an alias
-  (`- *a`) counts as one. The same class is still open elsewhere, found by
-  the review of that fix and left: `addProbe` over `probes: *p`, `addTest`
-  and `removeCoverage` on a list another key aliases (they change that key
-  too), `removeScoreboard` there (the library's "Unresolved alias"), and
-  `removeAgent`'s cascade through `coverage: *c` (skipped).
+  (`listAt` / `ownList`): read as "no list yet", it was written over and its
+  entries dropped (left open by that review, closed Dec 2026); an alias of a
+  null or a text holds no entry and is replaced, and an entry through an alias
+  (`- *a`) counts as one. The review of that fix found the same class on
+  every list mutation, and the one guard now covers them: `addProbe`,
+  `addTest`, `addVirtualSequence`, `createAgent`, `addConnections` and the
+  removals (`removeNamedFromSeq`, `removeCoverage`, `removeTest`,
+  `removeConnection`, `removeAgent`'s cascade) refuse to CHANGE a list that is
+  an alias or that another key aliases — an alias was written over or read as
+  "nothing to remove", an anchored list was changed under the other key too,
+  and one emptied threw the library's "Unresolved alias". Nothing to do is no
+  refusal. The review of THAT found the rest of the class, and four more
+  rules hold it: `listAt` walks the PARENTS too (`analysis: *a`, or an
+  anchored `analysis` another key aliases, shares its lists — a removal read
+  "nothing there" or changed the other key), and an alias of an EMPTY list is
+  replaced, like one of a null; `removeAgent`'s cascade resolves a virtual
+  sequence's `body` and a test's `sequence:` and refuses to change one that
+  is shared; the duplicate checks and `removeNamedFromSeq` resolve `- *a`
+  entries; and every mutation serialises through `serialize`, which turns the
+  library's "Unresolved alias" — an edit that removed a node another key
+  still names (`inputs: &pp` of a removed agent) — into a sentence naming the
+  anchor. A refusal on the wiring path is shown (`applyWirePlan` called
+  `planWireEdits` bare, from a `void` command: an unhandled rejection). Not
+  covered: the edits INSIDE an item of such a list (a rename, a field), the
+  domain lists (`clock:` / `reset:`), `createSubenvs` over an aliased
+  `subenvs:`, `addAgentPorts` over aliased port lists, `removeAgentSequence`
+  over an aliased library, and the merge keys (the blind spot of the whole
+  extension) — an anchor ANOTHER key loses is still said, by `serialize`; a
+  change made under an alias to a value another key shares is not.
 
 - **The sequence library and the "Candy Lovers" series** (decision D28, Nov
   2026). An agent's `sequences:` and a test's `sequence:` have an editor (the

@@ -4081,6 +4081,99 @@ test("analysis: a list shared through an anchor is refused, not written over (le
   );
 });
 
+test("a list shared through an anchor: every list mutation refuses to change it (the review of the analysis fix, Dec 2026)", () => {
+  // read as "no list yet" an alias was written over (its entries dropped), or
+  // as "nothing to remove" (a silent no-op); a list another key aliases was
+  // changed under that key too, or emptied into the library's "Unresolved alias"
+  let base = ops.createAgent(ops.newConfigText("buf"), { name: "cmd", inputs: [{ name: "d", width: 8 }], outputs: [] });
+  base = ops.createAgent(base, { name: "rsp", inputs: [{ name: "r" }], outputs: [] });
+  base = base.replace(/\n*$/, "\n");
+  const shared = /is shared with another key through a YAML anchor/;
+  const probesAlias = base + "x_o: &p [{ name: p0, path: a.b }]\nprobes: *p\n";
+  const probesAnchor = base + "probes: &p [{ name: p0, path: a.b }]\nx_o: *p\n";
+  const testsAnchor = base.replace("tests:\n  - { name: buf_test }", "tests: &t\n  - { name: buf_test }") + "x_o: *t\n";
+  assert.notEqual(testsAnchor, base + "x_o: *t\n", "the base bench's tests block changed: re-anchor the case");
+  const covAlias = base + "x_o: &c [cmd, rsp]\nanalysis:\n  coverage: *c\n";
+  const covAnchor = base + "analysis:\n  coverage: &c [cmd, rsp]\nx_o: *c\n";
+  const sbAnchor = base + "analysis:\n  scoreboards: &s [{ name: s, source: cmd }]\nx_o: *s\n";
+  const vsAnchor = base + "virtual_sequences: &v [{ name: v, body: [{ agent: cmd, sequence: cmd_seq }] }]\nx_o: *v\n";
+  const connAnchor = base + "connections: &k [{ from: a.x, to: b.y }]\nx_o: *k\n";
+  for (const [what, f] of [
+    ["addProbe over an alias", () => ops.addProbe(probesAlias, { name: "p1", path: "c.d" })],
+    ["addProbe on an anchored list", () => ops.addProbe(probesAnchor, { name: "p1", path: "c.d" })],
+    ["removeProbe through an alias", () => ops.removeProbe(probesAlias, "p0")],
+    ["removeProbe from an anchored list", () => ops.removeProbe(probesAnchor, "p0")],
+    ["addTest", () => ops.addTest(testsAnchor, "t2")],
+    ["removeTest", () => ops.removeTest(testsAnchor, "buf_test")],
+    ["removeCoverage through an alias", () => ops.removeCoverage(covAlias, "cmd")],
+    ["removeCoverage from an anchored list", () => ops.removeCoverage(covAnchor, "cmd")],
+    ["removeScoreboard", () => ops.removeScoreboard(sbAnchor, "s")],
+    ["addVirtualSequence", () => ops.addVirtualSequence(vsAnchor, { name: "w", mode: "sequential", steps: [{ agent: "rsp", sequence: "rsp_seq" }] })],
+    ["removeVirtualSequence", () => ops.removeVirtualSequence(vsAnchor, "v")],
+    ["addConnections", () => ops.addConnections(connAnchor, [{ from: "a.z", to: "b.w" }])],
+    ["removeConnection", () => ops.removeConnection(connAnchor, "a.x", "b.y")],
+  ]) {
+    assert.throws(f, shared, what);
+  }
+  // removeAgent's cascade: through an alias it was skipped (coverage of a removed agent stayed)
+  for (const text of [covAlias, covAnchor, sbAnchor, vsAnchor]) {
+    assert.throws(() => ops.removeAgent(text, "cmd"), /agent "cmd" cannot be removed: `[\w.]+` is shared/);
+  }
+  // nothing to do is no refusal: the original text
+  assert.equal(ops.removeProbe(probesAlias, "zz"), probesAlias);
+  assert.equal(ops.removeCoverage(covAlias, "zz"), covAlias);
+  assert.equal(ops.addConnections(connAnchor, [{ from: "a.x", to: "b.y" }]), connAnchor);
+  // a cascade that does not reach the shared list goes through, the list untouched
+  const out = ops.removeAgent(sbAnchor, "rsp");
+  assert.deepEqual(ops.parseQuvm(out).x_o, [{ name: "s", source: "cmd" }]);
+  assert.equal(ops.parseQuvm(out).agents.length, 1);
+  // an anchor nobody aliases is the list's own
+  assert.equal(ops.parseQuvm(ops.addProbe(base + "probes: &p [{ name: p0, path: a.b }]\n", { name: "p1", path: "c.d" })).probes.length, 2);
+});
+
+test("anchors around the lists: parents, nested values, alias entries (the review of the list guard, Dec 2026)", () => {
+  let base = ops.createAgent(ops.newConfigText("buf"), { name: "cmd", inputs: [{ name: "d", width: 8 }], outputs: [] });
+  base = ops.createAgent(base, { name: "rsp", inputs: [{ name: "r" }], outputs: [] });
+  base = base.replace(/\n*$/, "\n");
+  const shared = /is shared with another key through a YAML anchor/;
+  // (1) a removal that takes away a node another key aliases: the file's words,
+  // not the library's "Unresolved alias"
+  const portsAnchor = base.replace("      inputs:\n        - { name: d, width: 8 }", "      inputs: &pp\n        - { name: d, width: 8 }") + "x_o: *pp\n";
+  assert.notEqual(portsAnchor, base + "x_o: *pp\n", "the agent's inputs block moved: re-anchor the case");
+  assert.throws(() => ops.removeAgent(portsAnchor, "cmd"), /removes the value `&pp`, which another key takes through `\*pp`/);
+  // (2) an aliased or anchored PARENT: the removal read "nothing there" or changed the other key
+  const parentAlias = base + "x_o: &a { coverage: [cmd, rsp] }\nanalysis: *a\n";
+  const parentAnchor = base + "analysis: &a { coverage: [cmd, rsp] }\nx_o: *a\n";
+  for (const text of [parentAlias, parentAnchor]) {
+    assert.throws(() => ops.removeCoverage(text, "cmd"), shared);
+    assert.throws(() => ops.removeAgent(text, "cmd"), /agent "cmd" cannot be removed: `analysis.coverage` is shared/);
+  }
+  // (3) nested values of an entry: a vseq body and a test's selector
+  const bodyAlias =
+    base +
+    "virtual_sequences:\n  - { name: v1, body: &b [{ agent: cmd, sequence: cmd_seq }] }\n  - { name: v2, body: *b }\n";
+  assert.throws(() => ops.removeAgent(bodyAlias, "cmd"), /the body of virtual sequence "v\d" is shared/);
+  const stepElsewhere = base + "virtual_sequences:\n  - { name: v1, body: [&st { agent: cmd, sequence: cmd_seq }, { agent: rsp, sequence: rsp_seq }] }\nx_o: *st\n";
+  assert.throws(() => ops.removeAgent(stepElsewhere, "cmd"), /removes the value `&st`/);
+  // (5) an entry through an alias is one: found by the removal and by the duplicate checks
+  const probeEntry = base + "x_o: &p0 { name: p0, path: a.b }\nprobes:\n  - *p0\n";
+  assert.throws(() => ops.addProbe(probeEntry, { name: "p0", path: "c.d" }), /probe "p0" already exists/);
+  assert.equal(ops.parseQuvm(ops.removeProbe(probeEntry, "p0")).probes, undefined);
+  assert.equal(ops.parseQuvm(ops.removeProbe(probeEntry, "p0")).x_o.name, "p0", "the anchored value stays where it was written");
+  const testEntry = base.replace("tests:\n  - { name: buf_test }", "x_t: &t1 { name: buf_test }\ntests:\n  - *t1");
+  assert.notEqual(testEntry, base, "the base bench's tests block changed: re-anchor the case");
+  assert.throws(() => ops.addTest(testEntry, "Buf_Test"), /already exists/);
+  // (7) an alias of an EMPTY list holds no entry: replaced, the anchor left alone
+  const emptyAlias = base + "x_o: &e []\nprobes: *e\n";
+  const added = ops.parseQuvm(ops.addProbe(emptyAlias, { name: "p1", path: "c.d" }));
+  assert.equal(added.probes.length, 1);
+  assert.deepEqual(added.x_o, []);
+  // an EMPTY anchored list another key aliases is still that key's
+  assert.throws(() => ops.addProbe(base + "probes: &e []\nx_o: *e\n", { name: "p1", path: "c.d" }), shared);
+  // ordinary files are untouched by all of it
+  assert.equal(ops.parseQuvm(ops.removeAgent(base, "cmd")).agents.length, 1);
+});
+
 if (failures) {
   console.error(`\n${failures} tests failed`);
   process.exit(1);
