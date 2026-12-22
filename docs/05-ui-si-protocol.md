@@ -871,7 +871,14 @@ confirmation) adds its messages here as well, at implementation time.
   re-probed on 1.4.0, Dec 2026). A bare `reset:` or `external: null` is
   refused by the generator and gets no label. The row used to say "NOT
   GENERATED" next to a clock LIST: quick-uvm 1.1.0's multi-domain path read
-  only a reset list.
+  only a reset list. On a composition's top the Resets group is the reset the
+  top generates for its boundary agents (`rst_n`, quick-uvm 1.8.0,
+  QuickUVM#145; `boundaryResetGenerated` with the blocks the host reads), with
+  every boundary agent under it — one with `block:` says it takes that block's
+  reset, a VIP reference that it takes it if its interface has a reset; where
+  no clocked block has a top-driven reset, a note says the boundary agents get
+  none, and where the blocks were not read the row says when it is generated.
+  Nothing there can be dragged (a drop is refused with the reason).
   **Drag an agent onto
   a domain** to assign it — the TARGET decides the key (a clock domain writes
   `clock:`, a reset domain `reset:`); onto Unconnected, the key is removed. A
@@ -1214,7 +1221,14 @@ JSON, versioned (`v: 1`), typed in TypeScript in a single shared file
   palette of 8 colours+shapes (accessibility: the shape doubles the colour);
   `pins` = the names of the DUT ports claimed by the agent;
 - `roles{}`: port → `clock` | `reset` | `ignored` (the clock/reset from `dut.*`,
-  the ignored ports from `x_quickuvm_architect.ignored_ports`, decision D15);
+  the ignored ports from `x_quickuvm_architect.ignored_ports`, decision D15).
+  On a composition's top — a shell, `dut.reset: ''` — the top module's
+  `rst_n` pin gets `reset` too where the top generates its boundary reset for
+  an agent still to be made (a composed block clocked with a top-driven
+  reset; a block not read counts as one), unless an agent claims it: quick-uvm
+  1.8.0 refuses a boundary agent's port named like the reset its interface
+  takes. Only that name — another reset-like pin (`rst_ni`) is accepted by
+  the generator and stays mappable (Dec 2026);
 - `coverage`: `{total, mapped, unmapped[]}` over the plain ports of the DUT
   module; the interface ports are configured through "Agent from interface"
   and are not counted (MVP);

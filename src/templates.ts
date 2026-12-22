@@ -31,6 +31,7 @@ import {
   CLOCK_QUALIFIER_RE,
   CLOCK_RE,
   DIR_SUFFIX_RE,
+  isResetPort,
   RESET_RE,
   resetIsActiveLow,
   SV_IDENT_RE,
@@ -98,9 +99,8 @@ export const configFileOf = (module: string): string => `${module}.quickuvm.yaml
 // ------------------------------------------------------------ shared pieces
 
 const oneBitIn = (p: Port): boolean => p.dir === "in" && p.width === 1;
-/** a reset by name. A name that says both (`clk_rst_n`, Qsys' `clk_reset_reset_n`)
- *  is a RESET: it resets, whatever clock it belongs to */
-export const isResetPin = (p: Port): boolean => oneBitIn(p) && RESET_RE.test(p.name);
+/** a reset by name (`isResetPort`, shared with the overlay) */
+export const isResetPin = (p: Port): boolean => isResetPort(p);
 /** a clock by name — not a reset, and not a clock's enable / gate / select
  *  (`clk_en_i` is a data pin; `CLOCK_QUALIFIER_RE`) */
 export const isClockPin = (p: Port): boolean =>

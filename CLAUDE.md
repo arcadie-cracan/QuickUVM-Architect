@@ -621,14 +621,45 @@ designs — do not reintroduce the name collision.
   1.8.0 no longer compares its unit), and `renameSubenv` carries it with the
   block's name. `vipAgentResetActiveLow` reads the manifest as YAML 1.1, as
   the generator loads it (a plain `yes` is a level, a quoted one is not).
-  Known and left (review of D33): 1.8.0 refuses a boundary agent's PORT
-  named like the reset its interface takes (`rst_n`, or its block's), and on
-  a composed top `rst_n` is no reset pin to the overlay (the shell's
-  `dut.reset` is empty), so "Agent from selection" there can write one — a
-  refusal at generate that names the port; a hand-written `block:` on a VIP
+  **A boundary agent's PORT named like the reset its interface takes**
+  (`rst_n`, the top's boundary reset, or its `block:`'s reset) is refused by
+  1.8.0 (the interface would declare it twice). Found by the review of D33:
+  on a composed top `rst_n` was no reset pin to the overlay (the shell's
+  `dut.reset` is empty), so "Agent from selection" wrote one, and B4.8's
+  modal even listed it as unmapped. Now: `overlayOf` gives a composition's
+  top module's `rst_n` pin the `reset` role where the top would generate the
+  boundary reset for an agent still to be made (`boundaryResetGenerated` asked
+  with one more free agent; a block not read counts as one that waits),
+  unless an agent claims it — the gestures skip role pins and the coverage
+  counts it mapped. ONLY that name (the review of the first cut): by the "Set
+  as DUT" regex every 1-bit `first`, `burst_i`, `rst_ni` got the role and
+  silently left the gestures and the unmapped list, where 1.8.0 accepts them
+  all. `boundaryResetPortClashes`
+  (`src/quickuvm.ts`, with `boundaryResetGenerated`, 1.8.0's
+  `boundary_reset`) is the `composition-refused` error `reset-port`, from
+  the blocks the host reads, for a hand-written port. Probed shape by shape
+  (scenario 21 (3c) asks the generator for eight and compares the rule):
+  refused only where the top generates the boundary reset (a clocked block
+  with a top-driven reset — a list's first entry, or `dut.reset` driven by
+  the top, inferred included) or where the port is the `block:`'s reset;
+  `rst_ni`, or `rst_n` on a block whose reset is `arst_n`, generate. Nothing
+  is claimed where a block was not read or is nested, nor where only a VIP
+  reference could make the top generate it (its reset is in its manifest).
+  The rule is silent where quick-uvm refuses the file for another reason
+  first (a block with two resets or a null `dut.reset`, a list whose first
+  entry is no named mapping, agents of one name, `block: ''`) — an error with
+  the wrong cause is a false one. The Signals view shows that reset on a
+  composed top (`compositionResets` in `src/signals.ts`, the blocks passed by
+  the host — `ConfigService.childConfigs`): `rst_n` with the agents that name
+  no `block:` (a note where it is not generated), a row per named block with
+  its agents (the first cut put every agent under `rst_n` and, with every
+  agent on a block, said "no reset for the boundary agents"); the agents are
+  `fixed`, so a drag from there does nothing — the drop refusal is heard from
+  the Clocks group only. Still left: a free agent over a NESTED block that
+  waits (1.8.0 flattens the nested leaves; the rule answers unknown, no
+  finding); a hand-written `block:` on a VIP
   whose block has no reset is refused by the generator only (the block's
-  reset is in another file); the Signals view shows no reset on a composed
-  top. Scenario 21 asserts the boundary
+  reset is in another file). Scenario 21 asserts the boundary
   reset over clocked blocks (`.clk(clk), .rst_n(rst_n)`, the `wait` on the
   blocks' resets) and that a VIP with a reset generates on a composition,
   with its manifest's level and refused without it — an assertion, like

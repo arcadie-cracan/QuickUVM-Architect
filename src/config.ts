@@ -525,7 +525,8 @@ export class ConfigService implements vscode.Disposable {
       cfg,
       this.model && dut ? this.model.modules[dut] : undefined,
       this.uri ? vscode.workspace.asRelativePath(this.uri, false) : null,
-      orphans
+      orphans,
+      this.childConfigs // read by refresh() before the overlay is built
     );
   }
 
@@ -907,6 +908,11 @@ function findingMessage(f: Finding): string {
       const names = String(p.names ?? "");
       if (p.what === "idle") {
         return vscode.l10n.t("quick-uvm refuses this composition: `auto_virtual_sequences: false` leaves {0} with nothing to start \u2014 a test that names no `vseq:` / `sequence:` starts the first boundary agent's default sequence, and this top has no active one. Name the top's own virtual sequence on the test (`vseq: <top>_vseq`, the composed blocks' stimulus), or leave the automatic sequence on.", names);
+      }
+      if (p.what === "reset-port") {
+        return p.block
+          ? vscode.l10n.t("quick-uvm refuses this composition: the boundary agent \"{0}\" has a port named \"{1}\", the reset of block \"{2}\" (`block: {2}`), which its interface takes as an input — the interface would declare it twice. Rename or remove the port.", names, String(p.port), String(p.block))
+          : vscode.l10n.t("quick-uvm refuses this composition: the boundary agent \"{0}\" has a port named \"{1}\", the name of the reset the top generates for its boundary agents (released once the clocked blocks are out of theirs), which its interface takes as an input — the interface would declare it twice. Rename or remove the port.", names, String(p.port));
       }
       if (p.what === "vseq-name") {
         return vscode.l10n.t("quick-uvm refuses this composition: the virtual sequence \"{0}\" is named like another generated file of the composition (a test, a class of the top's, a boundary agent's or a block's, or a block's own virtual sequence). The whole composition is generated into one folder and compiled into one name space: give it a name of its own.", names);

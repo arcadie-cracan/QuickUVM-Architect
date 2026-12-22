@@ -7,7 +7,7 @@
 
 import * as vscode from "vscode";
 import type { QuvmConfig } from "./quickuvm";
-import { buildSignalsTree, dropPlan, type SignalField, type SignalNode } from "./signals";
+import { buildSignalsTree, dropPlan, type BlockConfigs, type SignalField, type SignalNode } from "./signals";
 
 const MIME = "application/vnd.code.tree.quickuvm.signals";
 
@@ -40,9 +40,10 @@ export class SignalsProvider
     private readonly assign: (agents: string[], field: SignalField, value: string) => Promise<void>
   ) {}
 
-  setConfig(config: QuvmConfig | null): void {
+  /** @param blocks a composition's blocks by subenv name (`ConfigService.childConfigs`) */
+  setConfig(config: QuvmConfig | null, blocks?: BlockConfigs): void {
     this.config = config;
-    this.roots = buildSignalsTree(config);
+    this.roots = buildSignalsTree(config, blocks);
     this.parents = new Map();
     const walk = (n: SignalNode): void => {
       for (const c of n.children) {

@@ -3404,6 +3404,58 @@ endpackage
     );
   }
 
+  // (3c) a boundary agent's port named like the reset its interface takes
+  //      (quick-uvm 1.8.0, QuickUVM#145): refused where the top generates the
+  //      boundary reset (a clocked block with a top-driven reset) or where the
+  //      agent takes its `block:`'s reset of that name; accepted otherwise.
+  //      `boundaryResetPortClashes` must say the same, shape by shape
+  {
+    const blk = (name, dut) => `project: {name: ${name}}\ndut: ${dut}\nclock: {period: 10, unit: ns}\nlayout: packaged\n` +
+      `agents:\n  - {name: ${name}_a, interface: ${name}_a_if, sequence_item: ${name}_a_item, ports: {inputs: [{name: d, width: 8}]}}\ntests: [{name: ${name}_t}]\n`;
+    const duts = {
+      clk: (n) => `{name: ${n}, clock: clk, reset: rst_n}\nreset: {external: true}`,
+      arst: (n) => `{name: ${n}, clock: clk, reset: arst_n}\nreset: {external: true}`,
+      norst: (n) => `{name: ${n}, clock: clk, reset: ''}`,
+      comb: (n) => `{name: ${n}, combinational: true, reset: ''}`,
+    };
+    const topOf = (port, block) => `project: {name: top}\ndut: {name: top, clock: clk, combinational: true, reset: ''}\n` +
+      `clock: {period: 10, unit: ns}\nlayout: packaged\nsubenvs:\n  - {name: p1, config: p.yaml}\n  - {name: c1, config: c.yaml}\n` +
+      `agents:\n  - {name: h, interface: h_if, sequence_item: h_item${block ? `, block: ${block}` : ""}, ports: {inputs: [{name: x, width: 8}, {name: ${port}}]}}\n` +
+      `tests: [{name: top_t}]\n`;
+    const shapes = [
+      ["clk", "rst_n", null, true],
+      ["comb", "rst_n", null, false],
+      ["norst", "rst_n", null, false],
+      ["clk", "rst_n", "p1", true],
+      ["clk", "rst_ni", null, false],
+      ["arst", "arst_n", null, false],
+      ["arst", "arst_n", "p1", true],
+      ["arst", "rst_n", "p1", false],
+    ];
+    for (const [kind, port, block, refused] of shapes) {
+      const label = `${kind} blocks, port ${port}${block ? `, block: ${block}` : ""}`;
+      const d = mkdtempSync(join(tmpdir(), "quickuvm-e2e-brst-"));
+      const files = { "p.yaml": blk("pb", duts[kind]("pb")), "c.yaml": blk("cb", duts[kind]("cb")), "top.yaml": topOf(port, block) };
+      for (const [f, text] of Object.entries(files)) {
+        writeFileSync(join(d, f), text);
+      }
+      const r = quickUvm(["generate", "-c", join(d, "top.yaml"), "-o", join(d, "tb")], d);
+      const out = (r.stdout ?? "") + (r.stderr ?? "");
+      if (refused) {
+        assert.notEqual(r.status, 0, `${label}: quick-uvm ${GEN} takes it now — the finding may go`);
+        assert.match(out, new RegExp(`has a port named '${port}'`), `${label}: refused for another reason:\n${out.slice(-600)}`);
+      } else {
+        assert.equal(r.status, 0, `${label}: quick-uvm ${GEN} refuses it:\n${out.slice(-600)}`);
+      }
+      const blocks = { p1: ops.parseQuvm(files["p.yaml"]), c1: ops.parseQuvm(files["c.yaml"]) };
+      const clashes = ops.boundaryResetPortClashes(ops.parseQuvm(files["top.yaml"]), blocks);
+      assert.deepEqual(clashes.map((c) => c.port), refused ? [port] : [], `${label}: Architect's finding disagrees with the generator`);
+    }
+    console.log(
+      `  ok    create subenv: on quick-uvm ${GEN} a boundary agent's port named like the reset its interface takes (the top's boundary reset over clocked blocks with a reset, or its block's) is refused, and accepted otherwise — Architect's finding agrees in ${shapes.length} shapes`
+    );
+  }
+
   // (4) the shell is kept: "Set as DUT" on the composed top (the review found
   //     it wrote the clock and the reset back — the shape of (1), refused), and
   //     `layout: flat` is refused by the mutation as by the generator

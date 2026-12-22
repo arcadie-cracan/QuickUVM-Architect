@@ -8,19 +8,30 @@
 
 import type { ModuleDef } from "./model";
 import { AGENT_PALETTE, type OverlayConfig, type PortRole } from "./protocol";
-import { agentPorts, type QuvmConfig } from "./quickuvm";
+import {
+  agentPorts,
+  BOUNDARY_RESET,
+  boundaryResetGenerated,
+  isComposition,
+  mappings,
+  type QuvmAgent,
+  type QuvmConfig,
+} from "./quickuvm";
 
 /**
  * @param def        the DUT module's definition (for the coverage figure);
  *                   undefined when the model does not have it
  * @param configPath the configuration's path as the inspector shows it
  * @param orphans    agent ports that no longer exist in the model (docs/03)
+ * @param blocks     a composition's blocks by subenv name, as the host reads
+ *                   them (`ConfigService.childConfigs`); unknown when absent
  */
 export function overlayOf(
   cfg: QuvmConfig,
   def: ModuleDef | undefined,
   configPath: string | null,
-  orphans: string[] = []
+  orphans: string[] = [],
+  blocks?: Record<string, QuvmConfig | null | undefined> | null
 ): OverlayConfig {
   const agents = (cfg.agents ?? [])
     .filter((a): a is typeof a & { name: string } => Boolean(a.name))
@@ -42,6 +53,24 @@ export function overlayOf(
   }
 
   const claimed = new Set(agents.flatMap((a) => a.pins));
+  // a composition's top is a shell (`dut.reset: ''`), and for its boundary
+  // agents without `block:` the top generates `rst_n` (quick-uvm 1.8.0,
+  // QuickUVM#145) when a composed block is clocked with a top-driven reset.
+  // Such an agent may not have a port of that name (1.8.0 refuses: its
+  // interface would declare it twice), so the top's `rst_n` pin gets the reset
+  // role — the gestures ("Agent from selection") skip it and the coverage
+  // counts it mapped. Asked as for an agent still to be made (the first one
+  // made from a selection); a block not read counts as one that waits (the
+  // safe side: a gesture that skips the pin writes nothing refused). Only
+  // `rst_n`: a pin named like another reset (`rst_ni`, `first`) is accepted.
+  // An agent that already claims the pin keeps it (`checkConfig` judges it).
+  if (isComposition(cfg) && !cfg.dut?.reset && !claimed.has(BOUNDARY_RESET) && !roles[BOUNDARY_RESET]) {
+    const asked = { ...cfg, agents: [...mappings<QuvmAgent>(cfg.agents), { name: "" }] };
+    const pin = (def?.ports ?? []).some((p) => p.name === BOUNDARY_RESET);
+    if (pin && boundaryResetGenerated(asked, blocks) !== false) {
+      roles[BOUNDARY_RESET] = "reset";
+    }
+  }
   const unmapped = (def?.ports ?? [])
     .map((p) => p.name)
     .filter((n) => !claimed.has(n) && !roles[n]);

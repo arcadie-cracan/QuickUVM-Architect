@@ -46,6 +46,7 @@ export {
   replicasWherePackaged,
   replicatedAgents,
   resetPortRefusals,
+  boundaryResetPortClashes,
   compositionClockUnitMismatch,
   compositionGeneratedNames,
   compositionIdleTests,

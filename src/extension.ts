@@ -1076,7 +1076,7 @@ export function activate(context: vscode.ExtensionContext): void {
       config.configUri ? config.current : null,
       config.configUri ? vscode.workspace.asRelativePath(config.configUri) : null
     );
-    signals.setConfig(config.configUri ? config.current : null); // docs/08 R24
+    signals.setConfig(config.configUri ? config.current : null, config.childConfigs); // docs/08 R24
     // recompute the "not generated" decoration from the (possibly changed) config;
     // the results follow it (docs/08 R25): `genState` knows the output dir, the
     // configuration the element names — and an edit makes the results stale

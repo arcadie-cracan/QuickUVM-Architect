@@ -34,6 +34,7 @@ const DEF = {
   iface_ports: [],
   loc: null,
 };
+const DEF_NO_RST = { ...DEF, ports: DEF.ports.filter((p) => p.name !== "rst_n") };
 
 test("no configuration: no DUT, no agent, nothing mapped", () => {
   assert.deepEqual(overlayOf({}, undefined, null), {
@@ -60,6 +61,41 @@ test("agents: their pins from inputs, outputs and inouts; a colour index per age
   assert.equal(o.agents[8].color, 0, "the palette wraps");
   assert.deepEqual(o.coverage, { total: 6, mapped: 5, unmapped: ["scan_en"] });
   assert.deepEqual(o.orphans, ["a0.sda"]);
+});
+
+test("a composition's top (quick-uvm 1.8.0): its `rst_n` is the boundary agents' reset — the reset role, out of the gestures, where the top generates it", () => {
+  const ports = [...DEF.ports, port("arst_ni"), port("first"), port("burst_i"), port("rst_cnt", "in", 4), port("rst_o", "out")];
+  const def = { ...DEF, ports };
+  const shell = { dut: { name: "sys", clock: "clk", combinational: true, reset: "" }, subenvs: [{ name: "p1" }, { name: "c1" }] };
+  const waits = { dut: { name: "p", clock: "clk", reset: "rst_n" }, reset: { external: true } };
+  const comb = { dut: { name: "c", combinational: true } };
+  const noReset = { dut: { name: "q", clock: "clk", reset: "" } };
+  // a clocked block with a top-driven reset: the top generates `rst_n` for an
+  // agent still to be made — only that pin, never a name the regex also
+  // matches (`first`, `burst_i`) nor another reset (`arst_ni`), which 1.8.0 accepts
+  const o = overlayOf(shell, def, null, [], { p1: waits, c1: comb });
+  assert.deepEqual(o.roles, { clk: "clock", rst_n: "reset" });
+  assert.deepEqual(o.coverage.unmapped, ["in_data", "in_valid", "out_data", "scan_en", "arst_ni", "first", "burst_i", "rst_cnt", "rst_o"]);
+  // the blocks not read: the safe side (a gesture that skips the pin writes nothing refused)
+  assert.equal(overlayOf(shell, def, null).roles.rst_n, "reset");
+  assert.equal(overlayOf(shell, def, null, [], { p1: waits }).roles.rst_n, "reset");
+  // nothing to wait for (combinational blocks, blocks without a reset): 1.8.0 accepts a `rst_n` port
+  assert.equal(overlayOf(shell, def, null, [], { p1: comb, c1: comb }).roles.rst_n, undefined);
+  assert.equal(overlayOf(shell, def, null, [], { p1: noReset, c1: comb }).roles.rst_n, undefined);
+  // agents that all name a `block:` do not change what a new agent gets
+  const blockAgent = { name: "k", block: "p1", ports: { inputs: [{ name: "x" }] } };
+  assert.equal(overlayOf({ ...shell, agents: [blockAgent] }, def, null, [], { p1: waits, c1: comb }).roles.rst_n, "reset");
+  // a hand-written agent port keeps its claim (checkConfig judges it)
+  const claimed = overlayOf({ ...shell, agents: [{ name: "h", ports: { inputs: [{ name: "rst_n" }] } }] }, def, null, [], { p1: waits, c1: comb });
+  assert.equal(claimed.roles.rst_n, undefined);
+  // a waived pin stays waived
+  assert.equal(overlayOf({ ...shell, dut: { ...shell.dut, unverified_ports: ["rst_n"] } }, def, null).roles.rst_n, "ignored");
+  // no `rst_n` pin on the top: no role
+  assert.deepEqual(overlayOf(shell, DEF_NO_RST, null).roles, { clk: "clock" });
+  // not a composition (one block is none yet), or a top with a reset of its own: unchanged
+  assert.deepEqual(overlayOf({ ...shell, subenvs: [] }, def, null).roles, { clk: "clock" });
+  assert.deepEqual(overlayOf({ dut: { name: "sys", clock: "clk", reset: "" } }, def, null).roles, { clk: "clock" });
+  assert.deepEqual(overlayOf({ ...shell, dut: { name: "sys", clock: "clk", reset: "arst_ni" } }, def, null).roles, { clk: "clock", arst_ni: "reset" });
 });
 
 console.log(`\ntest-overlay: ${passed} tests passed.`);
