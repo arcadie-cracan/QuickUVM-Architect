@@ -190,8 +190,12 @@ designs — do not reintroduce the name collision.
 > (probed empirically on quick-uvm 1.0.0: verdicts A1–A26, key tables, the
 > error messages verbatim). The notes below mark locally what changed at 1.0;
 > on a conflict, the reference wins. **The minimum supported quick-uvm is
-> 1.6.0** (D31, 20 Dec 2026; it was 1.5.0 from 2 Dec 2026, D30, and 1.4.0
-> from 30 Nov 2026, D29 — `MIN_GENERATOR` in `src/quickuvm.ts`). D31 REMOVED
+> 1.7.0** (D32, 22 Dec 2026; it was 1.6.0 from 20 Dec 2026, D31, 1.5.0 from
+> 2 Dec 2026, D30, and 1.4.0 from 30 Nov 2026, D29 — `MIN_GENERATOR` in
+> `src/quickuvm.ts`). D32 rewrote one note: the Items row no longer says
+> that a later test's `num_items` has no effect, because 1.7.0 sends each
+> test's own count (QuickUVM#132 — the sequence-library pitfall below, item
+> (2)). D31 REMOVED
 > two findings with their repairs — `sb-source-not-first` (`makeAgentFirst`)
 > and `constraint-semicolon` (`fixConstraints`) — because 1.6.0 renders both
 > shapes correctly, and kept the ones 1.6.0 now refuses at load
@@ -2058,21 +2062,37 @@ designs — do not reintroduce the name collision.
   side — the first cut guarded one direction only; the proposal strip creates
   agents with no input box, so a host-only check would not have covered it);
   `addTest` / `addVirtualSequence` refuse a library sequence's name too. (2)
-  `<agent>_seq` repeats **the FIRST test's `num_items`**, whichever test
-  starts it: a later test's Items row does not shorten the default sequence.
-  The Tests section says so under each Items row (`testItemsNote` in
-  `src/sequences.ts`, probed with 777 / 333 on twelve shapes; the exception
-  is a responder-only bench, where each test waits its own count of clock
-  PERIODS — not "edges": with a DUT-driven clock the generator writes
-  `#(N * period)`; nothing is said where the file cannot tell — a `from_vip`
-  agent, a composition, a merge key). A note shown to the user must be true
-  on EVERY bench it is shown on: the review of the first cut found it false
-  on five shapes (`active: 0` read as active, `proactive: 1` as not, a count
-  quoted from `"777"`, advice to use a Sequence row that was not there, "also
-  … in the other tests" where no test runs a default sequence). `yes` / `no`
-  in `src/sequences.ts` are pydantic's lax boolean since then (`0`, `"f"`,
-  `"off"` …), for every rule that reads a flag. The two tutorial figures of
-  that section show the notes: a change of their text needs `npm run shots`. (3) `sequence` and
+  **A test's `num_items` is what the default sequences send in THAT test**
+  (since quick-uvm 1.7.0, QuickUVM#132, the minimum — D32): a test that may
+  start a default sequence sets its count in the config DB and `<agent>_seq`
+  reads it — directly, per instance, through the automatic or a declared
+  virtual sequence, and in a bench consuming a VIP (simulated on the
+  candidate, each test against 1.6.0's output). Up to 1.6.0 every test
+  repeated the FIRST test's count, and the Items row said so on every later
+  test; that note went with D32. What `testItemsNote` (`src/sequences.ts`)
+  still says: a responder-only bench, where each test waits its own count of
+  clock PERIODS — not "edges": with a DUT-driven clock the generator writes
+  `#(N * period)`; and a test that runs a library sequence (`sequence:`) or
+  a declared virtual sequence of plain library sequences only, whose
+  `num_items` is read nowhere (no default sequence runs in it — scenario 18
+  holds each half; a virtual sequence with any other step is "not certain"
+  and the row says nothing; next to a replicated or multi-instance agent
+  neither note — that test forks every instance's default sequence whatever
+  its `vseq:` says, review of D32). Nothing is said where the file cannot
+  tell — a `from_vip` agent, a composition (whose tests still do not reach the
+  blocks' sequences that way: `generate` names such a test), a merge key. A
+  note shown to the user must be true on EVERY bench it is shown on: the
+  review of the first cut found it false on five shapes (`active: 0` read as
+  active, `proactive: 1` as not, a count quoted from `"777"`, advice to use a
+  Sequence row that was not there, "also … in the other tests" where no test
+  runs a default sequence). `yes` / `no` in `src/sequences.ts` are
+  pydantic's lax boolean since then (`0`, `"f"`, `"off"` …), for every rule
+  that reads a flag. Known and left (D32): where the tests' counts differ,
+  1.7.0 refuses an agent parameter named `count` (the default sequence then
+  has a member `count` — a second declaration of it) — Architect has no wall for
+  it; the refusal at `generate` names the parameter, and nothing is
+  written. The tutorial figures of the Tests section show the
+  notes: a change of their text needs `npm run shots`. (3) `sequence` and
   `vseq` are exclusive on a test: `setTestSequence` drops `vseq`,
   `setTestField("vseq")` drops `sequence`. (4) Removing a sequence cascades
   (`removeAgentSequence`: nested steps, a nested sequence left empty,
@@ -2274,8 +2294,8 @@ designs — do not reintroduce the name collision.
   from those fragments (real RTL over the stub, `tb/simulate.sh`); the
   simulation is done by hand and RECORDED in `docs/tutorial-candy-lovers.md`
   ("What was simulated": Xcelium 25.09, 29 Nov 2026 on quick-uvm 1.3.0 and
-  again 1 Dec 2026 on the quick-uvm 1.5.0 candidate and 20 Dec 2026 on the
-  1.6.0 candidate, nine runs, all
+  again 1 Dec 2026 on the quick-uvm 1.5.0 candidate, 20 Dec 2026 on the
+  1.6.0 candidate and 22 Dec 2026 on the 1.7.0 candidate, nine runs, all
   passing; no QuickUVM release before it runs again on the candidate) —
   a record, not a gate: after changing a fold, a fragment or a fixture, build
   the folders again, and if they differ from what was run, the record is
@@ -2326,8 +2346,9 @@ designs — do not reintroduce the name collision.
   only, the `<agent>_sequence` word in a message, the register read path,
   the refused language switch, the stub written back over the real DUT).
   `docs/upstream-quickuvm-candy-findings.md` says how far each was taken
-  (generated / compiled / simulated), which are fixed (#135 in 1.4.0, the
-  others in 1.6.0; `num_items`, #132, and the read path, #134, are open)
+  (generated / compiled / simulated), which are fixed (#135 in 1.4.0,
+  `num_items`, #132, in 1.7.0, the others in 1.6.0; the read path, #134, is
+  open)
   and what changed
   here with each; the Architect-side walls stay, as the reset's and the
   resolve rule's did (the latter for a reason of its own now: the live
@@ -2953,7 +2974,7 @@ sections) — `docs/tutorial-candy-lovers*.md`, fixtures under `examples-candy/`
 `test:e2e` scenario 18, the figures under `docs/tutorial-shots/candy/`,
 `backend/tests/test_candy_fixtures.py`, `npm run sim:candy`. The benches
 generate, and they were simulated by hand (Xcelium 25.09, on 1.3.0, on the
-1.4.0 + QuickUVM#147 candidate and on the 1.6.0 candidate; the record is in
+1.4.0 + QuickUVM#147 candidate, on the 1.6.0 and on the 1.7.0 candidate; the record is in
 the series' index). The walk through the steps in the Extension Development
 Host is the user's to do — none of the three parts has had it.
 The complete plan: `docs/06-plan-mvp.md`.

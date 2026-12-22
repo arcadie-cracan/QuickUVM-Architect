@@ -637,7 +637,7 @@ test("1.4.0 review: a composition's virtual sequencer is its `<top>_vseq`", () =
   const go = { virtual_sequences: [{ name: "go", body: [{ agent: "edge", sequence: "edge_seq" }] }] };
   // the same on every version said (unknown and older are judged as the minimum)
   try {
-    for (const ver of [null, "1.3.0", "1.4.0", "1.5.0", "1.6.0"]) {
+    for (const ver of [null, "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0"]) {
       setGeneratorVersion(ver);
       assert.deepEqual(items(comp()), ["sys_top_vseq"], `one boundary agent (${ver})`);
       assert.deepEqual(vsqr(comp()).ports.map((p) => p.label), ["edge"]);

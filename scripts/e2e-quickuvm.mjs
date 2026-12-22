@@ -39,7 +39,7 @@ await esbuild.build({
 });
 const ops = await import(pathToFileURL(join(outDir, "yamlops.mjs")));
 
-// The extension supports quick-uvm 1.6.0 and newer (`MIN_GENERATOR`, D31): the
+// The extension supports quick-uvm 1.7.0 and newer (`MIN_GENERATOR`, D32): the
 // facts held here are that generator's, so an older one, or one whose version
 // cannot be read, is refused rather than half-tested. The version is said to the
 // rules as the extension says it (a rule limited to the generators before a
@@ -2375,26 +2375,62 @@ endpackage
     assert.match(dup.out, /enum value name '(APPLE|CHOCOLATE)' is declared twice in one package/, `refused for another reason:\n${dup.out}`);
     console.log("  ok    candy: one enum value name on two agents of a flat bench is refused by the generator and by the mutation");
   }
-  // (a4) `num_items` is read on the FIRST test only: the default sequence is one
-  //      class, rendered once (QuickUVM#132). The Tests section's Items row says so
-  //      on every later test (`testItemsNote`) — which is true only while this holds.
+  // (a4) each test's `num_items` is what the default sequences send in THAT test
+  //      (QuickUVM#132, fixed in 1.7.0, D32; up to 1.6.0 the one
+  //      class `<agent>_seq` repeated the FIRST test's count, and the Items row
+  //      said so on every later test). Each test that may start a default
+  //      sequence sets its own count in the config DB, the sequences read it; a
+  //      test that runs a library sequence sets none, and the Items row says that
+  //      its count has no effect (`testItemsNote`) — which is true only while
+  //      the generator writes no `set` for it.
   {
-    let two = ops.setTestField(sub.agents, "jelly_bean_taster_subsystem_test", "num_items", 777);
+    let two = ops.setTestField(sub.sequences, "jelly_bean_taster_subsystem_test", "num_items", 777);
     two = ops.setTestField(ops.addTest(two, "short_test"), "short_test", "num_items", 333);
+    two = ops.setTestField(ops.addTest(two, "lib_test"), "lib_test", "num_items", 555);
+    two = ops.setTestSequence(two, "lib_test", { agent: "jb1", name: "two_beans" });
     const cfg = ops.parseQuvm(two);
-    assert.deepEqual(cfg.tests.map((t) => t.num_items), [777, 333], "the two counts were not written");
-    assert.equal(ops.testItemsNote(cfg, 1).kind, "unused");
+    assert.deepEqual(cfg.tests.map((t) => t.num_items), [777, 333, 555], "the three counts were not written");
+    assert.deepEqual(cfg.tests[2].sequence, { agent: "jb1", name: "two_beans" }, "the library sequence was not selected");
+    assert.deepEqual([0, 1].map((i) => ops.testItemsNote(cfg, i)), [null, null]);
+    assert.equal(ops.testItemsNote(cfg, 2).kind, "library");
     const r = refused(two);
-    assert.equal(r.status, 0, `a bench with two tests should generate:\n${r.out}`);
+    assert.equal(r.status, 0, `a bench with three tests should generate:\n${r.out}`);
     const files = readdirSync(join(r.dir, "tb")).filter((f) => /\.svh?$/.test(f));
-    const holding = (n) => files.filter((f) => new RegExp(`\\b${n}\\b`).test(code(r.dir, f)));
-    assert.deepEqual(holding(777).sort(), ["jb1_seq.svh", "jb2_seq.svh"],
-      "the first test's count should be the repeat count of both default sequences");
-    if (holding(333).length === 0) {
-      console.log("  ok    candy: num_items of a later test appears nowhere in the generated code — the Items row's note is true");
-    } else {
-      console.log(`  ok    candy: num_items of a later test is now READ by the generator (${holding(333).join(", ")}; changed upstream) — the Items row's note (testItemsNote) is stale`);
+    const holding = (n) => files.filter((f) => new RegExp(`\\b${n}\\b`).test(code(r.dir, f))).sort();
+    const setOf = (f) => [...code(r.dir, f).matchAll(/uvm_config_db#\(int unsigned\)::set\(this, "\*", "num_items", (\d+)\);/g)].map((m) => m[1]);
+    // each test sets its own count; the default sequences read it (the first
+    // default-sequence test's count is only their fallback member)
+    assert.deepEqual(setOf("jelly_bean_taster_subsystem_test.svh"), ["777"]);
+    assert.deepEqual(setOf("short_test.svh"), ["333"]);
+    assert.deepEqual(holding(333), ["short_test.svh"], "a later test's count is that test's");
+    for (const seq of ["jb1_seq.svh", "jb2_seq.svh"]) {
+      assert.match(code(r.dir, seq), /uvm_config_db#\(int unsigned\)::get\(null, get_full_name\(\), "num_items", count\)/, seq);
     }
+    // the library-sequence test: no `set`, and its count is read nowhere — the Items note
+    assert.deepEqual(setOf("lib_test.svh"), []);
+    assert.deepEqual(holding(555), [], "the library-sequence test's num_items should appear nowhere");
+    console.log("  ok    candy: each test's num_items is what its default sequences send (set in the test, read by the sequences); a library-sequence test's appears nowhere — the Items row's note is true");
+    // a test whose declared virtual sequence starts library sequences only: no
+    // default sequence runs in it, whatever count it sets — the same note
+    const v = ops.setTestField(sub.vseq, "recipe_test", "num_items", 333);
+    const vcfg = ops.parseQuvm(v);
+    assert.equal(vcfg.tests[1].name, "recipe_test");
+    assert.equal(ops.testItemsNote(vcfg, 1).kind, "library");
+    const rv = refused(v);
+    assert.equal(rv.status, 0, `the recipe bench should generate:\n${rv.out}`);
+    const vfiles = readdirSync(join(rv.dir, "tb")).filter((f) => /\.svh?$/.test(f));
+    const vseqFile = vfiles.find((f) => /\bclass recipe_vseq\b/.test(code(rv.dir, f)));
+    assert.ok(vseqFile, "no generated class recipe_vseq");
+    const body = code(rv.dir, vseqFile);
+    assert.match(body, /\btwo_beans\b/, `${vseqFile} does not start two_beans`);
+    assert.match(body, /\bthree_beans\b/, `${vseqFile} does not start three_beans`);
+    assert.doesNotMatch(body, /\bjb[12]_seq\b/, `${vseqFile} starts a default sequence`);
+    // ...and the test starts that virtual sequence, nothing else (a replicated
+    // agent's path would fork the default sequences instead — review of D32)
+    const testFile = code(rv.dir, "recipe_test.svh");
+    assert.match(testFile, /\brecipe_vseq\b[\s\S]*\.start\(/, "recipe_test.svh does not start recipe_vseq");
+    assert.doesNotMatch(testFile, /\bjb[12]_seq\b/, "recipe_test.svh starts a default sequence");
+    console.log("  ok    candy: a virtual sequence of library sequences only starts no default sequence — its test's num_items has no effect, as the Items row says");
   }
   // (b) the rules the editor's lists are built from: each is a refusal of the generator
   const wall = (label, text, re) => {

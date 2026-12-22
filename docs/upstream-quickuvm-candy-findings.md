@@ -9,9 +9,10 @@ is the record on this side: what was seen, how far each claim was taken
 (generated, compiled, simulated) and what Architect does about it meanwhile.
 None was fixed in a released quick-uvm at the time of writing. **Since then**:
 #135 in quick-uvm 1.4.0; #129, #130, #131, #133, #136, #137 and #138 in
-quick-uvm 1.6.0 (20 Dec 2026), which is Architect's minimum from that day
-(D31) — "What quick-uvm 1.6.0 fixed" below says what changed on this side.
-#132 and #134 are open. The tables' last column is what Architect did UNTIL
+quick-uvm 1.6.0 (20 Dec 2026), Architect's minimum from that day (D31) —
+"What quick-uvm 1.6.0 fixed" below says what changed on this side; #132 in
+quick-uvm 1.7.0 (22 Dec 2026), the minimum from that day (D32) — "What
+quick-uvm 1.7.0 fixed" below. #134 is open. The tables' last column is what Architect did UNTIL
 the fix; read it with that section. The prose under the tables and the
 reproductions describe quick-uvm 1.3.0 – 1.5.0.*
 
@@ -156,11 +157,38 @@ declared there is no auto virtual sequence, and every test with neither
 `vseq:` nor `sequence:` runs the default sequence of the FIRST agent that
 sends stimulus only — the other agents are not driven by that test.
 
+## What quick-uvm 1.7.0 fixed, and what changed here
+
+Released 22 Dec 2026 (QuickUVM#154, #155), after the series and four benches
+for this fix were simulated on the candidate (`docs/tutorial-candy-lovers.md`,
+"What was simulated"). Architect's minimum is 1.7.0 from the same day
+(decision D32, `docs/06-plan-mvp.md`).
+
+- **#132** — a test's `num_items` is what the default sequences send in that
+  test: when the tests that may start a default sequence do not all send one
+  count, each sets its own in the config DB and `<agent>_seq` reads it —
+  directly, per instance, through the automatic or a declared virtual
+  sequence, and in a bench that consumes a VIP. Simulated with tests of 7, 3,
+  the default and a test's own `set` of 9 (7 / 3 / 100 / 9 compared; 1.6.0's
+  output sent 7 in every test), on two agents, through a declared virtual
+  sequence, and in a VIP consumer (10 / 3; 1.6.0's: the VIP's 100). The
+  series' benches send one count each and generate byte for byte what 1.6.0
+  wrote. On this side the Items rows' note about the first test's count went
+  (`testItemsNote`). It still says two things: a test that runs a library
+  sequence, or a virtual sequence of library sequences only, has a count
+  that is read nowhere (not next to a replicated or multi-instance agent,
+  whose test starts every instance's default sequence whatever its `vseq:`
+  says); and a responder-only bench's count is a length in clock periods.
+  Scenario 18's leg now asserts the `set` in each test and none in a
+  library-sequence test. On a composition the top's tests still do not reach
+  the blocks' sequences; quick-uvm says so at `generate`, and Architect says
+  nothing on the row there.
+
 ## What quick-uvm 1.6.0 fixed, and what changed here
 
 Released 20 Dec 2026, after the series and two more benches were simulated
 on the candidate (`docs/tutorial-candy-lovers.md`, "What was simulated").
-Architect's minimum is 1.6.0 from the same day (decision D31,
+Architect's minimum was 1.6.0 from the same day (decision D31; 1.7.0 since 22 Dec 2026, D32;
 `docs/06-plan-mvp.md`), so nothing below is limited by version: the older
 generators are refused for "Generate testbench".
 
@@ -227,10 +255,8 @@ register model); the spacing of a section marker is free.
 
 ## What to do on this side when one is fixed
 
-- **#132** — the notes of the Items rows (`testItemsNote`) go for that
-  version on: scenario 18's line changes from "appears nowhere in the
-  generated code" to "is now READ by the generator … the note is stale".
-  The responder-only note stays (each test's own length, in clock periods).
+- **#132** — done with 1.7.0 (above): the note went with the minimum
+  instead of a version limit, and scenario 18's leg became an assertion.
 - **#134** — if the generator starts to write the read path, part 3's seam
   for `bus_driver.svh:drive_item_additional` will stop fitting and scenario 18
   will say so.

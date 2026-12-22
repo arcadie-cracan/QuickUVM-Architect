@@ -185,7 +185,10 @@ tests:
 
 The generated `recipe_vseq.svh` creates one `two_beans` and one `three_beans` and
 starts them inside a `fork … join`, each on its agent's sequencer;
-`recipe_test.svh` starts the virtual sequence.
+`recipe_test.svh` starts the virtual sequence. Its **Items** row carries a
+note: the virtual sequence starts library sequences only, so a count there
+would have no effect — the recipe's lengths are its sequences' counts, set in
+step 3.
 
 Where the original keeps the two sequencer handles in the virtual sequence
 itself (its author prefers that to a virtual sequencer, in a reply under the

@@ -6,7 +6,13 @@ so in its "Not verified" section; this document gathers those lists in one
 place, as steps with what to expect. R24 and R25 keep their own checklist,
 `docs/validation-r24-r25.md`.
 
-**Brought up to date for quick-uvm 1.6.0** (the minimum, decision D31). What
+**Brought up to date for quick-uvm 1.7.0** (the minimum, decision D32, 22 Dec
+2026). The expectations were computed on 1.6.0 (D31); 1.7.0 changes only what
+a bench whose tests send different counts generates (QuickUVM#132) — the
+tutorial benches here send one count and generate byte for byte what 1.6.0
+wrote — so what was rewritten for it is the Items notes (A1.9, A2.4, A3.4),
+the version lines and part D's older generator (D5 installs 1.6.0 aside now).
+None of it was re-run in VS Code. What
 the pull requests asked to check and no longer exists is left out: the check
 of what a regeneration leaves behind (removed with D29), the
 `boundary-clock-undriven` error (D29), the composition walls of what 1.3.0 left
@@ -28,7 +34,7 @@ read from the code; they are the least certain.
 **Before you start**
 
 - `npm run build`, then F5 with the launch configuration each section names.
-- `python -m pip show quick-uvm` says **1.6.0**.
+- `python -m pip show quick-uvm` says **1.7.0**.
 - No `*.quickuvm.yaml`, generated `tb/` or `.vscode/quickuvm-architect.yaml`
   is tracked, so the example folders should start without them. Two are left
   from an earlier session in `examples/` (`soc_top.quickuvm.yaml` and `tb/`):
@@ -94,7 +100,7 @@ Fixed since, after the five above:
 
 What #88 shipped (the three tutorial parts, the sequence-library editor of
 decision D28, the walls and findings around it) and what #104 changed (quick-uvm
-1.6.0 is the minimum: the `constraint-semicolon` and `sb-source-not-first`
+1.6.0 became the minimum: the `constraint-semicolon` and `sb-source-not-first`
 findings are gone; the C predictor's 64-bit limit is read on the scoreboard's
 SOURCE agent; names that differ only by letter case are an error everywhere).
 None of it has been walked in a VS Code window.
@@ -108,7 +114,7 @@ prefixed `QuickUVM Architect: `.
 
 **Before this part**
 
-- `python -m pip show quick-uvm` says `Version: 1.6.0` (the `quick-uvm`
+- `python -m pip show quick-uvm` says `Version: 1.7.0` (the `quick-uvm`
   launcher may not be on the PATH on Windows).
 - No `*.quickuvm.yaml`, `tb/` or `.vscode/quickuvm-architect.yaml` is left in
   `examples-candy/taster/`, `subsystem/` or `registers/` (all untracked).
@@ -185,19 +191,18 @@ agent `jb`, the enumerations and constraints).
 - [ ] **A1.8 Steps 5–7**, as written (scoreboard, coverage model, `gift_box_test`
   with Sequence `jb.gift_box`). The `final` listing of step 7 matches.
 - [ ] **A1.9 The Items notes** (Tests section, nothing selected). Under
-  `jelly_bean_taster_test`: Items empty with placeholder `100`, and the note
-  "the length of each agent's default sequence, whichever test starts it".
-  Under `gift_box_test`: Items empty with **no** placeholder, the note "the
-  default sequences repeat the first test's count (jelly_bean_taster_test: 100)
-  — a value here would have no effect", the Sequence row on `jb.gift_box`, and
-  **no "Seq items" row** (a nested sequence has no count to override). Compare
+  `jelly_bean_taster_test`: Items empty with placeholder `100`, and **no**
+  note (since quick-uvm 1.7.0 each test's count is its own). Under
+  `gift_box_test`: Items empty with **no** placeholder, the note "this test
+  runs a library sequence (the Sequence row), not the default one — a value
+  here would have no effect", the Sequence row on `jb.gift_box`, and **no
+  "Seq items" row** (a nested sequence has no count to override). Compare
   with figure `1-07`. Then:
-  - type `5` in `gift_box_test`'s Items → its note becomes "no effect — the
-    default sequences repeat the first test's count (jelly_bean_taster_test:
-    100). Clear it, or give this test a library sequence with its own count (the
-    Sequence row)". Clear the field: the note returns to the first text.
-  - type `20` in `jelly_bean_taster_test`'s Items → `gift_box_test`'s note says
-    `(jelly_bean_taster_test: 20)`. Clear it again.
+  - type `5` in `gift_box_test`'s Items → its note becomes "no effect — this
+    test runs a library sequence (the Sequence row), not the default one.
+    Clear it". Clear the field: the note returns to the first text.
+  - type `20` in `jelly_bean_taster_test`'s Items → still no note under it,
+    and `gift_box_test`'s note does not change. Clear it again.
 - [ ] **A1.10 Removing a sequence asks, and names the cascade.** "Delete
   sequence same_flavor_run". A modal asks "Remove the sequence same_flavor_run
   of agent jb?" with the detail lines "Nested sequences left without a step,
@@ -274,10 +279,11 @@ docs/tutorial-candy-lovers-2-subsystem.md"**.
   default sequence") and `two_beans`, and the same for `jb2` with
   `three_beans`. Add `recipe_test` with Vseq `recipe_vseq`; the two `vseq`
   listings match.
-- [ ] **A2.4 The Items notes here.** `jelly_bean_taster_subsystem_test`: "the
-  length of each agent's default sequence, whichever test starts it";
-  `recipe_test`: "the default sequences repeat the first test's count
-  (jelly_bean_taster_subsystem_test: 100) — a value here would have no effect".
+- [ ] **A2.4 The Items notes here.** `jelly_bean_taster_subsystem_test`:
+  placeholder `100`, no note (its count is its own). `recipe_test`: Items
+  empty with **no** placeholder and the note "this test's virtual sequence (the
+  Vseq row) runs library sequences only, not the default ones — a value here
+  would have no effect" (`recipe_vseq` starts `two_beans` and `three_beans`).
   Compare with figure `2-03`.
 - [ ] **A2.5 The Predictor row with two scoreboards** (end of step 5). Select
   `taste2_sb` → **All**: Predictor disabled, and the note under it reads "C is
@@ -438,12 +444,9 @@ docs/tutorial-candy-lovers-3-registers.md"**.
   uvm_reg_block class" ("the register block class inside that package"),
   prefilled `jelly_bean_reg_taster_reg_block`. Type the tutorial's names; the
   bus agent is not asked. The `ral` listing matches.
-- [ ] **A3.4 Steps 4–5.** The listings match; the Tests section shows the notes
-  "the length of each agent's default sequence, whichever test starts it"
-  (first test) and "the default sequences repeat the first test's count
-  (jelly_bean_reg_taster_test: 100) — a value here would have no effect"
-  (`recipe_reg_test`). "Generate testbench" succeeds, and Problems is empty for
-  the configuration.
+- [ ] **A3.4 Steps 4–5.** The listings match; the Tests section shows no note
+  under either Items row (each test's count is its own). "Generate testbench"
+  succeeds, and Problems is empty for the configuration.
 
 ### Cleaning up
 
@@ -486,7 +489,7 @@ Nothing of what quick-uvm 1.4.0+ removed is checked here. The `boundary-clock-un
 
 **Before this part**
 
-- Run `python -m pip show quick-uvm`. It must say `Version: 1.6.0`, the minimum. An older generator is refused by "Generate testbench".
+- Run `python -m pip show quick-uvm`. It must say `Version: 1.7.0` or later. An older generator is refused by "Generate testbench".
 - Launch **"Run the extension (candy 2: jelly_bean_taster_subsystem) -> docs/tutorial-candy-lovers-2-subsystem.md"**. Every step of this part runs in that window. The design is `jelly_bean_taster_subsystem`: two clocked `jelly_bean_taster` blocks, `u_taster1` and `u_taster2`.
 - `examples-candy/subsystem/` must hold no `*.quickuvm.yaml` and no `tb/` (both are git-ignored).
 - The configuration's editing controls (Width, Replicas, Mode, Layout, Auto vseq, the Tests rows, "Create subenv"…) are in the **Properties** view of the side bar, and they follow the diagram **panel**. Open the verification view from *Verification Hierarchy*, not from the file's own diagram editor.
@@ -1337,19 +1340,19 @@ C6 restate the harness checks recorded in #99 and the rule in
 
 ## Part D — the generator's version and "Add VIP agent" (#91, #93, #96, #102, #104)
 
-The minimum supported quick-uvm is **1.6.0** (D31). The host asks the
+The minimum supported quick-uvm is **1.7.0** (D32). The host asks the
 generator for its version at activation, when `quickuvm.quickUvm` /
 `quickuvm.python` change and after every generate; a generator KNOWN to be
 older gets a warning once per version, and "Generate testbench" (the
 per-element generate too) refuses to run it after asking its version again; an
 UNKNOWN version is judged as the minimum and not refused. "Add VIP agent"
 refuses a VIP that disagrees with the bench's reset (four kinds) before the
-agent is written, and quick-uvm 1.6.0 refuses the same shapes at `generate`
+agent is written, and every supported quick-uvm refuses the same shapes at `generate`
 whichever way they were written. None of this has been run in a VS Code window.
 
 **Before you start (this part)**
 
-- quick-uvm 1.6.0 is the one installed for your `python` (user site-packages),
+- quick-uvm 1.7.0 is the one installed for your `python` (user site-packages),
   and `quickuvm.quickUvm` / `quickuvm.python` are at their defaults (if you set
   either in your user settings, the version lines below name THAT generator).
 - This part creates its own `examples\soc_top.quickuvm.yaml` and `examples\tb\`.
@@ -1370,12 +1373,12 @@ Launch **"Run the extension (examples/: demo_top regression design)"** (a
 fresh window: the probe runs when the extension activates).
 
 - [ ] **D1.1 The probe.** Open the Output panel, channel **QuickUVM
-  Architect**. Among the first lines: `[resolve] quick-uvm 1.6.0`. No warning
+  Architect**. Among the first lines: `[resolve] quick-uvm 1.7.0`. No warning
   notification about the quick-uvm version. (Where the `quick-uvm` launcher is
   not on the PATH — as on this machine — the probe goes through the fallback
   `python -c "from quick_uvm.cli import main; main()" --version`, which prints
-  `-c, version 1.6.0`; the launcher itself prints `quick-uvm, version 1.6.0`.
-  Both read as 1.6.0.)
+  `-c, version 1.7.0`; the launcher itself prints `quick-uvm, version 1.7.0`.
+  Both read as 1.7.0.)
 
 ### D2. Three small VIPs
 
@@ -1598,7 +1601,7 @@ is another file); since D30 the generator refuses the shape at `generate`.
 
 ### D5. A generator older than the minimum
 
-Point the extension at a quick-uvm 1.5.0 installed in a separate virtual
+Point the extension at a quick-uvm 1.6.0 installed in a separate virtual
 environment; your own installation is not touched. The setting to change is
 **`quickuvm.quickUvm`**, not `quickuvm.python`: `quickuvm.python` is read only
 when the `quickuvm.quickUvm` command cannot be started, and it is also the
@@ -1635,20 +1638,20 @@ analysis:
 ```
 
 - [ ] **D5.0 A bench with an element of its own.** Run the block above, still
-  on quick-uvm 1.6.0; Problems stays empty. **Generate testbench** → the
+  on quick-uvm 1.7.0; Problems stays empty. **Generate testbench** → the
   modal (4 unmapped ports) → **Generate** → exit 0, `0 created, 5 updated, 11 unchanged.` *Verification
   Hierarchy* lists `sbd` under the environment.
-- [ ] **D5.1 Install 1.5.0 aside.** In a terminal (needs git and the network):
+- [ ] **D5.1 Install 1.6.0 aside.** In a terminal (needs git and the network):
 
   ```powershell
-  $venv = "$env:TEMP\quvm-1.5.0"
+  $venv = "$env:TEMP\quvm-1.6.0"
   python -m venv $venv
-  & "$venv\Scripts\python.exe" -m pip install "git+https://github.com/arcadie-cracan/QuickUVM@v1.5.0"
+  & "$venv\Scripts\python.exe" -m pip install "git+https://github.com/arcadie-cracan/QuickUVM@v1.6.0"
   & "$venv\Scripts\quick-uvm.exe" --version
   ("$venv\Scripts\quick-uvm.exe" -replace '\\', '/')
   ```
 
-  `--version` prints `quick-uvm, version 1.5.0`; the last line is the path to
+  `--version` prints `quick-uvm, version 1.6.0`; the last line is the path to
   paste below.
 - [ ] **D5.2 The warning.** Open the file `soc_top.quickuvm.yaml` from the
   Explorer too (the per-file diagram editor) and leave it open. **Preferences:
@@ -1660,12 +1663,12 @@ analysis:
   "quickuvm.quickUvm": "<the path printed by D5.1>"
   ```
 
-  The Output channel adds `[resolve] quick-uvm 1.5.0` and then `[resolve]
-  quick-uvm 1.5.0 is older than 1.6.0, the oldest the extension supports`,
+  The Output channel adds `[resolve] quick-uvm 1.6.0` and then `[resolve]
+  quick-uvm 1.6.0 is older than 1.7.0, the oldest the extension supports`,
   and a warning notification says:
 
-  > QuickUVM Architect: quick-uvm 1.5.0 is installed, and the extension needs
-  > 1.6.0 or newer. The diagram and the configuration still work; generating
+  > QuickUVM Architect: quick-uvm 1.6.0 is installed, and the extension needs
+  > 1.7.0 or newer. The diagram and the configuration still work; generating
   > a testbench is refused until quick-uvm is upgraded.
 
   The panel and the per-file editor redraw without an error. Nothing visible
@@ -1681,8 +1684,8 @@ analysis:
   then **Generate testbench**. No unmapped-ports modal (the refusal comes
   first); an error notification:
 
-  > QuickUVM Architect: quick-uvm 1.5.0 is installed, and the extension needs
-  > 1.6.0 or newer — upgrade quick-uvm, then generate again.
+  > QuickUVM Architect: quick-uvm 1.6.0 is installed, and the extension needs
+  > 1.7.0 or newer — upgrade quick-uvm, then generate again.
 
   The modification time is unchanged, no `[generate]` line is logged, the
   diagram's generate status does not turn to "failed" (nothing ran), and the
@@ -1691,18 +1694,18 @@ analysis:
   Hierarchy* → right-click **`sbd`** → **Regenerate This Item**: the same
   error notification as D5.4; nothing written.
 - [ ] **D5.6 Once per version.** Remove the `quickuvm.quickUvm` line and save:
-  the Output channel adds `[resolve] quick-uvm 1.6.0`, no notification. Put the
-  line back and save: only `[resolve] quick-uvm 1.5.0` — no "is older" line and
-  no warning notification this time (1.5.0 was already said). **Generate
+  the Output channel adds `[resolve] quick-uvm 1.7.0`, no notification. Put the
+  line back and save: only `[resolve] quick-uvm 1.6.0` — no "is older" line and
+  no warning notification this time (1.6.0 was already said). **Generate
   testbench** is still refused with D5.4's error.
 - [ ] **D5.7 Upgraded in a terminal: asked again, not refused.** Without
   touching the setting:
 
   ```powershell
-  & "$env:TEMP\quvm-1.5.0\Scripts\python.exe" -m pip install "git+https://github.com/arcadie-cracan/QuickUVM@v1.6.0"
+  & "$env:TEMP\quvm-1.6.0\Scripts\python.exe" -m pip install "git+https://github.com/arcadie-cracan/QuickUVM@v1.7.0"
   ```
 
-  then **Generate testbench**. The re-probe logs `[resolve] quick-uvm 1.6.0`,
+  then **Generate testbench**. The re-probe logs `[resolve] quick-uvm 1.7.0`,
   there is no refusal, the unmapped-ports modal comes (4 ports) →
   **Generate** → exit 0, `0 created, 0 updated, 16 unchanged.`
 
@@ -1714,7 +1717,7 @@ analysis:
   `--version` with a Python version. The Output channel adds:
 
   > [resolve] quick-uvm --version: no version in its answer: Python 3.12.11 —
-  > the version is unknown, and the rules are those of quick-uvm 1.6.0, the
+  > the version is unknown, and the rules are those of quick-uvm 1.7.0, the
   > oldest the extension supports
 
   (the number is that of the `python` on your PATH). No notification: an
@@ -1730,14 +1733,14 @@ analysis:
   Problems carries Python's line. After the run the probe logs the "version is
   unknown" line of D6.1 again.
 - [ ] **D6.3 Back to the installed one.** Remove the `quickuvm.quickUvm` line
-  and save: `[resolve] quick-uvm 1.6.0`, no notification.
+  and save: `[resolve] quick-uvm 1.7.0`, no notification.
 
 ### Cleaning up (part D)
 
 ```powershell
 git checkout -- examples/.vscode/settings.json     # if a quickuvm.quickUvm line is left
 Remove-Item -Recurse -Force examples\tb, examples\soc_top.quickuvm.yaml
-Remove-Item -Recurse -Force "$env:TEMP\quvm-1.5.0"
+Remove-Item -Recurse -Force "$env:TEMP\quvm-1.6.0"
 Move-Item "$env:TEMP\quvm-aside\*" examples\ -ErrorAction SilentlyContinue   # what "Before you start" moved aside
 ```
 
@@ -1753,7 +1756,9 @@ bundled with esbuild, on the manifests and interfaces of three VIPs generated
 by quick-uvm 1.6.0 from exactly the D2 configurations (the D2 PowerShell block
 itself was run in a scratch copy); `checkConfig` (`src/configcheck.ts`) on
 `examples/model.json` reported nothing for any consumer shape. Every generate
-of D3–D5 was run with quick-uvm 1.6.0 in a scratch folder laid out as
+of D3–D5 was run with quick-uvm 1.6.0 (D5 then installed 1.5.0 aside and
+upgraded it to 1.6.0; with D32 the steps name 1.6.0 and 1.7.0, not re-run —
+neither bench of part D has tests of different counts) in a scratch folder laid out as
 `examples\` (VIPs under `tb\vip\`), in the order of the steps, which gave the
 exit codes, the counts, the `tb_top.sv` lines, the generator's refusal texts
 and that a refused generation leaves `tb\` untouched; D5.7's count was run
