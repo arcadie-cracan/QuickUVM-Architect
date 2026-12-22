@@ -1089,12 +1089,12 @@ export function resetPortRefusals(
 }
 
 /** the entries of a list that are mappings (a half-typed file has others) */
-function mappings<T>(v: unknown): T[] {
+export function mappings<T>(v: unknown): T[] {
   return Array.isArray(v) ? (v.filter((x) => x !== null && typeof x === "object") as T[]) : [];
 }
 
 /** a subsystem top: a configuration that composes blocks */
-const isComposition = (config: QuvmConfig | null | undefined): boolean =>
+export const isComposition = (config: QuvmConfig | null | undefined): boolean =>
   Array.isArray(config?.subenvs) && (config?.subenvs as unknown[]).length > 0;
 
 /**
@@ -1266,6 +1266,176 @@ export function compositionClockUnitMismatch(
     combinational;
   const top = unitOf(config);
   return onClk && top !== leaf ? { top, blocks: leaf } : null;
+}
+
+/** the reset a subsystem top generates for its boundary agents (quick-uvm
+ *  1.8.0, QuickUVM#145: `ProjectConfig.BOUNDARY_RESET`) */
+export const BOUNDARY_RESET = "rst_n";
+
+/**
+ * The reset a composed block gives a boundary agent that names it with
+ * `block:` — its first top-driven reset (quick-uvm's `LeafView.reset`, the
+ * block's `effective_resets[0]`): a domain list's first entry, or `dut.reset`
+ * where the top drives it (`resetDriver`). Null for a combinational block or
+ * one without such a reset; undefined when the block was not read or is itself
+ * a composition, and where quick-uvm refuses the block first (two resets, a
+ * null `dut.reset`, a list whose first entry is not a named mapping) —
+ * nothing is claimed.
+ */
+function blockReset(block: QuvmConfig | null | undefined): string | null | undefined {
+  if (!block || typeof block !== "object" || isComposition(block)) {
+    return undefined;
+  }
+  const dut = block.dut as { combinational?: unknown; reset?: unknown } | undefined;
+  if (yes(dut?.combinational)) {
+    return null; // not clocked: no reset to wait for, nor to give
+  }
+  const list: unknown = block.reset;
+  if (Array.isArray(list) && list.length > 0) {
+    if (list.length > 1) {
+      return undefined; // "at most one reset" for a composed block
+    }
+    const first = list[0] as { name?: unknown } | null;
+    return first && typeof first === "object" && typeof first.name === "string" && first.name !== ""
+      ? first.name
+      : undefined;
+  }
+  if (dut && typeof dut === "object" && "reset" in dut && dut.reset === null) {
+    return undefined; // refused by the generator
+  }
+  if (resetDriver(block) !== "top") {
+    return null;
+  }
+  return dut?.reset === undefined || dut?.reset === null ? "rst_n" : String(dut.reset);
+}
+
+/**
+ * Whether a subsystem top generates the boundary reset (`BOUNDARY_RESET`) for
+ * its boundary agents that name no `block:` — quick-uvm 1.8.0's
+ * `boundary_reset` (QuickUVM#145): an agent takes it (a local one without
+ * `block:`, or a VIP reference whose interface has a reset) AND there is
+ * something to wait for (a clocked block with a top-driven reset) or a VIP that
+ * needs it. `blocks` are the composed blocks' configurations by subenv name (the
+ * host reads them). Null when that cannot be told: a block not read or nested
+ * and none known to have a reset, or a VIP reference (its reset is in its
+ * manifest). False on any other bench.
+ */
+export function boundaryResetGenerated(
+  config: QuvmConfig | null | undefined,
+  blocks: Record<string, QuvmConfig | null | undefined> | null | undefined
+): boolean | null {
+  if (!config || !isComposition(config)) {
+    return false;
+  }
+  const free = mappings<QuvmAgent & { block?: unknown }>(config.agents).filter((a) => !a.block);
+  const local = free.some((a) => typeof a.from_vip !== "string");
+  const vip = free.some((a) => typeof a.from_vip === "string");
+  if (!local && !vip) {
+    return false; // nobody takes it
+  }
+  let unknown = false;
+  let waits = false;
+  for (const s of mappings<{ name?: unknown }>(config.subenvs)) {
+    const r = blockReset(typeof s.name === "string" ? blocks?.[s.name] : undefined);
+    if (r === undefined) {
+      unknown = true;
+    } else if (r !== null) {
+      waits = true;
+    }
+  }
+  if (waits && local) {
+    return true;
+  }
+  // a VIP reference takes it only if its interface has a reset, which is in
+  // its manifest; with no wait, only such a VIP makes the top generate it
+  return unknown || vip ? null : false;
+}
+
+/** one boundary agent's port named like the reset its interface takes */
+export interface BoundaryResetPortClash {
+  /** the agent's index in `agents` */
+  index: number;
+  agent: string;
+  /** the port's list and index in it */
+  list: "inputs" | "outputs" | "inouts";
+  at: number;
+  /** the reset's (and the port's) name */
+  port: string;
+  /** the block whose reset it is, or null: the top's boundary reset */
+  block: string | null;
+}
+
+/**
+ * quick-uvm >= 1.8.0 (QuickUVM#145): a subsystem top's boundary agent whose
+ * interface takes a reset must not have a PORT of that name — the interface
+ * would declare it twice, and the generator refuses the configuration ("has a
+ * port named 'rst_n', the name of the top's boundary reset … rename the port").
+ * The reset is its block's (`block:`) or the top's boundary reset
+ * (`boundaryResetGenerated`); a VIP reference is the VIP's. Probed on 1.8.0:
+ * refused over a clocked block with a top-driven reset, accepted over
+ * combinational blocks or blocks without a reset, and a port named like
+ * ANOTHER reset (`rst_ni`, or `rst_n` on a block whose reset is `arst_n`) is
+ * accepted. Nothing is claimed where the blocks were not read.
+ */
+export function boundaryResetPortClashes(
+  config: QuvmConfig | null | undefined,
+  blocks: Record<string, QuvmConfig | null | undefined> | null | undefined
+): BoundaryResetPortClash[] {
+  if (!config || !isComposition(config) || !Array.isArray(config.agents)) {
+    return [];
+  }
+  // refused first: agents of one name ("Agent names must be unique"), a
+  // `block:` that is not a subenv's name ("names no composed block")
+  const all = mappings<{ name?: unknown; block?: unknown }>(config.agents);
+  const names = all.map((a) => a.name);
+  if (
+    names.some((n, i) => typeof n === "string" && names.indexOf(n) !== i) ||
+    all.some((a) => a.block !== undefined && a.block !== null && (typeof a.block !== "string" || a.block === ""))
+  ) {
+    return [];
+  }
+  const boundary = boundaryResetGenerated(config, blocks) === true;
+  const out: BoundaryResetPortClash[] = [];
+  config.agents.forEach((raw, index) => {
+    if (!raw || typeof raw !== "object") {
+      return;
+    }
+    const a = raw as QuvmAgent & { block?: unknown };
+    if (typeof a.from_vip === "string" || typeof a.name !== "string") {
+      return;
+    }
+    let reset: string | null;
+    let block: string | null = null;
+    if (a.block !== undefined && a.block !== null) {
+      if (typeof a.block !== "string" || a.block === "") {
+        return; // refused by the generator on its own ("names no composed block")
+      }
+      block = a.block;
+      const named = mappings<{ name?: unknown }>(config.subenvs).some((s) => s.name === block);
+      const r = named ? blockReset(blocks?.[block]) : undefined;
+      if (typeof r !== "string") {
+        return; // unknown, or a block quick-uvm refuses for `block:` anyway
+      }
+      reset = r;
+    } else {
+      reset = boundary ? BOUNDARY_RESET : null;
+    }
+    if (!reset) {
+      return;
+    }
+    for (const list of ["inputs", "outputs", "inouts"] as const) {
+      const ports: unknown = a.ports?.[list];
+      if (!Array.isArray(ports)) {
+        continue;
+      }
+      ports.forEach((p, at) => {
+        if (p !== null && typeof p === "object" && (p as { name?: unknown }).name === reset) {
+          out.push({ index, agent: a.name as string, list, at, port: reset as string, block });
+        }
+      });
+    }
+  });
+  return out;
 }
 
 /** Why "Off" is not offered for `auto_virtual_sequences` on this configuration,

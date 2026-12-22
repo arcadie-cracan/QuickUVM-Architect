@@ -915,6 +915,85 @@ ${extra}${agents ? `agents:
   }
 });
 
+test("composition-refused (quick-uvm 1.8.0, QuickUVM#145): a boundary agent's port named like the reset its interface takes", () => {
+  // the eight shapes probed on 1.8.0 (scenario 21 asks the generator again)
+  const top = (port, block) => `dut: { name: top, clock: clk, combinational: true, reset: '' }
+layout: packaged
+tests: [ { name: t } ]
+subenvs:
+  - { name: p1, config: p.yaml }
+  - { name: c1, config: c.yaml }
+agents:
+  - { name: h, interface: h_if, sequence_item: h_item${block ? `, block: ${block}` : ""}, ports: { inputs: [ { name: x, width: 8 }, { name: ${port} } ] } }
+`;
+  const blk = (dut, reset) => ({ dut, ...(reset ? { reset } : {}), agents: [{ name: "a" }] });
+  const kinds = {
+    clk: blk({ name: "b", clock: "clk", reset: "rst_n" }, { external: true }),
+    arst: blk({ name: "b", clock: "clk", reset: "arst_n" }, { external: true }),
+    inferred: blk({ name: "b", clock: "clk", reset: "rst_n" }),
+    list: blk({ name: "b", clock: "clk", reset: "" }, [{ name: "lr_n", clock: "clk" }]),
+    norst: blk({ name: "b", clock: "clk", reset: "" }),
+    comb: blk({ name: "b", combinational: true, reset: "" }),
+    agentReset: { ...blk({ name: "b", clock: "clk", reset: "rst_n" }, { external: false }), agents: [{ name: "a", ports: { inputs: [{ name: "rst_n" }] } }] },
+  };
+  const found = (port, kind, block, blocks = { p1: kinds[kind], c1: kinds[kind] }) => {
+    const r = check(top(port, block), undefined, { blocks });
+    return r.findings
+      .filter((f) => f.kind === "composition-refused")
+      .map((f) => [f.params.names, f.params.port, f.params.block, r.text.slice(...f.span)]);
+  };
+  // refused by 1.8.0
+  assert.deepEqual(found("rst_n", "clk"), [["h", "rst_n", "", "rst_n"]]);
+  assert.deepEqual(found("rst_n", "inferred"), [["h", "rst_n", "", "rst_n"]]);
+  assert.deepEqual(found("rst_n", "list"), [["h", "rst_n", "", "rst_n"]]);
+  assert.deepEqual(found("rst_n", "clk", "p1"), [["h", "rst_n", "p1", "rst_n"]]);
+  assert.deepEqual(found("arst_n", "arst", "p1"), [["h", "arst_n", "p1", "arst_n"]]);
+  assert.deepEqual(found("lr_n", "list", "p1"), [["h", "lr_n", "p1", "lr_n"]]);
+  // one block with a reset is something to wait for
+  assert.equal(found("rst_n", "clk", undefined, { p1: kinds.clk, c1: kinds.comb }).length, 1);
+  // accepted by 1.8.0: nothing to wait for, or another reset's name
+  assert.deepEqual(found("rst_n", "comb"), []);
+  assert.deepEqual(found("rst_n", "norst"), []);
+  assert.deepEqual(found("rst_n", "agentReset"), []);
+  assert.deepEqual(found("rst_ni", "clk"), []);
+  assert.deepEqual(found("arst_n", "arst"), []);
+  assert.deepEqual(found("rst_n", "arst", "p1"), []);
+  // blocks not read, or nested: nothing is claimed
+  assert.deepEqual(found("rst_n", "clk", undefined, {}), []);
+  assert.deepEqual(found("rst_n", "clk", "p1", { c1: kinds.clk }), []);
+  assert.deepEqual(found("rst_n", "clk", undefined, { p1: { subenvs: [{ name: "x" }] }, c1: kinds.comb }), []);
+  // ...but a known block with a reset is enough
+  assert.equal(found("rst_n", "clk", undefined, { p1: kinds.clk }).length, 1);
+  // a VIP reference is the VIP's; a block that is no subenv is refused on its own
+  const vip = top("rst_n").replace("  - { name: h,", "  - { name: v, from_vip: v.qvip }\n  - { name: h,");
+  assert.equal(check(vip, undefined, { blocks: { p1: kinds.clk, c1: kinds.clk } }).findings.filter((f) => f.kind === "composition-refused").length, 1);
+  assert.deepEqual(found("rst_n", "clk", "zz"), []);
+  // a flat bench: no boundary agents
+  assert.equal(check(top("rst_n").replace(/subenvs:[\s\S]*?agents:/, "agents:"), undefined, { blocks: { p1: kinds.clk } })
+    .findings.filter((f) => f.kind === "composition-refused").length, 0);
+  // (review) refused by 1.8.0 for another reason first: no finding with the wrong cause
+  const twoResets = blk({ name: "b", clock: "clk", reset: "" }, [{ name: "r1_n", clock: "clk" }, { name: "r2_n", clock: "clk" }]);
+  assert.deepEqual(found("rst_n", "clk", undefined, { p1: twoResets, c1: twoResets }), [], "a block with two resets");
+  assert.deepEqual(found("r1_n", "clk", "p1", { p1: twoResets, c1: kinds.comb }), [], "a block with two resets, named by `block:`");
+  const nullReset = blk({ name: "b", clock: "clk", reset: null }, { external: true });
+  assert.deepEqual(found("rst_n", "clk", undefined, { p1: nullReset, c1: nullReset }), [], "a null `dut.reset`");
+  const nullFirst = blk({ name: "b", clock: "clk", reset: "" }, [null, { name: "lr_n", clock: "clk" }]);
+  assert.deepEqual(found("lr_n", "clk", "p1", { p1: nullFirst, c1: kinds.comb }), [], "a reset list whose first entry is null");
+  const twice = top("rst_n").replace("  - { name: h,", "  - { name: h, interface: g_if, sequence_item: g_item, ports: { inputs: [ { name: rst_n } ] } }\n  - { name: h,");
+  assert.equal(check(twice, undefined, { blocks: { p1: kinds.clk, c1: kinds.clk } }).findings.filter((f) => f.kind === "composition-refused").length, 0, "agents of one name");
+  const emptyBlock = top("rst_n").replace("  - { name: h,", "  - { name: e, block: '', ports: { inputs: [ { name: y } ] } }\n  - { name: h,");
+  assert.equal(check(emptyBlock, undefined, { blocks: { p1: kinds.clk, c1: kinds.clk } }).findings.filter((f) => f.kind === "composition-refused").length, 0, "`block: ''`");
+  // a half-typed file does not throw
+  for (const junk of [
+    top("rst_n").replace("{ name: x, width: 8 }, { name: rst_n }", "5"),
+    top("rst_n").replace("block: p1", "block: 7"),
+    top("rst_n", "p1").replace("block: p1", "block: [p1]"),
+    top("rst_n").replace("ports: {", "ports: { outputs: 5,"),
+  ]) {
+    assert.doesNotThrow(() => check(junk, undefined, { blocks: { p1: kinds.clk, c1: { reset: 5, dut: 5 } } }), junk);
+  }
+});
+
 test("replicas-packaged: a replicated agent where the env is packaged — this bench's layout, or a parent's composition", () => {
   const bench = (layout, extra = "") => `dut: { name: d, clock: clk, reset: '' }
 ${layout}tests: [ { name: t1 } ]

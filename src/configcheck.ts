@@ -10,6 +10,7 @@ import { Document, isMap, isScalar, isSeq, visit } from "yaml";
 import type { ProjectModel } from "./model";
 import { coveredAgent } from "./coverage";
 import {
+  boundaryResetPortClashes,
   compositionClockUnitMismatch,
   compositionIdleTests,
   compositionVseqNameClashes,
@@ -506,6 +507,20 @@ export function checkConfig(
         span: spanOf(ydoc.getIn(["clock"], true)),
         severity: "error",
         params: { what: "clock-unit", names: `${unit.top}, ${unit.blocks}` },
+      });
+    }
+    // quick-uvm >= 1.8.0: a boundary agent's port named like the reset its
+    // interface takes (QuickUVM#145) — the overlay keeps the top's reset pins
+    // out of the gestures; a hand-written port, or blocks given a reset later,
+    // land here
+    for (const c of boundaryResetPortClashes(cfg, opts.blocks)) {
+      findings.push({
+        kind: "composition-refused",
+        span:
+          spanOf(ydoc.getIn(["agents", c.index, "ports", c.list, c.at, "name"], true)) ??
+          spanOf(ydoc.getIn(["agents", c.index, "name"], true)),
+        severity: "error",
+        params: { what: "reset-port", names: c.agent, port: c.port, block: c.block ?? "" },
       });
     }
   }

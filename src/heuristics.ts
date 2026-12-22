@@ -10,6 +10,14 @@ export const CLOCK_RE = /clk|clock/i;
 /** names that suggest a reset (on 1-bit inputs) */
 export const RESET_RE = /rst|reset/i;
 
+/** a reset by name: a 1-bit input matching `RESET_RE`. A name that says both
+ *  (`clk_rst_n`, Qsys' `clk_reset_reset_n`) is a RESET: it resets, whatever
+ *  clock it belongs to. One rule for "Set as DUT", the templates and the
+ *  overlay of a composition's top */
+export function isResetPort(p: { dir: string; width: number | null; name: string }): boolean {
+  return p.dir === "in" && p.width === 1 && RESET_RE.test(p.name);
+}
+
 /** active-low suffixes: classic _n/_b + _ni/_bi (the PULP convention) */
 export const ACTIVE_LOW_RE = /(_n|_b|_ni|_bi)$/i;
 
