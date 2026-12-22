@@ -24,8 +24,9 @@ verbatim. Anything not verified is listed at the end under
 > `1.0.0` (the stable release, schema frozen with a teaching-error deprecation
 > policy).** Architect can gate on `quick-uvm --version` ≥ 1.0.0 for
 > everything in this document, including `dut.unverified_ports`. **Architect
-> itself requires 1.7.0** (D32, 22 Dec 2026; 1.6.0 from 20 Dec 2026, D31; 1.5.0
-> from 2 Dec 2026, D30; 1.4.0 from 30 Nov 2026, D29 — `MIN_GENERATOR` in
+> itself requires 1.8.0** (D33, 22 Dec 2026; 1.7.0 from the same day, D32;
+> 1.6.0 from 20 Dec 2026, D31; 1.5.0 from 2 Dec 2026, D30; 1.4.0 from 30 Nov
+> 2026, D29 — `MIN_GENERATOR` in
 > `src/quickuvm.ts`): it warns about
 > an older generator and refuses to run it for "Generate testbench", and the
 > rules it kept only for the older generators are gone (the notes in §4 say
@@ -249,6 +250,14 @@ one the bench connects; a VIP with a reset on a `kind: selftest` under a reset
 list (the selftest top puts every interface on the clock alone). 1.4.0 exited 0
 on the last three, with a bench that does not elaborate or hangs.
 
+**On a subsystem top** (quick-uvm 1.8.0, QuickUVM#145; scenario 21) a reference
+whose interface takes a reset is accepted (1.4.0 – 1.7.0 refused it): the top
+drives the port from its boundary reset or, with `block:`, from that block's —
+at the level the VIP waits for, which the manifest says since 1.8.0
+(`reset_active_low`, next to `reset:`). Refused: a manifest without that key
+(a VIP generated before 1.8.0 — "generate the VIP again"), and a `block:` with
+no reset. A reference without a reset gets the clock only.
+
 | key | type | default | notes |
 |-----|------|---------|-------|
 | `name` | str | **required** | SV identifier |
@@ -256,6 +265,7 @@ on the last three, with a bench that does not elaborate or hangs.
 | `sequence_item` | str | **required** | no defaulting from `name`. **Unique per bench, letter case ignored** (1.6.0, QuickUVM#138): two agents with one `sequence_item` are one `<sequence_item>.svh` and refused at load (`Two generated files are named …`), and so is an item named like another agent's component class (`a_driver`) or like a file of a `from_vip` agent. Up to 1.5.0: exit 0 — `*E,DUPIDN` flat, `*E,NOTCLM` packaged. Not refused: a class and an interface of one name (two files, `.svh` and `.sv`; they elaborate), and one item with one content for two agents that each have a package of their own (two boundary agents of a subsystem top with the same ports). |
 | `seq_item_style` | `manual` \| `field_macros` | `manual` | |
 | `active` | bool | `true` | |
+| `block` | str | — | **subsystem top only** (1.8.0, QuickUVM#145): the name of a composed block (`subenvs[].name`); the boundary agent runs in that block's clock and reset domain (`.clk(<b>_clk), .rst_n(<b>_rst_n)`, the block's period, it waits for the block's reset). Also on a `from_vip` reference, where it replaces the VIP's own clock / reset. Refused: no `subenvs`, an unknown block, a nested subsystem, a combinational block, a block whose reset its own agent drives, next to the agent's own `clock:` / `reset:`. Architect writes none yet. |
 | `ports` | `{inputs:[], outputs:[], inouts:[]}` | all `[]` | see §1.5.1 |
 | `sequences` | list | `[]` | `{name (req), kind: random|incrementing|directed|reset|error|nested = random, count: 100, field, steps[]}` |
 | `fields` | list | `[]` | extra non-port item fields: `{name (req), element_width: 8, kind: dynamic|queue, randomize: true, min_size: 0, max_size: 64, bound_size: true}` |
@@ -725,6 +735,21 @@ generated trees on this commit.
    agent whose VIP interface takes a reset; `sim: {bender: true}`. And at
    `generate`: a stale generated copy of a `from_vip` agent in the output
    folder, `clk` declared twice in the top.
+   **The boundary agents' reset** (quick-uvm 1.8.0, QuickUVM#145; simulated on
+   Xcelium 25.09, Dec 2026): up to 1.7.0 the boundary agents had no reset —
+   their interfaces took `clk` alone and their stimulus started at time 0,
+   while the blocks were still in reset. Where a composed block is clocked
+   with a top-driven reset, or a `from_vip` agent's interface takes one, 1.8.0
+   declares `rst_n` for the agents that name no `block`, released on an edge
+   of `clk` once every clocked block is out of reset (the marked section
+   `reset_generator_rst_n`: `wait (<b1>_rst_n === 1'b1 && …); @(posedge clk);`),
+   and instantiates their interfaces `.clk(clk), .rst_n(rst_n)`. Over
+   combinational blocks only, blocks without a reset, or reset-less VIPs the
+   top is what 1.7.0 generated. A block whose reset its own agent drives is not
+   waited for. 1.8.0 also refuses a boundary agent's PORT named like the reset
+   its interface takes (`rst_n`, or its block's). With every boundary agent on
+   a block and no combinational block, nothing runs on the top's `clk`: it is
+   not declared, and the `clock:` unit check above does not apply.
    **The boundary agents' clock** (simulated on Xcelium 25.09, Nov 2026): the
    subsystem top instantiates their interfaces on `clk`
    (`cmd_if cmd_if_inst (clk);`) and declares and drives that net only when

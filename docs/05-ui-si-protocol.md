@@ -1112,9 +1112,12 @@ confirmation) adds its messages here as well, at implementation time.
    composition, where the panel's button is disabled. Not done: a cross-block
    scoreboard (`xsb:`) still has no editor and no delete in the panel.
    **The rules follow the installed generator** (Nov 2026). The minimum
-   supported quick-uvm is **1.7.0** (D32, 22 Dec 2026; it was 1.6.0 from 20 Dec
-   2026, D31, 1.5.0 from 2 Dec 2026, D30, and 1.4.0 from 30 Nov 2026, D29 —
-   `MIN_GENERATOR` in `src/quickuvm.ts`). With D32 the Items row's note about
+   supported quick-uvm is **1.8.0** (D33, 22 Dec 2026; it was 1.7.0 from the
+   same day, D32, 1.6.0 from 20 Dec 2026, D31, 1.5.0 from 2 Dec 2026, D30, and
+   1.4.0 from 30 Nov 2026, D29 — `MIN_GENERATOR` in `src/quickuvm.ts`). With
+   D33 "Add VIP agent" and "Create subenv" accept a VIP agent with a reset on
+   a composition when its manifest says the reset's level (QuickUVM#145: the
+   subsystem top drives its boundary agents' reset); with D32 the Items row's note about
    the first test's count went (each test sends its own); with D31 the two findings about what the older
    generators rendered wrong — `sb-source-not-first` and
    `constraint-semicolon`, each with its repair — went; D30 removed no rule;
