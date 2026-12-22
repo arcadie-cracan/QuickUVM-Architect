@@ -12,7 +12,9 @@ None was fixed in a released quick-uvm at the time of writing. **Since then**:
 quick-uvm 1.6.0 (20 Dec 2026), Architect's minimum from that day (D31) —
 "What quick-uvm 1.6.0 fixed" below says what changed on this side; #132 in
 quick-uvm 1.7.0 (22 Dec 2026), the minimum from that day (D32) — "What
-quick-uvm 1.7.0 fixed" below. #134 is open. The tables' last column is what Architect did UNTIL
+quick-uvm 1.7.0 fixed" below; #134 in quick-uvm 1.8.0 (22 Dec 2026), the
+minimum from that day (D33) — "What quick-uvm 1.8.0 fixed" below. None is
+open. The tables' last column is what Architect did UNTIL
 the fix; read it with that section. The prose under the tables and the
 reproductions describe quick-uvm 1.3.0 – 1.5.0.*
 
@@ -157,12 +159,32 @@ declared there is no auto virtual sequence, and every test with neither
 `vseq:` nor `sequence:` runs the default sequence of the FIRST agent that
 sends stimulus only — the other agents are not driven by that test.
 
+## What quick-uvm 1.8.0 fixed, and what changed here
+
+Released 22 Dec 2026 (QuickUVM#156, #157), after the series was simulated on
+the candidate (`docs/tutorial-candy-lovers.md`, "What was simulated").
+Architect's minimum is 1.8.0 from the same day (decision D33,
+`docs/06-plan-mvp.md`).
+
+- **#134** — fixed with comments, not code: the timing of a read is the
+  protocol's, so the generator writes none. The `drive_item_additional`
+  section of the register bus agent's driver says that a front-door read
+  returns what the adapter's `bus2reg` finds in the item the driver was
+  given, and shows the copy over the agent's own outputs (on part 3's bench:
+  `tr.taste = vif.cb1.taste;` after one `@vif.cb1`); the adapter's `bus2reg`
+  example names one of those outputs, and its constructor says that with
+  `provides_responses = 0` bus2reg is handed the REQUEST item. Part 3's seam
+  still fits (a section, filled by the reader, is kept), the bench generates
+  and was simulated with the same results; the step's text now says that the
+  generated comment is there and why. An untouched section of an existing
+  bench takes the new comment at the next generation (#139).
+
 ## What quick-uvm 1.7.0 fixed, and what changed here
 
 Released 22 Dec 2026 (QuickUVM#154, #155), after the series and four benches
 for this fix were simulated on the candidate (`docs/tutorial-candy-lovers.md`,
-"What was simulated"). Architect's minimum is 1.7.0 from the same day
-(decision D32, `docs/06-plan-mvp.md`).
+"What was simulated"). Architect's minimum was 1.7.0 from the same day
+(decision D32; 1.8.0 since the same day, D33; `docs/06-plan-mvp.md`).
 
 - **#132** — a test's `num_items` is what the default sequences send in that
   test: when the tests that may start a default sequence do not all send one
@@ -188,7 +210,7 @@ for this fix were simulated on the candidate (`docs/tutorial-candy-lovers.md`,
 
 Released 20 Dec 2026, after the series and two more benches were simulated
 on the candidate (`docs/tutorial-candy-lovers.md`, "What was simulated").
-Architect's minimum was 1.6.0 from the same day (decision D31; 1.7.0 since 22 Dec 2026, D32;
+Architect's minimum was 1.6.0 from the same day (decision D31; 1.7.0 and then 1.8.0 since 22 Dec 2026, D32 and D33;
 `docs/06-plan-mvp.md`), so nothing below is limited by version: the older
 generators are refused for "Generate testbench".
 
@@ -257,9 +279,10 @@ register model); the spacing of a section marker is free.
 
 - **#132** — done with 1.7.0 (above): the note went with the minimum
   instead of a version limit, and scenario 18's leg became an assertion.
-- **#134** — if the generator starts to write the read path, part 3's seam
-  for `bus_driver.svh:drive_item_additional` will stop fitting and scenario 18
-  will say so.
+- **#134** — done with 1.8.0 (above): the generator writes a comment, not the
+  read path, so part 3's seam for `bus_driver.svh:drive_item_additional` still
+  fits; had it written code, the seam would have stopped fitting and scenario
+  18 would have said so.
 - **#135** — fixed in quick-uvm 1.4.0 (with #139): a section never edited no
   longer blocks the switch. Part 1's "delete the file first" stays — the
   reader has step 9's rule in that section, which no generator may drop

@@ -2099,6 +2099,16 @@ export function renameSubenv(text: string, oldName: string, newName: string): st
     return text;
   }
   target.set("name", newName);
+  // a boundary agent in that block's clock and reset domain (`block:`, quick-uvm
+  // 1.8.0) — left behind, quick-uvm refuses it ("names no composed block")
+  const agents = doc.getIn(["agents"]);
+  if (isSeq(agents)) {
+    for (const a of agents.items) {
+      if (isMap(a) && a.get("block") === oldName) {
+        a.set("block", newName);
+      }
+    }
+  }
   const conns = doc.getIn(["connections"]);
   if (isSeq(conns)) {
     for (const c of conns.items) {
@@ -4719,7 +4729,9 @@ function flowPortMaps(agent: YAMLMap): void {
 
 /**
  * The reset port a VIP agent's interface takes, or null — for a consumer that
- * cannot connect one (a composition's top is a shell without a reset). From the
+ * must agree with it (`vipResetConflict`: a flat bench, or a composition's top,
+ * which since quick-uvm 1.8.0 drives the port at the level the manifest says —
+ * `vipAgentResetActiveLow`). From the
  * manifest's `reset:` (quick-uvm >= 1.4.0 writes it), else from the header of
  * the generated `<interface>.sv` next to the manifest (`interfaceText`): an
  * OLDER manifest says nothing, and a VIP it describes may still take a reset.
@@ -4794,6 +4806,33 @@ export function vipAgentReset(
   return ports[1] ?? null;
 }
 
+/**
+ * Whether the VIP's manifest says that `agent`'s interface reset is active low
+ * (`reset_active_low`, written next to `reset:` since quick-uvm 1.8.0), or null
+ * when it does not say (an older manifest, an agent without a reset, a file
+ * that does not parse). A composition's top drives the port from a reset of its
+ * own, so it must know the level (QuickUVM#145). Read the generator's way: it
+ * loads the manifest as YAML 1.1 and takes a boolean, so a hand-written `yes` /
+ * `off` is a level there (the generator itself writes `true` / `false`).
+ */
+export function vipAgentResetActiveLow(manifestText: string, agent: string): boolean | null {
+  try {
+    // YAML 1.1, as the generator loads it: a plain `yes` is a boolean there, a
+    // quoted one is text
+    const doc = parseDocument(manifestText, { version: "1.1" });
+    if (doc.errors.length > 0) {
+      return null;
+    }
+    const m = doc.toJS() as {
+      agents?: Record<string, { reset_active_low?: unknown }>;
+    } | null;
+    const low = m?.agents?.[agent]?.reset_active_low;
+    return typeof low === "boolean" ? low : null;
+  } catch {
+    return null;
+  }
+}
+
 /** what `vipResetConflict` found: the kind, and the reset the bench connects */
 export interface VipResetConflict {
   kind: "composition" | "needs-reset" | "takes-none" | "name-differs";
@@ -4808,7 +4847,12 @@ export interface VipResetConflict {
  * joins the bench (replacing its `from_vip` entry, or added) so that what it
  * declares is seen — an agent with the DUT's reset among its own ports drives
  * the reset, and the top then drives none. A VIP and its consumer must agree:
- *   - `composition` — the interface takes a reset, a composition's top has none;
+ *   - `composition` — the interface takes a reset and the VIP's manifest does
+ *     not say its level (`resetActiveLow` null: generated before quick-uvm
+ *     1.8.0): a composition's top drives that port from a reset of its own
+ *     (QuickUVM#145) and must know the level. With the level said, a
+ *     composition takes the VIP — on the top's boundary reset, or on the reset
+ *     of the block its entry names (`block:`, which Architect never writes);
  *   - `needs-reset` — the interface takes a reset, the bench connects none: the
  *     port floats, every sequence on the agent waits for it;
  *   - `takes-none` — the interface takes NO reset, the bench connects one:
@@ -4817,7 +4861,7 @@ export interface VipResetConflict {
  * quick-uvm refuses all four since 1.5.0 (QuickUVM#147; 1.4.0 refused the first
  * two for a VIP whose manifest says so, and generated the last two, exit 0 —
  * `takes-none` compiled: it does not elaborate; `name-differs` read in tb_top
- * only). The rule stays, to refuse BEFORE the agent is written; `test:e2e`
+ * only); up to 1.7.0 it refused `composition` for every VIP with a reset. The rule stays, to refuse BEFORE the agent is written; `test:e2e`
  * scenario 24 asks the generator for each shape. What the bench connects mirrors
  * the generator's templates: `top.sv.j2`
  * the single top-driven reset or the agent's entry of a reset list (by its
@@ -4827,14 +4871,17 @@ export interface VipResetConflict {
 export function vipResetConflict(
   config: QuvmConfig,
   reset: string | null | undefined,
-  vipAgent?: QuvmAgent | null
+  vipAgent?: QuvmAgent | null,
+  resetActiveLow?: boolean | null
 ): VipResetConflict | null {
   if (reset === undefined) {
     return null; // nothing is known: nothing is claimed
   }
   const composed = Array.isArray(config?.subenvs) && config.subenvs.length > 0;
   if (composed) {
-    return reset === null ? null : { kind: "composition" };
+    return reset === null || typeof resetActiveLow === "boolean"
+      ? null
+      : { kind: "composition" };
   }
   const agents: unknown[] = Array.isArray(config?.agents) ? [...config.agents] : [];
   const agent: QuvmAgent | null = vipAgent ?? null;

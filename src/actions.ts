@@ -948,7 +948,8 @@ export class Actions {
       return;
     }
     // a VIP agent the bench consumes, whose interface takes a reset: the top of
-    // a composition has none
+    // a composition drives one at the level the VIP's manifest gives (since
+    // quick-uvm 1.8.0, QuickUVM#145) — a manifest that does not say it is refused
     for (const a of this.config.current.agents ?? []) {
       if (!a?.name || typeof a.from_vip !== "string") {
         continue;
@@ -2139,7 +2140,12 @@ export class Actions {
       }
     }
     const reset = ops.vipAgentReset(manifestText, agent, ifaceText);
-    const conflict = ops.vipResetConflict(config, reset, ops.vipAgentConfig(manifestText, agent));
+    const conflict = ops.vipResetConflict(
+      config,
+      reset,
+      ops.vipAgentConfig(manifestText, agent),
+      ops.vipAgentResetActiveLow(manifestText, agent)
+    );
     if (conflict === null) {
       return null;
     }
@@ -2162,7 +2168,7 @@ export class Actions {
     const port = reset ?? "";
     return conflict.kind === "composition"
       ? vscode.l10n.t(
-          "QuickUVM Architect: the VIP agent {0} takes a reset ({1}), and a composition's top has none to give it — the port would float and every sequence on {0} would wait for it forever. Generate the VIP without a reset, or declare the agent in this configuration.",
+          "QuickUVM Architect: the VIP agent {0} takes a reset ({1}), and the VIP's manifest does not say whether it is active low — it was generated before quick-uvm 1.8.0. A composition's top drives that reset from one of its own, at the level the VIP waits for, and quick-uvm refuses the bench. Generate the VIP again.",
           agent,
           port
         )

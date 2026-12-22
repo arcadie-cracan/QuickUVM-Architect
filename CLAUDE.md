@@ -190,9 +190,13 @@ designs — do not reintroduce the name collision.
 > (probed empirically on quick-uvm 1.0.0: verdicts A1–A26, key tables, the
 > error messages verbatim). The notes below mark locally what changed at 1.0;
 > on a conflict, the reference wins. **The minimum supported quick-uvm is
-> 1.7.0** (D32, 22 Dec 2026; it was 1.6.0 from 20 Dec 2026, D31, 1.5.0 from
-> 2 Dec 2026, D30, and 1.4.0 from 30 Nov 2026, D29 — `MIN_GENERATOR` in
-> `src/quickuvm.ts`). D32 rewrote one note: the Items row no longer says
+> 1.8.0** (D33, 22 Dec 2026; it was 1.7.0 from the same day, D32, 1.6.0 from
+> 20 Dec 2026, D31, 1.5.0 from 2 Dec 2026, D30, and 1.4.0 from 30 Nov 2026,
+> D29 — `MIN_GENERATOR` in `src/quickuvm.ts`). D33 narrowed one wall: a VIP
+> agent with a reset on a composition is refused only when its manifest does
+> not say the reset's level (`reset_active_low`, written since 1.8.0), because
+> 1.8.0's subsystem top drives the boundary agents' reset (QuickUVM#145 — the
+> composition pitfall below). D32 rewrote one note: the Items row no longer says
 > that a later test's `num_items` has no effect, because 1.7.0 sends each
 > test's own count (QuickUVM#132 — the sequence-library pitfall below, item
 > (2)). D31 REMOVED
@@ -600,7 +604,36 @@ designs — do not reintroduce the name collision.
   "Set as DUT" on a consumer, a manifest without the key and a selftest
   under a reset list). `vipResetConflict` stays, as the same refusal before
   the agent is written; its messages no longer say "generates it without a
-  word". **Raising the minimum is a text change with one trap**: every
+  word". **Its `composition` kind narrowed with the 1.8.0 minimum (D33)**:
+  up to 1.7.0 a composition's top had no reset for its boundary agents and
+  every VIP with a reset was refused there; 1.8.0 (QuickUVM#145) declares
+  `rst_n` for them, released once the clocked blocks are out of reset, and
+  drives a VIP's port at the level the VIP waits for — read from the
+  manifest's `reset_active_low`, which 1.8.0 writes. So `composition` now
+  means a VIP whose manifest does not say the level (generated before
+  1.8.0), which 1.8.0 refuses ("generate the VIP again");
+  `vipAgentResetActiveLow` reads the key and `vipResetMismatch` passes it.
+  The same release added `block: <subenv>` on a boundary agent (the agent
+  runs in that block's clock and reset domain); the extension writes no
+  `block:` yet, and knows it in two places: `compositionClockUnitMismatch`
+  counts only the agents WITHOUT a block on the top's `clk` (with every
+  agent on a block and no combinational block, the top has no `clk` and
+  1.8.0 no longer compares its unit), and `renameSubenv` carries it with the
+  block's name. `vipAgentResetActiveLow` reads the manifest as YAML 1.1, as
+  the generator loads it (a plain `yes` is a level, a quoted one is not).
+  Known and left (review of D33): 1.8.0 refuses a boundary agent's PORT
+  named like the reset its interface takes (`rst_n`, or its block's), and on
+  a composed top `rst_n` is no reset pin to the overlay (the shell's
+  `dut.reset` is empty), so "Agent from selection" there can write one — a
+  refusal at generate that names the port; a hand-written `block:` on a VIP
+  whose block has no reset is refused by the generator only (the block's
+  reset is in another file); the Signals view shows no reset on a composed
+  top. Scenario 21 asserts the boundary
+  reset over clocked blocks (`.clk(clk), .rst_n(rst_n)`, the `wait` on the
+  blocks' resets) and that a VIP with a reset generates on a composition,
+  with its manifest's level and refused without it — an assertion, like
+  every leg of (3b) since D33 (it printed "now GENERATES" before: an
+  either-answer branch on a supported generator, review). **Raising the minimum is a text change with one trap**: every
   comment, message and document that says "X, the minimum" becomes false
   at once, and none of them fails a test — grep for the old number AND for
   "minimum" / "the oldest" / "the extension needs", and write what stays
@@ -2063,7 +2096,7 @@ designs — do not reintroduce the name collision.
   agents with no input box, so a host-only check would not have covered it);
   `addTest` / `addVirtualSequence` refuse a library sequence's name too. (2)
   **A test's `num_items` is what the default sequences send in THAT test**
-  (since quick-uvm 1.7.0, QuickUVM#132, the minimum — D32): a test that may
+  (since quick-uvm 1.7.0, QuickUVM#132 — D32; every supported quick-uvm): a test that may
   start a default sequence sets its count in the config DB and `<agent>_seq`
   reads it — directly, per instance, through the automatic or a declared
   virtual sequence, and in a bench consuming a VIP (simulated on the
@@ -2295,8 +2328,8 @@ designs — do not reintroduce the name collision.
   simulation is done by hand and RECORDED in `docs/tutorial-candy-lovers.md`
   ("What was simulated": Xcelium 25.09, 29 Nov 2026 on quick-uvm 1.3.0 and
   again 1 Dec 2026 on the quick-uvm 1.5.0 candidate, 20 Dec 2026 on the
-  1.6.0 candidate and 22 Dec 2026 on the 1.7.0 candidate, nine runs, all
-  passing; no QuickUVM release before it runs again on the candidate) —
+  1.6.0 candidate and 22 Dec 2026 on the 1.7.0 and on the 1.8.0
+  candidate, nine runs, all passing; no QuickUVM release before it runs again on the candidate) —
   a record, not a gate: after changing a fold, a fragment or a fixture, build
   the folders again, and if they differ from what was run, the record is
   stale until someone runs them. What only the simulator showed: a constraint
@@ -2347,8 +2380,9 @@ designs — do not reintroduce the name collision.
   the refused language switch, the stub written back over the real DUT).
   `docs/upstream-quickuvm-candy-findings.md` says how far each was taken
   (generated / compiled / simulated), which are fixed (#135 in 1.4.0,
-  `num_items`, #132, in 1.7.0, the others in 1.6.0; the read path, #134, is
-  open)
+  `num_items`, #132, in 1.7.0, the read path, #134, in 1.8.0 — a comment
+  in the bus agent's driver section, so part 3's section stays the
+  reader's —, the others in 1.6.0)
   and what changed
   here with each; the Architect-side walls stay, as the reset's and the
   resolve rule's did (the latter for a reason of its own now: the live
@@ -2974,7 +3008,7 @@ sections) — `docs/tutorial-candy-lovers*.md`, fixtures under `examples-candy/`
 `test:e2e` scenario 18, the figures under `docs/tutorial-shots/candy/`,
 `backend/tests/test_candy_fixtures.py`, `npm run sim:candy`. The benches
 generate, and they were simulated by hand (Xcelium 25.09, on 1.3.0, on the
-1.4.0 + QuickUVM#147 candidate, on the 1.6.0 and on the 1.7.0 candidate; the record is in
+1.4.0 + QuickUVM#147 candidate, on the 1.6.0, the 1.7.0 and the 1.8.0 candidate; the record is in
 the series' index). The walk through the steps in the Extension Development
 Host is the user's to do — none of the three parts has had it.
 The complete plan: `docs/06-plan-mvp.md`.

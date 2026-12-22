@@ -608,10 +608,10 @@ export interface CompositionViolation {
 
 // ------------------------------------------------- the installed generator
 //
-// The extension supports quick-uvm 1.7.0 and newer (`MIN_GENERATOR`; D32, 22 Dec
-// 2026 — it was 1.6.0 from 20 Dec 2026, D31, 1.5.0 from 2 Dec 2026, D30, and
-// 1.4.0 from 30 Nov 2026, D29; each time the rules for the older generators
-// went). A rule of this module that describes a DEFECT of the generator — a thing it accepts and does
+// The extension supports quick-uvm 1.8.0 and newer (`MIN_GENERATOR`; D33, 22 Dec
+// 2026 — it was 1.7.0 from the same day, D32, 1.6.0 from 20 Dec 2026, D31,
+// 1.5.0 from 2 Dec 2026, D30, and 1.4.0 from 30 Nov 2026, D29; each time the
+// rules for the older generators went). A rule of this module that describes a DEFECT of the generator — a thing it accepts and does
 // not do — is right until a release fixes it, and wrong from then on: a wall
 // around something that works, an error about a bench that runs. When such a
 // fix is released, the rule is limited to the generators before it by the one
@@ -627,8 +627,8 @@ export interface CompositionViolation {
 // (`generatorBelowMinimum`).
 
 /** the oldest quick-uvm the extension supports */
-export const MIN_GENERATOR = "1.7.0";
-const MIN_AT = [1, 7, 0] as const;
+export const MIN_GENERATOR = "1.8.0";
+const MIN_AT = [1, 8, 0] as const;
 
 let generator: { version: string; at: readonly [number, number, number]; pre: boolean } | null =
   null;
@@ -1259,7 +1259,11 @@ export function compositionClockUnitMismatch(
     return null; // no clocked block, or blocks that disagree (refused on its own)
   }
   const [leaf] = units;
-  const onClk = mappings<QuvmAgent>(config.agents).length > 0 || combinational;
+  // a boundary agent that names a `block` runs on that block's clock, not on
+  // the top's `clk` (QuickUVM#145, quick-uvm 1.8.0): only the others count
+  const onClk =
+    mappings<QuvmAgent & { block?: unknown }>(config.agents).some((a) => !a.block) ||
+    combinational;
   const top = unitOf(config);
   return onClk && top !== leaf ? { top, blocks: leaf } : null;
 }

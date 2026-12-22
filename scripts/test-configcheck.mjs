@@ -889,7 +889,7 @@ ${extra}${agents ? `agents:
   const ps = { dut: { name: "blk", clock: "clk", reset: "rst_n" }, clock: { period: 4000, unit: "ps" }, agents: [{ name: "a" }] };
   const refused = (r) => r.findings.filter((f) => f.kind === "composition-refused").map((f) => [f.params.what, f.params.names]);
   try {
-    setGeneratorVersion("1.7.0");
+    setGeneratorVersion("1.8.0");
     // a passivated agent (no wall sees it): the tests have nothing to start
     const idle = check(top("auto_virtual_sequences: false\n"));
     assert.deepEqual(refused(idle), [["idle", "t1"]]);
@@ -905,8 +905,8 @@ ${extra}${agents ? `agents:
     for (const junk of ["subenvs: 5\nauto_virtual_sequences: false\n", "subenvs:\n  -\nvirtual_sequences:\n  -\n  - { name: 7 }\n", "subenvs: [ {name: p1} ]\nagents: 5\ntests: 5\n"]) {
       assert.doesNotThrow(() => check(junk, undefined, { blocks: { p1: ps } }), junk);
     }
-    // unknown, or a generator older than the minimum: judged as the minimum
-    for (const ver of [null, "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0"]) {
+    // unknown, older than the minimum, or the minimum: the same answer
+    for (const ver of [null, "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0"]) {
       setGeneratorVersion(ver);
       assert.deepEqual(refused(check(top("auto_virtual_sequences: false\n"))), [["idle", "t1"]], String(ver));
     }

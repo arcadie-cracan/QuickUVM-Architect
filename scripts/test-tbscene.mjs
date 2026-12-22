@@ -635,9 +635,9 @@ test("1.4.0 review: a composition's virtual sequencer is its `<top>_vseq`", () =
   const vsqr = (cfg) => nodeById(buildTbScene(cfg, "env", "sys.quickuvm.yaml"), "vsqr");
   const items = (cfg) => vsqr(cfg)?.compartments.flatMap((c) => c.items) ?? null;
   const go = { virtual_sequences: [{ name: "go", body: [{ agent: "edge", sequence: "edge_seq" }] }] };
-  // the same on every version said (unknown and older are judged as the minimum)
+  // the same on every version said, the minimum included (unknown and older are judged as the minimum)
   try {
-    for (const ver of [null, "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0"]) {
+    for (const ver of [null, "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0"]) {
       setGeneratorVersion(ver);
       assert.deepEqual(items(comp()), ["sys_top_vseq"], `one boundary agent (${ver})`);
       assert.deepEqual(vsqr(comp()).ports.map((p) => p.label), ["edge"]);

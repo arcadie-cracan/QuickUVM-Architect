@@ -6,12 +6,17 @@ so in its "Not verified" section; this document gathers those lists in one
 place, as steps with what to expect. R24 and R25 keep their own checklist,
 `docs/validation-r24-r25.md`.
 
-**Brought up to date for quick-uvm 1.7.0** (the minimum, decision D32, 22 Dec
+**Brought up to date for quick-uvm 1.8.0** (the minimum, decision D33, 22 Dec
 2026). The expectations were computed on 1.6.0 (D31); 1.7.0 changes only what
 a bench whose tests send different counts generates (QuickUVM#132) — the
 tutorial benches here send one count and generate byte for byte what 1.6.0
-wrote — so what was rewritten for it is the Items notes (A1.9, A2.4, A3.4),
-the version lines and part D's older generator (D5 installs 1.6.0 aside now).
+wrote — so what was rewritten for it is the Items notes (A1.9, A2.4, A3.4).
+1.8.0 changes a subsystem top with boundary agents over clocked blocks
+(QuickUVM#145) — B4's composition is one: its top now also declares and drives
+`rst_n` for `jb1` / `jb2` (not re-run here; no file is added by it) — and
+comments of a register bench (#134): what was rewritten for it is D3.7 (a VIP
+with a reset on a composition), the manifests of D2.1, the version lines and
+part D's older generator (D5 installs 1.7.0 aside now).
 None of it was re-run in VS Code. What
 the pull requests asked to check and no longer exists is left out: the check
 of what a regeneration leaves behind (removed with D29), the
@@ -34,7 +39,7 @@ read from the code; they are the least certain.
 **Before you start**
 
 - `npm run build`, then F5 with the launch configuration each section names.
-- `python -m pip show quick-uvm` says **1.7.0**.
+- `python -m pip show quick-uvm` says **1.8.0**.
 - No `*.quickuvm.yaml`, generated `tb/` or `.vscode/quickuvm-architect.yaml`
   is tracked, so the example folders should start without them. Two are left
   from an earlier session in `examples/` (`soc_top.quickuvm.yaml` and `tb/`):
@@ -114,7 +119,7 @@ prefixed `QuickUVM Architect: `.
 
 **Before this part**
 
-- `python -m pip show quick-uvm` says `Version: 1.7.0` (the `quick-uvm`
+- `python -m pip show quick-uvm` says `Version: 1.8.0` (the `quick-uvm`
   launcher may not be on the PATH on Windows).
 - No `*.quickuvm.yaml`, `tb/` or `.vscode/quickuvm-architect.yaml` is left in
   `examples-candy/taster/`, `subsystem/` or `registers/` (all untracked).
@@ -489,7 +494,7 @@ Nothing of what quick-uvm 1.4.0+ removed is checked here. The `boundary-clock-un
 
 **Before this part**
 
-- Run `python -m pip show quick-uvm`. It must say `Version: 1.7.0` or later. An older generator is refused by "Generate testbench".
+- Run `python -m pip show quick-uvm`. It must say `Version: 1.8.0` or later. An older generator is refused by "Generate testbench".
 - Launch **"Run the extension (candy 2: jelly_bean_taster_subsystem) -> docs/tutorial-candy-lovers-2-subsystem.md"**. Every step of this part runs in that window. The design is `jelly_bean_taster_subsystem`: two clocked `jelly_bean_taster` blocks, `u_taster1` and `u_taster2`.
 - `examples-candy/subsystem/` must hold no `*.quickuvm.yaml` and no `tb/` (both are git-ignored).
 - The configuration's editing controls (Width, Replicas, Mode, Layout, Auto vseq, the Tests rows, "Create subenv"…) are in the **Properties** view of the side bar, and they follow the diagram **panel**. Open the verification view from *Verification Hierarchy*, not from the file's own diagram editor.
@@ -663,7 +668,7 @@ Set-Analysis ""
   [IO.File]::AppendAllText((Resolve-Path examples-candy\subsystem\jelly_bean_taster.quickuvm.yaml), $agent)
   ```
 
-  Press "Generate testbench" again and confirm the unmapped-port modal. The result is `QuickUVM Architect: testbench generated in …\examples-candy\subsystem\tb.` quick-uvm 1.6.0 created 76 files, among them:
+  Press "Generate testbench" again and confirm the unmapped-port modal. The result is `QuickUVM Architect: testbench generated in …\examples-candy\subsystem\tb.` quick-uvm 1.6.0 created 76 files (1.8.0 adds none: its `tb_top.sv` also generates the boundary agents' reset `rst_n`, released once both tasters are out of theirs — not re-run here), among them:
   - `jelly_bean_taster_subsystem_vseq.svh`
   - `jelly_bean_taster_subsystem_base_vseq.svh`
   - `recipe_vseq.svh`
@@ -1340,7 +1345,7 @@ C6 restate the harness checks recorded in #99 and the rule in
 
 ## Part D — the generator's version and "Add VIP agent" (#91, #93, #96, #102, #104)
 
-The minimum supported quick-uvm is **1.7.0** (D32). The host asks the
+The minimum supported quick-uvm is **1.8.0** (D33). The host asks the
 generator for its version at activation, when `quickuvm.quickUvm` /
 `quickuvm.python` change and after every generate; a generator KNOWN to be
 older gets a warning once per version, and "Generate testbench" (the
@@ -1352,7 +1357,7 @@ whichever way they were written. None of this has been run in a VS Code window.
 
 **Before you start (this part)**
 
-- quick-uvm 1.7.0 is the one installed for your `python` (user site-packages),
+- quick-uvm 1.8.0 is the one installed for your `python` (user site-packages),
   and `quickuvm.quickUvm` / `quickuvm.python` are at their defaults (if you set
   either in your user settings, the version lines below name THAT generator).
 - This part creates its own `examples\soc_top.quickuvm.yaml` and `examples\tb\`.
@@ -1373,12 +1378,12 @@ Launch **"Run the extension (examples/: demo_top regression design)"** (a
 fresh window: the probe runs when the extension activates).
 
 - [ ] **D1.1 The probe.** Open the Output panel, channel **QuickUVM
-  Architect**. Among the first lines: `[resolve] quick-uvm 1.7.0`. No warning
+  Architect**. Among the first lines: `[resolve] quick-uvm 1.8.0`. No warning
   notification about the quick-uvm version. (Where the `quick-uvm` launcher is
   not on the PATH — as on this machine — the probe goes through the fallback
   `python -c "from quick_uvm.cli import main; main()" --version`, which prints
-  `-c, version 1.7.0`; the launcher itself prints `quick-uvm, version 1.7.0`.
-  Both read as 1.7.0.)
+  `-c, version 1.8.0`; the launcher itself prints `quick-uvm, version 1.8.0`.
+  Both read as 1.8.0.)
 
 ### D2. Three small VIPs
 
@@ -1436,7 +1441,8 @@ Select-String -Path examples\tb\vip\*\io_if.sv -Pattern '^interface'
   - `examples\tb\vip\rst\io_if.sv:14:interface io_if (input clk, input rst_n);`
 
   The manifests of `rst` and `arst` say `reset: rst_n` / `reset: arst_n`
-  under `agents: io:`; the one of `norst` has no `reset:` key. The design
+  under `agents: io:`, each followed by `reset_active_low: true` (since
+  quick-uvm 1.8.0); the one of `norst` has neither key. The design
   views do not change (nothing under `tb\` is a design source).
 
 ### D3. "Add VIP agent": the four refusals, and the accepted pairs
@@ -1507,17 +1513,34 @@ Continue in the same window.
   updated, 0 unchanged.`, and the notification "QuickUVM Architect: testbench
   generated in …\examples\tb." appears. `examples\tb\tb_top.sv` has
   `io_if io_if_inst (.clk(clk), .rst_n(rst_n));`.
-- [ ] **D3.7 `composition` (from "Create subenv").** Open the schematic of
-  `u_soc` (click it in *Design Hierarchy*), click the block **`u_add`**, and
-  press **Create subenv (1)** in Properties. An error notification, before any
-  block list or file:
+- [ ] **D3.7 `composition` (from "Create subenv").** Since quick-uvm 1.8.0 a
+  composition's top drives a VIP's reset at the level its manifest states, so
+  only a VIP whose manifest does not say it (generated before 1.8.0) is
+  refused. Make the `rst` VIP look older — take its `reset_active_low` line
+  out:
 
-  > QuickUVM Architect: the VIP agent io takes a reset (rst_n), and a
-  > composition's top has none to give it — the port would float and every
-  > sequence on io would wait for it forever. Generate the VIP without a reset,
-  > or declare the agent in this configuration.
+  ```powershell
+  $m = "examples\tb\vip\rst\iovip.qvip"
+  (Get-Content $m) | Where-Object { $_ -notmatch 'reset_active_low' } | Set-Content -Encoding utf8 $m
+  ```
+
+  Open the schematic of `u_soc` (click it in *Design Hierarchy*), click the
+  block **`u_add`**, and press **Create subenv (1)** in Properties. An error
+  notification, before any block list or file:
+
+  > QuickUVM Architect: the VIP agent io takes a reset (rst_n), and the VIP's
+  > manifest does not say whether it is active low — it was generated before
+  > quick-uvm 1.8.0. A composition's top drives that reset from one of its own,
+  > at the level the VIP waits for, and quick-uvm refuses the bench. Generate
+  > the VIP again.
 
   No `adder.quickuvm.yaml` appears; `soc_top.quickuvm.yaml` is unchanged.
+  Generate the VIP again (`python -c "from quick_uvm.cli import main; main()"
+  generate -c examples\tb\vip\iovip_rst.yaml -o examples\tb\vip\rst` —
+  `0 created, 1 updated, 11 unchanged.`, the line is back, and the
+  edited copy is left beside it as `iovip.qvip.bak.0`) and press **Create
+  subenv (1)** again: no error; the block list "Create subenvs in soc_top"
+  opens. Press Escape — nothing is written.
 
 For D3.8, give the bench no reset and no agent — replace the file from the
 terminal (it is saved, so the editor reloads it):
@@ -1638,20 +1661,20 @@ analysis:
 ```
 
 - [ ] **D5.0 A bench with an element of its own.** Run the block above, still
-  on quick-uvm 1.7.0; Problems stays empty. **Generate testbench** → the
+  on quick-uvm 1.8.0; Problems stays empty. **Generate testbench** → the
   modal (4 unmapped ports) → **Generate** → exit 0, `0 created, 5 updated, 11 unchanged.` *Verification
   Hierarchy* lists `sbd` under the environment.
-- [ ] **D5.1 Install 1.6.0 aside.** In a terminal (needs git and the network):
+- [ ] **D5.1 Install 1.7.0 aside.** In a terminal (needs git and the network):
 
   ```powershell
-  $venv = "$env:TEMP\quvm-1.6.0"
+  $venv = "$env:TEMP\quvm-1.7.0"
   python -m venv $venv
-  & "$venv\Scripts\python.exe" -m pip install "git+https://github.com/arcadie-cracan/QuickUVM@v1.6.0"
+  & "$venv\Scripts\python.exe" -m pip install "git+https://github.com/arcadie-cracan/QuickUVM@v1.7.0"
   & "$venv\Scripts\quick-uvm.exe" --version
   ("$venv\Scripts\quick-uvm.exe" -replace '\\', '/')
   ```
 
-  `--version` prints `quick-uvm, version 1.6.0`; the last line is the path to
+  `--version` prints `quick-uvm, version 1.7.0`; the last line is the path to
   paste below.
 - [ ] **D5.2 The warning.** Open the file `soc_top.quickuvm.yaml` from the
   Explorer too (the per-file diagram editor) and leave it open. **Preferences:
@@ -1663,12 +1686,12 @@ analysis:
   "quickuvm.quickUvm": "<the path printed by D5.1>"
   ```
 
-  The Output channel adds `[resolve] quick-uvm 1.6.0` and then `[resolve]
-  quick-uvm 1.6.0 is older than 1.7.0, the oldest the extension supports`,
+  The Output channel adds `[resolve] quick-uvm 1.7.0` and then `[resolve]
+  quick-uvm 1.7.0 is older than 1.8.0, the oldest the extension supports`,
   and a warning notification says:
 
-  > QuickUVM Architect: quick-uvm 1.6.0 is installed, and the extension needs
-  > 1.7.0 or newer. The diagram and the configuration still work; generating
+  > QuickUVM Architect: quick-uvm 1.7.0 is installed, and the extension needs
+  > 1.8.0 or newer. The diagram and the configuration still work; generating
   > a testbench is refused until quick-uvm is upgraded.
 
   The panel and the per-file editor redraw without an error. Nothing visible
@@ -1684,8 +1707,8 @@ analysis:
   then **Generate testbench**. No unmapped-ports modal (the refusal comes
   first); an error notification:
 
-  > QuickUVM Architect: quick-uvm 1.6.0 is installed, and the extension needs
-  > 1.7.0 or newer — upgrade quick-uvm, then generate again.
+  > QuickUVM Architect: quick-uvm 1.7.0 is installed, and the extension needs
+  > 1.8.0 or newer — upgrade quick-uvm, then generate again.
 
   The modification time is unchanged, no `[generate]` line is logged, the
   diagram's generate status does not turn to "failed" (nothing ran), and the
@@ -1694,18 +1717,18 @@ analysis:
   Hierarchy* → right-click **`sbd`** → **Regenerate This Item**: the same
   error notification as D5.4; nothing written.
 - [ ] **D5.6 Once per version.** Remove the `quickuvm.quickUvm` line and save:
-  the Output channel adds `[resolve] quick-uvm 1.7.0`, no notification. Put the
-  line back and save: only `[resolve] quick-uvm 1.6.0` — no "is older" line and
-  no warning notification this time (1.6.0 was already said). **Generate
+  the Output channel adds `[resolve] quick-uvm 1.8.0`, no notification. Put the
+  line back and save: only `[resolve] quick-uvm 1.7.0` — no "is older" line and
+  no warning notification this time (1.7.0 was already said). **Generate
   testbench** is still refused with D5.4's error.
 - [ ] **D5.7 Upgraded in a terminal: asked again, not refused.** Without
   touching the setting:
 
   ```powershell
-  & "$env:TEMP\quvm-1.6.0\Scripts\python.exe" -m pip install "git+https://github.com/arcadie-cracan/QuickUVM@v1.7.0"
+  & "$env:TEMP\quvm-1.7.0\Scripts\python.exe" -m pip install "git+https://github.com/arcadie-cracan/QuickUVM@v1.8.0"
   ```
 
-  then **Generate testbench**. The re-probe logs `[resolve] quick-uvm 1.7.0`,
+  then **Generate testbench**. The re-probe logs `[resolve] quick-uvm 1.8.0`,
   there is no refusal, the unmapped-ports modal comes (4 ports) →
   **Generate** → exit 0, `0 created, 0 updated, 16 unchanged.`
 
@@ -1717,7 +1740,7 @@ analysis:
   `--version` with a Python version. The Output channel adds:
 
   > [resolve] quick-uvm --version: no version in its answer: Python 3.12.11 —
-  > the version is unknown, and the rules are those of quick-uvm 1.7.0, the
+  > the version is unknown, and the rules are those of quick-uvm 1.8.0, the
   > oldest the extension supports
 
   (the number is that of the `python` on your PATH). No notification: an
@@ -1733,14 +1756,14 @@ analysis:
   Problems carries Python's line. After the run the probe logs the "version is
   unknown" line of D6.1 again.
 - [ ] **D6.3 Back to the installed one.** Remove the `quickuvm.quickUvm` line
-  and save: `[resolve] quick-uvm 1.7.0`, no notification.
+  and save: `[resolve] quick-uvm 1.8.0`, no notification.
 
 ### Cleaning up (part D)
 
 ```powershell
 git checkout -- examples/.vscode/settings.json     # if a quickuvm.quickUvm line is left
 Remove-Item -Recurse -Force examples\tb, examples\soc_top.quickuvm.yaml
-Remove-Item -Recurse -Force "$env:TEMP\quvm-1.6.0"
+Remove-Item -Recurse -Force "$env:TEMP\quvm-1.7.0"
 Move-Item "$env:TEMP\quvm-aside\*" examples\ -ErrorAction SilentlyContinue   # what "Before you start" moved aside
 ```
 
@@ -1757,8 +1780,11 @@ by quick-uvm 1.6.0 from exactly the D2 configurations (the D2 PowerShell block
 itself was run in a scratch copy); `checkConfig` (`src/configcheck.ts`) on
 `examples/model.json` reported nothing for any consumer shape. Every generate
 of D3–D5 was run with quick-uvm 1.6.0 (D5 then installed 1.5.0 aside and
-upgraded it to 1.6.0; with D32 the steps name 1.6.0 and 1.7.0, not re-run —
-neither bench of part D has tests of different counts) in a scratch folder laid out as
+upgraded it to 1.6.0; with D32 the steps named 1.6.0 and 1.7.0, and with D33
+1.7.0 and 1.8.0, not re-run — neither bench of part D has tests of different
+counts or a composition with boundary agents; D3.7's new message and the
+manifest line were obtained on 1.8.0 by the e2e scenario 21 and a scratch run
+of the D2 block) in a scratch folder laid out as
 `examples\` (VIPs under `tb\vip\`), in the order of the steps, which gave the
 exit codes, the counts, the `tb_top.sv` lines, the generator's refusal texts
 and that a refused generation leaves `tb\` untouched; D5.7's count was run

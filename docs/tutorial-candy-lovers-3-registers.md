@@ -306,8 +306,10 @@ bus:
 **The driver's read data** — `tb/bus_driver.svh`. The generated driver puts an
 item on the pins for one clock and is done; it never looks at the DUT's outputs.
 A register read needs its data back in the very item the register layer sent
-(the adapter reads it there — the original's posts 17 and 31). The design
-answers a read one clock later, so:
+(the adapter reads it there — the original's posts 17 and 31). The generated
+section says so in a comment, with an example over this agent's outputs; the
+timing of a read is the protocol's, so the code is yours. This design answers a
+read one clock later, so:
 
 <!-- seam: bus_driver.svh:drive_item_additional -->
 ```systemverilog
@@ -324,7 +326,9 @@ answers a read one clock later, so:
 
 Without this section the bench still compiles and the scoreboard still passes
 (the monitor sees the real data); every `read` of the register sequence returns
-0. That is how this was found.
+0. That is how this was found, and why the generated comment is there
+([QuickUVM#134](https://github.com/arcadie-cracan/QuickUVM/issues/134), since
+quick-uvm 1.8.0).
 
 **The bus's rule** — `tb/jelly_bean_reg_taster_reference_model.svh`. The taste of
 part 1, with one bit of memory:
