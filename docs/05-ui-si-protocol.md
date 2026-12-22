@@ -137,18 +137,21 @@ confirmation) adds its messages here as well, at implementation time.
   (`sequenceIssues` in `src/sequences.ts`): an error in Problems and on the
   agent's box, with "Run the default sequence" as a test's repair. It is
   reported, never cascaded.
-- **A test's Items row says what the count does** (Nov 2026; QuickUVM#132):
-  quick-uvm renders an agent's default sequence once, with the FIRST test's
-  `num_items`, and every test and virtual sequence that starts it repeats
-  that — a later test's count is read nowhere. The Tests section therefore
-  puts a note under the row (`testItemsNote` in `src/sequences.ts`, pure):
-  on the first test of several, "the length of each agent's default
-  sequence, whichever test starts it"; on a later test, that the default
-  sequences repeat the first test's count (named; its value is quoted only
-  when it is a plain integer in the file) and that a value here has no
-  effect — with the advice to use a library sequence only where a test can
-  run one with a count of its own — and the row's placeholder is empty
-  there, not `100`. On a responder-only bench every row says the count is
+- **A test's Items row says what the count does where it is not this
+  test's number of items** (Nov 2026, rewritten Dec 2026 — D32). Since
+  quick-uvm 1.7.0 (D32) each test's `num_items` is what the default
+  sequences send in that test (QuickUVM#132: the test sets it in the config
+  DB, `<agent>_seq` reads it); up to 1.6.0 every test repeated the FIRST
+  test's count, and the row said so on every later test. The Tests section
+  puts a note under the row (`testItemsNote` in `src/sequences.ts`, pure)
+  in two cases only. On a test that runs a library sequence (`sequence:`),
+  whose count is read nowhere: "this test runs a library sequence (the
+  Sequence row), not the default one — a value here would have no effect",
+  or, with a value, "no effect — … Clear it" — and the same, naming the Vseq
+  row, on a test whose declared virtual sequence starts plain library
+  sequences only (a default, nested or unknown step is not certain: no
+  note; nor next to a replicated or multi-instance agent, whose test forks
+  every instance's default sequence whatever its `vseq:` says); the row's placeholder is empty there, not `100`. On a responder-only bench every row says the count is
   how long that test waits, in clock periods (edges of the primary agent's
   clock, or wall-clock time when the DUT drives it). No note where it
   cannot be known from the file: a `from_vip` agent, a composition, no
@@ -1109,9 +1112,10 @@ confirmation) adds its messages here as well, at implementation time.
    composition, where the panel's button is disabled. Not done: a cross-block
    scoreboard (`xsb:`) still has no editor and no delete in the panel.
    **The rules follow the installed generator** (Nov 2026). The minimum
-   supported quick-uvm is **1.6.0** (D31, 20 Dec 2026; it was 1.5.0 from 2 Dec
-   2026, D30, and 1.4.0 from 30 Nov 2026, D29 — `MIN_GENERATOR` in
-   `src/quickuvm.ts`). With D31 the two findings about what the older
+   supported quick-uvm is **1.7.0** (D32, 22 Dec 2026; it was 1.6.0 from 20 Dec
+   2026, D31, 1.5.0 from 2 Dec 2026, D30, and 1.4.0 from 30 Nov 2026, D29 —
+   `MIN_GENERATOR` in `src/quickuvm.ts`). With D32 the Items row's note about
+   the first test's count went (each test sends its own); with D31 the two findings about what the older
    generators rendered wrong — `sb-source-not-first` and
    `constraint-semicolon`, each with its repair — went; D30 removed no rule;
    with D29 the walls that existed for the generators before 1.4.0 —

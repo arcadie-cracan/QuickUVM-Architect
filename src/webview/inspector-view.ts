@@ -927,15 +927,15 @@ function tbTestsEditor(cfg: QuvmConfig): void {
       ctx.postAction("editTest", { name, field, value });
     ctx.root.append(h("div", "prop-group", name));
 
-    // what the count does HERE: only the first test's reaches the generated
-    // default sequences, and every test repeats it (`testItemsNote`, QuickUVM#132)
+    // what the count does HERE, where it is not this test's number of items
+    // (`testItemsNote`: a responder-only bench, a test with a library sequence)
     const items = testItemsNote(cfg, index);
     const itemsIn = h("input", "prop");
     itemsIn.type = "number";
     itemsIn.min = "0";
     itemsIn.value = t.num_items != null ? String(t.num_items) : "";
     // the schema's default is the count that applies only where the key is read
-    itemsIn.placeholder = items?.kind === "unused" ? "" : "100";
+    itemsIn.placeholder = items?.kind === "library" ? "" : "100";
     itemsIn.addEventListener("change", () => send("num_items", itemsIn.value));
     ctx.root.append(tbPropRow("Items", itemsIn));
     if (items) {

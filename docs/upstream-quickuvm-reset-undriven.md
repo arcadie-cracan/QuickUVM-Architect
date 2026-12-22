@@ -244,7 +244,7 @@ passing — that needs the user's reference model in the `prediction_logic` seam
 - existing configs get a `reset-undriven` error with a one-click repair
   (`external: true`, or `dut.reset: ''` where the top cannot drive the reset).
   quick-uvm 1.2.0 is the first release with the inference. The minimum was
-  1.4.0 from 30 Nov 2026 (decision D29; 1.5.0 since 2 Dec 2026, D30; 1.6.0 since 20 Dec 2026, D31), and each half was probed on 1.4.0 (1
+  1.4.0 from 30 Nov 2026 (decision D29; 1.5.0 since 2 Dec 2026, D30; 1.6.0 since 20 Dec 2026, D31; 1.7.0 since 22 Dec 2026, D32), and each half was probed on 1.4.0 (1
   Dec 2026, every shape through `quick-uvm generate`): an UNSET `external`
   (the key absent, or a mapping with only `active_low`) with no agent declaring
   the port generates byte for byte the `external: true` bench, under a clock

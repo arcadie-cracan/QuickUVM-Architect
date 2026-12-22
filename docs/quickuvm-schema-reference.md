@@ -24,8 +24,9 @@ verbatim. Anything not verified is listed at the end under
 > `1.0.0` (the stable release, schema frozen with a teaching-error deprecation
 > policy).** Architect can gate on `quick-uvm --version` ≥ 1.0.0 for
 > everything in this document, including `dut.unverified_ports`. **Architect
-> itself requires 1.6.0** (D31, 20 Dec 2026; 1.5.0 from 2 Dec 2026, D30; 1.4.0
-> from 30 Nov 2026, D29 — `MIN_GENERATOR` in `src/quickuvm.ts`): it warns about
+> itself requires 1.7.0** (D32, 22 Dec 2026; 1.6.0 from 20 Dec 2026, D31; 1.5.0
+> from 2 Dec 2026, D30; 1.4.0 from 30 Nov 2026, D29 — `MIN_GENERATOR` in
+> `src/quickuvm.ts`): it warns about
 > an older generator and refuses to run it for "Generate testbench", and the
 > rules it kept only for the older generators are gone (the notes in §4 say
 > which for 1.4.0; with 1.6.0, the findings `sb-source-not-first` and
@@ -335,12 +336,25 @@ What `generate` does with each shape (the messages verbatim):
 The rows marked 1.6.0 exited 0 up to quick-uvm 1.5.0 (QuickUVM#129), which is
 why Architect checks the names itself (`sequenceNameBlocker` and
 `agentNameVsSequences`, `src/yamlops.ts` / `src/sequences.ts`) — it still
-does, so the refusal comes with the gesture and not at the next generate. Also measured: `<agent>_seq` repeats
-`tests[0].num_items` times — the FIRST test's — whichever test starts it, so a
-later test's `num_items` does not shorten the default sequence it runs
-(QuickUVM#132; Architect says so on the test's Items row). The exception is a
-responder-only bench, where each test waits its own `num_items` clock periods
-(edges of the primary agent's clock; `#(N * period)` when the DUT drives it).
+does, so the refusal comes with the gesture and not at the next generate. Also measured: **a
+test's `num_items` is what the default sequences send in that test** (1.7.0,
+QuickUVM#132; simulated): when the tests that may start a default sequence do
+not all send one count, each sets its own in the config DB at the top of its
+`build_phase` (`uvm_config_db#(int unsigned)::set(this, "*", "num_items", N)`;
+a `set` of the user's in the section below wins) and `<agent>_seq` reads it in
+`body`; a bench whose tests all send one count is generated as before. Up to
+1.6.0 `<agent>_seq` repeated `tests[0].num_items` — the FIRST test's — whichever
+test started it. A test that runs a library sequence (`sequence:`) sets no
+count: its `num_items` is read nowhere; neither is that of a test whose virtual
+sequence starts library sequences only (it sets one, and no sequence of it
+reads it) — except next to a replicated or multi-instance agent, whose test
+forks every instance's default sequence whatever its `vseq:` says. Architect
+says both on the test's Items row. A responder-only bench sends nothing: each test waits its own
+`num_items` clock periods (edges of the primary agent's clock; `#(N * period)`
+when the DUT drives it). On a composition the top's tests do not reach the
+blocks' sequences that way, and `generate` names each test whose count is not
+what it sends. An agent parameter named `count` is refused where the sequence
+declares a member of that name.
 
 ### 1.6 `analysis:` {#analysis}
 

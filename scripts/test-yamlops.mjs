@@ -804,44 +804,92 @@ test("setAgentPortField: a constraint is written without its closing semicolon",
   assert.equal(constraintOf(ops.setAgentPortField(old, "cmd", "op", "constraint", "op != 0;")), "op != 0");
 });
 
-test("testItemsNote: only the first test's count is read — what each Items row says", () => {
-  // quick-uvm renders `<agent>_seq` once, with the FIRST test's num_items; a later
-  // test's appears nowhere (QuickUVM#132; test:e2e asks the generator)
+test("testItemsNote: each test's own count — the row says something only where it means another thing", () => {
+  // since quick-uvm 1.7.0 (the minimum, D32) each test puts its `num_items` in the
+  // config DB and the default sequences read it (QuickUVM#132; test:e2e asks the
+  // generator): there is nothing to add to an ordinary Items row any more
   const agent = (extra = {}) => ({ name: "a", interface: "a_if", ports: { inputs: [{ name: "x" }], outputs: [] }, ...extra });
   const note = (cfg, i) => ops.testItemsNote(cfg, i);
   const two = { agents: [agent()], tests: [{ name: "t1", num_items: 500 }, { name: "t2", num_items: 3 }] };
-  assert.equal(note(two, 0).kind, "shared");
-  // true whether or not any test starts a default sequence, this one included
-  assert.equal(note(two, 0).text, "the length of each agent's default sequence, whichever test starts it");
-  assert.equal(note(two, 1).kind, "unused");
-  assert.equal(note(two, 1).text, "no effect — the default sequences repeat the first test's count (t1: 500). Clear it");
-  // a later test without the key: the same fact, as a warning before it is typed
-  const bare = { agents: [agent()], tests: [{ name: "t1" }, { name: "t2" }] };
-  assert.match(note(bare, 1).text, /first test's count \(t1: 100\) — a value here would have no effect/);
-  // one test: nothing to add
+  assert.equal(note(two, 0), null);
+  assert.equal(note(two, 1), null);
+  assert.equal(note({ agents: [agent()], tests: [{ name: "t1" }, { name: "t2" }] }, 1), null);
   assert.equal(note({ agents: [agent()], tests: [{ name: "t1", num_items: 5 }] }, 0), null);
-  // a library sequence or a virtual sequence on either test changes nothing
-  const lib = { agents: [agent({ sequences: [{ name: "burst", count: 5 }] })],
-    tests: [{ name: "t1", sequence: { agent: "a", name: "burst" } }, { name: "t2", num_items: 9, vseq: "v" }] };
-  assert.equal(note(lib, 1).kind, "unused");
-  assert.match(note(lib, 1).text, /\(t1: 100\)/);
-  // the advice names the Sequence row only where a test CAN run a library sequence
-  // with a count: not without a library (above), not on a replicated or passive agent
-  // (quick-uvm refuses the selector there), not when the library is nested only
-  assert.match(note(lib, 1).text, /or give this test a library sequence with its own count \(the Sequence row\)$/);
-  const seqs = [{ name: "burst", count: 5 }];
-  for (const extra of [{ replicas: 2 }, { active: false }, { sequences: [{ name: "box", kind: "nested", steps: ["x"] }] }]) {
-    const cfg = { agents: [agent({ sequences: seqs, ...extra })], tests: [{ name: "t1" }, { name: "t2", num_items: 9 }] };
-    assert.doesNotMatch(note(cfg, 1).text, /library sequence/, JSON.stringify(extra));
+  // ...through a virtual sequence too, and with two agents
+  assert.equal(note({ agents: [agent(), agent({ name: "b" })], tests: [{ name: "t1" }, { name: "t2", num_items: 9, vseq: "v" }] }, 1), null);
+  // a test that runs a library sequence sets no count: its own is read nowhere —
+  // first test or not, whatever the library entry is (a nested one included)
+  const lib = (extra = {}) => ({
+    agents: [agent({ sequences: [{ name: "burst", count: 5 }, { name: "box", kind: "nested", steps: ["burst"] }] })],
+    tests: [{ name: "t1", sequence: { agent: "a", name: "burst" }, num_items: 7, ...extra }, { name: "t2", num_items: 3 }],
+  });
+  assert.equal(note(lib(), 0).kind, "library");
+  assert.equal(note(lib(), 0).text, "no effect — this test runs a library sequence (the Sequence row), not the default one. Clear it");
+  assert.equal(note(lib({ sequence: { agent: "a", name: "box" } }), 0).kind, "library");
+  assert.equal(note(lib({ sequence: { agent: "a", name: "burst", count: 2 } }), 0).kind, "library");
+  assert.equal(note(lib(), 1), null, "the other test sends its own count");
+  // ...and before a value is typed (the key is absent or null), as a warning
+  for (const num_items of [undefined, null]) {
+    assert.equal(note(lib({ num_items }), 0).text,
+      "this test runs a library sequence (the Sequence row), not the default one — a value here would have no effect");
   }
-  // the first test's count is quoted only when it is a plain integer HERE: the
-  // generator also takes "777", 7_77 and true, and a wrong number is worse than none
-  for (const [raw, shown] of [["777", "(t1)"], [true, "(t1)"], [7.5, "(t1)"], [0, "(t1: 0)"], [null, "(t1: 100)"]]) {
-    const cfg = { agents: [agent()], tests: [{ name: "t1", num_items: raw }, { name: "t2" }] };
-    assert.ok(note(cfg, 1).text.includes(`count ${shown} —`), `${JSON.stringify(raw)}: ${note(cfg, 1).text}`);
+  // a test whose declared virtual sequence starts plain library sequences only:
+  // no default sequence runs in it, so its count is read nowhere either
+  const vlib = (body, extra = {}) => ({
+    agents: [
+      agent({ sequences: [{ name: "burst", count: 5 }, { name: "box", kind: "nested", steps: ["burst"] }] }),
+      agent({ name: "b", sequences: [{ name: "pair", count: 2 }] }),
+    ],
+    virtual_sequences: [{ name: "v", mode: "parallel", body }],
+    tests: [{ name: "t1" }, { name: "t2", vseq: "v", num_items: 4, ...extra }],
+  });
+  const plain = [{ agent: "a", sequence: "burst" }, { agent: "b", sequence: "pair" }];
+  assert.equal(note(vlib(plain), 1).text,
+    "no effect — this test's virtual sequence (the Vseq row) runs library sequences only, not the default ones. Clear it");
+  assert.match(note(vlib(plain, { num_items: undefined }), 1).text, /runs library sequences only, not the default ones — a value here would have no effect$/);
+  assert.equal(note(vlib(plain), 0), null, "a test without the vseq");
+  // not certain, so nothing said: a default sequence among the steps, a nested
+  // one, a name the library does not have, an agent that does not exist, a
+  // malformed step, an empty body, a vseq that is not declared or declared twice
+  for (const body of [
+    [...plain, { agent: "a", sequence: "a_seq" }],
+    [{ agent: "a", sequence: "box" }],
+    [{ agent: "a", sequence: "nope" }],
+    [{ agent: "zz", sequence: "burst" }],
+    [{ agent: "a" }],
+    [null],
+    [],
+    5,
+  ]) {
+    assert.equal(note(vlib(body), 1), null, JSON.stringify(body));
   }
-  assert.match(note({ agents: [agent()], tests: [{ num_items: 5 }, { name: "t2" }] }, 1).text, /count \(5\) —/);
-  // a responder-only bench: each test's own length, in clock edges — on every test
+  assert.equal(note(vlib(plain, { vseq: "other" }), 1), null);
+  // a step without an agent does not match an agent without a name (review)
+  assert.equal(note({ ...vlib([{ sequence: "burst" }]), agents: [{ sequences: [{ name: "burst" }] }] }, 1), null);
+  // next to a replicated or multi-instance agent the test forks every instance's
+  // DEFAULT sequence whatever its vseq says: its count is what it sends (review
+  // of D32, generated on 1.7.0)
+  for (const extra of [{ replicas: 2 }, { replicas: "2" }, { instances: [{ name: "i0" }, { name: "i1" }] }]) {
+    const cfg = vlib(plain);
+    cfg.agents[0] = { ...cfg.agents[0], ...extra };
+    assert.equal(note(cfg, 1), null, JSON.stringify(extra));
+  }
+  // ...and on a second agent too; `replicas: 1` changes nothing
+  const rep2 = vlib(plain);
+  rep2.agents[1] = { ...rep2.agents[1], replicas: 3 };
+  assert.equal(note(rep2, 1), null);
+  const one = vlib(plain);
+  one.agents[0] = { ...one.agents[0], replicas: 1 };
+  assert.equal(note(one, 1).kind, "library");
+  const twice = vlib(plain);
+  twice.virtual_sequences.push({ name: "v", body: [{ agent: "a", sequence: "a_seq" }] });
+  assert.equal(note(twice, 1), null, "declared twice");
+  assert.equal(note({ ...vlib(plain), virtual_sequences: 5 }, 1), null);
+  // a selector that is not a mapping is not a library sequence (junk, half-typed)
+  for (const sequence of ["burst", 5, null, true, [], {}]) {
+    assert.equal(note(lib({ sequence }), 0), null, JSON.stringify(sequence));
+  }
+  // a responder-only bench: each test's own length, in clock periods — on every test
   const resp = { agents: [agent({ mode: "responder" })], tests: [{ name: "t1" }, { name: "t2", num_items: 3 }] };
   assert.deepEqual([note(resp, 0).kind, note(resp, 1).kind], ["clocks", "clocks"]);
   // "clock periods", not "clock edges": with a DUT-driven clock the generator
@@ -855,7 +903,7 @@ test("testItemsNote: only the first test's count is read — what each Items row
   }
   for (const on of [1, "1", "t", "on"]) {
     const cfg = { agents: [agent({ mode: "responder", proactive: on })], tests: two.tests };
-    assert.equal(note(cfg, 1).kind, "unused", `proactive: ${JSON.stringify(on)}`);
+    assert.equal(note(cfg, 1), null, `proactive: ${JSON.stringify(on)}`);
   }
   // … but not a proactive responder, a responder next to a stimulus agent, or passive agents only
   for (const agents of [
@@ -865,16 +913,16 @@ test("testItemsNote: only the first test's count is read — what each Items row
     [agent({ active: false })],
     [agent({ replicas: 2 })],
   ]) {
-    assert.equal(note({ agents, tests: two.tests }, 1).kind, "unused", JSON.stringify(agents));
+    assert.equal(note({ agents, tests: two.tests }, 1), null, JSON.stringify(agents));
   }
   // not judged: a VIP agent (its mode is in the manifest), a composition, no agents; junk
   for (const cfg of [
-    { agents: [{ name: "v", from_vip: "x.yaml" }], tests: two.tests },
-    { agents: [agent()], subenvs: [{ name: "s" }], tests: two.tests },
+    { agents: [{ name: "v", from_vip: "x.yaml" }], tests: lib().tests },
+    { agents: [agent()], subenvs: [{ name: "s" }], tests: resp.tests },
     // a YAML merge key is not resolved by this parser: a `mode` or a count taken
     // through one is invisible here, so nothing is said (review, generated)
     { agents: [agent({ mode: "responder" }), { "<<": { mode: "responder" }, name: "s" }], tests: two.tests },
-    { agents: [agent()], tests: [{ "<<": { num_items: 9 }, name: "t1" }, { name: "t2", num_items: 3 }] },
+    { agents: [agent({ mode: "responder" })], tests: [{ "<<": { num_items: 9 }, name: "t1" }, { name: "t2", num_items: 3 }] },
     { tests: two.tests },
     { agents: 5, tests: two.tests },
     { agents: [null], tests: two.tests },
@@ -3575,7 +3623,7 @@ function withGenerator(version, fn) {
 }
 
 test("generator version: read from what quick-uvm prints, compared as numbers; unknown and older are judged as the minimum", () => {
-  assert.equal(ops.MIN_GENERATOR, "1.6.0");
+  assert.equal(ops.MIN_GENERATOR, "1.7.0");
   assert.equal(ops.parseGeneratorVersion("quick-uvm, version 1.4.0"), "1.4.0");
   assert.equal(ops.parseGeneratorVersion("-c, version 1.10.2\r\n"), "1.10.2");
   assert.equal(ops.parseGeneratorVersion("1.3.0"), "1.3.0");
@@ -3585,29 +3633,29 @@ test("generator version: read from what quick-uvm prints, compared as numbers; u
   // unknown: the minimum's rules, and nothing to refuse
   assert.equal(ops.generatorVersion(), null);
   assert.equal(ops.generatorBelowMinimum(), null);
-  assert.ok(ops.generatorAtLeast(1, 0) && ops.generatorAtLeast(1, 5) && ops.generatorAtLeast(1, 6), "unknown is judged as 1.6.0");
-  assert.ok(!ops.generatorAtLeast(1, 6, 1) && !ops.generatorAtLeast(1, 7), "...and as nothing newer");
-  withGenerator("1.6.0", () => {
-    assert.equal(ops.generatorVersion(), "1.6.0");
+  assert.ok(ops.generatorAtLeast(1, 0) && ops.generatorAtLeast(1, 6) && ops.generatorAtLeast(1, 7), "unknown is judged as 1.7.0");
+  assert.ok(!ops.generatorAtLeast(1, 7, 1) && !ops.generatorAtLeast(1, 8), "...and as nothing newer");
+  withGenerator("1.7.0", () => {
+    assert.equal(ops.generatorVersion(), "1.7.0");
     assert.equal(ops.generatorBelowMinimum(), null);
-    assert.ok(ops.generatorAtLeast(1, 6) && ops.generatorAtLeast(1, 5, 9) && ops.generatorAtLeast(0, 9));
-    assert.ok(!ops.generatorAtLeast(1, 6, 1) && !ops.generatorAtLeast(1, 7) && !ops.generatorAtLeast(2, 0));
+    assert.ok(ops.generatorAtLeast(1, 7) && ops.generatorAtLeast(1, 6, 9) && ops.generatorAtLeast(0, 9));
+    assert.ok(!ops.generatorAtLeast(1, 7, 1) && !ops.generatorAtLeast(1, 8) && !ops.generatorAtLeast(2, 0));
   });
   // older — the previous minimum included: said (the host refuses to run it),
   // and judged as the minimum
-  for (const old of ["1.5.0", "1.5.9", "1.4.0", "1.3.0", "1.2.0", "0.9.2"]) {
+  for (const old of ["1.6.0", "1.6.9", "1.5.0", "1.4.0", "1.3.0", "1.2.0", "0.9.2"]) {
     withGenerator(old, () => {
       assert.equal(ops.generatorBelowMinimum(), old);
-      assert.ok(ops.generatorAtLeast(1, 6), old);
-      assert.ok(!ops.generatorAtLeast(1, 7), old);
+      assert.ok(ops.generatorAtLeast(1, 7), old);
+      assert.ok(!ops.generatorAtLeast(1, 8), old);
     });
   }
-  // 1.10 is after 1.6: numbers, not text
-  withGenerator("1.10.0", () => assert.ok(ops.generatorAtLeast(1, 7) && !ops.generatorBelowMinimum()));
+  // 1.10 is after 1.7: numbers, not text
+  withGenerator("1.10.0", () => assert.ok(ops.generatorAtLeast(1, 8) && !ops.generatorBelowMinimum()));
   withGenerator("2.0.0", () => assert.ok(ops.generatorAtLeast(1, 9)));
   // it says whether what is KNOWN changed — the host re-checks only then
-  assert.equal(ops.setGeneratorVersion("1.6.0"), true);
-  assert.equal(ops.setGeneratorVersion("quick-uvm, version 1.6.0"), false);
+  assert.equal(ops.setGeneratorVersion("1.7.0"), true);
+  assert.equal(ops.setGeneratorVersion("quick-uvm, version 1.7.0"), false);
   assert.equal(ops.setGeneratorVersion("garbage"), true, "unreadable is unknown");
   assert.equal(ops.setGeneratorVersion(null), false);
 });
@@ -3622,38 +3670,38 @@ test("generator version (review): strict reading — the word `version`, or the 
   assert.equal(ops.parseGeneratorVersion("v1.4.0"), "1.4.0");
   // pre-releases come BEFORE their release: they may not have the fix — one of
   // the minimum is below the minimum, one of a later release is before it
-  for (const pre of ["1.6.0rc1", "1.6.0.dev3", "1.6.0-beta", "1.6.0a1", "quick-uvm, version 1.6.0rc2"]) {
+  for (const pre of ["1.7.0rc1", "1.7.0.dev3", "1.7.0-beta", "1.7.0a1", "quick-uvm, version 1.7.0rc2"]) {
     withGenerator(pre, () => {
-      assert.ok(ops.generatorVersion().startsWith("1.6.0"), pre);
+      assert.ok(ops.generatorVersion().startsWith("1.7.0"), pre);
       assert.equal(ops.generatorBelowMinimum(), ops.generatorVersion(), pre);
     });
   }
-  for (const pre of ["1.7.0rc1", "1.7.0.dev3", "1.7.0-beta"]) {
+  for (const pre of ["1.8.0rc1", "1.8.0.dev3", "1.8.0-beta"]) {
     withGenerator(pre, () => {
       assert.equal(ops.generatorBelowMinimum(), null, pre);
-      assert.equal(ops.generatorAtLeast(1, 7), false, pre);
-      assert.equal(ops.generatorAtLeast(1, 6, 9), true, pre);
+      assert.equal(ops.generatorAtLeast(1, 8), false, pre);
+      assert.equal(ops.generatorAtLeast(1, 7, 9), true, pre);
     });
   }
   // local and post builds are the release
-  for (const rel of ["1.6.0+g12ab", "1.6.0.post1", "1.6.0"]) {
+  for (const rel of ["1.7.0+g12ab", "1.7.0.post1", "1.7.0"]) {
     withGenerator(rel, () => assert.equal(ops.generatorBelowMinimum(), null, rel));
   }
   // ...of an older release too: still below the minimum
-  for (const rel of ["1.5.0+g12ab", "1.5.0.post1"]) {
+  for (const rel of ["1.6.0+g12ab", "1.6.0.post1"]) {
     withGenerator(rel, () => assert.equal(ops.generatorBelowMinimum(), rel, rel));
   }
-  for (const rel of ["1.7.0+g12ab", "1.7.0.post1", "1.7.0"]) {
-    withGenerator(rel, () => assert.equal(ops.generatorAtLeast(1, 7), true, rel));
+  for (const rel of ["1.8.0+g12ab", "1.8.0.post1", "1.8.0"]) {
+    withGenerator(rel, () => assert.equal(ops.generatorAtLeast(1, 8), true, rel));
   }
   // the patch number counts, both ways
-  withGenerator("1.6.2", () => {
-    assert.ok(ops.generatorAtLeast(1, 6, 2) && ops.generatorAtLeast(1, 6, 1));
-    assert.ok(!ops.generatorAtLeast(1, 6, 3));
+  withGenerator("1.7.2", () => {
+    assert.ok(ops.generatorAtLeast(1, 7, 2) && ops.generatorAtLeast(1, 7, 1));
+    assert.ok(!ops.generatorAtLeast(1, 7, 3));
   });
   // a changed suffix is a changed version
-  ops.setGeneratorVersion("1.6.0rc1");
-  assert.equal(ops.setGeneratorVersion("1.6.0"), true);
+  ops.setGeneratorVersion("1.7.0rc1");
+  assert.equal(ops.setGeneratorVersion("1.7.0"), true);
   ops.setGeneratorVersion(null);
 });
 
@@ -3662,7 +3710,7 @@ test("composition (review of #91): the walls that are left are the generator's o
   const composed = ops.createSubenvs(bench, COMP_SUBS);
   const pure = ops.createSubenvs(ops.setDut(ops.newConfigText("sys"), DUT), COMP_SUBS); // no agent of its own
   const vseq = (name) => ({ name, mode: "parallel", steps: [{ agent: "cmd", sequence: "cmd_seq" }] });
-  withGenerator("1.6.0", () => {
+  withGenerator("1.7.0", () => {
     // `auto_virtual_sequences: false` and no agent that sends: tests with nothing to start
     assert.throws(() => ops.setBenchField(pure, "auto_virtual_sequences", false), /test "sys_test" with nothing to start/);
     assert.match(ops.autoVseqOffBlocker(ops.parseQuvm(pure)), /^not on this composition — /);
@@ -3751,7 +3799,7 @@ test("composition (review of #91): the clock units of a composition's top and it
   const ps = { dut: { name: "blk", clock: "clk", reset: "rst_n" }, clock: { period: 4000, unit: "ps" }, agents: [{ name: "a" }] };
   const ns = { ...ps, clock: { period: 10, unit: "ns" } };
   const comb = { dut: { name: "c", combinational: true }, agents: [{ name: "b" }] };
-  withGenerator("1.6.0", () => {
+  withGenerator("1.7.0", () => {
     assert.deepEqual(ops.compositionClockUnitMismatch(top, { p1: ps, c1: ps }), { top: "ns", blocks: "ps" });
     assert.equal(ops.compositionClockUnitMismatch(top, { p1: ns, c1: ns }), null);
     // a block with no `clock:` is in ns (the default)
