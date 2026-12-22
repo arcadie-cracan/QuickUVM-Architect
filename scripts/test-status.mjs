@@ -152,6 +152,13 @@ test("R3: the unknown-agent findings target the scoreboard/coverage box with a r
   });
 });
 
+test("max-latency-ignored: a warning on the scoreboard's box, keyed by its drawn id, no repair", () => {
+  const decos = decosFromFindings([F("max-latency-ignored", "warning", { sb: "s", node: "s" })]);
+  assert.deepEqual(decos.map((d) => [d.scope, d.name, d.key, d.severity, d.fixes.length]), [["scoreboard", "s", "s", "warning", 0]]);
+  assert.match(decos[0].message, /max_latency has no effect/);
+  assert.ok(statusIdsTb(decos, new Set(["sb:s"])).has("sb:s"));
+});
+
 test("reset-undriven: the reset PIN and the Env box, both with the editReset repair", () => {
   const decos = decosFromFindings([F("reset-undriven", "error", { port: "rst_n", repair: "external" })]);
   assert.deepEqual(decos.map((d) => d.scope), ["port", "env"]);

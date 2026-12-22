@@ -47,7 +47,7 @@ Changes that break or invalidate an Architect assumption, most impactful first:
 | — | **Renames** (old key = teaching error): agent `trans_style`→`seq_item_style`, `transaction`→`sequence_item`, `count`→`replicas`; top-level `coverage_models`→rich `analysis.coverage` entries, `reference_model`→per-scoreboard `analysis.scoreboards[].reference_model`, `agent_refs`→`agents[]` entries with `from_vip`, `clocks`→list under `clock:`. | Full ledger in [§1.12](#internal-and-renamed-keys). |
 | **A20** | Probes + **multi-clock** now allowed (per-probe `clock:` selects the domain). Probes + `replicas` allowed. Probes + `instances:` still refused. | `proposeProbe`'s refusal list can drop the >1-clock-domain rule. |
 | **A23** | `struct` + `coverage` **no longer crashes** — generates and compiles clean (xrun, 0 errors). | The Architect workaround can be retired. |
-| **A3** | `max_latency` now works with **both** match modes (`in_order` too), not only `out_of_order`. Scoreboard entries also gained `window:` and per-scoreboard `reference_model:`. | If `configcheck` replicates the old wall, relax it. |
+| **A3** | `max_latency` now works with **both** match modes (`in_order` too), not only `out_of_order` (Dec 2026: except on a bench's only scoreboard when it is single-stream, where it is dropped — §1.6). Scoreboard entries also gained `window:` and per-scoreboard `reference_model:`. | If `configcheck` replicates the old wall, relax it. |
 | **A26** | Validation stderr is now prefixed: `Error: Invalid config: N validation error(s) for ProjectConfig`. | Both grep patterns still match as substrings (they now co-occur on one line). |
 
 Still broken, reproduced on this commit: **A21** (packaged + probe `coverage`
@@ -129,10 +129,10 @@ as the mapping** — declaring a list engages the multi-domain machinery
 
 | key | type | default | rule (verbatim excerpt) |
 |-----|------|---------|------|
-| `name` | str | `clk` | |
+| `name` | str | `clk` | On a list entry: the domain's name, which is the DUT's clock **port** (tb_top connects `.name(name)`). On the single **mapping** of a clocked DUT: anything but `clk` is refused at `generate` (the phantom-clock guard; a combinational DUT or a selftest generates it) — ``tb_top.sv: clock 'sysclk' is not connected to the DUT — there is no `.sysclk(...)` inside the `dut_connections` pragma.`` — whatever `dut.clock` says (re-probed on 1.8.0, Dec 2026). The mapping's port is `dut.clock`; leave `name` out. Architect's "Back to a single clock" writes the sole domain's name into `dut.clock`, none on the mapping, and removes the agents', reset entries' and probes' `clock:` that named the domain (under a mapping the one declared clock is `clk`). |
 | `period` | int | `10` | `clock 'clk': period must be >= 1 (got 0) — period 0 generates a zero-delay infinite loop that hangs at t=0.` |
 | `unit` | str | `ns` | `clock 'clk': unknown unit 'sec' (one of ['fs', 'ms', 'ns', 'ps', 's', 'us']).` |
-| `drive_offset_pct` | int | `20` | bounds-checked 1..99 |
+| `drive_offset_pct` | int | `20` | `0..99`: `clock 'clk': drive_offset_pct must be in 0..99 (got 100) — it is a percentage of the period.` (0 generates; re-probed on 1.8.0, Dec 2026 — this row said 1..99) |
 | `source` | `tb` \| `dut` | `tb` | `dut` = the DUT *outputs* this clock (SPI sck style); the TB then must not generate it |
 
 `reset:` mapping keys — closed set, unknown keys teach:
@@ -260,7 +260,7 @@ no reset. A reference without a reset gets the clock only.
 
 | key | type | default | notes |
 |-----|------|---------|-------|
-| `name` | str | **required** | SV identifier |
+| `name` | str | **required** | The generator checks only that it has no spaces: `my-agent` generates (exit 0) class names like `my-agent_agent`, which are not SystemVerilog identifiers (re-probed on 1.8.0, Dec 2026, not compiled; this row said "SV identifier", which is Architect's rule: its gestures refuse a name that is not an identifier, or is a keyword — a keyword alone, `input`, is only ever used with a suffix, `input_agent`). |
 | `interface` | str | **required** | no defaulting from `name`. **Unique per bench, letter case ignored** (1.6.0, QuickUVM#138): `Two generated files are named 'a_if.sv': …` (two names that differ by case: `… — one file wherever letter case is not told apart (Windows, macOS)`); refused at load, on every platform. Up to 1.5.0 the file was written twice, exit 0, `*E,DUPIDN` on the instance in tb_top. Architect says it before a generate: `agent-name-shared`, with a repair. |
 | `sequence_item` | str | **required** | no defaulting from `name`. **Unique per bench, letter case ignored** (1.6.0, QuickUVM#138): two agents with one `sequence_item` are one `<sequence_item>.svh` and refused at load (`Two generated files are named …`), and so is an item named like another agent's component class (`a_driver`) or like a file of a `from_vip` agent. Up to 1.5.0: exit 0 — `*E,DUPIDN` flat, `*E,NOTCLM` packaged. Not refused: a class and an interface of one name (two files, `.svh` and `.sv`; they elaborate), and one item with one content for two agents that each have a package of their own (two boundary agents of a subsystem top with the same ports). |
 | `seq_item_style` | `manual` \| `field_macros` | `manual` | |
@@ -397,7 +397,7 @@ Scoreboard entries (`ScoreboardSpec`):
 | `monitor` | str \| null | null | absent ⇒ single-stream. `analysis.scoreboards 'sbd': monitor must differ from source (a two-stream scoreboard needs distinct in/out streams); omit monitor for a single-stream scoreboard.` |
 | `match` | `in_order` \| `out_of_order` | `in_order` | |
 | `match_key` | str \| null | null | `scoreboard 'sbd': match_key is only used with match='out_of_order'.` |
-| `max_latency` | int \| null | null | **works with both match modes** (new); `scoreboard 'sbd': max_latency must be >= 1 cycle.` |
+| `max_latency` | int \| null | null | `scoreboard 'sbd': max_latency must be >= 1 cycle.` Applied with both match modes on a two-stream scoreboard, and on a single-stream one when the bench has a **second** scoreboard (each then has its own comparator). On a bench's **only** scoreboard, single-stream, it is accepted and **dropped** — the generated files are byte for byte the same without it (re-probed on 1.8.0, Dec 2026; `generator.py` reads it from the two-stream scoreboard only on that path). Architect: the `max-latency-ignored` warning, and a note under the panel's row. |
 | `window` | `{boundary (req), length (req)}` \| null | null | windowed N:1 statistic checking (single-stream only) |
 | `reference_model` | `{language: sv|c}` | `{language: sv}` | per-scoreboard predict() language (C via DPI bridge). **`c` is legal on ONE shape** (probed on 1.3.0, again on 1.6.0): the bench's sole scoreboard, single-stream, unwindowed, no `replicas` / `instances` / parameterized agent, not on a composition, the fields of the scoreboard's `source` agent ≤ 64 bits — `reference_model.language 'c' needs the SOLE scoreboard (multi-scoreboard benches emit one SV predict() per set — the language would be silently ignored).`, `a two-stream scoreboard requires reference_model.language 'sv'`, `a windowed scoreboard needs a SystemVerilog reference model`. Architect's `cPredictorBlocker` (`src/quickuvm.ts`) holds them. **The walls outside the scoreboard** (a one-agent bench with a C scoreboard, then the one change): a field over 64 bits — input, output or inout, packed dimensions multiplied, struct members added — on the scoreboard's **source** agent (`reference_model.language='c': field 'x' is 65 bits, but the GENERATED DPI-C bridge marshals <=64-bit SCALARS by value.`; 1.6.0: with two agents and the scoreboard on the second, 65 bits on the second is refused and 65 bits on the first **generates** — up to 1.5.0 the bridge carried the FIRST agent's fields, and it was the other way round); `replicas` / `instances` (`reference_model.language 'c' is not supported with `instances`/`replicas` (those paths emit per-instance SV predict() files — the language would be silently ignored).`); `parameters` on ANY agent (`a parameterized agent requires reference_model.language 'sv' (DPI-C marshaling needs concrete field widths).`); a composition — single-stream (`a composition scoreboard is two-stream — name a `monitor:` endpoint`, which a SystemVerilog scoreboard gets too) or cross-block (`match/match_key/max_latency/window/reference_model are not supported on a composition scoreboard yet`). **Not walls** (exit 0, the `.c` file generated): a port with `type:` or `enum:`, a second agent (wide or not), a `from_vip` agent, a passive agent, a responder, `seq_item_style: field_macros`, `layout: packaged`, `kind: selftest`, a probe, a register model, a second clock domain, a reset list. (`kind: vip` refuses any `analysis.scoreboards`, C or not.) Architect's mutations refuse an edit that introduces one of the walls (`assertCPredictors`, `src/yamlops.ts`; `test:e2e` scenario 18 asks the generator for each). |
 
@@ -490,9 +490,12 @@ Value error, subenv 'u_a': params override 'W' is not a declared parameter of an
 by subenv name (`lo_*`/`hi_*` class/file prefixes — proven); `namespace` lets
 you force/name that behavior explicitly.
 
-`SubenvConnection`: canonical keys **`src`/`dst`**; the 0.9.2 spelling
-**`from`/`to` is still accepted** (proven) and error texts use `'from'`/`'to'`
-labels. Endpoint grammar `<subenv>.<port>` (first token = `subenvs[].name`);
+`SubenvConnection`: the YAML keys are **`from`/`to`** — the declared aliases
+(`src: str = Field(alias="from")`), the spelling of every example and of the
+error texts. `src`/`dst` are the Python field names, accepted only because the
+model has `populate_by_name` (re-read on 1.8.0, Dec 2026; this paragraph called
+`src`/`dst` canonical and `from`/`to` the old spelling — the reverse).
+Architect writes `from`/`to` and reads both. Endpoint grammar `<subenv>.<port>` (first token = `subenvs[].name`);
 with boundary agents, a top-level agent's port can be an endpoint too. Rules
 (verbatim):
 
@@ -550,7 +553,8 @@ and `sequence_item` do NOT default from the agent name — both are required
 `scoreboards:` never validates). Shape confirmed (`source` req, `monitor`
 optional ⇒ single-stream, `match` default `in_order`, `match_key` only with
 `out_of_order` — wall confirmed verbatim) **plus** new: `max_latency` valid in
-both modes, `window:`, per-scoreboard `reference_model:`, `name` default `sbd`.
+both modes (but dropped on a bench's only scoreboard when it is single-stream —
+§1.6, Dec 2026), `window:`, per-scoreboard `reference_model:`, `name` default `sbd`.
 
 **A4 — CONFIRMED**, with the step-validation rules quoted in §1.10.
 
@@ -600,8 +604,8 @@ instance (`lo_blka_a_agent.svh`, `hi_…` — proven), controllable via
 input; equal widths (wall quoted §1.11); single driver; destination agent must
 be passive (wall quoted §1.11 — note it fires **per destination agent**, so
 Architect's "passivate ALL owning agents" invariant remains right); physical
-assign in tb_top (quoted). Additions: canonical keys are `src`/`dst` but
-`from`/`to` still validate; boundary agents add a top-agent endpoint kind.
+assign in tb_top (quoted). Additions: the keys are `from`/`to` (`src`/`dst`
+validate too — the field names; corrected Dec 2026, see §1.11); boundary agents add a top-agent endpoint kind.
 
 **A15 — CHANGED.** `subenv_scoreboards:` is gone (teaching error, §1.12). Same
 `{name, source, monitor}` shape now lives in `analysis.scoreboards` with
@@ -826,8 +830,8 @@ generated trees on this commit.
    clocked leaf gets pathname-prefixed clock/reset nets + its own clkgen in the
    flattened tb_top.
 7. **Connections**: §1.11 (endpoints, direction, equal width, single driver,
-   passive destination — all with quoted walls; `src`/`dst` canonical,
-   `from`/`to` accepted).
+   passive destination — all with quoted walls; `from`/`to` are the keys,
+   `src`/`dst` also accepted).
 8. **Cross-block scoreboards**: `analysis.scoreboards` with
    `<subenv>.<agent>` endpoints or bare boundary-agent names (§2-A15).
 9. **Probes**: forbidden on the composing bench (wall §1.8); child probes are

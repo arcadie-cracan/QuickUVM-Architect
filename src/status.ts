@@ -111,6 +111,19 @@ export function decosFromFindings(
         });
         break;
       }
+      case "max-latency-ignored": {
+        const sb = String(f.params.sb ?? "sbd");
+        const key = typeof f.params.node === "string" ? f.params.node : undefined;
+        out.push({
+          scope: "scoreboard",
+          name: sb,
+          ...(key ? { key } : {}),
+          severity: f.severity,
+          message: text(`scoreboard "${sb}": max_latency has no effect — quick-uvm applies no bound to a bench's only single-stream scoreboard`),
+          fixes: [],
+        });
+        break;
+      }
       case "cov-unknown-agent":
         out.push({
           scope: "coverage",

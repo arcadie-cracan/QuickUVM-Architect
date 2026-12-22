@@ -1073,4 +1073,40 @@ ${tail}`;
   }
 });
 
+test("max-latency-ignored (schema review, Appendix B): the bench's only scoreboard, single-stream, drops max_latency — probed on 1.8.0", () => {
+  const bench = (analysis) => `dut: { name: d, clock: clk, reset: '' }
+tests: [ { name: t1 } ]
+agents:
+  - { name: a, interface: a_if, sequence_item: a_item, ports: { inputs: [ { name: x, width: 8 } ], outputs: [ { name: y, width: 8 } ] } }
+  - { name: b, interface: b_if, sequence_item: b_item, ports: { inputs: [ { name: z, width: 8 } ] } }
+analysis:
+${analysis}`;
+  const found = (r) => r.findings.filter((f) => f.kind === "max-latency-ignored");
+  // dropped: the generated files are byte for byte the same with and without it
+  const r = check(bench("  scoreboards: [ { name: s, source: a, max_latency: 5 } ]\n"));
+  assert.deepEqual(found(r).map((f) => [f.severity, f.params.sb, f.params.node, r.text.slice(...f.span)]), [["warning", "s", "s", "5"]]);
+  // applied: two-stream, or a second scoreboard (each has its own comparator)
+  assert.deepEqual(found(check(bench("  scoreboards: [ { name: s, source: a, monitor: b, max_latency: 5 } ]\n"))), []);
+  assert.deepEqual(found(check(bench("  scoreboards: [ { name: s, source: a, max_latency: 5 }, { name: u, source: b } ]\n"))), []);
+  // no key, or a bound the generator refuses first (< 1)
+  assert.deepEqual(found(check(bench("  scoreboards: [ { name: s, source: a } ]\n"))), []);
+  assert.deepEqual(found(check(bench("  scoreboards: [ { name: s, source: a, max_latency: 0 } ]\n"))), []);
+  // (review) refused by the generator first: a bound that is no integer, a VIP,
+  // max_latency next to replicas — no warning; a text that is an integer is one
+  for (const v of ["2.5", "[5]", "yes"]) {
+    assert.deepEqual(found(check(bench(`  scoreboards: [ { name: s, source: a, max_latency: ${v} } ]\n`))), [], v);
+  }
+  assert.equal(found(check(bench("  scoreboards: [ { name: s, source: a, max_latency: '5' } ]\n"))).length, 1);
+  assert.deepEqual(found(check("kind: vip\n" + bench("  scoreboards: [ { name: s, source: a, max_latency: 5 } ]\n"))), []);
+  const replicated = bench("  scoreboards: [ { name: s, source: a, max_latency: 5 } ]\n").replace("{ name: a, interface", "{ name: a, replicas: 2, interface");
+  assert.notEqual(replicated, bench("  scoreboards: [ { name: s, source: a, max_latency: 5 } ]\n"));
+  assert.deepEqual(found(check(replicated)), []);
+  // an unnamed entry is `sbd`
+  assert.deepEqual(found(check(bench("  scoreboards: [ { source: a, max_latency: 5 } ]\n"))).map((f) => f.params.sb), ["sbd"]);
+  // junk does not throw
+  for (const junk of ["  scoreboards: [ ~ ]\n", "  scoreboards: 5\n", "  scoreboards: [ { max_latency: x } ]\n"]) {
+    assert.doesNotThrow(() => check(bench(junk)), junk);
+  }
+});
+
 console.log(`\ntest-configcheck: ${passed} tests passed.`);

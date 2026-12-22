@@ -163,8 +163,9 @@ export interface QuvmProbe {
 export interface QuvmConnection {
   from?: string;
   to?: string;
-  /** the canonical keys of quick-uvm 1.x (`from`/`to` are still accepted);
-   *  `parseQuvm` mirrors them into `from`/`to`, so every reader sees one shape */
+  /** quick-uvm's field names behind the YAML keys `from`/`to` (accepted too,
+   *  `populate_by_name`); `parseQuvm` mirrors them into `from`/`to`, so every
+   *  reader sees one shape */
   src?: string;
   dst?: string;
 }
@@ -1266,6 +1267,56 @@ export function compositionClockUnitMismatch(
     combinational;
   const top = unitOf(config);
   return onClk && top !== leaf ? { top, blocks: leaf } : null;
+}
+
+/**
+ * Why a scoreboard's `max_latency` has no effect, or null. quick-uvm (probed on
+ * 1.8.0; `Generator._flat_files`) renders a bench with exactly ONE declared
+ * scoreboard through the single-scoreboard files, which read `max_latency`
+ * only from a TWO-STREAM scoreboard: on a single-stream one the key is
+ * accepted and dropped (the generated files are byte for byte the same).
+ * With a second scoreboard each one has its own comparator, which applies it.
+ * A composition is left to its walls (it refuses the key).
+ */
+export function maxLatencyIgnoredWhy(
+  config: QuvmConfig | null | undefined,
+  sb: { monitor?: unknown } | null | undefined
+): string | null {
+  if (
+    !config ||
+    isComposition(config) ||
+    !sb ||
+    typeof sb !== "object" ||
+    // refused by the generator first: a scoreboard on a VIP, `max_latency`
+    // next to replicas / instances (`validate_replicas`)
+    config.kind === "vip" ||
+    replicatedAgents(config).length > 0
+  ) {
+    return null;
+  }
+  const list: unknown = (config.analysis as { scoreboards?: unknown } | null | undefined)?.scoreboards;
+  if (!Array.isArray(list) || list.length !== 1 || (sb.monitor !== undefined && sb.monitor !== null)) {
+    return null;
+  }
+  return "quick-uvm applies no latency bound to a bench's only scoreboard when it is single-stream: the key has no effect here (a bound is applied on a two-stream scoreboard, or when the bench has a second scoreboard — whose files are then renamed after each scoreboard)";
+}
+
+/** the index of the scoreboard whose `max_latency` quick-uvm drops, or -1 */
+export function maxLatencyIgnored(config: QuvmConfig | null | undefined): number {
+  const list: unknown = (config?.analysis as { scoreboards?: unknown } | null | undefined)?.scoreboards;
+  if (!Array.isArray(list) || list.length !== 1) {
+    return -1;
+  }
+  const sb = list[0] as { monitor?: unknown; max_latency?: unknown } | null;
+  if (!sb || typeof sb !== "object") {
+    return -1;
+  }
+  // only a bound the generator accepts: an integer >= 1 (a number, or a text
+  // that is one — pydantic's lax int; YAML 1.1 `yes` is not read here); 2.5,
+  // a list or 0 are refused for that, first
+  const v = sb.max_latency;
+  const n = typeof v === "number" ? v : typeof v === "string" && /^\s*\d+\s*$/.test(v) ? Number(v) : NaN;
+  return Number.isInteger(n) && n >= 1 && maxLatencyIgnoredWhy(config, sb) ? 0 : -1;
 }
 
 /** the reset a subsystem top generates for its boundary agents (quick-uvm

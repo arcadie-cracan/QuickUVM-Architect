@@ -1269,6 +1269,36 @@ test("clock domains: mapping <-> list, add/edit/remove, cascade onto the agents"
   assert.equal("name" in ops.parseQuvm(text).clock, false);
   const twoAgain = ops.addClockDomain(text, "sck");
   assert.throws(() => ops.collapseClocks(twoAgain), /exactly one clock domain/);
+  // (schema review, Appendix B) a mapping's `name` other than `clk` is refused by
+  // quick-uvm 1.8.0 at generate: the sole domain's name is the DUT's clock PORT,
+  // so it moves to `dut.clock` and the mapping carries none
+  const renamed = ops.removeClockDomain(ops.setClockDomainField(twoAgain, "sck", "name", "sysclk"), "clk");
+  assert.deepEqual(ops.parseQuvm(renamed).clock.map((d) => d.name), ["sysclk"]);
+  const single = ops.parseQuvm(ops.collapseClocks(renamed));
+  assert.equal("name" in single.clock, false);
+  assert.equal(single.dut.clock, "sysclk");
+  // a domain named `clk` under a DUT clock of another name: the list's port was `clk`
+  const clkOnly = renamed.replace("name: sysclk", "name: clk").replace(/^(  clock: )clk$/m, "$1core_clk");
+  assert.equal(ops.parseQuvm(clkOnly).dut.clock, "core_clk");
+  assert.equal(ops.parseQuvm(ops.collapseClocks(clkOnly)).dut.clock, "clk");
+  // (review) every `clock:` that named the domain goes: under a mapping the one
+  // declared clock is `clk`, and quick-uvm refuses "names clock 'x', which is
+  // not a declared clock (clk)" — an agent's, a reset entry's, a probe's
+  let assigned = ops.createAgent(renamed, { name: "spi", inputs: [{ name: "din", width: 8 }], outputs: [] });
+  assigned = ops.setAgentField(assigned, "spi", "clock", "sysclk");
+  assigned = assigned + "probes:\n  - { name: pr, path: u.x, width: 1, clock: sysclk }\n  - { name: po, path: u.y, width: 1, clock: other }\n";
+  const after = ops.parseQuvm(ops.collapseClocks(assigned));
+  assert.equal(after.agents.find((a) => a.name === "spi").clock, undefined);
+  assert.equal(after.probes[0].clock, undefined);
+  assert.equal(after.probes[1].clock, "other", "a clock: naming something else is left for the generator to refuse");
+  const resetList = ops.collapseClocks(
+    renamed.replace(/^reset:[^\n]*\n(?:  [^\n]*\n)*/m, "reset:\n  - { name: rst_n, clock: sysclk }\n")
+  );
+  assert.equal(ops.parseQuvm(resetList).reset[0].clock, undefined);
+  // `dut.clock` absent and the domain named `clk`: nothing is written (the default port)
+  const noDutClock = ops.parseQuvm(ops.collapseClocks("dut: { name: d }\nclock:\n  - { name: clk, period: 4 }\n"));
+  assert.equal(noDutClock.dut.clock, undefined);
+  assert.deepEqual(noDutClock.clock, { period: 4 });
 });
 
 test("reset domains: conversion, the dut.reset invariant, cascading rename", () => {

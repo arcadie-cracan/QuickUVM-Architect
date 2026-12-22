@@ -2011,7 +2011,9 @@ export class Actions {
             value = undefined;
           } else if (f === "period" || f === "drive_offset_pct") {
             const n = Number(value);
-            if (!Number.isInteger(n) || n < 1) {
+            // quick-uvm: period >= 1; drive_offset_pct is a percentage, 0..99
+            const ok = f === "period" ? n >= 1 : n >= 0 && n <= 99;
+            if (!Number.isInteger(n) || !ok) {
               return;
             }
             value = n;
@@ -4223,7 +4225,7 @@ export class Actions {
         "SystemVerilog identifier; prefixes the generated files"
       ),
       validateInput: (v) =>
-        !SV_IDENT_RE.test(v)
+        !SV_IDENT_RE.test(v) || SV_KEYWORDS.has(v)
           ? vscode.l10n.t("invalid SystemVerilog identifier")
           : existing.has(v)
             ? vscode.l10n.t("an agent with this name already exists")
