@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { writeFileSync } from "node:fs";
+import { statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -3793,6 +3793,73 @@ endpackage
   assert.match(caseOnly.out, /Two generated files are named/);
   console.log(
     `  ok    checklist (Dec 2026): on quick-uvm ${GEN} replicas next to a second agent, without a top-driven reset or with coverage, reset_port next to external: true, and a test named like a sequence by letter case are refused by the generator, and Architect says so first`
+  );
+}
+
+// --- scenario 26 (Dec 2026): WHAT AN INDEPENDENT REVIEW OF THE SCHEMA FOUND
+// (docs/quickuvm-schema-reference.md, corrected). Each rule the extension now
+// keeps is asked of the generator, with its control.
+{
+  const askGen = (text) => {
+    const d = mkdtempSync(join(tmpdir(), "quickuvm-e2e-review-"));
+    writeFileSync(join(d, "pipe.quickuvm.yaml"), text);
+    const r = quickUvm(["generate", "-c", join(d, "pipe.quickuvm.yaml"), "-o", join(d, "tb")], d);
+    const files = {};
+    if (r.status === 0) {
+      for (const f of readdirSync(join(d, "tb"), { recursive: true })) {
+        const fp = join(d, "tb", String(f));
+        if (statSync(fp).isFile()) {
+          files[String(f)] = readFileSync(fp, "utf8");
+        }
+      }
+    }
+    return { status: r.status, out: (r.stdout ?? "") + (r.stderr ?? ""), files };
+  };
+  const differ = (x, y) =>
+    [...new Set([...Object.keys(x.files), ...Object.keys(y.files)])].filter((k) => x.files[k] !== y.files[k]);
+  let base = ops.setDut(ops.newConfigText("pipe"), { module: "pipe", clock: "clk", reset: "rst_n", resetActiveLow: true, combinational: false });
+  base = ops.createAgent(base, { name: "a", inputs: [{ name: "d_a", width: 8 }], outputs: [{ name: "q_a", width: 8 }] });
+  base = ops.createAgent(base, { name: "b", inputs: [{ name: "d_b", width: 8 }], outputs: [{ name: "q_b", width: 8 }] });
+
+  // (1) max_latency on the bench's only scoreboard, single-stream: dropped
+  const one = ops.addScoreboard(base, { name: "s", source: "a" });
+  const oneLat = ops.setScoreboardField(one, "s", "max_latency", 5);
+  assert.equal(ops.maxLatencyIgnored(ops.parseQuvm(oneLat)), 0);
+  const g1 = askGen(one);
+  const g1l = askGen(oneLat);
+  assert.equal(g1.status, 0, g1.out.slice(-500));
+  assert.equal(g1l.status, 0, g1l.out.slice(-500));
+  assert.deepEqual(differ(g1, g1l), [], `quick-uvm ${GEN} now applies max_latency to a sole single-stream scoreboard — maxLatencyIgnored may go`);
+  //     control: with a second scoreboard the bound reaches a comparator
+  const two = ops.addScoreboard(one, { name: "u", source: "b" });
+  const twoLat = ops.setScoreboardField(two, "s", "max_latency", 5);
+  assert.equal(ops.maxLatencyIgnored(ops.parseQuvm(twoLat)), -1);
+  const g2 = askGen(two);
+  const g2l = askGen(twoLat);
+  assert.equal(g2l.status, 0, g2l.out.slice(-500));
+  assert.notDeepEqual(differ(g2, g2l), [], "the control: a second scoreboard's comparator no longer takes max_latency");
+
+  // (2) a single clock mapping named other than `clk` is refused; collapsing a
+  //     one-domain list puts the name into dut.clock and generates
+  const named = base.replace(/^clock:\n/m, "clock:\n  name: sysclk\n").replace(/^(  clock: )clk$/m, "$1sysclk");
+  assert.match(named, /^clock:\n  name: sysclk\n/m);
+  const gn = askGen(named);
+  assert.notEqual(gn.status, 0, `quick-uvm ${GEN} takes a clock mapping named other than clk — collapseClocks may keep the name`);
+  assert.match(gn.out, /is not connected to the DUT/);
+  let list = ops.addClockDomain(base, "sysclk");
+  list = ops.removeClockDomain(list, "clk");
+  const collapsed = ops.collapseClocks(list);
+  assert.equal(ops.parseQuvm(collapsed).dut.clock, "sysclk");
+  const gc = askGen(collapsed);
+  assert.equal(gc.status, 0, `the collapsed single clock does not generate:\n${gc.out.slice(-500)}`);
+  assert.match(gc.files["tb_top.sv"] ?? "", /\.sysclk\(clk\)/);
+
+  // (3) drive_offset_pct is 0..99: 0 generates, 100 is refused
+  const off = (n) => ops.setClockDomainField(base, "clk", "drive_offset_pct", n);
+  assert.equal(askGen(off(0)).status, 0, "drive_offset_pct 0 no longer generates");
+  assert.match(askGen(off(100)).out, /must be in 0\.\.99/);
+  console.log(
+    `  ok    schema review (Dec 2026): on quick-uvm ${GEN} max_latency is dropped on a sole single-stream scoreboard and applied with a second one; a clock mapping named sysclk is refused and the collapsed list generates through dut.clock; drive_offset_pct takes 0 and refuses 100`
   );
 }
 

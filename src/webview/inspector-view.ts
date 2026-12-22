@@ -50,6 +50,7 @@ import {
   compositionForbids,
   cPredictorBlocker,
   constraintBody,
+  maxLatencyIgnoredWhy,
   scoreboardNodeIds,
 } from "../quickuvm";
 import type { Instance } from "../model";
@@ -2169,9 +2170,12 @@ function tbScoreboardEditor(sb: QuvmScoreboard): void {
         latIn.min = "1"; // quick-uvm: max_latency >= 1 cycle
         latIn.value = sb.max_latency != null ? String(sb.max_latency) : "";
         latIn.placeholder = "unbounded";
-        if (noOption && sb.max_latency == null) {
+        // a bench's only single-stream scoreboard: quick-uvm drops the key
+        const ignored = maxLatencyIgnoredWhy(ctx.state.config, sb);
+        const why = noOption ?? ignored;
+        if (why && sb.max_latency == null) {
           latIn.disabled = true; // (a bound that is there keeps its field — to remove it)
-          latIn.title = noOption;
+          latIn.title = why;
         }
         latIn.addEventListener("change", () => {
           // unparsable text reads as "" — a typo must not RESET (delete) the key
@@ -2180,6 +2184,9 @@ function tbScoreboardEditor(sb: QuvmScoreboard): void {
           }
         });
         ctx.root.append(prow("Max latency", latIn));
+        if (ignored && !noOption) {
+          ctx.root.append(h("div", "note", ignored));
+        }
         break;
       }
       case "window.boundary":

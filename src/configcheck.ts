@@ -21,6 +21,7 @@ import {
   resetPortRefusals,
   enumClashes,
   isCrossBlockSb,
+  maxLatencyIgnored,
   ownNamesBlocker,
   scoreboardNodeIds,
   sharedAgentNames,
@@ -52,6 +53,10 @@ export type FindingKind =
   /** analysis.scoreboards[i].{source|monitor} names no agent of this config —
    *  {sb, field, agent}; quick-uvm refuses it only at generate (docs/08 R3) */
   | "sb-unknown-agent"
+  /** the bench's only scoreboard is single-stream and has `max_latency`, which
+   *  quick-uvm accepts and drops (`maxLatencyIgnored`; probed on 1.8.0) —
+   *  {sb, node?}. A warning on the key; no repair (the way out is a choice). */
+  | "max-latency-ignored"
   /** an analysis.coverage entry names no agent of this config — {agent} */
   | "cov-unknown-agent"
   /** the DUT's reset port is driven by nobody — {port, repair, why?}: `dut.reset`
@@ -406,6 +411,17 @@ export function checkConfig(
       return undefined;
     },
   });
+  if (!usesMerge && maxLatencyIgnored(cfg) === 0) {
+    const sb = cfg.analysis?.scoreboards?.[0];
+    const node = isSeq(sbsNode) ? sbsNode.items[0] : undefined;
+    const drawn = sbIds[0];
+    findings.push({
+      kind: "max-latency-ignored",
+      span: spanOf(isMap(node) ? node.get("max_latency", true) : undefined) ?? spanOf(node),
+      severity: "warning",
+      params: { sb: sb?.name ?? "sbd", ...(drawn ? { node: drawn.id.slice("sb:".length) } : {}) },
+    });
+  }
   for (const issue of usesMerge ? [] : sequenceIssues(cfg)) {
     const ai = agentIndex(issue.agent);
     const node =

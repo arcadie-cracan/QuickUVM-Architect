@@ -2617,6 +2617,31 @@ designs — do not reintroduce the name collision.
   `applyProposalItems`, any refusal, not run). Not exercised in a VS Code
   window.
 
+- **What an independent review of the schema found the reference getting
+  wrong** (Dec 2026, Appendix B of a review of quick-uvm 1.8.0's schema; each
+  re-probed, `docs/quickuvm-schema-reference.md` corrected): an agent's
+  `name` is checked for spaces only (`my-agent` generates — the "SV
+  identifier" rule is Architect's own, and the agent-name box now refuses a
+  keyword too, as the preset and the rename did); `drive_offset_pct` is 0..99 (the
+  host refused 0); the connection keys are `from`/`to`, `src`/`dst` the field
+  names; `max_latency` on a bench's ONLY scoreboard, single-stream, is
+  accepted and dropped (`maxLatencyIgnored` → the `max-latency-ignored`
+  WARNING, and a note under the panel's row: a generator that accepts a key
+  and renders nothing is the "accepted is not rendered" lesson again; silent
+  where the generator refuses the file first — a VIP, replicas, a bound that
+  is no integer >= 1 — and its advice is "remove the key": a monitor or a
+  second scoreboard is refused next to a window or a C predictor, and a
+  second scoreboard renames the generated files); a clocked DUT's single
+  clock MAPPING with a `name` other than `clk` is refused at generate, so
+  "Back to a single clock" (`collapseClocks`) moves the sole domain's name
+  into `dut.clock` — it kept a name other than `clk` / `dut.clock` on the
+  mapping, which quick-uvm refuses — and removes every `clock:` that named
+  the domain (agents, reset-list entries, probes): under a mapping the one
+  declared clock is `clk`, and the review found the collapse refused after
+  "+ domain, assign, remove" (it was so before the rewrite too). A reference
+  written from probes is as good as the shapes probed: a row that says what
+  a key "works with" needs the shape where it does not.
+
 ## Current phase
 
 Phases 0–2 are closed: 0 (backend validation), 1 (extension skeleton + the

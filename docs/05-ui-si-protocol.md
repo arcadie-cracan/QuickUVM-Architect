@@ -474,7 +474,7 @@ confirmation) adds its messages here as well, at implementation time.
   port is neither; a width the child cannot state (`width_param`,
   `packed_dims`, `struct`, `type`) is unknown, never 1 (no false block); a
   duplicate-named subenv shares the origin's name-keyed pins and is never a
-  target; the canonical `src`/`dst` connection keys are mirrored into
+  target; the `src`/`dst` spelling of the connection keys is mirrored into
   `from`/`to` by `parseQuvm`, so the "one driver per input" rule and the
   scene see them. The gesture lives in the diagram PANEL: the per-file editor
   has no children's configs (no agent ports on its `sub:` boxes) and answers

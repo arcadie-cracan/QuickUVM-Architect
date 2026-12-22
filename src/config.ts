@@ -720,6 +720,11 @@ function findingMessage(f: Finding): string {
         String(p.field),
         String(p.agent)
       );
+    case "max-latency-ignored":
+      return vscode.l10n.t(
+        "Scoreboard \"{0}\" is the bench's only scoreboard and is single-stream: quick-uvm accepts its `max_latency` and applies no bound (the generated files are the same without it). Remove the key. A bound is applied on a two-stream scoreboard, or when the bench has a second scoreboard — whose generated files are then renamed after each scoreboard, so code written in the single scoreboard's files stays behind.",
+        String(p.sb)
+      );
     case "cov-unknown-agent":
       return vscode.l10n.t(
         'Coverage names agent "{0}", which does not exist in this configuration',

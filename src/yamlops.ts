@@ -47,6 +47,7 @@ export {
   replicatedAgents,
   resetPortRefusals,
   boundaryResetPortClashes,
+  maxLatencyIgnored,
   compositionClockUnitMismatch,
   compositionGeneratedNames,
   compositionIdleTests,
@@ -269,8 +270,8 @@ function keepKeyLineComments(doc: Document, text: string): void {
 export function parseQuvm(text: string): QuvmConfig {
   try {
     const cfg = (parseDocument(text).toJS() as QuvmConfig) ?? {};
-    // quick-uvm's canonical connection keys are `src`/`dst` (`from`/`to` are
-    // still accepted): mirrored here, so the scene, the wire's "one driver per
+    // quick-uvm's connection keys are `from`/`to`; its field names `src`/`dst`
+    // are accepted too: mirrored here, so the scene, the wire's "one driver per
     // input" rule and the composition planner read ONE shape (review finding —
     // a hand-written `src/dst` entry was invisible to all three)
     // only a LIST is walked: `connections: 5` is valid YAML, and iterating it
@@ -741,7 +742,7 @@ export function addConnections(text: string, conns: ConnSpec[]): string {
   if (existing) {
     for (const item of existing.items) {
       if (isMap(item)) {
-        // the canonical `src`/`dst` keys count too (one shape, see parseQuvm)
+        // the `src`/`dst` spelling counts too (one shape, see parseQuvm)
         seen.add(`${item.get("from") ?? item.get("src")}\0${item.get("to") ?? item.get("dst")}`);
       }
     }
@@ -3670,8 +3671,12 @@ export function setClockDomainField(
 /**
  * Collapses a ONE-element clock list back into a mapping (the single-clock mode).
  * Refused with >1 domain — that would drop domains — and a byte-identical no-op on a
- * mapping. The `name` is dropped (a single mapping needs none) unless it differs from
- * the DUT's clock port, in which case it is kept so the binding is not lost.
+ * mapping. The mapping carries no `name`: quick-uvm (probed on 1.8.0) refuses a
+ * clocked DUT's mapping named anything but `clk`. The domain's name is the DUT's
+ * clock PORT, so it goes to `dut.clock` when that says otherwise. Under a mapping
+ * the one declared clock is `clk`, so every `clock:` that named the domain — an
+ * agent's, a reset-list entry's, a probe's — goes too (each would be refused:
+ * "names clock 'x', which is not a declared clock (clk)"; review finding).
  */
 export function collapseClocks(text: string): string {
   const doc = parse(text);
@@ -3687,15 +3692,41 @@ export function collapseClocks(text: string): string {
     return text;
   }
   const map: Record<string, unknown> = {};
-  const dutClock = doc.getIn(["dut", "clock"]);
+  const dutClock = doc.getIn(["dut", "clock"]) ?? "clk"; // quick-uvm's default port
+  let portName: string | null = null;
+  let domain: string | null = null;
   for (const item of only.items) {
     const key = String(item.key);
-    if (key === "name" && (String(item.value) === dutClock || item.value === "clk")) {
-      continue; // a plain single clock carries no redundant name
+    if (key === "name") {
+      const v = String(isScalar(item.value) ? item.value.value : item.value);
+      domain = v;
+      if (v !== "" && v !== dutClock && isMap(doc.get("dut"))) {
+        portName = v;
+      }
+      continue;
     }
     map[key] = item.value;
   }
   doc.setIn(["clock"], doc.createNode(map));
+  if (portName) {
+    doc.setIn(["dut", "clock"], portName);
+  }
+  if (domain) {
+    const dropClockOf = (path: string[]): void => {
+      const list = doc.getIn(path);
+      if (!isSeq(list)) {
+        return;
+      }
+      for (const entry of list.items) {
+        if (isMap(entry) && entry.get("clock") === domain) {
+          entry.delete("clock");
+        }
+      }
+    };
+    dropClockOf(["agents"]);
+    dropClockOf(["reset"]); // a reset LIST's entries
+    dropClockOf(["probes"]);
+  }
   return serialize(doc);
 }
 
