@@ -1119,6 +1119,16 @@ test("items-unread: a test's num_items next to a library sequence — the defaul
   }
 });
 
+test("a quoted 100 is the default count; a count on a nested sequence is refused", () => {
+  const lib = (seq, test) => check(`dut: { name: d, clock: clk_i, reset: '' }\nagents:\n  - { name: a, ports: { inputs: [ { name: x } ] }, sequences: [ { name: s1 }, ${seq} ] }\ntests:\n  - ${test}\n`);
+  const plain = "{ name: n, kind: nested, steps: [ s1 ] }";
+  assert.deepEqual(only(lib(plain, '{ name: t, num_items: "100", sequence: { agent: a, name: s1 } }'), "items-unread"), []);
+  assert.equal(only(lib(plain, '{ name: t, num_items: "7", sequence: { agent: a, name: s1 } }'), "items-unread").length, 1);
+  const why = (seq) => only(lib(seq, "{ name: t }"), "sequence-unusable").map((f) => f.params.why);
+  assert.deepEqual(why("{ name: n, kind: nested, steps: [ s1 ], count: 5 }"), ["nested-count"]);
+  assert.deepEqual(why("{ name: n, kind: nested, steps: [ s1 ], count: 100 }"), []);
+});
+
 test("port-refused: what a port's direction, or the generated interface, does not allow", () => {
   const found = (side, port) => {
     const r = check(`dut: { name: d, clock: clk_i, reset: '' }\nagents:\n  - { name: a, ports: { ${side}: [ ${port} ] } }\n`);
@@ -1131,6 +1141,8 @@ test("port-refused: what a port's direction, or the generated interface, does no
   assert.deepEqual(found("inouts", "{ name: x, enum: { A: 0 } }").map((f) => f[2]), ["enum"]);
   assert.deepEqual(found("inouts", "{ name: x, struct: [ { name: m } ] }").map((f) => f[2]), ["struct"]);
   assert.deepEqual(found("inouts", "{ name: x, constraint: 'x == 0' }").map((f) => f[2]), ["constraint"]);
+  assert.deepEqual(found("outputs", "{ name: x, constraint: 'x != 0' }"), [["error", "x", "not-random", "'x != 0'"]]);
+  assert.deepEqual(found("inouts", "{ name: x, constraint: 'x_oe == 0', randomize: no }").map((f) => f[2]), ["not-random"]);
   // legal on 1.9.0 (test:e2e asks it)
   assert.deepEqual(found("outputs", "{ name: x, pullup: true }"), []);
   assert.deepEqual(found("inputs", "{ name: x, pullup: no, open_drain: false, enum: { A: 0 }, constraint: 'x != 1' }"), []);

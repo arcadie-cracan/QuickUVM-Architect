@@ -17,7 +17,7 @@ import {
   YAMLMap,
   YAMLSeq,
 } from "yaml";
-import { vipFieldBlocker } from "./benchid";
+import { vipDropped, vipFieldBlocker } from "./benchid";
 import { isSvName, SV_IDENT_RE, SV_KEYWORDS } from "./heuristics";
 import {
   AGENT_FILE_NAMES,
@@ -37,6 +37,7 @@ import {
   type AgentFileName,
   constrainsLine,
   LATENCY_NEEDS_MONITOR,
+  vipForbids,
 } from "./quickuvm";
 // the rule is quickuvm.ts's (the panel uses it too); re-exported for the host and the tests
 export {
@@ -84,6 +85,8 @@ import {
   agentNameVsSequences,
   incrementableFields,
   itemsUnread,
+  no,
+  yes,
   nestableSteps,
   sequencesOf,
   testSequenceBlocker,
@@ -198,7 +201,7 @@ function resetNeedsExternal(doc: Document): boolean {
   return (
     typeof reset === "string" &&
     reset !== "" &&
-    doc.getIn(["dut", "combinational"]) !== true &&
+    !yes(doc.getIn(["dut", "combinational"])) &&
     doc.getIn(["kind"]) !== "selftest" &&
     resetPortAgent(doc) === null &&
     !agentDeclaresPort(doc, reset)
@@ -209,7 +212,7 @@ function resetNeedsExternal(doc: Document): boolean {
  *  the generator's walls, said before the edit instead of at the next generate */
 function externalBlocker(doc: Document): string | null {
   const reset = doc.getIn(["dut", "reset"]);
-  if (doc.getIn(["dut", "combinational"]) === true) {
+  if (yes(doc.getIn(["dut", "combinational"]))) {
     return "a combinational DUT has no reset in QuickUVM (`combinational` and `reset: {external: true}` are mutually exclusive)";
   }
   const viaPort = resetPortAgent(doc);
@@ -1444,6 +1447,31 @@ function compositionMessage(violations: CompositionViolation[]): string {
  * still be edited, and repaired one step at a time.
  */
 function compGuarded(text: string, out: string): string {
+  return vipGuarded(text, compositionGuarded(text, out));
+}
+
+/**
+ * A VIP has no bench layer: a section this edit adds to one is refused (only
+ * what the edit introduces; the kind itself is `kindBlockers`'). NOT a bare
+ * coverage entry, although quick-uvm refuses one there: it is the step the rich
+ * model starts from (`upgradeCoverage`), and a VIP ships that one.
+ */
+function vipGuarded(text: string, out: string): string {
+  if (out === text || !/\bvip\b/.test(out)) {
+    return out;
+  }
+  const [was, now] = [configOf(parse(text)), configOf(parse(out))];
+  if (was.kind === "vip" && now.kind === "vip") {
+    const had = new Set(vipDropped(was));
+    const added = vipDropped(now).find((k) => !had.has(k) && !k.startsWith("analysis.coverage"));
+    if (added) {
+      throw new Error(vipForbids(now, added) ?? added);
+    }
+  }
+  return out;
+}
+
+function compositionGuarded(text: string, out: string): string {
   // the cheap way out: every analysis, agent and bench edit passes through here
   if (out === text || !out.includes("subenvs")) {
     return out;
@@ -1785,7 +1813,14 @@ function dropTestVseqs(doc: Document, removed: ReadonlySet<string>, refusal = ""
  *  exist (original byte-identical text). Only the blocks that THIS
  *  operation emptied are cleaned up — a hand-written `virtual_sequences: [{body: []}]`
  *  stays intact (an empty vseq that did not reference the agent is not deleted). */
-export function removeAgent(text: string, name: string): string {
+export function removeAgent(
+  text: string,
+  name: string,
+  /** `composedChild`: a parent bench composes this block, whose default sequence
+   *  sends the count of the block's first test that starts one (or its first
+   *  test's): it is read there, so it is neither dropped nor refused */
+  opts: { composedChild?: boolean } = {}
+): string {
   const doc = parse(text);
   if (!removeNamedFromSeq(doc, ["agents"], name)) {
     return text; // the agent does not exist -> nothing to do (no cascade)
@@ -1915,7 +1950,7 @@ export function removeAgent(text: string, name: string): string {
   // a virtual sequence that lost its default-sequence steps leaves its tests with
   // no use for a count, and quick-uvm refuses one there — but only a count this
   // removal took the use of (one that had none before is `items-unread`'s)
-  if (vseqChanged && tests) {
+  if (vseqChanged && tests && !opts.composedChild) {
     const was = configOf(parse(text));
     for (const rawT of tests.items) {
       const t = resolvedItem(doc, rawT);
@@ -2784,6 +2819,10 @@ export function setAgentSequenceField(
       break;
     }
     case "count":
+      if (curKind === "nested" && (value === undefined || value === "") && node.has("count")) {
+        node.delete("count"); // one written by hand, which quick-uvm refuses
+        return serialize(doc);
+      }
       if (curKind === "nested") {
         throw new Error(`sequence "${name}" is nested: it has no item count — set it on its steps`);
       }
@@ -2858,7 +2897,11 @@ export interface TestSequenceSel {
 export function setTestSequence(
   text: string,
   test: string,
-  sel: TestSequenceSel | undefined
+  sel: TestSequenceSel | undefined,
+  /** `composedChild`: a parent bench composes this block, whose default sequence
+   *  sends the count of the block's first test that starts one (or its first
+   *  test's): it is read there, so it is neither dropped nor refused */
+  opts: { composedChild?: boolean } = {}
 ): string {
   const doc = parse(text);
   const tests = doc.getIn(["tests"]);
@@ -2917,7 +2960,9 @@ export function setTestSequence(
     node.set("sequence", fresh);
   }
   node.delete("vseq"); // QuickUVM: "set either 'sequence' or 'vseq', not both"
-  dropUnreadItems(doc, node);
+  if (!opts.composedChild) {
+    dropUnreadItems(doc, node);
+  }
   // on a composition, taking a test's choice away may leave it nothing to start
   return compGuarded(text, serialize(doc));
 }
@@ -3280,7 +3325,11 @@ export function setTestField(
   text: string,
   name: string,
   field: TestField,
-  value: string | number | undefined
+  value: string | number | undefined,
+  /** `composedChild`: a parent bench composes this block, whose default sequence
+   *  sends the count of the block's first test that starts one (or its first
+   *  test's): it is read there, so it is neither dropped nor refused */
+  opts: { composedChild?: boolean } = {}
 ): string {
   const doc = parse(text);
   if (field === "seeds" && value !== undefined && value !== "") {
@@ -3297,7 +3346,7 @@ export function setTestField(
         if (value === undefined || value === "" || value === TEST_DEFAULTS[field]) {
           item.delete(field);
         } else {
-          const unread = field === "num_items" ? itemsUnread(configOf(doc), item.toJS(doc)) : null;
+          const unread = field === "num_items" && !opts.composedChild ? itemsUnread(configOf(doc), item.toJS(doc)) : null;
           if (unread) {
             throw new Error(
               `test "${name}" starts no default sequence (it has \`${unread}\`), so quick-uvm refuses \`num_items\` there — ${
@@ -3309,12 +3358,14 @@ export function setTestField(
           if (field === "vseq") {
             // QuickUVM: "set either 'sequence' (single-agent) or 'vseq', not both"
             item.delete("sequence");
-            dropUnreadItems(doc, item);
+            if (!opts.composedChild) {
+              dropUnreadItems(doc, item);
+            }
           }
         }
         // on a composition, taking a test's choice away may leave it nothing to
         // start; next to `replicas` no virtual sequence is started
-        return packagedReplicasGuarded(text, compGuarded(text, serialize(doc)));
+        return packagedReplicasGuarded(text, compGuarded(text, textOrOriginal(text, doc)));
       }
     }
   }
@@ -3409,14 +3460,24 @@ export type PortField =
  * refuses each: `open_drain` anywhere but on an inout (it says how the BENCH
  * drives a shared line), a `pullup` on an input (it is driven at all times; on
  * an output it is a weak 1 on the net), a symbolic type on an inout (the line
- * can read z or x), and a constraint of an inout that names the line.
+ * can read z or x), and a constraint of an inout that names the line — or a
+ * constraint on a field that is not random, from either side.
  */
 function portFieldRefusal(
   kind: "inputs" | "outputs" | "inouts",
   port: string,
   field: PortField,
-  value: string | boolean | Record<string, number> | undefined
+  value: string | boolean | Record<string, number> | undefined,
+  has: YAMLMap
 ): string | null {
+  if (field === "constraint" && value !== undefined && (kind === "outputs" || no(has.get("randomize")))) {
+    return kind === "outputs"
+      ? `port "${port}": an output is sampled, never random — it has no constraint`
+      : `port "${port}" is not randomized (\`randomize: false\`): a constraint has nothing to constrain — randomize it first`;
+  }
+  if (field === "randomize" && value === false && kind !== "outputs" && has.get("constraint")) {
+    return `port "${port}" has a constraint, which needs a random field — remove the constraint first`;
+  }
   if (field === "open_drain" && value === true && kind !== "inouts") {
     return `port "${port}": open drain is how the bench drives a shared line — only an inout port has one`;
   }
@@ -3567,7 +3628,7 @@ export function setAgentPortField(
     value === undefined ||
     value === "" ||
     (typeof value === "object" && Object.keys(value).length === 0);
-  const refused = portFieldRefusal(found.kind, port, field, empty ? undefined : value);
+  const refused = portFieldRefusal(found.kind, port, field, empty ? undefined : value, p);
   if (refused) {
     throw new Error(refused);
   }
@@ -3583,12 +3644,14 @@ export function setAgentPortField(
       p.set("pullup", true); // an open-drain line with no pullup floats to X
     } else {
       p.delete("open_drain");
-      p.delete("pullup");
+      if (found.kind === "inouts") {
+        p.delete("pullup"); // came with it; an output's says what the line reads released
+      }
     }
-    return serialize(doc);
+    return textOrOriginal(text, doc);
   }
   if (field === "pullup") {
-    if (value !== true && p.get("open_drain") === true) {
+    if (value !== true && found.kind === "inouts" && p.get("open_drain") === true) {
       throw new Error(
         `port "${port}" is open-drain: without a pullup the line floats to X when every driver releases — the pullup is not optional here`
       );
@@ -3598,7 +3661,7 @@ export function setAgentPortField(
     } else {
       p.delete("pullup");
     }
-    return serialize(doc);
+    return textOrOriginal(text, doc);
   }
   if (field === "enum" || field === "type") {
     for (const hand of ["packed_dims", "struct"] as const) {
@@ -3627,7 +3690,7 @@ export function setAgentPortField(
         p.set("type", value);
       }
     }
-    return serialize(doc);
+    return textOrOriginal(text, doc);
   }
   if (field === "constraint" && (empty ? !p.has("constraint") : p.get("constraint") === value)) {
     return text;
@@ -3638,7 +3701,7 @@ export function setAgentPortField(
   } else {
     p.set(field, field === "constraint" && typeof value === "string" ? stringNode(value) : value);
   }
-  return serialize(doc);
+  return textOrOriginal(text, doc);
 }
 
 // -------------------------------------- multi-clock domains (docs/07 line 3, P4)
@@ -3681,13 +3744,38 @@ function assertDomainName(what: string, name: unknown): void {
  */
 function firstDomainName(doc: Document): string {
   const port = doc.getIn(["dut", "clock"]);
-  if (configOf(doc).dut?.combinational) {
+  if (yes(configOf(doc).dut?.combinational)) {
     return singleClockName(doc);
   }
   if (typeof port === "string" && port && port !== "clk") {
     return port;
   }
   return isSeq(doc.getIn(["reset"])) ? singleClockName(doc) : "clk";
+}
+
+/**
+ * Keeps the DUT port the SINGLE clock is connected to over an edit that turns the
+ * reset into a list, or back: next to a reset list and with `dut.clock` at its
+ * default the port follows the clock's NAME, next to a mapping it is `dut.clock`
+ * — so the edit moved a named clock to another port of the DUT, without a word
+ * (`.clk(core)` became `.core(core)`; quick-uvm's `dut_clock_ports`). `was` is
+ * `firstDomainName` before the edit. A port `clk` next to a reset list is the
+ * default, which no `dut.clock` can say: there the clock gives its name up.
+ */
+function keepClockPort(doc: Document, was: string): void {
+  const clock = doc.getIn(["clock"]);
+  if (isSeq(clock) || !isMap(doc.getIn(["dut"])) || firstDomainName(doc) === was) {
+    return;
+  }
+  if (was !== "clk") {
+    doc.setIn(["dut", "clock"], was);
+  } else if (isMap(clock)) {
+    retargetClock(doc, singleClockName(doc), "clk");
+    clock.delete("name");
+    if (clock.items.length === 0) {
+      doc.deleteIn(["clock"]);
+    }
+  }
 }
 
 function singleClockName(doc: Document): string {
@@ -3779,10 +3867,21 @@ export function removeClockDomain(text: string, name: string): string {
     throw new Error(`clock domain "${name}" is used by ${users.join(", ")} — reassign first`);
   }
   clock.delete(idx);
+  // a clock the bench drives must be left: a `source: dut` one is an OUTPUT of
+  // the DUT, and quick-uvm refuses it as `dut.clock`, and as the clock the
+  // single reset is released on — the first of the list
+  const at = clock.items.findIndex((d) => isMap(d) && typeof d.get("name") === "string" && d.get("source") !== "dut");
+  if (at < 0) {
+    throw new Error(`"${name}" is the only clock the bench drives — the ones left are the DUT's outputs`);
+  }
+  const driven = clock.items[at] as YAMLMap;
+  if (at > 0 && idx === 0 && !isSeq(doc.getIn(["reset"]))) {
+    clock.items.splice(at, 1);
+    clock.items.unshift(driven);
+  }
   // `dut.clock` must name one of the listed clocks (quick-uvm 1.9.0)
   if (doc.getIn(["dut", "clock"]) === name) {
-    const left = clock.items.find((d) => isMap(d) && typeof d.get("name") === "string");
-    doc.setIn(["dut", "clock"], (left as YAMLMap | undefined)?.get("name") ?? "clk");
+    doc.setIn(["dut", "clock"], driven.get("name"));
   }
   return serialize(doc);
 }
@@ -3841,7 +3940,7 @@ export function setClockDomainField(
       }
     }
   }
-  return serialize(doc);
+  return textOrOriginal(text, doc);
 }
 
 /**
@@ -3961,7 +4060,9 @@ export function addResetDomain(text: string, name: string): string {
   for (const item of seq.items) {
     (item as YAMLMap).flow = true;
   }
+  const port = firstDomainName(doc);
   doc.setIn(["reset"], seq);
+  keepClockPort(doc, port);
   // `dut.reset` now selects a DOMAIN; it already reads `firstName`, so the binding
   // survives the mode switch unchanged
   return compGuarded(text, serialize(doc));
@@ -3998,7 +4099,9 @@ export function resetAsList(text: string): string {
   }
   const seq = doc.createNode([first]) as YAMLSeq;
   (seq.items[0] as YAMLMap).flow = true;
+  const port = firstDomainName(doc);
   doc.setIn(["reset"], seq);
+  keepClockPort(doc, port);
   return compGuarded(text, serialize(doc));
 }
 
@@ -4206,11 +4309,13 @@ export function collapseResets(text: string): string {
   if (resetNeedsExternal(doc)) {
     map.external = true;
   }
+  const port = firstDomainName(doc);
   if (Object.keys(map).length) {
     doc.setIn(["reset"], doc.createNode(map));
   } else {
     doc.deleteIn(["reset"]);
   }
+  keepClockPort(doc, port);
   return serialize(doc);
 }
 
@@ -4777,6 +4882,9 @@ export function ignorePorts(text: string, ports: string[]): string {
     throw new Error("a VIP has no port waiver: it connects no DUT — waive the port in the consuming bench");
   }
   const current = readIgnored(doc);
+  if (ports.every((p) => current.includes(p))) {
+    return text;
+  }
   const merged = [...new Set([...current, ...ports])].sort();
   writeIgnored(doc, merged);
   return serialize(doc);

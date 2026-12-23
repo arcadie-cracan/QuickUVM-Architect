@@ -14,7 +14,7 @@ import type {
   WebviewMessage,
 } from "../protocol";
 import type { ElementCard, GenerateStatus, Proposal, ProposalApply, ProposalSet, SidecarData, SidecarNode, StatusDeco, UiConfig, XprobeTarget } from "../protocol";
-import { compositionForbids, setGeneratorVersion } from "../quickuvm";
+import { compositionForbids, setGeneratorVersion, vipForbids } from "../quickuvm";
 import { probeIds, ProbeViewCtx, remapSelection } from "../locmap";
 import { ElementStatus, statusIdsRtl, statusIdsTb } from "../status";
 import { alignSnap, AlignPt, AlignSnap, centerChipSigns, drawSchematic, Flip, layoutSchematic, pinTipOffsets, portLabelText, routeEdges } from "./schematic";
@@ -4948,14 +4948,19 @@ function nodeToolsFor(id: string): NodeTool[] {
   // a composition's top wires no collector (the host would refuse it): the
   // tool is not drawn there — the Properties panel says why
   const coverage = compositionForbids(state.config, "coverage") === null;
+  const scoreboard = vipForbids(state.config, "analysis.scoreboards") === null;
   if (n.kind === "tbagent") {
     const agent = n.label;
     return [
-      {
-        label: "+ scoreboard",
-        title: `Add a scoreboard fed by ${agent}`,
-        run: () => postAction("addScoreboard", { source: agent }),
-      },
+      ...(scoreboard
+        ? [
+            {
+              label: "+ scoreboard",
+              title: `Add a scoreboard fed by ${agent}`,
+              run: () => postAction("addScoreboard", { source: agent }),
+            },
+          ]
+        : []),
       ...(coverage
         ? [
             {

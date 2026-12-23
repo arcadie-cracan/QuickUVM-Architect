@@ -1964,7 +1964,15 @@ endpackage
     // the only coverage a VIP accepts is a rich model on the agent it ships (a 1-bit
     // field: a wider coverpoint needs explicit bins)
     (t) => ops.upgradeCoverage(ops.addCoverage(t, "rsp"), "rsp", "out_valid"),
-    (t, plan) => ops.upgradeCoverage(ops.addCoverageKeeping(t, "rsp", plan), "rsp", "out_valid"),
+    // (the mutation refuses to declare a scoreboard on a VIP; written with the
+    // kind hidden, the generator is still asked)
+    (t, plan) => {
+      assert.throws(() => ops.addCoverageKeeping(t, "rsp", plan), /not on a VIP/);
+      const hidden = t.replace(/^kind: vip$/m, "zz_kind: vip");
+      assert.notEqual(hidden, t, "the vip fixture has no `kind: vip` line");
+      const kept = ops.upgradeCoverage(ops.addCoverageKeeping(hidden, "rsp", plan), "rsp", "out_valid");
+      return kept.replace(/^zz_kind: vip$/m, "kind: vip");
+    },
     /kind: vip/,
     [["the scoreboard sbd", /\bsbd\b/, null]]
   );
@@ -3907,7 +3915,8 @@ endpackage
     const d = mkdtempSync(join(tmpdir(), "quickuvm-e2e-190-"));
     writeFileSync(join(d, "pipe.quickuvm.yaml"), text);
     const r = quickUvm(["generate", "-c", join(d, "pipe.quickuvm.yaml"), "-o", join(d, "tb")], d);
-    return { status: r.status, out: (r.stdout ?? "") + (r.stderr ?? "") };
+    const top = join(d, "tb", "tb_top.sv");
+    return { status: r.status, out: (r.stdout ?? "") + (r.stderr ?? ""), top: existsSync(top) ? readFileSync(top, "utf8") : "" };
   };
   let base = ops.setDut(ops.newConfigText("pipe"), { module: "pipe", clock: "clk_i", reset: "rst_n", resetActiveLow: true, combinational: false });
   base = ops.createAgent(base, { name: "a", inputs: [{ name: "d_a", width: 8 }], outputs: [{ name: "q_a", width: 8 }], inouts: [{ name: "sd", width: 4 }] });
@@ -3992,6 +4001,58 @@ endpackage
   generates("no reset", noReset);
   refusedFor("a polarity without a reset", edit(noReset, (d) => { d.reset = { active_low: false }; }), /active_low/);
   assert.throws(() => ops.setResetDomainField(noReset, "rst_n", "active_low", false), /no polarity/);
+
+  // --- from the review of the walls: each was written without a word
+  // (8) a constraint on a field that is not random, from either side
+  refusedFor("a constraint with randomize: false on an inout", port("inouts", { constraint: "sd_oe == 0", randomize: false }), /randomize=false/);
+  assert.deepEqual(flagged(port("inouts", { constraint: "sd_oe == 0", randomize: false })), ["not-random"]);
+  refusedFor("a constraint on an output", port("outputs", { constraint: "q_a != 0" }), /outputs are sampled/);
+  assert.deepEqual(flagged(port("outputs", { constraint: "q_a != 0" })), ["not-random"]);
+  // open drain taken off an output keeps its pullup, as quick-uvm advises
+  const drained = port("outputs", { open_drain: true, pullup: true });
+  refusedFor("open drain on an output", drained, /open_drain/);
+  generates("the same output, open drain taken off", ops.setAgentPortField(drained, "a", "q_a", "open_drain", false));
+
+  // (9) the DUT port of a NAMED single clock survives a reset list, and back
+  const clockPorts = (what, text) => {
+    const r = askGen(text);
+    assert.equal(r.status, 0, `${what}:\n${r.out.slice(-600)}`);
+    const inst = r.top.slice(r.top.search(/\bpipe\b[^;]*\bdut_inst\b/));
+    return [...inst.slice(0, inst.indexOf(");")).matchAll(/\.(\w+)\s*\(\s*(\w+)\s*\)/g)].filter((m) => !/rst|por/.test(m[1])).map((m) => m[1]);
+  };
+  const named = edit(solo, (d) => { delete d.dut.clock; d.clock = { name: "core" }; });
+  assert.deepEqual(clockPorts("a named clock", named), ["clk"]);
+  assert.deepEqual(clockPorts("... with a second reset", ops.addResetDomain(named, "por_n")), ["clk"]);
+  assert.deepEqual(clockPorts("... with the reset as a list", ops.resetAsList(named)), ["clk"]);
+  const byName = edit(ops.resetAsList(solo), (d) => { delete d.dut.clock; d.clock = { name: "sysclk" }; });
+  assert.deepEqual(clockPorts("a clock whose name is the port (a reset list)", byName), ["sysclk"]);
+  assert.deepEqual(clockPorts("... and back to a single reset", ops.collapseResets(byName)), ["sysclk"]);
+
+  // (10) the DUT's clock domain removed next to one the DUT drives
+  const observed = edit(solo, (d) => {
+    d.clock = [{ name: "clk_i" }, { name: "sck", source: "dut" }, { name: "clk_b" }];
+    d.agents[0].clock = "clk_b";
+  });
+  generates("an observed clock", observed);
+  generates("dut.clock's domain removed", ops.removeClockDomain(observed, "clk_i"));
+
+  // (11) the YAML 1.1 forms of `combinational`
+  const comb = edit(ops.resetAsList(solo), (d) => { d.dut.combinational = true; }).replace("combinational: true", "combinational: yes");
+  generates("combinational: yes, back to a single reset", ops.collapseResets(comb));
+  const clocked = edit(solo, (d) => { d.clock = { name: "core" }; d.dut.combinational = false; }).replace("combinational: false", "combinational: no");
+  generates("combinational: no, a second clock", ops.addClockDomain(clocked, "clk_b"));
+
+  // (12) the bench's sections on a VIP; a nested sequence's count; a quoted 100
+  refusedFor("a test on a VIP", edit(vip, (d) => { d.tests = [{ name: "smoke" }]; }), /tests/);
+  refusedFor("a probe on a VIP", edit(vip, (d) => { d.probes = [{ name: "p", path: "u.x" }]; }), /probes/);
+  assert.throws(() => ops.addTest(vip, "smoke"), /not on a VIP/);
+  assert.throws(() => ops.addProbe(vip, { name: "p", path: "u.x", width: 1 }), /not on a VIP/);
+  const nested = ops.addAgentSequence(ops.addAgentSequence(solo, "a", { name: "s1", kind: "random" }), "a", { name: "nst", kind: "nested", steps: ["s1"] });
+  const counted = edit(nested, (d) => { d.agents[0].sequences[1].count = 5; });
+  refusedFor("a count on a nested sequence", counted, /no item count/);
+  generates("the count taken away", ops.setAgentSequenceField(counted, "a", "nst", "count", ""));
+  generates("num_items: \"100\" on a test that runs a library sequence",
+    edit(nested, (d) => { d.tests = [{ name: "t1", num_items: "100", sequence: { agent: "a", name: "s1" } }]; }));
 
   // (7) reserved words, in names an identifier check lets through
   for (const word of ["small", "checker"]) {

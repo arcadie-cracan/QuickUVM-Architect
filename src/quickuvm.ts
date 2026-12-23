@@ -856,6 +856,26 @@ const COMPOSITION_WHY: Record<CompositionViolation["kind"], string> = {
     "a composition is generated into one folder and compiled into one name space: the virtual sequence needs a name no other generated file has",
 };
 
+/** the bench-layer key a thing of this kind is written in, which a VIP cannot
+ *  have — not coverage: a VIP ships a rich model, which starts as a bare entry */
+const VIP_KEY: Partial<Record<CompositionViolation["kind"], string>> = {
+  probe: "probes",
+  regress: "regress",
+  "register-model": "register_model",
+};
+
+/**
+ * Why a section of the bench layer is not offered on a `kind: vip`, or null: a
+ * VIP is agent packages and a manifest, and quick-uvm refuses the sections it
+ * would drop (`vipDropped` in `src/benchid.ts`; `compGuarded` in `src/yamlops.ts`
+ * is the mutations' side).
+ */
+export function vipForbids(config: QuvmConfig | null | undefined, key: string): string | null {
+  return config?.kind === "vip"
+    ? `not on a VIP — it is agent packages and a manifest, and quick-uvm refuses \`${key}\` there: write it in the consuming bench`
+    : null;
+}
+
 /**
  * Why the panel does not OFFER a gesture that would put a thing of this kind
  * on the bench's top — the bench is a composition, and the mutation behind the
@@ -869,6 +889,11 @@ export function compositionForbids(
   config: QuvmConfig | null | undefined,
   kind: CompositionViolation["kind"]
 ): string | null {
+  const vip = VIP_KEY[kind];
+  const onVip = vip ? vipForbids(config, vip) : null;
+  if (onVip) {
+    return onVip;
+  }
   const subenvs: unknown = config?.subenvs;
   if (!Array.isArray(subenvs) || subenvs.length === 0) {
     return null;
@@ -1336,8 +1361,10 @@ export interface PortRefusal {
   side: "inputs" | "outputs" | "inouts";
   portIndex: number;
   port: string;
-  /** the key at fault; `name` where the generated interface has that name */
-  key: "name" | "open_drain" | "pullup" | "enum" | "type" | "struct" | "constraint";
+  /** the key at fault; `name` where the generated interface has that name,
+   *  `constraint` for one over an inout's line, `not-random` for one on a field
+   *  that is not randomized (an output, or `randomize: false`) */
+  key: "name" | "open_drain" | "pullup" | "enum" | "type" | "struct" | "constraint" | "not-random";
 }
 
 /**
@@ -1372,6 +1399,9 @@ export function portRefusals(config: QuvmConfig | null | undefined): PortRefusal
         }
         if (side === "inputs" && yes(p.pullup)) {
           add("pullup");
+        }
+        if (p.constraint && (side === "outputs" || no(p.randomize))) {
+          add("not-random");
         }
         if (side === "inouts") {
           for (const key of ["enum", "type", "struct"] as const) {

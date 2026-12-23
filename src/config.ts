@@ -24,7 +24,7 @@ import { QuvmConfig } from "./quickuvm";
 import { docParseError, parseQuvm, type QuvmParseError } from "./yamlops";
 import { isComposedChild, newConfigText, topConfigPaths } from "./yamlops";
 import { enumClashes, replicatedAgents } from "./quickuvm";
-import { itemsUnread } from "./sequences";
+import { refusedItems } from "./sequences";
 
 // re-export: the width quick-fix code lives in the pure core
 export { WIDTH_CODE } from "./configcheck";
@@ -484,7 +484,7 @@ export class ConfigService implements vscode.Disposable {
         // two rules quick-uvm asks of a bench of its own only (1.9.0)
         passiveResetAgent(this.current) !== null ||
         (Array.isArray(this.current.tests) ? this.current.tests : []).some(
-          (t) => (t?.num_items ?? 100) !== 100 && itemsUnread(this.current, t) !== null
+          (t) => refusedItems(this.current, t) !== null
         )
       ) {
         composedChild = await this.referencedByAnotherConfig(doc.uri);
@@ -771,6 +771,12 @@ function findingMessage(f: Finding): string {
             port,
             String(p.agent)
           );
+        case "not-random":
+          return vscode.l10n.t(
+            'Port "{0}" of agent "{1}" has a constraint and is not randomized (an output is sampled; `randomize: false`) — quick-uvm refuses it. Remove the constraint, or randomize the port.',
+            port,
+            String(p.agent)
+          );
         case "constraint":
           return vscode.l10n.t(
             'The constraint of the inout port "{0}" of agent "{1}" names the line itself, which is sampled, not random — quick-uvm refuses it. Constrain `{0}_o` (the value driven) or `{0}_oe` (whether it is driven).',
@@ -815,6 +821,8 @@ function findingMessage(f: Finding): string {
             );
           case "count-on-nested":
             return vscode.l10n.t("a nested sequence has no item count to override");
+          case "nested-count":
+            return vscode.l10n.t("a nested sequence runs its steps once and has no item count — set it on its steps");
           case "field":
             return vscode.l10n.t(
               'it steps "{0}", which is not a plain, randomizable input port without enum or constraint',

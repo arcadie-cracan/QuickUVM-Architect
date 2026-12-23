@@ -403,5 +403,7 @@
   "Port \"{0}\" of agent \"{1}\" sets `pullup`, and an input of the DUT is driven at all times — quick-uvm refuses it. Remove the key.": "Portul „{0}” al agentului „{1}” are `pullup`, iar o intrare a DUT-ului este comandată tot timpul — quick-uvm îl refuză. Șterge cheia.",
   "The constraint of the inout port \"{0}\" of agent \"{1}\" names the line itself, which is sampled, not random — quick-uvm refuses it. Constrain `{0}_o` (the value driven) or `{0}_oe` (whether it is driven).": "Constrângerea portului inout „{0}” al agentului „{1}” numește chiar linia, care e eșantionată, nu aleatoare — quick-uvm o refuză. Constrânge `{0}_o` (valoarea comandată) sau `{0}_oe` (dacă e comandată).",
   "Port \"{0}\" of agent \"{1}\" sets `{2}` — {3}, and quick-uvm refuses a symbolic type there. Remove the key.": "Portul „{0}” al agentului „{1}” are `{2}` — {3}, iar quick-uvm refuză acolo un tip simbolic. Șterge cheia.",
-  "{0} (the generated interface has that name already)": "{0} (interfața generată are deja acest nume)"
+  "{0} (the generated interface has that name already)": "{0} (interfața generată are deja acest nume)",
+  "Port \"{0}\" of agent \"{1}\" has a constraint and is not randomized (an output is sampled; `randomize: false`) — quick-uvm refuses it. Remove the constraint, or randomize the port.": "Portul „{0}” al agentului „{1}” are o constrângere și nu e aleator (o ieșire e eșantionată; `randomize: false`) — quick-uvm îl refuză. Șterge constrângerea sau fă portul aleator.",
+  "a nested sequence runs its steps once and has no item count — set it on its steps": "o secvență imbricată își rulează pașii o dată și nu are număr de tranzacții — scrie-l la pașii ei"
 }

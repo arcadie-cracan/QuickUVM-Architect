@@ -176,11 +176,18 @@ test("items-unread, dut-clock-unlisted, a reset only passive agents declare (qui
   assert.match(rst[0].message, /every agent is passive/);
 });
 
+test("sequence-unusable: a nested sequence's count is dropped by its editor's gesture", () => {
+  const [d] = decosFromFindings([F("sequence-unusable", "error", { what: "sequence", owner: "n", agent: "a", sequence: "n", why: "nested-count" })]);
+  assert.match(d.message, /set it on its steps/);
+  assert.deepEqual(d.fixes.map((x) => [x.action, x.args]), [["editSequence", { op: "set", agent: "a", name: "n", field: "count", value: "" }]]);
+});
+
 test("port-refused: on the pin and the agent's box; the key's removal, where the port editor has it", () => {
   const at = (key) => decosFromFindings([F("port-refused", "error", { agent: "a", port: "x", key, side: "inputs" })]);
   assert.deepEqual(at("pullup").map((d) => d.scope), ["port", "agent"]);
   assert.deepEqual(at("pullup")[0].fixes.map((x) => [x.action, x.args]), [["editAgentPort", { agent: "a", port: "x", field: "pullup", value: "" }]]);
   assert.match(at("constraint")[0].message, /constrain x_o or x_oe/);
+  assert.deepEqual(at("not-random")[0].fixes[0].args.field, "constraint");
   for (const key of ["name", "struct"]) {
     assert.deepEqual(at(key)[0].fixes, [], key);
   }

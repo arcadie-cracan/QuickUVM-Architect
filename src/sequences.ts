@@ -272,6 +272,13 @@ export function itemsUnread(config: QuvmConfig, test: unknown): "sequence" | "vs
   return body.length > 0 && library ? "vseq" : null;
 }
 
+/** `itemsUnread` of a test that HAS a count quick-uvm refuses there: 100, the
+ *  default, is let through however it is written */
+export function refusedItems(config: QuvmConfig, test: unknown): "sequence" | "vseq" | null {
+  const count = (test as { num_items?: unknown } | null | undefined)?.num_items;
+  return count === undefined || count === null || Number(count) === 100 ? null : itemsUnread(config, test);
+}
+
 /** the classes QuickUVM generates for an agent, by name: `<agent>_seq` (the
  *  default sequence), the components, the package — a library sequence cannot
  *  take one of these names, and an agent cannot take a name that makes one of
@@ -331,7 +338,8 @@ export interface SequenceIssue {
     | "count-on-nested"
     | "field"
     | "step"
-    | "no-steps";
+    | "no-steps"
+    | "nested-count";
   /** `field`: the field; `step`: the step */
   detail?: string;
   /** `what: "vseq"`: the index of the step in the virtual sequence's body */
@@ -384,6 +392,9 @@ export function sequenceIssues(config: {
         const steps = list(s.steps).map(str);
         if (!steps.length) {
           out.push({ ...base, why: "no-steps" });
+        }
+        if (s.count !== undefined && s.count !== null && Number(s.count) !== SEQUENCE_DEFAULT_COUNT) {
+          out.push({ ...base, why: "nested-count" });
         }
         const plain = nestableSteps(agent, name);
         const bad = steps.find((st) => !plain.includes(st));

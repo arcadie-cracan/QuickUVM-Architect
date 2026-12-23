@@ -29,7 +29,7 @@ import {
   sharedAgentNames,
 } from "./quickuvm";
 import type { QuvmConfig } from "./quickuvm";
-import { itemsUnread, no, sequenceIssues } from "./sequences";
+import { no, refusedItems, sequenceIssues } from "./sequences";
 
 /** the prefix of the diagnostic code that carries the width quick-fix */
 export const WIDTH_CODE = "quickuvm.width";
@@ -446,7 +446,7 @@ export function checkConfig(
     });
   }
   (!usesMerge && Array.isArray(cfg.tests) ? cfg.tests : []).forEach((t, i) => {
-    const by = t?.name && (t.num_items ?? 100) !== 100 ? itemsUnread(cfg, t) : null;
+    const by = t?.name ? refusedItems(cfg, t) : null;
     if (by) {
       findings.push({
         kind: "items-unread",
@@ -460,7 +460,7 @@ export function checkConfig(
     const path = ["agents", p.agentIndex, "ports", p.side, p.portIndex];
     findings.push({
       kind: "port-refused",
-      span: spanOf(ydoc.getIn([...path, p.key], true)) ?? spanOf(ydoc.getIn(path, true)) ?? spanOf(ydoc.getIn(["agents", p.agentIndex], true)),
+      span: spanOf(ydoc.getIn([...path, p.key === "not-random" ? "constraint" : p.key], true)) ?? spanOf(ydoc.getIn(path, true)) ?? spanOf(ydoc.getIn(["agents", p.agentIndex], true)),
       severity: "error",
       params: { agent: p.agent, port: p.port, key: p.key, side: p.side },
     });

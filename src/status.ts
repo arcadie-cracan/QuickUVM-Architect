@@ -158,11 +158,14 @@ export function decosFromFindings(
       }
       case "port-refused": {
         const key = String(f.params.key);
+        const field = key === "not-random" ? "constraint" : key;
         const why =
           key === "name"
             ? "the generated interface has that name already"
             : key === "open_drain"
               ? "open_drain is only for an inout"
+              : key === "not-random"
+                ? "it has a constraint and is not randomized"
               : key === "pullup"
                 ? "an input is driven at all times, a pullup has no use"
                 : key === "constraint"
@@ -172,7 +175,7 @@ export function decosFromFindings(
         // the port editor's own reset; a name and a hand-written struct have none
         const fixes: StatusFix[] =
           agent && key !== "name" && key !== "struct"
-            ? [{ label: `Remove ${key} from "${port}"`, action: "editAgentPort", args: { agent, port, field: key, value: "" } }]
+            ? [{ label: `Remove ${field} from "${port}"`, action: "editAgentPort", args: { agent, port, field, value: "" } }]
             : [];
         out.push({ scope: "port", port, severity: f.severity, message: msg, fixes });
         if (agent) {
@@ -221,6 +224,8 @@ export function decosFromFindings(
                   ? "a responder's sequencer is owned by its responder sequence"
                   : why === "multi-instance"
                     ? "a replicated or multi-instance agent runs its default sequence on every instance"
+                    : why === "nested-count"
+                      ? "a nested sequence runs its steps once and has no item count — set it on its steps"
                     : why === "count-on-nested"
                       ? "a nested sequence has no item count to override"
                       : why === "field"
@@ -238,7 +243,15 @@ export function decosFromFindings(
         // a test goes back to the default sequence with the gesture of its row
         // (a count on a nested sequence: only the count is wrong, only it goes)
         const fixes: StatusFix[] =
-          what !== "test"
+          why === "nested-count"
+            ? [
+                {
+                  label: `Drop the item count of "${owner}"`,
+                  action: "editSequence",
+                  args: { op: "set", agent, name: owner, field: "count", value: "" },
+                },
+              ]
+            : what !== "test"
             ? []
             : why === "count-on-nested"
               ? [

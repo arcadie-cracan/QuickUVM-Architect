@@ -153,7 +153,8 @@ confirmation) adds its messages here as well, at implementation time.
   by hand is the finding `items-unread` (an error on Env and in Problems, with
   `Remove num_items from "<test>"`; a warning without a repair in a block another
   configuration composes, which is generated there, may well send that count, and
-  is refused only as a bench of its own). Not judged:
+  is refused only as a bench of its own — there the gestures keep the count too).
+  Not judged:
   a step on a VIP agent or on a name the file does not declare, and a bench with
   a replicated or multi-instance agent. On a responder-only bench, and since
   1.9.0 on one whose agents are all passive, every row says the count is how
@@ -169,16 +170,19 @@ confirmation) adds its messages here as well, at implementation time.
   `dut.clock` is one of the domains; the first domain of a new list takes the
   DUT's clock port's name, a rename carries `dut.clock` and every `clock:` that
   named the domain (agents, reset entries, probes), a removal is refused while
-  one of the three uses it and otherwise moves `dut.clock` to the first domain
-  left; a `dut.clock` outside the list is `dut-clock-unlisted` (on the pin and
+  one of the three uses it, or while no clock the bench drives would be left, and
+  otherwise moves `dut.clock` to the first such domain; turning the reset into a
+  list, or back, keeps the DUT port of a named single clock; a `dut.clock` outside the list is `dut-clock-unlisted` (on the pin and
   on Env, no repair: which side is wrong is the user's). *Ports*: no agent port
   is named `clk` or `cb1`; an inout has no Enum, and its constraint is over
   `<port>_o` / `<port>_oe`, not the line; open drain is an inout's, a pullup not
-  an input's; written by hand each is `port-refused` (an error on the pin and on
+  an input's; a constraint is on a random field (no output, no `randomize:
+  false`); written by hand each is `port-refused` (an error on the pin and on
   the agent's box, with the key's removal as the repair, a name apart). *Replicas and virtual sequences* exclude each other
   (`replicasRefusal`, `vseqForbids`). *A VIP* takes no `top_name`, no
-  `auto_virtual_sequences: false`, no `sim`, no `dut.unverified_ports`
-  (`kindBlockers`, `vipFieldBlocker`, `ignorePorts`); written by hand they are the
+  `auto_virtual_sequences: false`, no `sim`, no `dut.unverified_ports`,
+  no test, probe, scoreboard, virtual sequence, regression or register model
+  (`vipDropped`: the mutations refuse to add one, the panel's buttons say why); written by hand they are the
   generator's refusal, not a finding, as is a polarity without a reset (the Resets
   section offers to remove that one). *A reset only passive agents declare* is
   `reset-undriven` with its own message (not in a composed block, where another

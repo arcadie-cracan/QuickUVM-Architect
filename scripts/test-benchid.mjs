@@ -155,4 +155,15 @@ test("kindBlockers / vipFieldBlocker: what quick-uvm 1.9.0 refuses on a VIP besi
   assert.equal(vipFieldBlocker(bench(), "top_name", "my_top"), null);
 });
 
+test("kindBlockers / vipFieldBlocker: YAML 1.1 booleans, and never throw on a half-typed file", () => {
+  assert.match(kindBlockers(bench({ layout: "packaged", auto_virtual_sequences: "no" }), "vip").join(), /auto_virtual_sequences/);
+  for (const junk of [5, null, "x", [null], [5], {}]) {
+    const cfg = { layout: "packaged", kind: "vip", auto_virtual_sequences: false };
+    for (const key of ["agents", "tests", "probes", "subenvs", "connections", "virtual_sequences", "analysis", "dut"]) {
+      assert.doesNotThrow(() => kindBlockers({ ...cfg, [key]: junk }, "vip"), `${key}: ${JSON.stringify(junk)}`);
+      assert.doesNotThrow(() => vipFieldBlocker({ ...cfg, [key]: junk }, "auto_virtual_sequences", false));
+    }
+  }
+});
+
 console.log(`\ntest-benchid: ${passed} tests passed.`);

@@ -4427,6 +4427,91 @@ test("replicas and a virtual sequence are refused together, from both sides", ()
   assert.equal(ops.vseqForbids(null), null);
 });
 
+/** `b190` with its `clock:` (and `tests:`) written by hand instead */
+const b190with = (dut, extra) => {
+  const doc = YAML.parse(b190(dut));
+  delete doc.clock;
+  delete doc.tests;
+  return YAML.stringify(doc) + extra;
+};
+
+test("review of D34: a composed block keeps the count its parent sends", () => {
+  let t = ops.addAgentSequence(b190(), "cmd", { name: "burst", kind: "random", count: 4 });
+  t = ops.setTestField(ops.addTest(t, "t1"), "t1", "num_items", 20);
+  const of = (text) => ops.parseQuvm(text).tests.find((x) => x.name === "t1");
+  const composed = { composedChild: true };
+  const sel = ops.setTestSequence(t, "t1", { agent: "cmd", name: "burst" }, composed);
+  assert.equal(of(sel).num_items, 20);
+  assert.equal(of(ops.setTestField(sel, "t1", "num_items", 30, composed)).num_items, 30, "read by the parent's bench");
+  const v = ops.addVirtualSequence(t, { name: "v", mode: "sequential", steps: [{ agent: "cmd", sequence: "burst" }, { agent: "rsp", sequence: "rsp_seq" }] });
+  const viaV = ops.setTestField(v, "t1", "vseq", "v", composed);
+  assert.equal(of(ops.removeAgent(viaV, "rsp", composed)).num_items, 20);
+  assert.equal(of(ops.removeAgent(viaV, "rsp")).num_items, undefined);
+});
+
+test("review of D34: the DUT's clock port survives a change of the reset's shape", () => {
+  const of = (text) => { const c = ops.parseQuvm(text); return [c.dut.clock, c.clock]; };
+  const core = b190with({ clock: "clk" }, "clock: { name: core, period: 5 } # sys\n");
+  for (const listed of [ops.addResetDomain(core, "por_n"), ops.resetAsList(core)]) {
+    assert.deepEqual(of(listed), ["clk", { period: 5 }], "a port `clk` cannot be said next to a list: the name goes");
+  }
+  const port = b190with({ clock: "clk_i" }, "clock: { name: core }\n");
+  assert.deepEqual(of(ops.addResetDomain(port, "por_n")), ["clk_i", { name: "core" }], "a written port stands");
+  const byName = ops.resetAsList(b190with({ clock: "clk" }, "")) + "clock: { name: sysclk }\n";
+  assert.deepEqual(of(ops.collapseResets(byName)), ["sysclk", { name: "sysclk" }]);
+});
+
+test("review of D34: removeClockDomain leaves a clock the bench drives", () => {
+  const three = b190with({}, "clock:\n  - { name: clk_i }\n  - { name: sck, source: dut }\n  - { name: clk_b }\n");
+  const c = ops.parseQuvm(ops.removeClockDomain(three, "clk_i"));
+  assert.equal(c.dut.clock, "clk_b");
+  assert.deepEqual(c.clock.map((x) => x.name), ["clk_b", "sck"], "the single reset is released on the first one");
+  const two = b190with({}, "clock:\n  - { name: clk_i }\n  - { name: sck, source: dut }\n");
+  assert.throws(() => ops.removeClockDomain(two, "clk_i"), /only clock the bench drives/);
+});
+
+test("review of D34: a constraint needs a random field; an output keeps its pullup; combinational in YAML 1.1", () => {
+  const con = ops.setAgentPortField(b190(), "cmd", "din", "constraint", "din != 0");
+  assert.throws(() => ops.setAgentPortField(con, "cmd", "din", "randomize", false), /remove the constraint first/);
+  const fixed = ops.setAgentPortField(b190(), "cmd", "din", "randomize", false);
+  assert.throws(() => ops.setAgentPortField(fixed, "cmd", "din", "constraint", "din != 0"), /randomize it first/);
+  assert.throws(() => ops.setAgentPortField(b190(), "cmd", "q", "constraint", "q != 0"), /an output is sampled/);
+  const hand = YAML.parse(b190());
+  Object.assign(hand.agents[0].ports.outputs[0], { open_drain: true, pullup: true });
+  const out = YAML.stringify(hand);
+  const q = (text) => ops.parseQuvm(text).agents[0].ports.outputs[0];
+  assert.equal(q(out).open_drain, true);
+  assert.deepEqual([q(ops.setAgentPortField(out, "cmd", "q", "open_drain", false))].map((p) => [p.open_drain, p.pullup]), [[undefined, true]]);
+  assert.equal(q(ops.setAgentPortField(out, "cmd", "q", "pullup", false)).pullup, undefined, "not open drain's on an output");
+  const yes = ops.resetAsList(b190()).replace("clock: clk_i", "clock: clk_i\n  combinational: yes");
+  assert.equal(ops.parseQuvm(yes).dut.combinational, "yes");
+  assert.equal(ops.parseQuvm(ops.collapseResets(yes)).reset?.external, undefined);
+});
+
+test("review of D34: the bench's sections are not added to a VIP; a nested count is taken away; no phantom edits", () => {
+  const vip = "kind: vip\nlayout: packaged\n" + b190().replace(/\ntests:[\s\S]*?(?=\n\S|$)/, "");
+  assert.throws(() => ops.addTest(vip, "smoke"), /not on a VIP.*`tests`/);
+  assert.throws(() => ops.addProbe(vip, { name: "p", path: "u.x", width: 1 }), /not on a VIP.*`probes`/);
+  assert.throws(() => ops.addRegress(vip), /not on a VIP/);
+  // the bare collector is the step the rich model starts from, and a VIP ships that
+  assert.deepEqual(ops.parseQuvm(ops.addCoverage(vip, "cmd")).analysis.coverage, ["cmd"]);
+  assert.equal(ops.compositionForbids(ops.parseQuvm(vip), "coverage"), null);
+  assert.match(ops.compositionForbids(ops.parseQuvm(vip), "probe"), /not on a VIP/);
+  const had = vip + "probes:\n  - { name: a, path: u.a }\n";
+  assert.equal(ops.parseQuvm(ops.addProbe(had, { name: "b", path: "u.b", width: 1 })).probes.length, 2, "judged by what an edit introduces");
+  let n = ops.addAgentSequence(b190(), "cmd", { name: "s1", kind: "random" });
+  n = ops.addAgentSequence(n, "cmd", { name: "nst", kind: "nested", steps: ["s1"] }).replace("name: nst,", "name: nst, count: 5,");
+  const nst = (text) => ops.parseQuvm(text).agents[0].sequences[1];
+  assert.equal(nst(n).count, 5);
+  assert.equal(nst(ops.setAgentSequenceField(n, "cmd", "nst", "count", "")).count, undefined);
+  assert.throws(() => ops.setAgentSequenceField(n, "cmd", "nst", "count", 6), /has no item count/);
+  // hand-spaced text: a value the key already has writes nothing
+  const hand = b190with({ clock: "ca" }, "clock:\n  - {name: ca,   period: 5}\n  - {name: cb}\ntests:\n  - {name: t9,   num_items: 7}\n");
+  assert.equal(ops.setTestField(hand, "t9", "num_items", 7), hand);
+  assert.equal(ops.setClockDomainField(hand, "ca", "name", "ca"), hand);
+  assert.equal(ops.setClockDomainField(hand, "ca", "period", 5), hand);
+});
+
 test("a VIP takes no port waiver; un-ignoring one written by hand works", () => {
   const vip = "kind: vip\nlayout: packaged\n" + b190();
   assert.throws(() => ops.ignorePorts(vip, ["scan"]), /a VIP has no port waiver/);

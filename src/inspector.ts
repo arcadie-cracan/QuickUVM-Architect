@@ -125,7 +125,8 @@ export function scoreboardRows(sb: QuvmScoreboard): Rows {
  */
 export function portRows(kind: "in" | "out" | "inout", port: QuvmPort): Rows {
   const basic = ["width"];
-  const advanced = ["randomize", "constraint"];
+  // an output is sampled, never random: no constraint (a declared one is shown)
+  const advanced = kind === "out" ? ["randomize"] : ["randomize", "constraint"];
   const rich = port as { packed_dims?: unknown; struct?: unknown };
   // enum is exclusive with the hand-written specifiers; offering it there would only
   // produce a refusal, so it becomes a hint instead. An inout has none: the line can

@@ -51,6 +51,7 @@ import {
   cPredictorBlocker,
   constraintBody,
   clockDomainUsers,
+  vipForbids,
   LATENCY_NEEDS_MONITOR,
   vseqForbids,
   scoreboardNodeIds,
@@ -1061,7 +1062,9 @@ function tbTestsEditor(cfg: QuvmConfig): void {
       button(`Delete ${name}`, true, () => ctx.postAction("removeTest", { name }), true)
     );
   });
-  ctx.root.append(button("Add test…", true, () => ctx.postAction("addTest", {}), true));
+  const noTest = vipForbids(cfg, "tests");
+  ctx.root.append(button("Add test…", !noTest, () => ctx.postAction("addTest", {}), true, noTest ?? undefined));
+  compositionNote("Tests", noTest);
 }
 
 /**
@@ -1487,7 +1490,11 @@ function tbAgentPorts(agent: QuvmAgent): void {
                   ["false", "No"],
                 ],
                 p.randomize === false ? "false" : "true",
-                (v) => send("randomize", v)
+                (v) => send("randomize", v),
+                (v) =>
+                  v === "false" && rich.constraint && groups.some(([k, ps]) => k !== "out" && ps.includes(p))
+                    ? "the port has a constraint, which needs a random field — remove it first"
+                    : null
               )
             )
           );
@@ -1504,8 +1511,9 @@ function tbAgentPorts(agent: QuvmAgent): void {
             // the field shows what is written: one form, without the closing `;`
             // the generator adds itself (`constraintBody`)
             const typed = constraintBody(cIn.value);
-            // (one that names an inout's line is refused by the host)
-            cIn.value = inout ? (rich.constraint ?? "") : typed;
+            // (one that names an inout's line, or on a field that is not random, is
+            // refused by the host: the YAML's value until the re-render)
+            cIn.value = rich.constraint ?? "";
             send("constraint", typed);
           });
           ctx.root.append(prow("Constraint", cIn));
@@ -1695,6 +1703,12 @@ function tbAgentSequences(agent: QuvmAgent): void {
           }`;
           stepsIn.addEventListener("change", () => set("steps", stepsIn.value));
           ctx.root.append(tbPropRow("Steps", stepsIn));
+          if (s.count != null) {
+            ctx.root.append(
+              h("div", "note", "a nested sequence runs its steps once: it has no item count — set it on its steps"),
+              button(`Remove the item count (${s.count})`, true, () => set("count", ""), true)
+            );
+          }
         } else {
           const countIn = h("input", "prop");
           countIn.type = "number";
@@ -2887,7 +2901,8 @@ export function renderInspector(c: InspectorCtx): void {
       ctx.state.config?.agents?.some((a) => a.active !== false)
     );
     const noCoverage = compositionForbids(ctx.state.config, "coverage");
-    const noVseq = vseqForbids(ctx.state.config);
+    const noVseq = vseqForbids(ctx.state.config) ?? vipForbids(ctx.state.config, "virtual_sequences");
+    const noSb = vipForbids(ctx.state.config, "analysis.scoreboards");
     ctx.root.append(h("h3", "", "Add component"));
     ctx.root.append(
       button(
@@ -2899,9 +2914,10 @@ export function renderInspector(c: InspectorCtx): void {
       ),
       button(
         selAgent ? `Scoreboard from ${selAgent}` : "Scoreboard",
-        hasAgents,
+        hasAgents && !noSb,
         () => ctx.postAction("addScoreboard", selAgent ? { source: selAgent } : {}),
-        true
+        true,
+        noSb ?? undefined
       ),
       button("Virtual sequence", hasActive && !noVseq,
         () => ctx.postAction("addVirtualSequence", {}), true, noVseq ?? undefined),
@@ -2911,6 +2927,7 @@ export function renderInspector(c: InspectorCtx): void {
         () => ctx.postAction("addVipAgent", {}), true)
     );
     compositionNote("Coverage collector", noCoverage);
+    compositionNote("Scoreboard", noSb);
     if (noVseq) {
       ctx.root.append(h("div", "note", `Virtual sequence: ${noVseq}`));
     }

@@ -2662,21 +2662,39 @@ designs — do not reintroduce the name collision.
   `<p>_o` / `<p>_oe`, never the line (`constrainsLine`); open drain is an
   inout's, a pullup not an input's; by hand, with (5), `port-refused`
   (`portRefusals`). (7) a VIP's bench keys (`vipFieldBlocker`, `kindBlockers`,
-  `ignorePorts`); known and left: by hand they, and the polarity of (8), have
-  no finding — the generator's refusal says it. (8) a reset only PASSIVE agents declare
+  `ignorePorts`; and since the review every section `vipDropped` lists, for
+  the mutations through `compGuarded`, for the panel through `vipForbids` — NOT a bare
+  coverage entry, which 1.9.0 refuses there too: it is the only way to the rich
+  model a VIP does ship; the first cut walled it, and scenario 17 said so);
+  known and left: by hand they, and the polarity of (8), have no finding — the
+  generator's refusal says it. (8) a reset only PASSIVE agents declare
   (`passiveResetAgent` → `reset-undriven`, `why: passive`; silent in a composed
   block, where another block may drive the port), a polarity without a reset.
   (9) `isSvName` in every name box: the reserved words are the generator's
   whole list, 249 (`small`, `table`, `checker` are among them). Two lessons. A
   wall that refuses a key must leave a way to TAKE IT AWAY (the empty value,
-  the default) on a file that has it, and the row must be open there (the review found two that had none: a hand-written
+  the default) on a file that has it, and the row must be open there (the
+  review found three that had none: a nested sequence's `count`; a hand-written
   `pullup` on an input was drawn as a statement, without a reset, and a
   polarity without a reset sat behind the section's early return). A rule
   "this key has no use" is about a STATE, so every cascade that reaches the
   state needs it: `removeAgent` took the default step out of a virtual
   sequence and left its test's count (review, reproduced). A repair is asked
   of the composed case too: in a block whose tests start no default sequence
-  the "unread" count is the one its parent's bench sends — no "Remove" there. And a
+  the "unread" count is the one its parent's bench sends — no "Remove" there,
+  and the MUTATIONS that drop the count take `composedChild` too (the first cut
+  asked only the finding: selecting a library sequence in a block changed its
+  parent's stimulus from 20 items to 100). From the same review: **the DUT's
+  clock port is a function of three keys** — next to a reset LIST and with
+  `dut.clock` at its default it follows the clock's `name`, else it is
+  `dut.clock` — so `addResetDomain`, `resetAsList` and `collapseResets` moved a
+  named clock to another port of the DUT, exit 0 on both sides
+  (`keepClockPort`; scenario 27 (9) reads the port in the generated tb_top): a
+  gesture that changes the SHAPE of a key is checked for what the shape
+  decides elsewhere. `removeClockDomain` never leaves a `source: dut` clock as
+  `dut.clock` or first under a single reset. A constraint needs a random field
+  (never an output, never next to `randomize: false`), refused from both sides.
+  And a
   rule about a key that "does nothing" has a short life: the generator either
   uses it or refuses it — keep such a rule one function and one finding, so
   that turning it round is small.

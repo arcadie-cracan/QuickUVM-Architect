@@ -1897,7 +1897,8 @@ export class Actions {
         if (cascade.length) {
           detail = vscode.l10n.t("This also removes: {0}.", cascade.join(", "));
         }
-        mutate = (t) => ops.removeAgent(t, name);
+        const composedChild = await this.isComposedChild(cfg.configUri);
+        mutate = (t) => ops.removeAgent(t, name, { composedChild });
         break;
       }
       default:
@@ -2583,7 +2584,8 @@ export class Actions {
       value = raw;
     }
     try {
-      if (await cfg.apply((t) => ops.setTestField(t, name, f, value))) {
+      const composedChild = f !== "seeds" && (await this.isComposedChild(cfg.configUri));
+      if (await cfg.apply((t) => ops.setTestField(t, name, f, value, { composedChild }))) {
         this.log.appendLine(`[actions] editTest ${name}.${field} = ${raw || "(reset)"}`);
       }
     } catch (e) {
@@ -2900,7 +2902,8 @@ export class Actions {
       sel = { agent: cur.agent, name: cur.name, ...(t === "" ? {} : { count: Number(t) }) };
     }
     try {
-      if (await cfg.apply((t) => ops.setTestSequence(t, test, sel))) {
+      const composedChild = await this.isComposedChild(cfg.configUri);
+      if (await cfg.apply((t) => ops.setTestSequence(t, test, sel, { composedChild }))) {
         this.log.appendLine(`[actions] editTest ${test}.${field} = ${raw || "(default)"}`);
       }
     } catch (e) {
