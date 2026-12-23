@@ -11,6 +11,7 @@ import {
   AGENT_NAMES_CODE,
   checkConfig,
   Finding,
+  passiveResetAgent,
   RESET_CODE,
   WIDTH_CODE,
 } from "./configcheck";
@@ -23,6 +24,7 @@ import { QuvmConfig } from "./quickuvm";
 import { docParseError, parseQuvm, type QuvmParseError } from "./yamlops";
 import { isComposedChild, newConfigText, topConfigPaths } from "./yamlops";
 import { enumClashes, replicatedAgents } from "./quickuvm";
+import { refusedItems } from "./sequences";
 
 // re-export: the width quick-fix code lives in the pure core
 export { WIDTH_CODE } from "./configcheck";
@@ -478,7 +480,12 @@ export class ConfigService implements vscode.Disposable {
       if (
         enumClashes(this.current).some((c) => c.agentIndex !== c.otherAgentIndex) ||
         // a replicated agent in a block another bench composes (QuickUVM#125)
-        replicatedAgents(this.current).length > 0
+        replicatedAgents(this.current).length > 0 ||
+        // two rules quick-uvm asks of a bench of its own only (1.9.0)
+        passiveResetAgent(this.current) !== null ||
+        (Array.isArray(this.current.tests) ? this.current.tests : []).some(
+          (t) => refusedItems(this.current, t) !== null
+        )
       ) {
         composedChild = await this.referencedByAnotherConfig(doc.uri);
       }
@@ -720,10 +727,77 @@ function findingMessage(f: Finding): string {
         String(p.field),
         String(p.agent)
       );
-    case "max-latency-ignored":
+    case "latency-needs-monitor":
       return vscode.l10n.t(
-        "Scoreboard \"{0}\" is the bench's only scoreboard and is single-stream: quick-uvm accepts its `max_latency` and applies no bound (the generated files are the same without it). Remove the key. A bound is applied on a two-stream scoreboard, or when the bench has a second scoreboard — whose generated files are then renamed after each scoreboard, so code written in the single scoreboard's files stays behind.",
+        'Scoreboard "{0}" has `max_latency` and no monitor — quick-uvm refuses it: with one stream the expected and the actual value come from the same transaction, so there is no latency to measure. Give it a monitor, or remove the key.',
         String(p.sb)
+      );
+    case "items-unread": {
+      const by =
+        p.by === "sequence"
+          ? vscode.l10n.t("it runs a library sequence (`sequence`)")
+          : vscode.l10n.t("its virtual sequence (`vseq`) runs library sequences only");
+      return p.composed
+        ? vscode.l10n.t(
+            'Test "{0}" starts no default sequence ({1}), and `num_items` is their count. As a bench of its own this block is refused by quick-uvm; inside its parent the default sequence sends the count of the first test that starts one. Write the count on such a test.',
+            String(p.test),
+            by
+          )
+        : vscode.l10n.t(
+            'Test "{0}" starts no default sequence ({1}), and `num_items` is their count — quick-uvm refuses it. Remove the key: the length of a library sequence is its own count (of a nested one, its steps\').',
+            String(p.test),
+            by
+          );
+    }
+    case "port-refused": {
+      const port = String(p.port);
+      const line = vscode.l10n.t("an inout is a line the DUT drives too: it can read z or x");
+      switch (p.key) {
+        case "name":
+          return vscode.l10n.t(
+            'Agent "{0}": a port named "{1}" — the generated interface has that name already (its clock, or its clocking block), and quick-uvm refuses the configuration. Remove or rename the port.',
+            String(p.agent),
+            port
+          );
+        case "open_drain":
+          return vscode.l10n.t(
+            'Port "{0}" of agent "{1}" sets `open_drain`, which says how the bench drives a shared line — quick-uvm refuses it on an input and on an output. Remove the key.',
+            port,
+            String(p.agent)
+          );
+        case "pullup":
+          return vscode.l10n.t(
+            'Port "{0}" of agent "{1}" sets `pullup`, and an input of the DUT is driven at all times — quick-uvm refuses it. Remove the key.',
+            port,
+            String(p.agent)
+          );
+        case "not-random":
+          return vscode.l10n.t(
+            'Port "{0}" of agent "{1}" has a constraint and is not randomized (an output is sampled; `randomize: false`) — quick-uvm refuses it. Remove the constraint, or randomize the port.',
+            port,
+            String(p.agent)
+          );
+        case "constraint":
+          return vscode.l10n.t(
+            'The constraint of the inout port "{0}" of agent "{1}" names the line itself, which is sampled, not random — quick-uvm refuses it. Constrain `{0}_o` (the value driven) or `{0}_oe` (whether it is driven).',
+            port,
+            String(p.agent)
+          );
+        default:
+          return vscode.l10n.t(
+            'Port "{0}" of agent "{1}" sets `{2}` — {3}, and quick-uvm refuses a symbolic type there. Remove the key.',
+            port,
+            String(p.agent),
+            String(p.key),
+            line
+          );
+      }
+    }
+    case "dut-clock-unlisted":
+      return vscode.l10n.t(
+        'dut.clock is "{0}", which is not one of the clock domains ({1}) — quick-uvm refuses it: under a list every clock is connected to the DUT port of its own name, and this one would be left unconnected. Name a listed clock, or give a domain the port\'s name.',
+        String(p.port),
+        String(p.listed)
       );
     case "cov-unknown-agent":
       return vscode.l10n.t(
@@ -747,6 +821,8 @@ function findingMessage(f: Finding): string {
             );
           case "count-on-nested":
             return vscode.l10n.t("a nested sequence has no item count to override");
+          case "nested-count":
+            return vscode.l10n.t("a nested sequence runs its steps once and has no item count — set it on its steps");
           case "field":
             return vscode.l10n.t(
               'it steps "{0}", which is not a plain, randomizable input port without enum or constraint',
@@ -926,6 +1002,13 @@ function findingMessage(f: Finding): string {
       return vscode.l10n.t("quick-uvm refuses this composition: the top's clock is in `{0}` and its clocked blocks' in `{1}`. The top's own `clk` \u2014 the clock of its boundary agents and of any combinational block \u2014 is generated from the top's `clock:` under the blocks' -timescale, where its period would be read in the wrong unit. Give the top its clock in `{1}`.", top ?? "", blocks ?? "");
     }
     case "reset-undriven":
+      if (p.why === "passive") {
+        return vscode.l10n.t(
+          'Reset "{0}" is a port of agent "{1}", and every agent of this bench is passive — nothing drives it, and quick-uvm refuses the configuration. Remove the port from the agent (the testbench top then generates the reset, unless `external: false` is written), or make the agent active.',
+          String(p.port),
+          String(p.agent)
+        );
+      }
       if (p.repair === "clear") {
         return p.why === "reset-port"
           ? vscode.l10n.t(

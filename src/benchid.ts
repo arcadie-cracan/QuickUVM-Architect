@@ -6,7 +6,8 @@
 // explicit error, so offering the switch unguarded would write a config that no
 // longer generates. The panel disables the option and shows the reason instead.
 
-import { replicatedAgents, type QuvmConfig } from "./quickuvm";
+import { replicatedAgents, vipForbids, type QuvmConfig } from "./quickuvm";
+import { no } from "./sequences";
 
 /**
  * Why `layout: <target>` cannot be selected, as user-facing reasons (empty = it can).
@@ -83,39 +84,80 @@ export function kindBlockers(
   if (target !== "vip") {
     return out;
   }
-  const dropped: string[] = [];
-  const push = (label: string, present: unknown): void => {
-    if (present) {
-      dropped.push(label);
-    }
-  };
-  push("subenvs", cfg.subenvs?.length);
-  push("register_model", cfg.register_model);
-  push("connections", cfg.connections?.length);
-  push("probes", cfg.probes?.length);
-  push("virtual_sequences", cfg.virtual_sequences?.length);
-  push("regress", cfg.regress);
-  push("analysis.scoreboards", cfg.analysis?.scoreboards?.length);
-  // A user-declared test list only. QuickUVM compares against the DEFAULT value of
-  // the field (`[TestConfig(name="test1")]`), so an ABSENT `tests:` key is the
-  // default and never a blocker — while an explicit `tests: []` differs from it and
-  // is fenced, exactly like any other declared list.
-  const tests = cfg.tests;
-  push(
-    "tests",
-    tests !== undefined &&
-      (tests.length !== 1 ||
-        tests[0]?.name !== "test1" ||
-        tests[0]?.num_items !== undefined)
-  );
-  // bare coverage names are pure env routing (dropped); rich entries render into the
-  // agent package and are allowed
-  const bare = (cfg.analysis?.coverage ?? []).filter((c) => typeof c === "string");
-  push("analysis.coverage (bare agent names)", bare.length);
+  const dropped = vipDropped(cfg);
   if (dropped.length) {
     out.push(
       `\`kind: vip\` emits only agent packages + a manifest — these would be dropped: ${dropped.join(", ")}. Move them to the consuming bench.`
     );
   }
   return out;
+}
+
+/** a list, whatever a half-typed file has there */
+const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+
+/** the bench-layer sections of this configuration, which a VIP would drop */
+export function vipDropped(cfg: QuvmConfig): string[] {
+  const dropped: string[] = [];
+  const push = (label: string, present: unknown): void => {
+    if (present) {
+      dropped.push(label);
+    }
+  };
+  push("subenvs", arr(cfg.subenvs).length);
+  push("register_model", cfg.register_model);
+  push("connections", arr(cfg.connections).length);
+  push("probes", arr(cfg.probes).length);
+  push("virtual_sequences", arr(cfg.virtual_sequences).length);
+  push("regress", cfg.regress);
+  // (these four since quick-uvm 1.9.0)
+  push("sim", (cfg as { sim?: unknown }).sim);
+  push("top_name", cfg.top_name && cfg.top_name !== "tb_top");
+  push("auto_virtual_sequences", autoVseqsOff(cfg));
+  push("dut.unverified_ports", arr(cfg.dut?.unverified_ports).length);
+  push("analysis.scoreboards", arr(cfg.analysis?.scoreboards).length);
+  // A user-declared test list only. QuickUVM compares against the DEFAULT value of
+  // the field (`[TestConfig(name="test1")]`), so an ABSENT `tests:` key is the
+  // default and never a blocker — while an explicit `tests: []` differs from it and
+  // is fenced, exactly like any other declared list.
+  const tests: unknown = cfg.tests;
+  const only = arr(tests)[0] as Record<string, unknown> | null | undefined;
+  push(
+    "tests",
+    Array.isArray(tests) &&
+      (tests.length !== 1 ||
+        only?.name !== "test1" ||
+        Object.keys(only).some((k) => k !== "name" && !(k === "num_items" && Number(only[k]) === 100)))
+  );
+  // bare coverage names are pure env routing (dropped); rich entries render into the
+  // agent package and are allowed
+  const bare = arr(cfg.analysis?.coverage).filter((c) => typeof c === "string");
+  push("analysis.coverage (bare agent names)", bare.length);
+  return dropped;
+}
+
+/** `auto_virtual_sequences: false` where a VIP would drop it. quick-uvm lets it
+ *  through next to a parameterized agent: two active agents there must have it */
+function autoVseqsOff(cfg: QuvmConfig): boolean {
+  return (
+    no(cfg.auto_virtual_sequences) &&
+    !arr(cfg.agents).some((a) => arr((a as { parameters?: unknown } | null)?.parameters).length > 0)
+  );
+}
+
+/**
+ * Why a bench field cannot take `value` on a `kind: vip`, or null: a VIP is
+ * agent packages and a manifest, and quick-uvm 1.9.0 refuses the keys of the
+ * bench layer it would drop — the field's side of `kindBlockers`.
+ */
+export function vipFieldBlocker(cfg: QuvmConfig, field: string, value: unknown): string | null {
+  if (cfg.kind !== "vip") {
+    return null;
+  }
+  const tried = { ...cfg, [field]: value } as QuvmConfig;
+  const drops =
+    field === "top_name"
+      ? Boolean(value) && value !== "tb_top"
+      : field === "auto_virtual_sequences" && autoVseqsOff(tried);
+  return drops ? vipForbids(cfg, field) : null;
 }

@@ -190,9 +190,13 @@ designs — do not reintroduce the name collision.
 > (probed empirically on quick-uvm 1.0.0: verdicts A1–A26, key tables, the
 > error messages verbatim). The notes below mark locally what changed at 1.0;
 > on a conflict, the reference wins. **The minimum supported quick-uvm is
-> 1.8.0** (D33, 22 Dec 2026; it was 1.7.0 from the same day, D32, 1.6.0 from
+> 1.9.0** (D34, 23 Dec 2026; it was 1.8.0 from 22 Dec 2026, D33, 1.7.0 from
+> the same day, D32, 1.6.0 from
 > 20 Dec 2026, D31, 1.5.0 from 2 Dec 2026, D30, and 1.4.0 from 30 Nov 2026,
-> D29 — `MIN_GENERATOR` in `src/quickuvm.ts`). D33 narrowed one wall: a VIP
+> D29 — `MIN_GENERATOR` in `src/quickuvm.ts`). D34 ADDED walls instead of
+> removing them: 1.9.0 refuses what 1.8.0 accepted and ignored, or generated
+> broken — the pitfall "What quick-uvm 1.9.0 refuses", the last of this list.
+> D33 narrowed one wall: a VIP
 > agent with a reset on a composition is refused only when its manifest does
 > not say the reset's level (`reset_active_low`, written since 1.8.0), because
 > 1.8.0's subsystem top drives the boundary agents' reset (QuickUVM#145 — the
@@ -2134,13 +2138,14 @@ designs — do not reintroduce the name collision.
   candidate, each test against 1.6.0's output). Up to 1.6.0 every test
   repeated the FIRST test's count, and the Items row said so on every later
   test; that note went with D32. What `testItemsNote` (`src/sequences.ts`)
-  still says: a responder-only bench, where each test waits its own count of
-  clock PERIODS — not "edges": with a DUT-driven clock the generator writes
+  still says: a responder-only bench — and, since 1.9.0, one whose agents are
+  all passive —, where each test waits its own count of clock PERIODS — not "edges": with a DUT-driven clock the generator writes
   `#(N * period)`; and a test that runs a library sequence (`sequence:`) or
   a declared virtual sequence of plain library sequences only, whose
-  `num_items` is read nowhere (no default sequence runs in it — scenario 18
-  holds each half; a virtual sequence with any other step is "not certain"
-  and the row says nothing; next to a replicated or multi-instance agent
+  `num_items` has no use (no default sequence runs in it): 1.9.0 REFUSES the
+  key there, nested steps included, so the row is closed and the gestures drop
+  the count (`itemsUnread`, D34 — scenario 18 holds each half; a virtual
+  sequence with a default step does read it; next to a replicated or multi-instance agent
   neither note — that test forks every instance's default sequence whatever
   its `vseq:` says, review of D32). Nothing is said where the file cannot
   tell — a `from_vip` agent, a composition (whose tests still do not reach the
@@ -2359,8 +2364,8 @@ designs — do not reintroduce the name collision.
   simulation is done by hand and RECORDED in `docs/tutorial-candy-lovers.md`
   ("What was simulated": Xcelium 25.09, 29 Nov 2026 on quick-uvm 1.3.0 and
   again 1 Dec 2026 on the quick-uvm 1.5.0 candidate, 20 Dec 2026 on the
-  1.6.0 candidate and 22 Dec 2026 on the 1.7.0 and on the 1.8.0
-  candidate, nine runs, all passing; no QuickUVM release before it runs again on the candidate) —
+  1.6.0 candidate, 22 Dec 2026 on the 1.7.0 and on the 1.8.0
+  candidate and 23 Dec 2026 on the 1.9.0 candidate, nine runs, all passing; no QuickUVM release before it runs again on the candidate) —
   a record, not a gate: after changing a fold, a fragment or a fixture, build
   the folders again, and if they differ from what was run, the record is
   stale until someone runs them. What only the simulator showed: a constraint
@@ -2619,28 +2624,80 @@ designs — do not reintroduce the name collision.
 
 - **What an independent review of the schema found the reference getting
   wrong** (Dec 2026, Appendix B of a review of quick-uvm 1.8.0's schema; each
-  re-probed, `docs/quickuvm-schema-reference.md` corrected): an agent's
-  `name` is checked for spaces only (`my-agent` generates — the "SV
-  identifier" rule is Architect's own, and the agent-name box now refuses a
-  keyword too, as the preset and the rename did); `drive_offset_pct` is 0..99 (the
-  host refused 0); the connection keys are `from`/`to`, `src`/`dst` the field
-  names; `max_latency` on a bench's ONLY scoreboard, single-stream, is
-  accepted and dropped (`maxLatencyIgnored` → the `max-latency-ignored`
-  WARNING, and a note under the panel's row: a generator that accepts a key
-  and renders nothing is the "accepted is not rendered" lesson again; silent
-  where the generator refuses the file first — a VIP, replicas, a bound that
-  is no integer >= 1 — and its advice is "remove the key": a monitor or a
-  second scoreboard is refused next to a window or a C predictor, and a
-  second scoreboard renames the generated files); a clocked DUT's single
-  clock MAPPING with a `name` other than `clk` is refused at generate, so
-  "Back to a single clock" (`collapseClocks`) moves the sole domain's name
-  into `dut.clock` — it kept a name other than `clk` / `dut.clock` on the
-  mapping, which quick-uvm refuses — and removes every `clock:` that named
-  the domain (agents, reset-list entries, probes): under a mapping the one
-  declared clock is `clk`, and the review found the collapse refused after
-  "+ domain, assign, remove" (it was so before the rewrite too). A reference
-  written from probes is as good as the shapes probed: a row that says what
-  a key "works with" needs the shape where it does not.
+  re-probed, `docs/quickuvm-schema-reference.md` corrected): `drive_offset_pct`
+  is 0..99 (the host refused 0); the connection keys are `from`/`to`,
+  `src`/`dst` the field names; "Back to a single clock" (`collapseClocks`)
+  moves the sole domain's name into `dut.clock`, leaves none on the mapping
+  and removes every `clock:` that named the domain (agents, reset-list
+  entries, probes) — the review found the collapse refused after "+ domain,
+  assign, remove". A reference written from probes is as good as the shapes
+  probed: a row that says what a key "works with" needs the shape where it
+  does not. The generator then took the review's other findings itself
+  (QuickUVM#160 … #165, released as 1.9.0), and two rules written here a day
+  earlier for what 1.8.0 did — an agent name checked for spaces only, a
+  `max_latency` accepted and dropped — were the wrong way round the day after.
+
+- **What quick-uvm 1.9.0 refuses** (D34, 23 Dec 2026; the walls, each asked of
+  the generator by `test:e2e` scenarios 18, 26 and 27 next to a control that
+  generates). Rule → mutation → finding:
+  (1) `num_items` on a test that starts no default sequence (`itemsUnread`,
+  `src/sequences.ts`): `setTestSequence` / `setTestField("vseq")` DROP the count
+  with the edit, `setTestField("num_items")` refuses to write one; by hand it is
+  `items-unread` — an error, a WARNING in a composed block (`composedChild`:
+  the subsystem generates it; only the block's own bench is refused). (2)
+  `max_latency` without a monitor, on EVERY scoreboard and not only a bench's
+  only one: the row exists with a monitor (`src/inspector.ts`), removing the
+  monitor removes the bound (the matrix cell and the ⟲ say so),
+  `latency-needs-monitor`. (3) `dut.clock` under a clock LIST is one of the
+  domains: `addClockDomain` names the first domain after `dut.clock`'s port, a
+  rename carries `dut.clock` and every `clock:` that named the domain — agents,
+  RESET entries and PROBES; the last two were left dangling before —, a removal
+  is refused while one of the three uses it; `dut-clock-unlisted` has no repair
+  (either side may be the wrong one; "Set as DUT" over an existing list is the
+  gesture that still gets there, and the finding is what says it). (4) replicas
+  and a virtual sequence exclude each other (`REPLICAS_WHY.vseq`,
+  `vseqForbids`, both sides of the wall). (5) agent ports `clk` / `cb1`
+  (`assertPortNames`; "Agent from interface" leaves the interface's own `clk`
+  out). (6) an inout has no `enum` / `type`, and its constraint is over
+  `<p>_o` / `<p>_oe`, never the line (`constrainsLine`); open drain is an
+  inout's, a pullup not an input's; by hand, with (5), `port-refused`
+  (`portRefusals`). (7) a VIP's bench keys (`vipFieldBlocker`, `kindBlockers`,
+  `ignorePorts`; and since the review every section `vipDropped` lists, for
+  the mutations through `compGuarded`, for the panel through `vipForbids` — NOT a bare
+  coverage entry, which 1.9.0 refuses there too: it is the only way to the rich
+  model a VIP does ship; the first cut walled it, and scenario 17 said so);
+  known and left: by hand they, and the polarity of (8), have no finding — the
+  generator's refusal says it. (8) a reset only PASSIVE agents declare
+  (`passiveResetAgent` → `reset-undriven`, `why: passive`; silent in a composed
+  block, where another block may drive the port), a polarity without a reset.
+  (9) `isSvName` in every name box: the reserved words are the generator's
+  whole list, 249 (`small`, `table`, `checker` are among them). Two lessons. A
+  wall that refuses a key must leave a way to TAKE IT AWAY (the empty value,
+  the default) on a file that has it, and the row must be open there (the
+  review found three that had none: a nested sequence's `count`; a hand-written
+  `pullup` on an input was drawn as a statement, without a reset, and a
+  polarity without a reset sat behind the section's early return). A rule
+  "this key has no use" is about a STATE, so every cascade that reaches the
+  state needs it: `removeAgent` took the default step out of a virtual
+  sequence and left its test's count (review, reproduced). A repair is asked
+  of the composed case too: in a block whose tests start no default sequence
+  the "unread" count is the one its parent's bench sends — no "Remove" there,
+  and the MUTATIONS that drop the count take `composedChild` too (the first cut
+  asked only the finding: selecting a library sequence in a block changed its
+  parent's stimulus from 20 items to 100). From the same review: **the DUT's
+  clock port is a function of three keys** — next to a reset LIST and with
+  `dut.clock` at its default it follows the clock's `name`, else it is
+  `dut.clock` — so `addResetDomain`, `resetAsList` and `collapseResets` moved a
+  named clock to another port of the DUT, exit 0 on both sides
+  (`keepClockPort`; scenario 27 (9) reads the port in the generated tb_top): a
+  gesture that changes the SHAPE of a key is checked for what the shape
+  decides elsewhere. `removeClockDomain` never leaves a `source: dut` clock as
+  `dut.clock` or first under a single reset. A constraint needs a random field
+  (never an output, never next to `randomize: false`), refused from both sides.
+  And a
+  rule about a key that "does nothing" has a short life: the generator either
+  uses it or refuses it — keep such a rule one function and one finding, so
+  that turning it round is small.
 
 ## Current phase
 
@@ -3064,7 +3121,7 @@ sections) — `docs/tutorial-candy-lovers*.md`, fixtures under `examples-candy/`
 `test:e2e` scenario 18, the figures under `docs/tutorial-shots/candy/`,
 `backend/tests/test_candy_fixtures.py`, `npm run sim:candy`. The benches
 generate, and they were simulated by hand (Xcelium 25.09, on 1.3.0, on the
-1.4.0 + QuickUVM#147 candidate, on the 1.6.0, the 1.7.0 and the 1.8.0 candidate; the record is in
+1.4.0 + QuickUVM#147 candidate, on the 1.6.0, the 1.7.0, the 1.8.0 and the 1.9.0 candidate; the record is in
 the series' index). The walk through the steps in the Extension Development
 Host is the user's to do — none of the three parts has had it.
 The complete plan: `docs/06-plan-mvp.md`.

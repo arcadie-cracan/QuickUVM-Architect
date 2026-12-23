@@ -17,7 +17,8 @@ import {
   YAMLMap,
   YAMLSeq,
 } from "yaml";
-import { SV_IDENT_RE, SV_KEYWORDS } from "./heuristics";
+import { vipDropped, vipFieldBlocker } from "./benchid";
+import { isSvName, SV_IDENT_RE, SV_KEYWORDS } from "./heuristics";
 import {
   AGENT_FILE_NAMES,
   agentNaming,
@@ -34,6 +35,9 @@ import {
   replicasWherePackaged,
   sameFileName,
   type AgentFileName,
+  constrainsLine,
+  LATENCY_NEEDS_MONITOR,
+  vipForbids,
 } from "./quickuvm";
 // the rule is quickuvm.ts's (the panel uses it too); re-exported for the host and the tests
 export {
@@ -47,7 +51,13 @@ export {
   replicatedAgents,
   resetPortRefusals,
   boundaryResetPortClashes,
-  maxLatencyIgnored,
+  clockDomainUsers,
+  constrainsLine,
+  latencyWithoutMonitor,
+  portRefusals,
+  vseqForbids,
+  LATENCY_NEEDS_MONITOR,
+  unlistedDutClock,
   compositionClockUnitMismatch,
   compositionGeneratedNames,
   compositionIdleTests,
@@ -74,6 +84,9 @@ import {
   agentGeneratedNames,
   agentNameVsSequences,
   incrementableFields,
+  itemsUnread,
+  no,
+  yes,
   nestableSteps,
   sequencesOf,
   testSequenceBlocker,
@@ -86,6 +99,7 @@ import {
 export {
   SEQUENCE_KINDS,
   incrementableFields,
+  itemsUnread,
   nestableSteps,
   testItemsNote,
   testSequenceBlocker,
@@ -187,7 +201,7 @@ function resetNeedsExternal(doc: Document): boolean {
   return (
     typeof reset === "string" &&
     reset !== "" &&
-    doc.getIn(["dut", "combinational"]) !== true &&
+    !yes(doc.getIn(["dut", "combinational"])) &&
     doc.getIn(["kind"]) !== "selftest" &&
     resetPortAgent(doc) === null &&
     !agentDeclaresPort(doc, reset)
@@ -198,7 +212,7 @@ function resetNeedsExternal(doc: Document): boolean {
  *  the generator's walls, said before the edit instead of at the next generate */
 function externalBlocker(doc: Document): string | null {
   const reset = doc.getIn(["dut", "reset"]);
-  if (doc.getIn(["dut", "combinational"]) === true) {
+  if (yes(doc.getIn(["dut", "combinational"]))) {
     return "a combinational DUT has no reset in QuickUVM (`combinational` and `reset: {external: true}` are mutually exclusive)";
   }
   const viaPort = resetPortAgent(doc);
@@ -499,6 +513,7 @@ export function createAgent(text: string, spec: AgentSpec): string {
   // a library sequence may already have a name this agent would generate
   // (`<name>_seq`, `<name>_driver`, …): one file for two classes, which
   // quick-uvm refuses
+  assertAgentName(spec.name);
   const clash = agentNameVsSequences(agentsOf(doc), spec.name);
   if (clash) {
     throw new Error(clash);
@@ -512,6 +527,7 @@ export function createAgent(text: string, spec: AgentSpec): string {
       assertNotSameByCase(isMap(item) ? item.get("name") : undefined, spec.name);
     }
   }
+  assertPortNames([...spec.inputs, ...spec.outputs, ...(spec.inouts ?? [])].map((p) => p.name));
   // the names this agent's FILES take may already be another agent's, written
   // by hand: one file for two definitions, which quick-uvm refuses (QuickUVM#138)
   assertAgentNamesFree(text, spec.name, AGENT_FILE_NAMES);
@@ -591,6 +607,11 @@ export function addAgentPorts(
       }
     }
   }
+  assertPortNames(
+    [...spec.inputs, ...spec.outputs, ...(spec.inouts ?? [])]
+      .map((p) => p.name)
+      .filter((n) => !existing.has(n))
+  );
   let added = 0;
   const append = (
     side: "inputs" | "outputs" | "inouts",
@@ -811,6 +832,30 @@ function assertNotSameByCase(existing: unknown, name: string): void {
   if (typeof existing === "string" && existing !== name && sameFileName(existing, name)) {
     throw new Error(
       `agent "${existing}" exists, and "${name}" differs from it only by letter case — where the file system ignores case (Windows, macOS) their generated files are the same files`
+    );
+  }
+}
+
+/** quick-uvm 1.9.0 names the agent's classes after it: `class uvm_agent extends uvm_agent` */
+function assertAgentName(name: string): void {
+  if (name === "uvm") {
+    throw new Error("an agent cannot be named `uvm`: its generated classes would have the names of UVM's own");
+  }
+}
+
+/**
+ * Two port names an agent cannot have, because its generated interface already
+ * uses them: `clk` (the interface takes its clock there) and `cb1` (its clocking
+ * block). quick-uvm 1.9.0 refuses them; before, the interface declared the name
+ * twice. A DUT whose clock has another name may well have a data pin `clk`.
+ */
+function assertPortNames(names: readonly string[]): void {
+  const hit = names.find((n) => n === "clk" || n === "cb1");
+  if (hit) {
+    throw new Error(
+      hit === "clk"
+        ? "an agent cannot have a port named `clk`: its interface already takes the agent's clock as `clk` (leave the port out)"
+        : "an agent cannot have a port named `cb1`: its interface names its clocking block `cb1` (leave the port out)"
     );
   }
 }
@@ -1402,6 +1447,31 @@ function compositionMessage(violations: CompositionViolation[]): string {
  * still be edited, and repaired one step at a time.
  */
 function compGuarded(text: string, out: string): string {
+  return vipGuarded(text, compositionGuarded(text, out));
+}
+
+/**
+ * A VIP has no bench layer: a section this edit adds to one is refused (only
+ * what the edit introduces; the kind itself is `kindBlockers`'). NOT a bare
+ * coverage entry, although quick-uvm refuses one there: it is the step the rich
+ * model starts from (`upgradeCoverage`), and a VIP ships that one.
+ */
+function vipGuarded(text: string, out: string): string {
+  if (out === text || !/\bvip\b/.test(out)) {
+    return out;
+  }
+  const [was, now] = [configOf(parse(text)), configOf(parse(out))];
+  if (was.kind === "vip" && now.kind === "vip") {
+    const had = new Set(vipDropped(was));
+    const added = vipDropped(now).find((k) => !had.has(k) && !k.startsWith("analysis.coverage"));
+    if (added) {
+      throw new Error(vipForbids(now, added) ?? added);
+    }
+  }
+  return out;
+}
+
+function compositionGuarded(text: string, out: string): string {
   // the cheap way out: every analysis, agent and bench edit passes through here
   if (out === text || !out.includes("subenvs")) {
     return out;
@@ -1657,8 +1727,7 @@ export function addVirtualSequence(text: string, spec: VseqSpec): string {
   if (!isSeq(existing)) {
     doc.setIn(["virtual_sequences"], seq);
   }
-  // a composition gives a declared virtual sequence no file
-  return compGuarded(text, serialize(doc));
+  return packagedReplicasGuarded(text, compGuarded(text, serialize(doc)));
 }
 
 /** Deletes a scoreboard by name from `analysis.scoreboards` (slice 2); cleans up
@@ -1744,7 +1813,14 @@ function dropTestVseqs(doc: Document, removed: ReadonlySet<string>, refusal = ""
  *  exist (original byte-identical text). Only the blocks that THIS
  *  operation emptied are cleaned up — a hand-written `virtual_sequences: [{body: []}]`
  *  stays intact (an empty vseq that did not reference the agent is not deleted). */
-export function removeAgent(text: string, name: string): string {
+export function removeAgent(
+  text: string,
+  name: string,
+  /** `composedChild`: a parent bench composes this block, whose default sequence
+   *  sends the count of the block's first test that starts one (or its first
+   *  test's): it is read there, so it is neither dropped nor refused */
+  opts: { composedChild?: boolean } = {}
+): string {
   const doc = parse(text);
   if (!removeNamedFromSeq(doc, ["agents"], name)) {
     return text; // the agent does not exist -> nothing to do (no cascade)
@@ -1871,6 +1947,24 @@ export function removeAgent(text: string, name: string): string {
       }
     }
   }
+  // a virtual sequence that lost its default-sequence steps leaves its tests with
+  // no use for a count, and quick-uvm refuses one there — but only a count this
+  // removal took the use of (one that had none before is `items-unread`'s)
+  if (vseqChanged && tests && !opts.composedChild) {
+    const was = configOf(parse(text));
+    for (const rawT of tests.items) {
+      const t = resolvedItem(doc, rawT);
+      if (isMap(t) && t.has("num_items") && !itemsUnread(was, t.toJS(doc)) && itemsUnread(configOf(doc), t.toJS(doc))) {
+        testsAt.changing();
+        if (nodeShared(doc, rawT)) {
+          throw new Error(
+            `agent "${name}" cannot be removed: test "${String(t.get("name") ?? "")}" is shared with another key through a YAML anchor (&name / *name) — write it out in place first`
+          );
+        }
+        t.delete("num_items");
+      }
+    }
+  }
   // guarded like every mutation that touches agents (the bridge carries the
   // SOURCE agent's fields, so a removal alone does not introduce a violation)
   return cGuarded(text, serialize(doc));
@@ -1927,6 +2021,7 @@ export function renameAgent(text: string, oldName: string, newName: string): str
   if (!target) {
     return text;
   }
+  assertAgentName(newName);
   const clash = agentNameVsSequences(agentsOf(doc), newName);
   if (clash) {
     throw new Error(clash);
@@ -2724,6 +2819,10 @@ export function setAgentSequenceField(
       break;
     }
     case "count":
+      if (curKind === "nested" && (value === undefined || value === "") && node.has("count")) {
+        node.delete("count"); // one written by hand, which quick-uvm refuses
+        return serialize(doc);
+      }
       if (curKind === "nested") {
         throw new Error(`sequence "${name}" is nested: it has no item count — set it on its steps`);
       }
@@ -2798,7 +2897,11 @@ export interface TestSequenceSel {
 export function setTestSequence(
   text: string,
   test: string,
-  sel: TestSequenceSel | undefined
+  sel: TestSequenceSel | undefined,
+  /** `composedChild`: a parent bench composes this block, whose default sequence
+   *  sends the count of the block's first test that starts one (or its first
+   *  test's): it is read there, so it is neither dropped nor refused */
+  opts: { composedChild?: boolean } = {}
 ): string {
   const doc = parse(text);
   const tests = doc.getIn(["tests"]);
@@ -2857,6 +2960,9 @@ export function setTestSequence(
     node.set("sequence", fresh);
   }
   node.delete("vseq"); // QuickUVM: "set either 'sequence' or 'vseq', not both"
+  if (!opts.composedChild) {
+    dropUnreadItems(doc, node);
+  }
   // on a composition, taking a test's choice away may leave it nothing to start
   return compGuarded(text, serialize(doc));
 }
@@ -3073,6 +3179,10 @@ export function setBenchField(
       "a composition (subenvs) needs `layout: packaged`: each block is an env package the top composes"
     );
   }
+  const onVip = toDefault ? null : vipFieldBlocker(configOf(doc), field, value);
+  if (onVip) {
+    throw new Error(`\`${field}\` is ${onVip}`);
+  }
   if (toDefault) {
     doc.deleteIn([field]);
   } else {
@@ -3198,6 +3308,14 @@ export function removeTest(text: string, name: string): string {
   return serialize(doc);
 }
 
+/** the test's `num_items` goes when the test starts no default sequence any more
+ *  (`itemsUnread`): it is their count, and quick-uvm 1.9.0 refuses it there */
+function dropUnreadItems(doc: Document, test: YAMLMap): void {
+  if (test.has("num_items") && itemsUnread(configOf(doc), test.toJS(doc))) {
+    test.delete("num_items");
+  }
+}
+
 /**
  * Edits one field of a test; a default value deletes the key. `seeds` is only legal
  * with a `regress:` block (QuickUVM rejects it otherwise), so setting it without one
@@ -3207,7 +3325,11 @@ export function setTestField(
   text: string,
   name: string,
   field: TestField,
-  value: string | number | undefined
+  value: string | number | undefined,
+  /** `composedChild`: a parent bench composes this block, whose default sequence
+   *  sends the count of the block's first test that starts one (or its first
+   *  test's): it is read there, so it is neither dropped nor refused */
+  opts: { composedChild?: boolean } = {}
 ): string {
   const doc = parse(text);
   if (field === "seeds" && value !== undefined && value !== "") {
@@ -3224,14 +3346,26 @@ export function setTestField(
         if (value === undefined || value === "" || value === TEST_DEFAULTS[field]) {
           item.delete(field);
         } else {
+          const unread = field === "num_items" && !opts.composedChild ? itemsUnread(configOf(doc), item.toJS(doc)) : null;
+          if (unread) {
+            throw new Error(
+              `test "${name}" starts no default sequence (it has \`${unread}\`), so quick-uvm refuses \`num_items\` there — ${
+                unread === "sequence" ? "set the count on that sequence (of a nested one, on its steps)" : "set the count on the sequences it starts"
+              }`
+            );
+          }
           item.set(field, value);
           if (field === "vseq") {
             // QuickUVM: "set either 'sequence' (single-agent) or 'vseq', not both"
             item.delete("sequence");
+            if (!opts.composedChild) {
+              dropUnreadItems(doc, item);
+            }
           }
         }
-        // on a composition, taking a test's choice away may leave it nothing to start
-        return compGuarded(text, serialize(doc));
+        // on a composition, taking a test's choice away may leave it nothing to
+        // start; next to `replicas` no virtual sequence is started
+        return packagedReplicasGuarded(text, compGuarded(text, textOrOriginal(text, doc)));
       }
     }
   }
@@ -3320,6 +3454,44 @@ export type PortField =
   | "pullup"
   | "enum"
   | "type";
+
+/**
+ * Why a port of this direction cannot take the value, or null — quick-uvm 1.9.0
+ * refuses each: `open_drain` anywhere but on an inout (it says how the BENCH
+ * drives a shared line), a `pullup` on an input (it is driven at all times; on
+ * an output it is a weak 1 on the net), a symbolic type on an inout (the line
+ * can read z or x), and a constraint of an inout that names the line — or a
+ * constraint on a field that is not random, from either side.
+ */
+function portFieldRefusal(
+  kind: "inputs" | "outputs" | "inouts",
+  port: string,
+  field: PortField,
+  value: string | boolean | Record<string, number> | undefined,
+  has: YAMLMap
+): string | null {
+  if (field === "constraint" && value !== undefined && (kind === "outputs" || no(has.get("randomize")))) {
+    return kind === "outputs"
+      ? `port "${port}": an output is sampled, never random — it has no constraint`
+      : `port "${port}" is not randomized (\`randomize: false\`): a constraint has nothing to constrain — randomize it first`;
+  }
+  if (field === "randomize" && value === false && kind !== "outputs" && has.get("constraint")) {
+    return `port "${port}" has a constraint, which needs a random field — remove the constraint first`;
+  }
+  if (field === "open_drain" && value === true && kind !== "inouts") {
+    return `port "${port}": open drain is how the bench drives a shared line — only an inout port has one`;
+  }
+  if (field === "pullup" && value === true && kind === "inputs") {
+    return `port "${port}": a pullup has no effect on an input — the bench drives it at all times`;
+  }
+  if ((field === "enum" || field === "type") && value !== undefined && kind === "inouts") {
+    return `port "${port}": an inout line has no symbolic type — it can read z or x`;
+  }
+  if (field === "constraint" && typeof value === "string" && kind === "inouts" && constrainsLine(port, value)) {
+    return `port "${port}": the line itself is sampled, never random — constrain \`${port}_o\` (the value driven) or \`${port}_oe\` (whether it is driven)`;
+  }
+  return null;
+}
 
 /** Locate a port on an agent, in whichever list it lives. */
 function findPort(
@@ -3456,6 +3628,10 @@ export function setAgentPortField(
     value === undefined ||
     value === "" ||
     (typeof value === "object" && Object.keys(value).length === 0);
+  const refused = portFieldRefusal(found.kind, port, field, empty ? undefined : value, p);
+  if (refused) {
+    throw new Error(refused);
+  }
 
   if (field === "open_drain") {
     if (value === true) {
@@ -3468,12 +3644,14 @@ export function setAgentPortField(
       p.set("pullup", true); // an open-drain line with no pullup floats to X
     } else {
       p.delete("open_drain");
-      p.delete("pullup");
+      if (found.kind === "inouts") {
+        p.delete("pullup"); // came with it; an output's says what the line reads released
+      }
     }
-    return serialize(doc);
+    return textOrOriginal(text, doc);
   }
   if (field === "pullup") {
-    if (value !== true && p.get("open_drain") === true) {
+    if (value !== true && found.kind === "inouts" && p.get("open_drain") === true) {
       throw new Error(
         `port "${port}" is open-drain: without a pullup the line floats to X when every driver releases — the pullup is not optional here`
       );
@@ -3483,7 +3661,7 @@ export function setAgentPortField(
     } else {
       p.delete("pullup");
     }
-    return serialize(doc);
+    return textOrOriginal(text, doc);
   }
   if (field === "enum" || field === "type") {
     for (const hand of ["packed_dims", "struct"] as const) {
@@ -3512,7 +3690,7 @@ export function setAgentPortField(
         p.set("type", value);
       }
     }
-    return serialize(doc);
+    return textOrOriginal(text, doc);
   }
   if (field === "constraint" && (empty ? !p.has("constraint") : p.get("constraint") === value)) {
     return text;
@@ -3523,17 +3701,83 @@ export function setAgentPortField(
   } else {
     p.set(field, field === "constraint" && typeof value === "string" ? stringNode(value) : value);
   }
-  return serialize(doc);
+  return textOrOriginal(text, doc);
 }
 
 // -------------------------------------- multi-clock domains (docs/07 line 3, P4)
 
+/** the lists whose entries may name a clock domain (`clock: <name>`) */
+const CLOCK_USERS = [
+  ["agents", "agent"],
+  ["reset", "reset domain"],
+  ["probes", "probe"],
+] as const;
+
+/** `clock: <from>` of the agents, the reset domains and the probes becomes
+ *  `clock: <to>` */
+function retargetClock(doc: Document, from: string, to: string): void {
+  for (const [key] of CLOCK_USERS) {
+    const list = doc.getIn([key]);
+    if (isSeq(list)) {
+      for (const entry of list.items) {
+        if (isMap(entry) && entry.get("clock") === from) {
+          entry.set("clock", to);
+        }
+      }
+    }
+  }
+}
+
+function assertDomainName(what: string, name: unknown): void {
+  if (typeof name !== "string" || !isSvName(name)) {
+    throw new Error(`"${String(name)}" cannot name a ${what}: not a SystemVerilog identifier, or a reserved word`);
+  }
+}
+
 /**
- * The clock's declared-domain name when `clock:` is a MAPPING: its explicit `name`,
- * else the DUT's clock port, else the QuickUVM default `clk`. A single mapping and a
- * one-element LIST are different modes (the list engages the multi-domain machinery),
- * so this is only used to name the domain a mapping becomes when it is converted.
+ * The name of the first domain when the single clock becomes a list: under a
+ * list every clock is connected to the DUT port of its own name, so it is the
+ * PORT the mapping connects — `dut.clock` — and not the mapping's `name`, which
+ * since quick-uvm 1.9.0 names the clock's net only. Next to a reset LIST and
+ * with `dut.clock` left at the default the generator connects the port named
+ * like the clock; a combinational DUT connects none.
  */
+function firstDomainName(doc: Document): string {
+  const port = doc.getIn(["dut", "clock"]);
+  if (yes(configOf(doc).dut?.combinational)) {
+    return singleClockName(doc);
+  }
+  if (typeof port === "string" && port && port !== "clk") {
+    return port;
+  }
+  return isSeq(doc.getIn(["reset"])) ? singleClockName(doc) : "clk";
+}
+
+/**
+ * Keeps the DUT port the SINGLE clock is connected to over an edit that turns the
+ * reset into a list, or back: next to a reset list and with `dut.clock` at its
+ * default the port follows the clock's NAME, next to a mapping it is `dut.clock`
+ * — so the edit moved a named clock to another port of the DUT, without a word
+ * (`.clk(core)` became `.core(core)`; quick-uvm's `dut_clock_ports`). `was` is
+ * `firstDomainName` before the edit. A port `clk` next to a reset list is the
+ * default, which no `dut.clock` can say: there the clock gives its name up.
+ */
+function keepClockPort(doc: Document, was: string): void {
+  const clock = doc.getIn(["clock"]);
+  if (isSeq(clock) || !isMap(doc.getIn(["dut"])) || firstDomainName(doc) === was) {
+    return;
+  }
+  if (was !== "clk") {
+    doc.setIn(["dut", "clock"], was);
+  } else if (isMap(clock)) {
+    retargetClock(doc, singleClockName(doc), "clk");
+    clock.delete("name");
+    if (clock.items.length === 0) {
+      doc.deleteIn(["clock"]);
+    }
+  }
+}
+
 function singleClockName(doc: Document): string {
   const clock = doc.getIn(["clock"]);
   if (isMap(clock) && typeof clock.get("name") === "string") {
@@ -3553,6 +3797,7 @@ export type ClockField = "name" | "period" | "unit" | "source" | "drive_offset_p
  * duplicate domain name (QuickUVM keys domains by name).
  */
 export function addClockDomain(text: string, name: string): string {
+  assertDomainName("clock domain", name);
   const doc = parse(text);
   const clock = doc.getIn(["clock"]);
   if (isSeq(clock)) {
@@ -3567,7 +3812,10 @@ export function addClockDomain(text: string, name: string): string {
     return compGuarded(text, serialize(doc));
   }
   // mapping (or absent) -> a two-domain list: the existing single clock + the new one
-  const first: Record<string, unknown> = { name: singleClockName(doc) };
+  const first: Record<string, unknown> = { name: firstDomainName(doc) };
+  // under a mapping an agent (a probe, …) may name the clock's own name
+  const net = isMap(clock) ? clock.get("name") : undefined;
+  retargetClock(doc, typeof net === "string" && net ? net : "clk", String(first.name));
   if (isMap(clock)) {
     for (const key of ["period", "unit", "source", "drive_offset_pct"]) {
       const v = clock.get(key);
@@ -3609,16 +3857,32 @@ export function removeClockDomain(text: string, name: string): string {
       `"${name}" is the only clock domain — collapse to a single clock instead of removing it`
     );
   }
-  const users = (doc.getIn(["agents"]) as YAMLSeq | undefined)?.items?.filter(
-    (a) => isMap(a) && a.get("clock") === name
-  );
-  if (users && users.length) {
-    const who = users.map((a) => (a as YAMLMap).get("name")).join(", ");
-    throw new Error(
-      `clock domain "${name}" is used by agent(s) ${who} — reassign them first`
-    );
+  const users = CLOCK_USERS.flatMap(([key, what]) => {
+    const list = doc.getIn([key]);
+    return isSeq(list)
+      ? list.items.flatMap((a) => (isMap(a) && a.get("clock") === name ? [`${what} ${String(a.get("name"))}`] : []))
+      : [];
+  });
+  if (users.length) {
+    throw new Error(`clock domain "${name}" is used by ${users.join(", ")} — reassign first`);
   }
   clock.delete(idx);
+  // a clock the bench drives must be left: a `source: dut` one is an OUTPUT of
+  // the DUT, and quick-uvm refuses it as `dut.clock`, and as the clock the
+  // single reset is released on — the first of the list
+  const at = clock.items.findIndex((d) => isMap(d) && typeof d.get("name") === "string" && d.get("source") !== "dut");
+  if (at < 0) {
+    throw new Error(`"${name}" is the only clock the bench drives — the ones left are the DUT's outputs`);
+  }
+  const driven = clock.items[at] as YAMLMap;
+  if (at > 0 && idx === 0 && !isSeq(doc.getIn(["reset"]))) {
+    clock.items.splice(at, 1);
+    clock.items.unshift(driven);
+  }
+  // `dut.clock` must name one of the listed clocks (quick-uvm 1.9.0)
+  if (doc.getIn(["dut", "clock"]) === name) {
+    doc.setIn(["dut", "clock"], driven.get("name"));
+  }
   return serialize(doc);
 }
 
@@ -3645,6 +3909,7 @@ export function setClockDomainField(
     if (value === undefined || value === "") {
       throw new Error("the clock domain's name is required");
     }
+    assertDomainName("clock domain", value);
     if (isSeq(clock)) {
       for (const d of clock.items) {
         if (d !== target && isMap(d) && d.get("name") === value) {
@@ -3663,18 +3928,28 @@ export function setClockDomainField(
   if (field !== "name" && (value === undefined || value === "" || value === defaults[field])) {
     target.delete(field);
   } else {
+    const was = target.get("name");
     target.set(field, value);
+    if (field === "name") {
+      // what names the clock follows it, or quick-uvm refuses the file: the
+      // agents, the reset domains, the probes — and `dut.clock`, which under a
+      // list must be one of the listed names (under a mapping it is the port)
+      retargetClock(doc, typeof was === "string" && was ? was : "clk", String(value));
+      if (isSeq(clock) && doc.getIn(["dut", "clock"]) === was) {
+        doc.setIn(["dut", "clock"], value);
+      }
+    }
   }
-  return serialize(doc);
+  return textOrOriginal(text, doc);
 }
 
 /**
  * Collapses a ONE-element clock list back into a mapping (the single-clock mode).
  * Refused with >1 domain — that would drop domains — and a byte-identical no-op on a
- * mapping. The mapping carries no `name`: quick-uvm (probed on 1.8.0) refuses a
- * clocked DUT's mapping named anything but `clk`. The domain's name is the DUT's
+ * mapping. The mapping carries no `name` (there it would be the clock's NET in
+ * tb_top, since quick-uvm 1.9.0): under a list the domain's name is the DUT's
  * clock PORT, so it goes to `dut.clock` when that says otherwise. Under a mapping
- * the one declared clock is `clk`, so every `clock:` that named the domain — an
+ * without a name the one declared clock is `clk`, so every `clock:` that named the domain — an
  * agent's, a reset-list entry's, a probe's — goes too (each would be refused:
  * "names clock 'x', which is not a declared clock (clk)"; review finding).
  */
@@ -3752,6 +4027,7 @@ export type ResetField = "name" | "active_low" | "clock" | "external";
  * same name"). The user takes the port out of the agent first, deliberately.
  */
 export function addResetDomain(text: string, name: string): string {
+  assertDomainName("reset domain", name);
   const doc = parse(text);
   const reset = doc.getIn(["reset"]);
   if (isSeq(reset)) {
@@ -3784,7 +4060,9 @@ export function addResetDomain(text: string, name: string): string {
   for (const item of seq.items) {
     (item as YAMLMap).flow = true;
   }
+  const port = firstDomainName(doc);
   doc.setIn(["reset"], seq);
+  keepClockPort(doc, port);
   // `dut.reset` now selects a DOMAIN; it already reads `firstName`, so the binding
   // survives the mode switch unchanged
   return compGuarded(text, serialize(doc));
@@ -3821,7 +4099,9 @@ export function resetAsList(text: string): string {
   }
   const seq = doc.createNode([first]) as YAMLSeq;
   (seq.items[0] as YAMLMap).flow = true;
+  const port = firstDomainName(doc);
   doc.setIn(["reset"], seq);
+  keepClockPort(doc, port);
   return compGuarded(text, serialize(doc));
 }
 
@@ -3898,6 +4178,7 @@ export function setResetDomainField(
     if (typeof value !== "string" || !value) {
       throw new Error("the reset domain's name is required");
     }
+    assertDomainName("reset domain", value);
     if (domains) {
       for (const d of domains.items) {
         if (d !== target && isMap(d) && d.get("name") === value) {
@@ -3933,6 +4214,10 @@ export function setResetDomainField(
     value === undefined ||
     value === "" ||
     (field === "active_low" ? value === true : value === false);
+  if (field === "active_low" && value === false && !domains && doc.getIn(["dut", "reset"]) === "") {
+    // quick-uvm 1.9.0 refuses the polarity of a reset the DUT does not have
+    throw new Error("the DUT has no reset (`dut.reset` is empty), so there is no polarity to set");
+  }
   if (field === "external" && value === true) {
     const why = externalBlocker(doc);
     if (why) {
@@ -4024,11 +4309,13 @@ export function collapseResets(text: string): string {
   if (resetNeedsExternal(doc)) {
     map.external = true;
   }
+  const port = firstDomainName(doc);
   if (Object.keys(map).length) {
     doc.setIn(["reset"], doc.createNode(map));
   } else {
     doc.deleteIn(["reset"]);
   }
+  keepClockPort(doc, port);
   return serialize(doc);
 }
 
@@ -4425,13 +4712,18 @@ function setScoreboardFieldRaw(
         // cascade cleanup: without a monitor, a scoreboard is single-stream,
         // so match/match_key make no sense; at match=in_order, match_key makes no
         // sense (the QuickUVM schema requires match_key only for out_of_order)
+        // (nor does a latency bound: quick-uvm 1.9.0 refuses it there)
         if (field === "monitor") {
           item.delete("match");
           item.delete("match_key");
+          item.delete("max_latency");
         } else if (field === "match") {
           item.delete("match_key");
         }
       } else {
+        if (field === "max_latency" && (item.get("monitor") ?? null) === null) {
+          throw new Error(`scoreboard "${name}": ${LATENCY_NEEDS_MONITOR}`);
+        }
         unquoteEmpty(item.get(field, true), value);
         item.set(field, value);
         // adding a monitor makes the scoreboard two-stream, which a window cannot
@@ -4585,7 +4877,14 @@ export function isComposedChild(
  *  a first-class schema key, the former `x_quickuvm_architect` block is rejected). */
 export function ignorePorts(text: string, ports: string[]): string {
   const doc = parse(text);
+  if (doc.getIn(["kind"]) === "vip") {
+    // quick-uvm 1.9.0 refuses the key on a VIP, which connects no DUT
+    throw new Error("a VIP has no port waiver: it connects no DUT — waive the port in the consuming bench");
+  }
   const current = readIgnored(doc);
+  if (ports.every((p) => current.includes(p))) {
+    return text;
+  }
   const merged = [...new Set([...current, ...ports])].sort();
   writeIgnored(doc, merged);
   return serialize(doc);

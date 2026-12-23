@@ -129,9 +129,10 @@ export function testSequenceBlocker(agent: QuvmAgent | undefined): string | null
 /** what a test's `num_items` does on this bench, where it is not simply "how
  *  many items each default sequence sends in this test" */
 export interface TestItemsNote {
-  /** `clocks`: a responder-only bench, where it is that test's own length in
-   *  clock periods; `library`: a test that runs a library sequence (`sequence:`),
-   *  or a virtual sequence of library sequences only, where it is read nowhere */
+  /** `clocks`: a bench that sends nothing of its own (responders only, or every
+   *  agent passive), where it is that test's own length in clock periods;
+   *  `library`: a test that starts no default sequence (`itemsUnread`), next to
+   *  which quick-uvm refuses the key */
   kind: "clocks" | "library";
   text: string;
 }
@@ -146,22 +147,20 @@ export interface TestItemsNote {
  * 1.6.0 every test repeated the FIRST test's count, and this row said so on
  * every later test; with the 1.7.0 minimum (D32) that note went.
  *
- * Two shapes are left where the row means something else:
+ * Three shapes are left where the row means something else:
  *   - a RESPONDER-ONLY bench (active agents, none a test may start a sequence
  *     on) sends nothing of its own: each test waits its own `num_items` clock
  *     PERIODS before it ends — edges of the primary agent's clock, or that many
  *     periods of wall-clock time when the DUT drives that clock (`source: dut`);
- *   - a test that runs a library sequence (`sequence:`) sets no count: its
- *     `num_items` is read nowhere (the library entry, or the test's
- *     `sequence.count`, decides what it sends) — and so is that of a test whose
- *     declared virtual sequence (`vseq:`) starts plain library sequences only
- *     (`libraryOnlyVseq`; it sets a count that no sequence of it reads) —
- *     except next to a replicated or multi-instance agent, where the test
- *     starts every instance's default sequence whatever its `vseq:` says.
+ *   - an ALL-PASSIVE bench (since quick-uvm 1.9.0) waits in the same way: its
+ *     agents only watch (up to 1.8.0 the tests started a sequence on a
+ *     sequencer nobody built);
+ *   - a test that starts no default sequence (`itemsUnread`): since 1.9.0
+ *     quick-uvm REFUSES a `num_items` there (up to 1.8.0 it was read nowhere).
  *
  * Every sentence must be true on every bench it is shown on, so nothing is said
  * where the file cannot tell — a `from_vip` agent (its mode is in the VIP's
- * manifest), a composition (`subenvs`: its tests do not reach the blocks'
+ * manifest; a test's own `sequence:` is certain there too), a composition (`subenvs`: its tests do not reach the blocks'
  * sequences that way, and `generate` names such a test itself), no agents, and
  * a YAML merge key on an agent or a test (this parser does not resolve it).
  * `active` / `proactive` are read as the generator reads them (`yes` / `no`).
@@ -177,25 +176,70 @@ export function testItemsNote(config: QuvmConfig, index: number): TestItemsNote 
   );
   const subenvs = Array.isArray(config?.subenvs) ? config.subenvs : [];
   const merged = (o: unknown): boolean => Boolean(o) && typeof o === "object" && "<<" in (o as object);
-  if (
-    !agents.length ||
-    subenvs.length ||
-    agents.some((a) => a.from_vip !== undefined || merged(a)) ||
-    tests.some(merged)
-  ) {
+  if (!agents.length || agents.some(merged) || tests.some(merged)) {
+    return null;
+  }
+  // asked first: it holds on a composition and next to a VIP agent too
+  const unread = itemsUnread(config, test);
+  if (unread) {
+    const where =
+      unread === "sequence"
+        ? "this test runs a library sequence (the Sequence row), not the default one"
+        : "this test's virtual sequence (the Vseq row) runs library sequences only, not the default ones";
+    const text =
+      test.num_items === undefined || test.num_items === null
+        ? `not used — ${where}`
+        : Number(test.num_items) === 100
+          ? `not used — ${where}. Clear it`
+          : `quick-uvm refuses a count here — ${where}. Clear it`;
+    return { kind: "library", text };
+  }
+  if (subenvs.length || agents.some((a) => a.from_vip !== undefined)) {
     return null;
   }
   const active = agents.filter((a) => !no(a.active));
   const stimulus = active.filter((a) => a.mode !== "responder" || yes(a.proactive));
-  if (active.length && !stimulus.length) {
+  if (!active.length) {
+    // (a VIP emits no tests)
+    return config.kind === "vip"
+      ? null
+      : {
+          kind: "clocks",
+          text: "every agent is passive, so the tests drive nothing: this is how long the test waits before it ends, in clock periods",
+        };
+  }
+  if (!stimulus.length) {
     return {
       kind: "clocks",
       text: "a responder-only bench sends nothing of its own: this is how long the test waits before it ends, in clock periods",
     };
   }
-  // a replicated / multi-instance agent: the test forks every instance's DEFAULT
-  // sequence whatever its `vseq:` says (and refuses a `sequence:` there) — its
-  // count is what it sends (review of D32, generated on 1.7.0)
+  return null;
+}
+
+/**
+ * Which key of `test` makes it start no default sequence — the ones a test's
+ * `num_items` counts for — or null (also where the file cannot tell):
+ * `sequence`, a library sequence run instead; `vseq`, a declared virtual
+ * sequence whose every step is a library sequence, a nested one included.
+ * quick-uvm 1.9.0 refuses `num_items` there, 100 (the default) apart
+ * (`_check_num_items_read`; it asks a composed block's own bench, not the
+ * block inside its parent).
+ *
+ * Not certain, so null: a step on a VIP agent (its default sequence is named in
+ * the manifest) or naming a sequence the library does not have, a virtual
+ * sequence declared twice, and a replicated or multi-instance agent (its test
+ * starts every instance's default sequence, and a virtual sequence is refused
+ * next to `replicas`).
+ */
+export function itemsUnread(config: QuvmConfig, test: unknown): "sequence" | "vseq" | null {
+  if (!test || typeof test !== "object") {
+    return null;
+  }
+  const t = test as { sequence?: unknown; vseq?: unknown };
+  const agents = (Array.isArray(config?.agents) ? config.agents : []).filter(
+    (a): a is QuvmAgent => Boolean(a) && typeof a === "object"
+  );
   if (
     agents.some(
       (a) => Number(a.replicas ?? 1) > 1 || (Array.isArray(a.instances) && a.instances.length > 0)
@@ -203,49 +247,36 @@ export function testItemsNote(config: QuvmConfig, index: number): TestItemsNote 
   ) {
     return null;
   }
-  const selector = (test as { sequence?: unknown }).sequence;
-  const where =
-    selector && typeof selector === "object" && !Array.isArray(selector) && Object.keys(selector).length
-      ? "this test runs a library sequence (the Sequence row), not the default one"
-      : libraryOnlyVseq(config, agents, (test as { vseq?: unknown }).vseq)
-        ? "this test's virtual sequence (the Vseq row) runs library sequences only, not the default ones"
-        : null;
-  if (!where) {
+  const sel = t.sequence;
+  if (sel && typeof sel === "object" && !Array.isArray(sel) && Object.keys(sel).length) {
+    return "sequence";
+  }
+  if (typeof t.vseq !== "string" || !t.vseq) {
     return null;
   }
-  return test.num_items === undefined || test.num_items === null
-    ? { kind: "library", text: `${where} — a value here would have no effect` }
-    : { kind: "library", text: `no effect — ${where}. Clear it` };
+  const all = Array.isArray(config?.virtual_sequences) ? config.virtual_sequences : [];
+  const found = all.filter((v) => Boolean(v) && typeof v === "object" && v.name === t.vseq);
+  const body = found.length === 1 && Array.isArray(found[0].body) ? found[0].body : [];
+  const library = body.every((step) => {
+    if (!step || typeof step !== "object" || typeof step.sequence !== "string" || typeof step.agent !== "string") {
+      return false;
+    }
+    const agent = agents.filter((a) => a.name === step.agent);
+    return (
+      agent.length === 1 &&
+      agent[0].from_vip === undefined &&
+      step.sequence !== `${step.agent}_seq` &&
+      sequencesOf(agent[0]).filter((s) => s?.name === step.sequence).length === 1
+    );
+  });
+  return body.length > 0 && library ? "vseq" : null;
 }
 
-/**
- * Whether the declared virtual sequence `name` starts no default sequence: every
- * step names a plain (not nested) library sequence of its agent. Anything else —
- * a default sequence, a nested one, a name the agent's library does not have, a
- * malformed step, an empty body, a virtual sequence declared twice — is "not
- * certain", and the Items row says nothing.
- */
-function libraryOnlyVseq(config: QuvmConfig, agents: readonly QuvmAgent[], name: unknown): boolean {
-  if (typeof name !== "string" || !name) {
-    return false;
-  }
-  const all = Array.isArray(config?.virtual_sequences) ? config.virtual_sequences : [];
-  const found = all.filter((v) => Boolean(v) && typeof v === "object" && v.name === name);
-  const body = found.length === 1 && Array.isArray(found[0].body) ? found[0].body : [];
-  return (
-    body.length > 0 &&
-    body.every((step) => {
-      if (!step || typeof step !== "object" || typeof step.sequence !== "string" || typeof step.agent !== "string") {
-        return false;
-      }
-      const agent = agents.filter((a) => a.name === step.agent);
-      if (agent.length !== 1) {
-        return false;
-      }
-      const lib = sequencesOf(agent[0]).filter((s) => s?.name === step.sequence);
-      return lib.length === 1 && lib[0].kind !== "nested" && step.sequence !== `${step.agent}_seq`;
-    })
-  );
+/** `itemsUnread` of a test that HAS a count quick-uvm refuses there: 100, the
+ *  default, is let through however it is written */
+export function refusedItems(config: QuvmConfig, test: unknown): "sequence" | "vseq" | null {
+  const count = (test as { num_items?: unknown } | null | undefined)?.num_items;
+  return count === undefined || count === null || Number(count) === 100 ? null : itemsUnread(config, test);
 }
 
 /** the classes QuickUVM generates for an agent, by name: `<agent>_seq` (the
@@ -307,7 +338,8 @@ export interface SequenceIssue {
     | "count-on-nested"
     | "field"
     | "step"
-    | "no-steps";
+    | "no-steps"
+    | "nested-count";
   /** `field`: the field; `step`: the step */
   detail?: string;
   /** `what: "vseq"`: the index of the step in the virtual sequence's body */
@@ -360,6 +392,9 @@ export function sequenceIssues(config: {
         const steps = list(s.steps).map(str);
         if (!steps.length) {
           out.push({ ...base, why: "no-steps" });
+        }
+        if (s.count !== undefined && s.count !== null && Number(s.count) !== SEQUENCE_DEFAULT_COUNT) {
+          out.push({ ...base, why: "nested-count" });
         }
         const plain = nestableSteps(agent, name);
         const bad = steps.find((st) => !plain.includes(st));

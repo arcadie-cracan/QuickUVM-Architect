@@ -7,7 +7,7 @@
 // The information architecture it obeys (scope / relevance / rarity) is stated and
 // tested in src/inspector.ts — this file only renders what those rules decide.
 
-import { kindBlockers, layoutBlockers } from "../benchid";
+import { kindBlockers, layoutBlockers, vipFieldBlocker } from "../benchid";
 import {
   coveredAgent,
   coverpointCandidates,
@@ -50,7 +50,10 @@ import {
   compositionForbids,
   cPredictorBlocker,
   constraintBody,
-  maxLatencyIgnoredWhy,
+  clockDomainUsers,
+  vipForbids,
+  LATENCY_NEEDS_MONITOR,
+  vseqForbids,
   scoreboardNodeIds,
 } from "../quickuvm";
 import type { Instance } from "../model";
@@ -645,6 +648,15 @@ function tbResetDomains(cfg: QuvmConfig): void {
   // "Back to a single reset" are the way out of it
   if (!cfg.dut || (cfg.dut.reset === "" && !isList)) {
     ctx.root.append(h("div", "dim", "no reset port on the DUT"));
+    if (cfg.dut && single?.active_low === false) {
+      // written by hand, or left over: quick-uvm 1.9.0 refuses the polarity of a
+      // reset that is not there, and this is the way to take it away
+      ctx.root.append(
+        h("div", "note", "`reset: {active_low: false}` is the polarity of a reset the DUT does not have — quick-uvm refuses it"),
+        button("Remove the polarity", true, () =>
+          ctx.postAction("editReset", { op: "set", name: "rst_n", field: "active_low", value: "true" }), true)
+      );
+    }
     return;
   }
   if (cfg.dut.combinational && !isList) {
@@ -683,7 +695,7 @@ function tbResetDomains(cfg: QuvmConfig): void {
       const nameIn = h("input", "prop");
       nameIn.value = name;
       nameIn.title = "renaming follows through to dut.reset and any agent gated by it";
-      nameIn.addEventListener("change", () => send("name", nameIn.value));
+      nameIn.addEventListener("change", () => sendName(nameIn, name, send));
       ctx.root.append(tbPropRow("Name", nameIn));
       if (clocks.length) {
         // the gate must name a DECLARED clock domain, so only those are offered
@@ -786,6 +798,16 @@ function tbResetDomains(cfg: QuvmConfig): void {
   }
 }
 
+/** renames a domain; the host may refuse the name (a reserved word, a duplicate)
+ *  and writes nothing then, so the field shows the YAML's until the re-render */
+function sendName(input: HTMLInputElement, name: string, send: (field: string, value: string) => void): void {
+  const typed = input.value;
+  input.value = name;
+  if (typed !== name) {
+    send("name", typed);
+  }
+}
+
 /**
  * The clock-domains editor (docs/07 line 3, P4). `clock:` is either a single MAPPING
  * or a LIST of domains — different modes (a list engages per-domain clkgen/nets), so
@@ -848,10 +870,11 @@ function tbClockDomains(cfg: QuvmConfig): void {
     if (isList) {
       const nameIn = h("input", "prop");
       nameIn.value = name;
-      nameIn.addEventListener("change", () => send("name", nameIn.value));
+      nameIn.addEventListener("change", () => sendName(nameIn, name, send));
       ctx.root.append(tbPropRow("Name", nameIn));
       // a domain in use by an agent cannot be removed (the agent inspector reassigns)
-      const users = (cfg.agents ?? []).filter((a) => a.clock === name).map((a) => a.name);
+      // — nor by a reset domain or a probe (the mutation's rule)
+      const users = clockDomainUsers(cfg, name);
       const del = button(
         users.length ? `In use by ${users.join(", ")}` : `Remove ${name}`,
         domains.length > 1 && users.length === 0,
@@ -937,7 +960,21 @@ function tbTestsEditor(cfg: QuvmConfig): void {
     itemsIn.value = t.num_items != null ? String(t.num_items) : "";
     // the schema's default is the count that applies only where the key is read
     itemsIn.placeholder = items?.kind === "library" ? "" : "100";
-    itemsIn.addEventListener("change", () => send("num_items", itemsIn.value));
+    const shownItems = itemsIn.value;
+    if (items?.kind === "library" && t.num_items == null) {
+      itemsIn.disabled = true; // (a count that is there keeps its field — to clear it)
+      itemsIn.title = items.text;
+    }
+    itemsIn.addEventListener("change", () => {
+      const typed = itemsIn.value;
+      const bad = itemsIn.validity.badInput;
+      if (bad || items?.kind === "library") {
+        itemsIn.value = shownItems; // a typo, or a count the host refuses here
+      }
+      if (!bad) {
+        send("num_items", typed);
+      }
+    });
     ctx.root.append(tbPropRow("Items", itemsIn));
     if (items) {
       ctx.root.append(h("div", "note", items.text));
@@ -986,7 +1023,7 @@ function tbTestsEditor(cfg: QuvmConfig): void {
         tbSelect(options, selected, (v) => send("sequence", v), (v) => (v === "" ? keepSeq : null))
       );
       seqRow.title =
-        "one sequence of an agent's library, run instead of the default — a test runs this OR a virtual sequence";
+        "one sequence of an agent's library, run instead of the default — a test runs this OR a virtual sequence, and its Items (the default sequences' count) go";
       ctx.root.append(seqRow);
       if (keepSeq) {
         ctx.root.append(h("div", "note", `— the default sequence —: ${keepSeq}`));
@@ -1025,7 +1062,9 @@ function tbTestsEditor(cfg: QuvmConfig): void {
       button(`Delete ${name}`, true, () => ctx.postAction("removeTest", { name }), true)
     );
   });
-  ctx.root.append(button("Add test…", true, () => ctx.postAction("addTest", {}), true));
+  const noTest = vipForbids(cfg, "tests");
+  ctx.root.append(button("Add test…", !noTest, () => ctx.postAction("addTest", {}), true, noTest ?? undefined));
+  compositionNote("Tests", noTest);
 }
 
 /**
@@ -1089,8 +1128,21 @@ function tbBenchIdentity(cfg: QuvmConfig): void {
   const topIn = h("input", "prop");
   topIn.value = cfg.top_name ?? "";
   topIn.placeholder = "tb_top";
-  topIn.addEventListener("change", () => send("top_name", topIn.value));
+  topIn.addEventListener("change", () => {
+    const typed = topIn.value;
+    if (cfg.kind === "vip") {
+      topIn.value = cfg.top_name ?? ""; // only clearing it is accepted there
+    }
+    send("top_name", typed);
+  });
   ctx.root.append(tbPropRow("Top name", topIn));
+  // a VIP has no bench layer: a value that is there keeps its field (to clear it)
+  const noTop = cfg.top_name ? null : vipFieldBlocker(cfg, "top_name", "x");
+  if (noTop) {
+    topIn.disabled = true;
+    ctx.root.append(h("div", "note", noTop));
+  }
+  const noAutoOff = autoVseqOffBlocker(cfg) ?? vipFieldBlocker(cfg, "auto_virtual_sequences", false);
 
   ctx.root.append(
     tbPropRow(
@@ -1102,7 +1154,7 @@ function tbBenchIdentity(cfg: QuvmConfig): void {
         ],
         cfg.auto_virtual_sequences === false ? "false" : "true",
         (v) => send("auto_virtual_sequences", v),
-        (v) => (v === "false" ? autoVseqOffBlocker(cfg) : null)
+        (v) => (v === "false" ? noAutoOff : null)
       )
     )
   );
@@ -1438,7 +1490,11 @@ function tbAgentPorts(agent: QuvmAgent): void {
                   ["false", "No"],
                 ],
                 p.randomize === false ? "false" : "true",
-                (v) => send("randomize", v)
+                (v) => send("randomize", v),
+                (v) =>
+                  v === "false" && rich.constraint && groups.some(([k, ps]) => k !== "out" && ps.includes(p))
+                    ? "the port has a constraint, which needs a random field — remove it first"
+                    : null
               )
             )
           );
@@ -1446,14 +1502,19 @@ function tbAgentPorts(agent: QuvmAgent): void {
         case "constraint": {
           const cIn = h("input", "prop");
           cIn.value = rich.constraint ?? "";
-          cIn.placeholder = "e.g. op inside {[0:2]}";
+          // the random fields of an inout are what the bench drives, not the line
+          const inout = groups.some(([k, ps]) => k === "inout" && ps.includes(p));
+          cIn.placeholder = inout ? `e.g. ${port}_oe == 0` : "e.g. op inside {[0:2]}";
           cIn.title =
             "A constraint expression on this field. No closing semicolon is needed: the generator ends the statement, and the field drops one that adds nothing.";
           cIn.addEventListener("change", () => {
             // the field shows what is written: one form, without the closing `;`
             // the generator adds itself (`constraintBody`)
-            cIn.value = constraintBody(cIn.value);
-            send("constraint", cIn.value);
+            const typed = constraintBody(cIn.value);
+            // (one that names an inout's line, or on a field that is not random, is
+            // refused by the host: the YAML's value until the re-render)
+            cIn.value = rich.constraint ?? "";
+            send("constraint", typed);
           });
           ctx.root.append(prow("Constraint", cIn));
           break;
@@ -1465,7 +1526,15 @@ function tbAgentPorts(agent: QuvmAgent): void {
             .map(([k, v]) => `${k}=${v}`)
             .join(", ");
           eIn.placeholder = "IDLE=0, BUSY=1";
-          eIn.addEventListener("change", () => send("enum", eIn.value));
+          eIn.addEventListener("change", () => {
+            const typed = eIn.value;
+            // the host may refuse it (a shared value name, an inout): the field
+            // shows the YAML's value until the re-render brings the new one
+            eIn.value = Object.entries(rich.enum ?? {})
+              .map(([k, v]) => `${k}=${v}`)
+              .join(", ");
+            send("enum", typed);
+          });
           ctx.root.append(prow("Enum", eIn));
           break;
         }
@@ -1490,9 +1559,23 @@ function tbAgentPorts(agent: QuvmAgent): void {
           );
           break;
         case "pullup":
-          // mandatory once open drain is on: it is a statement, not a choice
+          // mandatory once open drain is on: it is a statement, not a choice; written
+          // by hand elsewhere it is a declared key, removed with its reset
           ctx.root.append(
-            prow("Pullup", h("div", "dim", "on (an open-drain line never drives high)"))
+            prow(
+              "Pullup",
+              h(
+                "div",
+                "dim",
+                !rich.pullup
+                  ? "off"
+                  : rich.open_drain
+                    ? "on (an open-drain line never drives high)"
+                    : groups.some(([k, ps]) => k === "in" && ps.includes(p))
+                      ? "on — quick-uvm refuses it on an input, which is always driven"
+                      : "on (the line reads 1 when nobody drives it)"
+              )
+            )
           );
           break;
         default:
@@ -1620,6 +1703,12 @@ function tbAgentSequences(agent: QuvmAgent): void {
           }`;
           stepsIn.addEventListener("change", () => set("steps", stepsIn.value));
           ctx.root.append(tbPropRow("Steps", stepsIn));
+          if (s.count != null) {
+            ctx.root.append(
+              h("div", "note", "a nested sequence runs its steps once: it has no item count — set it on its steps"),
+              button(`Remove the item count (${s.count})`, true, () => set("count", ""), true)
+            );
+          }
         } else {
           const countIn = h("input", "prop");
           countIn.type = "number";
@@ -2170,22 +2259,28 @@ function tbScoreboardEditor(sb: QuvmScoreboard): void {
         latIn.min = "1"; // quick-uvm: max_latency >= 1 cycle
         latIn.value = sb.max_latency != null ? String(sb.max_latency) : "";
         latIn.placeholder = "unbounded";
-        // a bench's only single-stream scoreboard: quick-uvm drops the key
-        const ignored = maxLatencyIgnoredWhy(ctx.state.config, sb);
-        const why = noOption ?? ignored;
+        // without a monitor quick-uvm refuses the key (the row is there only
+        // because the file has it: `scoreboardRows`)
+        const single = sb.monitor ? null : LATENCY_NEEDS_MONITOR;
+        const why = noOption ?? single;
         if (why && sb.max_latency == null) {
           latIn.disabled = true; // (a bound that is there keeps its field — to remove it)
           latIn.title = why;
         }
+        const shownLat = latIn.value;
         latIn.addEventListener("change", () => {
+          const typed = latIn.value;
           // unparsable text reads as "" — a typo must not RESET (delete) the key
           if (!latIn.validity.badInput) {
-            send("max_latency", latIn.value);
+            if (single) {
+              latIn.value = shownLat; // the host refuses a number here
+            }
+            send("max_latency", typed);
           }
         });
         ctx.root.append(prow("Max latency", latIn));
-        if (ignored && !noOption) {
-          ctx.root.append(h("div", "note", ignored));
+        if (single && !noOption) {
+          ctx.root.append(h("div", "note", single));
         }
         break;
       }
@@ -2429,6 +2524,11 @@ function tbMultiEditor(
         field,
         value,
       });
+    if (!g.fields.length) {
+      ctx.root.append(
+        h("div", "note", "nothing to set on all of them at once — a latency bound needs a monitor on each")
+      );
+    }
     for (const f of g.fields) {
       const mixed = f.value === null;
       switch (f.id) {
@@ -2801,6 +2901,8 @@ export function renderInspector(c: InspectorCtx): void {
       ctx.state.config?.agents?.some((a) => a.active !== false)
     );
     const noCoverage = compositionForbids(ctx.state.config, "coverage");
+    const noVseq = vseqForbids(ctx.state.config) ?? vipForbids(ctx.state.config, "virtual_sequences");
+    const noSb = vipForbids(ctx.state.config, "analysis.scoreboards");
     ctx.root.append(h("h3", "", "Add component"));
     ctx.root.append(
       button(
@@ -2812,18 +2914,23 @@ export function renderInspector(c: InspectorCtx): void {
       ),
       button(
         selAgent ? `Scoreboard from ${selAgent}` : "Scoreboard",
-        hasAgents,
+        hasAgents && !noSb,
         () => ctx.postAction("addScoreboard", selAgent ? { source: selAgent } : {}),
-        true
+        true,
+        noSb ?? undefined
       ),
-      button("Virtual sequence", hasActive,
-        () => ctx.postAction("addVirtualSequence", {}), true),
+      button("Virtual sequence", hasActive && !noVseq,
+        () => ctx.postAction("addVirtualSequence", {}), true, noVseq ?? undefined),
       // docs/07 P5 — consume an agent BY REFERENCE from a generated VIP (F2'):
       // its source is never regenerated, the VIP's filelist is chained instead
       button("VIP agent (by reference)…", true,
         () => ctx.postAction("addVipAgent", {}), true)
     );
     compositionNote("Coverage collector", noCoverage);
+    compositionNote("Scoreboard", noSb);
+    if (noVseq) {
+      ctx.root.append(h("div", "note", `Virtual sequence: ${noVseq}`));
+    }
     // The bench-level sections belong to the BENCH, not to a component, so they show
     // only in bench scope — no component selected, which is exactly what selecting the
     // verification tree's root node produces (its selectId is null). Previously they
@@ -3028,9 +3135,10 @@ export function renderInspector(c: InspectorCtx): void {
       ? button("Un-ignore selection", true,
           () => ctx.postAction("unignorePort",
             { pins: selPins.map((p) => `<port>.${p.name}`) }), true)
-      : button("Ignore selection", matches && selPins.length > 0,
+      : button("Ignore selection", matches && selPins.length > 0 && ctx.state.config?.kind !== "vip",
           () => ctx.postAction("ignorePort",
-            { pins: selPins.map((p) => `<port>.${p.name}`) }), true),
+            { pins: selPins.map((p) => `<port>.${p.name}`) }), true,
+          ctx.state.config?.kind === "vip" ? "a VIP connects no DUT: waive the port in the consuming bench" : undefined),
     button("Generate testbench", Boolean(ov?.dut), () =>
       ctx.postAction("generate", {})
     )

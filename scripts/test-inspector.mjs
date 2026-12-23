@@ -175,7 +175,10 @@ test("fieldGroups: a scoreboard's required source is declared but never reset; n
   assert.equal(by["window.length"].resettable, false, "and no reset");
   assert.deepEqual(g.other, [], "window and reference_model are covered by their dotted rows");
   assert.deepEqual(g.common.map((f) => f.id), ["monitor"]);
-  assert.deepEqual(g.all.map((f) => f.id), ["max_latency"]);
+  assert.deepEqual(g.all.map((f) => f.id), [], "no latency bound on one stream (quick-uvm 1.9.0 refuses it)");
+  // … unless the file has it: a declared key is always shown, to be removed
+  const timed = { ...sb, max_latency: 4 };
+  assert.ok(fieldGroups(scoreboardRows(timed), timed, SCOREBOARD_SPEC).declared.some((f) => f.id === "max_latency" && f.resettable));
   const two = { name: "sbd", source: "cmd", monitor: "rsp", match: "out_of_order", match_key: "id" };
   const g2 = fieldGroups(scoreboardRows(two), two, SCOREBOARD_SPEC);
   assert.deepEqual(g2.declared.map((f) => f.id), ["source", "monitor", "match", "match_key"]);
@@ -295,7 +298,7 @@ const MCFG = {
     scoreboards: [
       { name: "sb_a", source: "cmd", monitor: "rsp", max_latency: 4 },
       { name: "sb_b", source: "cmd", monitor: "rsp", max_latency: 4 },
-      { name: "sb_c", source: "cmd" },
+      { name: "sb_c", source: "cmd", monitor: "rsp" },
       { name: "dup", source: "cmd" },
       { name: "dup", source: "rsp" },
     ],
@@ -335,15 +338,26 @@ test("R9: one editable component is not a group; ghosts and VIP references are l
   assert.deepEqual(multiGroups(MCFG, []), []);
 });
 
+test("a pullup is a statement next to open drain, and a key with a reset anywhere else (quick-uvm 1.9.0)", () => {
+  const of = (kind, p) => fieldGroups(portRows(kind, p), p, PORT_SPEC).declared.find((f) => f.id === "pullup");
+  assert.equal(of("inout", { name: "sda", open_drain: true, pullup: true }).resettable, false);
+  assert.equal(of("in", { name: "x", pullup: true }).resettable, true, "refused there: the way to take it away");
+  assert.equal(of("out", { name: "irq_n", pullup: true }).resettable, true);
+});
+
 test("R9: scoreboards share max_latency; an unset one makes it mixed, a duplicate name is left out", () => {
   const ab = multiGroups(MCFG, [node("sb:sb_a", "tbsb", "sb_a"), node("sb:sb_b", "tbsb", "sb_b")]);
   assert.equal(ab[0].kind, "scoreboard");
   assert.deepEqual(fieldsOf(ab[0]), { max_latency: "4" });
   const ac = multiGroups(MCFG, [node("sb:sb_a", "tbsb", "sb_a"), node("sb:sb_c", "tbsb", "sb_c")]);
   assert.deepEqual(fieldsOf(ac[0]), { max_latency: null }, "4 vs. unset");
-  const cc = multiGroups({ analysis: { scoreboards: [{ name: "x", source: "a" }, { name: "y", source: "a" }] } },
+  const cc = multiGroups({ analysis: { scoreboards: [{ name: "x", source: "a", monitor: "b" }, { name: "y", source: "a", monitor: "b" }] } },
     [node("sb:x", "tbsb", "x"), node("sb:y", "tbsb", "y")]);
   assert.deepEqual(fieldsOf(cc[0]), { max_latency: "" }, "both unset: shared, and empty (no default)");
+  // one of them single-stream: no bound can be set on both
+  const single = multiGroups({ analysis: { scoreboards: [{ name: "x", source: "a", monitor: "b" }, { name: "y", source: "a" }] } },
+    [node("sb:x", "tbsb", "x"), node("sb:y", "tbsb", "y")]);
+  assert.deepEqual(fieldsOf(single[0]), {});
   // `dup` exists twice: the by-name mutation would edit the first one twice
   assert.deepEqual(
     multiGroups(MCFG, [node("sb:dup", "tbsb", "dup"), node("sb:dup#2", "tbsb", "dup"), node("sb:sb_a", "tbsb", "sb_a")]),

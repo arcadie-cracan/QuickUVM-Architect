@@ -19,7 +19,7 @@ await esbuild.build({
   platform: "node",
   logLevel: "silent",
 });
-const { CLOCK_RE, RESET_RE, ACTIVE_LOW_RE, SV_IDENT_RE } = await import(
+const { CLOCK_RE, RESET_RE, ACTIVE_LOW_RE, SV_IDENT_RE, SV_KEYWORDS, isSvName } = await import(
   pathToFileURL(outFile)
 );
 
@@ -89,6 +89,16 @@ test("a clock's control is not a clock: enable / gate / select; a divided clock 
   for (const s of ["clk", "clk_i", "src_clk_i", "clk_div2", "clk_gated", "sysclk", "enet_clk", "selclk"]) {
     assert.ok(!CLOCK_QUALIFIER_RE.test(s), `${s} is a clock name`);
   }
+});
+
+test("isSvName: an identifier that is no reserved word of SystemVerilog — quick-uvm 1.9.0's list", () => {
+  for (const s of ["cmd", "_x", "small_test", "Checker"]) {
+    assert.ok(isSvName(s), `${s} is a name`);
+  }
+  for (const s of ["", "9x", "a-b", "a b", "small", "medium", "large", "checker", "table", "module", "uwire", "s_eventually"]) {
+    assert.ok(!isSvName(s), `${s} is no name`);
+  }
+  assert.equal(SV_KEYWORDS.size, 249);
 });
 
 console.log(`\ntest-heuristics: ${passed} tests passed.`);
