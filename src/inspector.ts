@@ -101,8 +101,9 @@ export function agentRows(agent: QuvmAgent): Rows {
  */
 export function scoreboardRows(sb: QuvmScoreboard): Rows {
   const basic = ["source", "monitor"];
-  const advanced: string[] = ["max_latency", "reference_model.language"];
+  const advanced: string[] = ["reference_model.language"];
   if (sb.monitor) {
+    advanced.unshift("max_latency"); // quick-uvm refuses it on one stream
     basic.push("match");
     if (sb.match === "out_of_order") {
       basic.push("match_key"); // required by out_of_order
@@ -127,8 +128,13 @@ export function portRows(kind: "in" | "out" | "inout", port: QuvmPort): Rows {
   const advanced = ["randomize", "constraint"];
   const rich = port as { packed_dims?: unknown; struct?: unknown };
   // enum is exclusive with the hand-written specifiers; offering it there would only
-  // produce a refusal, so it becomes a hint instead
-  advanced.push(rich.packed_dims || rich.struct ? "type_specifier_hint" : "enum");
+  // produce a refusal, so it becomes a hint instead. An inout has none: the line can
+  // read z or x (quick-uvm 1.9.0 refuses it; a declared one is still shown)
+  if (rich.packed_dims || rich.struct) {
+    advanced.push("type_specifier_hint");
+  } else if (kind !== "inout") {
+    advanced.push("enum");
+  }
   if (kind === "inout" && (port.width ?? 1) === 1) {
     basic.push("open_drain");
     if ((port as { open_drain?: boolean }).open_drain) {
@@ -242,7 +248,7 @@ export const SCOREBOARD_SPEC: FieldSpec = {
     "window.length": (m) => valueAt(m, "window.boundary") !== undefined,
   },
   resetNotes: {
-    monitor: "single-stream again: match and match_key go too",
+    monitor: "single-stream again: match, match_key and max_latency go too",
     match: "back to in_order, match_key goes too",
     "window.boundary": "removes the whole window (boundary and length)",
     "reference_model.language": "removes the reference_model mapping",
@@ -253,8 +259,10 @@ export const SCOREBOARD_SPEC: FieldSpec = {
 export const PORT_SPEC: FieldSpec = {
   rows: ["width", "randomize", "constraint", "enum", "open_drain", "pullup"],
   defaults: { width: 1, randomize: true, rand_mode: true, open_drain: false },
-  // the pullup is mandatory once open drain is on (a statement, not a choice): no reset
-  required: ["pullup"],
+  // the pullup is mandatory once open drain is on (a statement, not a choice): no
+  // reset there — written on another port it is a key like any other
+  required: [],
+  requiredWhen: { pullup: (m) => m.open_drain === true },
   resetNotes: { open_drain: "the pullup goes too" },
   elsewhere: ["name"],
 };

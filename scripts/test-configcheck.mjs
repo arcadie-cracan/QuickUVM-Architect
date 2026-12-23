@@ -906,7 +906,7 @@ ${extra}${agents ? `agents:
       assert.doesNotThrow(() => check(junk, undefined, { blocks: { p1: ps } }), junk);
     }
     // unknown, older than the minimum, or the minimum: the same answer
-    for (const ver of [null, "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0"]) {
+    for (const ver of [null, "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0"]) {
       setGeneratorVersion(ver);
       assert.deepEqual(refused(check(top("auto_virtual_sequences: false\n"))), [["idle", "t1"]], String(ver));
     }
@@ -1073,40 +1073,101 @@ ${tail}`;
   }
 });
 
-test("max-latency-ignored (schema review, Appendix B): the bench's only scoreboard, single-stream, drops max_latency — probed on 1.8.0", () => {
-  const bench = (analysis) => `dut: { name: d, clock: clk, reset: '' }
-tests: [ { name: t1 } ]
+// ------------------------------------------- quick-uvm 1.9.0 (D34, Dec 2026)
+
+const B190 = (rest, head = "dut: { name: d, clock: clk, reset: '' }") => `${head}
 agents:
-  - { name: a, interface: a_if, sequence_item: a_item, ports: { inputs: [ { name: x, width: 8 } ], outputs: [ { name: y, width: 8 } ] } }
+  - { name: a, interface: a_if, sequence_item: a_item, ports: { inputs: [ { name: x, width: 8 } ], outputs: [ { name: y, width: 8 } ] }, sequences: [ { name: burst, count: 4 } ] }
   - { name: b, interface: b_if, sequence_item: b_item, ports: { inputs: [ { name: z, width: 8 } ] } }
-analysis:
-${analysis}`;
-  const found = (r) => r.findings.filter((f) => f.kind === "max-latency-ignored");
-  // dropped: the generated files are byte for byte the same with and without it
-  const r = check(bench("  scoreboards: [ { name: s, source: a, max_latency: 5 } ]\n"));
-  assert.deepEqual(found(r).map((f) => [f.severity, f.params.sb, f.params.node, r.text.slice(...f.span)]), [["warning", "s", "s", "5"]]);
-  // applied: two-stream, or a second scoreboard (each has its own comparator)
-  assert.deepEqual(found(check(bench("  scoreboards: [ { name: s, source: a, monitor: b, max_latency: 5 } ]\n"))), []);
-  assert.deepEqual(found(check(bench("  scoreboards: [ { name: s, source: a, max_latency: 5 }, { name: u, source: b } ]\n"))), []);
-  // no key, or a bound the generator refuses first (< 1)
-  assert.deepEqual(found(check(bench("  scoreboards: [ { name: s, source: a } ]\n"))), []);
-  assert.deepEqual(found(check(bench("  scoreboards: [ { name: s, source: a, max_latency: 0 } ]\n"))), []);
-  // (review) refused by the generator first: a bound that is no integer, a VIP,
-  // max_latency next to replicas — no warning; a text that is an integer is one
-  for (const v of ["2.5", "[5]", "yes"]) {
-    assert.deepEqual(found(check(bench(`  scoreboards: [ { name: s, source: a, max_latency: ${v} } ]\n`))), [], v);
+${rest}`;
+const only = (r, kind) => r.findings.filter((f) => f.kind === kind);
+
+test("latency-needs-monitor: every scoreboard without a monitor, not only a bench's only one", () => {
+  const sbs = (list) => check(B190(`analysis:\n  scoreboards: ${list}\n`));
+  const found = (list) => only(sbs(list), "latency-needs-monitor");
+  const r = sbs("[ { name: s, source: a, max_latency: 5 } ]");
+  assert.deepEqual(only(r, "latency-needs-monitor").map((f) => [f.severity, f.params, r.text.slice(...f.span)]), [
+    ["error", { sb: "s", named: 1, node: "s" }, "5"],
+  ]);
+  assert.deepEqual(found("[ { name: s, source: a, monitor: b, max_latency: 5 } ]"), []);
+  assert.deepEqual(found("[ { name: s, source: a } ]"), []);
+  // with a second scoreboard too (1.8.0 compared a transaction with itself there)
+  assert.deepEqual(found("[ { name: u, source: b }, { name: s, source: a, max_latency: 5 } ]").map((f) => f.params.sb), ["s"]);
+  // no by-name repair for an unnamed entry, or a name two entries have
+  assert.deepEqual(found("[ { source: a, max_latency: 5 } ]").map((f) => [f.params.sb, f.params.named]), [["sbd", 0]]);
+  assert.deepEqual(found("[ { name: s, source: a, max_latency: 5 }, { name: s, source: b } ]").map((f) => f.params.named), [0]);
+  for (const junk of ["[ ~ ]", "5", "[ { max_latency: x } ]"]) {
+    assert.doesNotThrow(() => sbs(junk), junk);
   }
-  assert.equal(found(check(bench("  scoreboards: [ { name: s, source: a, max_latency: '5' } ]\n"))).length, 1);
-  assert.deepEqual(found(check("kind: vip\n" + bench("  scoreboards: [ { name: s, source: a, max_latency: 5 } ]\n"))), []);
-  const replicated = bench("  scoreboards: [ { name: s, source: a, max_latency: 5 } ]\n").replace("{ name: a, interface", "{ name: a, replicas: 2, interface");
-  assert.notEqual(replicated, bench("  scoreboards: [ { name: s, source: a, max_latency: 5 } ]\n"));
-  assert.deepEqual(found(check(replicated)), []);
-  // an unnamed entry is `sbd`
-  assert.deepEqual(found(check(bench("  scoreboards: [ { source: a, max_latency: 5 } ]\n"))).map((f) => f.params.sb), ["sbd"]);
-  // junk does not throw
-  for (const junk of ["  scoreboards: [ ~ ]\n", "  scoreboards: 5\n", "  scoreboards: [ { max_latency: x } ]\n"]) {
-    assert.doesNotThrow(() => check(bench(junk)), junk);
+});
+
+test("items-unread: a test's num_items next to a library sequence — the default 100 is let through; a warning in a composed block", () => {
+  const found = (tests, opts, more = "") => only(check(B190(`tests: ${tests}\n${more}`), undefined, opts), "items-unread");
+  const seq = "[ { name: t1, num_items: 7 }, { name: t2, num_items: 50, sequence: { agent: a, name: burst } } ]";
+  const r = check(B190(`tests: ${seq}\n`));
+  assert.deepEqual(only(r, "items-unread").map((f) => [f.severity, f.params, r.text.slice(...f.span)]), [
+    ["error", { test: "t2", by: "sequence" }, "50"],
+  ]);
+  assert.deepEqual(found(seq, { composedChild: true }).map((f) => [f.severity, f.params.composed]), [["warning", 1]]);
+  assert.deepEqual(found("[ { name: t, num_items: 100, sequence: { agent: a, name: burst } } ]"), []);
+  assert.deepEqual(found("[ { name: t, sequence: { agent: a, name: burst } } ]"), []);
+  const v = (step) => `virtual_sequences: [ { name: v, body: [ { agent: a, sequence: ${step} } ] } ]\n`;
+  assert.deepEqual(found("[ { name: t, num_items: 5, vseq: v } ]", undefined, v("burst")).map((f) => f.params.by), ["vseq"]);
+  assert.deepEqual(found("[ { name: t, num_items: 5, vseq: v } ]", undefined, v("a_seq")), []);
+  for (const junk of ["5", "[ ~ ]", "[ { num_items: 5, vseq: v } ]"]) {
+    assert.doesNotThrow(() => found(junk), junk);
   }
+});
+
+test("port-refused: what a port's direction, or the generated interface, does not allow", () => {
+  const found = (side, port) => {
+    const r = check(`dut: { name: d, clock: clk_i, reset: '' }\nagents:\n  - { name: a, ports: { ${side}: [ ${port} ] } }\n`);
+    return only(r, "port-refused").map((f) => [f.severity, f.params.port, f.params.key, r.text.slice(...f.span)]);
+  };
+  assert.deepEqual(found("inputs", "{ name: clk }"), [["error", "clk", "name", "clk"]]);
+  assert.deepEqual(found("outputs", "{ name: cb1 }"), [["error", "cb1", "name", "cb1"]]);
+  assert.deepEqual(found("inputs", "{ name: x, pullup: yes }"), [["error", "x", "pullup", "yes"]]);
+  assert.deepEqual(found("outputs", "{ name: x, open_drain: true }"), [["error", "x", "open_drain", "true"]]);
+  assert.deepEqual(found("inouts", "{ name: x, enum: { A: 0 } }").map((f) => f[2]), ["enum"]);
+  assert.deepEqual(found("inouts", "{ name: x, struct: [ { name: m } ] }").map((f) => f[2]), ["struct"]);
+  assert.deepEqual(found("inouts", "{ name: x, constraint: 'x == 0' }").map((f) => f[2]), ["constraint"]);
+  // legal on 1.9.0 (test:e2e asks it)
+  assert.deepEqual(found("outputs", "{ name: x, pullup: true }"), []);
+  assert.deepEqual(found("inputs", "{ name: x, pullup: no, open_drain: false, enum: { A: 0 }, constraint: 'x != 1' }"), []);
+  assert.deepEqual(found("inouts", "{ name: x, open_drain: true, pullup: true, enum: {}, constraint: 'x_oe == 0' }"), []);
+  for (const junk of ["~", "5", "{ name: 5, enum: 5 }", "{ constraint: x }"]) {
+    assert.doesNotThrow(() => found("inouts", junk), junk);
+  }
+});
+
+test("dut-clock-unlisted: dut.clock must be one of the domains of a list", () => {
+  const found = (dut, clock, more = "") => {
+    const r = check(B190(`clock: ${clock}\n${more}`, `dut: ${dut}`));
+    return only(r, "dut-clock-unlisted").map((f) => [f.severity, f.params.port, f.params.listed, r.text.slice(...f.span)]);
+  };
+  const two = "[ { name: clk_i }, { name: sck } ]";
+  assert.deepEqual(found("{ name: d, clock: sysclk, reset: '' }", two), [["error", "sysclk", "clk_i, sck", "sysclk"]]);
+  assert.deepEqual(found("{ name: d, clock: clk_i, reset: '' }", two), []);
+  assert.deepEqual(found("{ name: d, clock: clk, reset: '' }", two), [], "the default is let through");
+  assert.deepEqual(found("{ name: d, reset: '' }", two), []);
+  assert.deepEqual(found("{ name: d, clock: sysclk, reset: '' }", "{ name: core, period: 4 }"), [], "a mapping's name is the net");
+  assert.deepEqual(found("{ name: d, clock: sysclk, reset: '', combinational: true }", two), []);
+  assert.deepEqual(found("{ name: d, clock: sysclk, reset: '' }", two, "kind: vip\n"), []);
+  assert.doesNotThrow(() => found("{ name: d, clock: sysclk }", "[ ~, 5 ]"));
+});
+
+test("reset-undriven, passive: a reset only passive agents declare — not in a composed block", () => {
+  const bench = (active, second = "") => `dut: { name: d, clock: clk, reset: rst_n }
+agents:
+  - { name: a, active: ${active}, ports: { inputs: [ { name: rst_n } ] } }
+${second}`;
+  const found = (t, opts) => only(check(t, undefined, opts), "reset-undriven").map((f) => [f.severity, f.params, f.code]);
+  assert.deepEqual(found(bench("false")), [["error", { port: "rst_n", agent: "a", repair: "none", why: "passive" }, undefined]]);
+  assert.deepEqual(found(bench("no")).length, 1, "YAML 1.1's no");
+  assert.deepEqual(found(bench("true")), []);
+  assert.deepEqual(found(bench("false", "  - { name: b }\n")), [], "an active agent: the generator does not ask");
+  assert.deepEqual(found(bench("false"), { composedChild: true }), [], "another block drives the port");
+  assert.deepEqual(found("kind: selftest\n" + bench("false")), []);
 });
 
 console.log(`\ntest-configcheck: ${passed} tests passed.`);

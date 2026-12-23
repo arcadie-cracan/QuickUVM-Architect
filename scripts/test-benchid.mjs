@@ -21,7 +21,7 @@ await esbuild.build({
   platform: "node",
   logLevel: "silent",
 });
-const { layoutBlockers, kindBlockers } = await import(pathToFileURL(outFile));
+const { layoutBlockers, kindBlockers, vipFieldBlocker } = await import(pathToFileURL(outFile));
 
 let passed = 0;
 function test(name, fn) {
@@ -138,6 +138,21 @@ test("kindBlockers: the untouched default test list is NOT a vip blocker", () =>
     analysis: { coverage: [{ agent: "a", coverpoints: [] }] },
   });
   assert.deepEqual(kindBlockers(richCov, "vip"), []);
+});
+
+test("kindBlockers / vipFieldBlocker: what quick-uvm 1.9.0 refuses on a VIP besides the bench's components", () => {
+  const vip = (extra) => kindBlockers(bench({ layout: "packaged", ...extra }), "vip").join("; ");
+  assert.match(vip({ sim: { default: "xrun" } }), /sim/);
+  assert.match(vip({ top_name: "my_top" }), /top_name/);
+  assert.match(vip({ auto_virtual_sequences: false }), /auto_virtual_sequences/);
+  assert.match(vip({ dut: { name: "d", unverified_ports: ["x"] } }), /unverified_ports/);
+  assert.equal(vip({ top_name: "tb_top", auto_virtual_sequences: true, dut: { name: "d", unverified_ports: [] } }), "", "the defaults are not in the way");
+  const v = bench({ kind: "vip", layout: "packaged" });
+  assert.match(vipFieldBlocker(v, "top_name", "my_top"), /not on a VIP/);
+  assert.match(vipFieldBlocker(v, "auto_virtual_sequences", false), /not on a VIP/);
+  assert.equal(vipFieldBlocker(v, "top_name", ""), null, "taking the key away is always allowed");
+  assert.equal(vipFieldBlocker(v, "auto_virtual_sequences", true), null);
+  assert.equal(vipFieldBlocker(bench(), "top_name", "my_top"), null);
 });
 
 console.log(`\ntest-benchid: ${passed} tests passed.`);

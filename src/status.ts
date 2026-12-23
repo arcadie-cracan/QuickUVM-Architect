@@ -111,7 +111,7 @@ export function decosFromFindings(
         });
         break;
       }
-      case "max-latency-ignored": {
+      case "latency-needs-monitor": {
         const sb = String(f.params.sb ?? "sbd");
         const key = typeof f.params.node === "string" ? f.params.node : undefined;
         out.push({
@@ -119,9 +119,73 @@ export function decosFromFindings(
           name: sb,
           ...(key ? { key } : {}),
           severity: f.severity,
-          message: text(`scoreboard "${sb}": max_latency has no effect — quick-uvm applies no bound to a bench's only single-stream scoreboard`),
-          fixes: [],
+          message: text(`scoreboard "${sb}": max_latency needs a monitor — with one stream there is no latency to measure, and quick-uvm refuses it`),
+          // by name: an unnamed or duplicate-named entry has no by-name repair
+          fixes: Number(f.params.named) === 1
+            ? [
+                {
+                  label: `Remove the latency bound of "${sb}"`,
+                  action: "editScoreboard",
+                  args: { name: sb, field: "max_latency", value: "" },
+                },
+              ]
+            : [],
         });
+        break;
+      }
+      case "items-unread": {
+        const test = String(f.params.test);
+        const by = f.params.by === "sequence" ? "it runs a library sequence" : "its virtual sequence runs library sequences only";
+        out.push({
+          scope: "env",
+          severity: f.severity,
+          message: text(
+            `test "${test}": num_items counts the default sequences, and the test starts none (${by}) — quick-uvm refuses ${f.params.composed ? "this block as a bench of its own" : "it"}`
+          ),
+          // in a composed block the count may be the one the parent's bench sends
+          // (no test of the block starts a default sequence): moved, not removed
+          fixes: f.params.composed
+            ? []
+            : [
+                {
+                  label: `Remove num_items from "${test}"`,
+                  action: "editTest",
+                  args: { name: test, field: "num_items", value: "" },
+                },
+              ],
+        });
+        break;
+      }
+      case "port-refused": {
+        const key = String(f.params.key);
+        const why =
+          key === "name"
+            ? "the generated interface has that name already"
+            : key === "open_drain"
+              ? "open_drain is only for an inout"
+              : key === "pullup"
+                ? "an input is driven at all times, a pullup has no use"
+                : key === "constraint"
+                  ? `its constraint names the sampled line: constrain ${port}_o or ${port}_oe`
+                  : `an inout has no \`${key}\`: the line can read z or x`;
+        const msg = text(`port "${port}" of agent "${agent}": ${why} — quick-uvm refuses the configuration`);
+        // the port editor's own reset; a name and a hand-written struct have none
+        const fixes: StatusFix[] =
+          agent && key !== "name" && key !== "struct"
+            ? [{ label: `Remove ${key} from "${port}"`, action: "editAgentPort", args: { agent, port, field: key, value: "" } }]
+            : [];
+        out.push({ scope: "port", port, severity: f.severity, message: msg, fixes });
+        if (agent) {
+          out.push({ scope: "agent", agent, severity: f.severity, message: msg, fixes });
+        }
+        break;
+      }
+      case "dut-clock-unlisted": {
+        const msg = text(
+          `dut.clock is "${port}", which is not one of the clock domains (${String(f.params.listed)}) — quick-uvm refuses it`
+        );
+        out.push({ scope: "port", port, severity: f.severity, message: msg, fixes: [] });
+        out.push({ scope: "env", severity: f.severity, message: msg, fixes: [] });
         break;
       }
       case "cov-unknown-agent":
@@ -330,6 +394,14 @@ export function decosFromFindings(
         // "Driven by: the testbench top" row (`editReset set external true`)
         // `repair: clear` — the top cannot be the answer (the DUT has no such
         // port, or an agent drives the reset through `reset_port`): `dut.reset: ''`
+        if (f.params.why === "passive") {
+          const m = text(
+            `reset "${port}" is a port of agent "${agent}" and every agent is passive: nothing drives it — quick-uvm refuses the configuration (remove the port from the agent, or make the agent active)`
+          );
+          out.push({ scope: "port", port, severity: f.severity, message: m, fixes: [] });
+          out.push({ scope: "env", severity: f.severity, message: m, fixes: [] });
+          break;
+        }
         const clear = f.params.repair === "clear";
         const msg = text(
           clear

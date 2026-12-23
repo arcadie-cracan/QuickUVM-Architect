@@ -20,7 +20,7 @@ import { ConfigService, TbEditTarget, docLineEnd } from "./config";
 // the name-based heuristics (including the _ni/_bi pitfall) live in heuristics (pure, tested)
 import { kindBlockers, layoutBlockers } from "./benchid";
 import { coveredAgent, parseBinSpec, scoreboardEndpoints } from "./coverage";
-import { CLOCK_RE, resetIsActiveLow, SV_IDENT_RE, SV_KEYWORDS } from "./heuristics";
+import { CLOCK_RE, isSvName, resetIsActiveLow } from "./heuristics";
 import { sequencesOf } from "./sequences";
 import { MULTI_FIELDS } from "./inspector";
 import { Instance, ModuleDef, Port, ProjectModel } from "./model";
@@ -32,6 +32,7 @@ import type { ProposalApply } from "./protocol";
 import {
   compositionForbids,
   compositionGeneratedNames,
+  vseqForbids,
   scoreboardNodeIds,
   type QuvmAgent,
   type QuvmConfig,
@@ -858,6 +859,10 @@ export class Actions {
         skipped.push(vscode.l10n.t("{0} (interface clock -> dut.clock)", signal));
         continue;
       }
+      if (signal === "clk" || signal === "cb1") {
+        skipped.push(vscode.l10n.t("{0} (the generated interface has that name already)", signal));
+        continue;
+      }
       if (width === null) {
         skipped.push(vscode.l10n.t("{0} (no fixed size)", signal));
         continue;
@@ -1635,9 +1640,9 @@ export class Actions {
           title: vscode.l10n.t("Match key (monitor transaction field)"),
           prompt: vscode.l10n.t("the field each response is keyed on (required for out-of-order)"),
           validateInput: (v) =>
-            SV_IDENT_RE.test(v)
+            isSvName(v)
               ? undefined
-              : vscode.l10n.t("invalid SystemVerilog identifier"),
+              : vscode.l10n.t("not a SystemVerilog identifier, or a reserved word"),
         });
         if (!matchKey) {
           return;
@@ -1665,8 +1670,8 @@ export class Actions {
       ),
       value: Actions.uniqueName("sbd", taken),
       validateInput: (v) =>
-        !SV_IDENT_RE.test(v)
-          ? vscode.l10n.t("invalid SystemVerilog identifier")
+        !isSvName(v)
+          ? vscode.l10n.t("not a SystemVerilog identifier, or a reserved word")
           : taken.has(v)
             ? vscode.l10n.t("a scoreboard with this name already exists")
             : undefined,
@@ -1699,6 +1704,13 @@ export class Actions {
       );
       return;
     }
+    const forbidden = vseqForbids(cfg.current);
+    if (forbidden) {
+      void vscode.window.showWarningMessage(
+        vscode.l10n.t("QuickUVM Architect: {0}", `a virtual sequence — ${forbidden}`)
+      );
+      return;
+    }
     const taken = new Set(
       (cfg.current.virtual_sequences ?? [])
         .map((v) => v.name)
@@ -1720,8 +1732,8 @@ export class Actions {
       title: vscode.l10n.t("Virtual sequence name"),
       value: Actions.uniqueName("vseq", new Set([...taken, ...generated])),
       validateInput: (v) =>
-        !SV_IDENT_RE.test(v)
-          ? vscode.l10n.t("invalid SystemVerilog identifier")
+        !isSvName(v)
+          ? vscode.l10n.t("not a SystemVerilog identifier, or a reserved word")
           : Actions.hasFileName(taken, v)
             ? vscode.l10n.t("a virtual sequence with this name already exists")
             : Actions.hasFileName(librarySequences, v)
@@ -1986,8 +1998,8 @@ export class Actions {
             title: vscode.l10n.t("New clock domain"),
             value: "sck",
             validateInput: (v) =>
-              !SV_IDENT_RE.test(v)
-                ? vscode.l10n.t("SV identifier")
+              !isSvName(v)
+                ? vscode.l10n.t("not a SystemVerilog identifier, or a reserved word")
                 : taken.has(v)
                   ? vscode.l10n.t("a clock domain with this name already exists")
                   : undefined,
@@ -2206,7 +2218,7 @@ export class Actions {
         title: vscode.l10n.t("Class-name prefix for {0}", subenv),
         value: subenv,
         validateInput: (v) =>
-          SV_IDENT_RE.test(v) ? undefined : vscode.l10n.t("SV identifier"),
+          isSvName(v) ? undefined : vscode.l10n.t("not a SystemVerilog identifier, or a reserved word"),
       });
       if (!prefix) {
         return;
@@ -2278,7 +2290,7 @@ export class Actions {
             continue;
           }
           const n = Number(v?.trim());
-          if (!SV_IDENT_RE.test(k.trim()) || !Number.isInteger(n)) {
+          if (!isSvName(k.trim()) || !Number.isInteger(n)) {
             void vscode.window.showWarningMessage(
               vscode.l10n.t(
                 "QuickUVM Architect: an enum is `NAME=value` pairs, e.g. IDLE=0, BUSY=1."
@@ -2344,8 +2356,8 @@ export class Actions {
             title: vscode.l10n.t("New reset domain"),
             value: "srst_n",
             validateInput: (v) =>
-              !SV_IDENT_RE.test(v)
-                ? vscode.l10n.t("SV identifier")
+              !isSvName(v)
+                ? vscode.l10n.t("not a SystemVerilog identifier, or a reserved word")
                 : taken.has(v)
                   ? vscode.l10n.t("a reset domain with this name already exists")
                   : undefined,
@@ -2494,8 +2506,8 @@ export class Actions {
       title: vscode.l10n.t("New test"),
       value: `${cfg.current.dut?.name ?? "dut"}_test`,
       validateInput: (v) =>
-        !SV_IDENT_RE.test(v)
-          ? vscode.l10n.t("SV identifier")
+        !isSvName(v)
+          ? vscode.l10n.t("not a SystemVerilog identifier, or a reserved word")
           : Actions.hasFileName(taken, v)
             ? vscode.l10n.t("a test with this name already exists")
             : Actions.hasFileName(sequences, v)
@@ -2966,8 +2978,15 @@ export class Actions {
       return;
     }
     const value = f === "auto_virtual_sequences" ? raw === "true" : raw;
-    if (await cfg.apply((t) => ops.setBenchField(t, f, value))) {
-      this.log.appendLine(`[actions] editBench ${field} = ${raw}`);
+    try {
+      if (await cfg.apply((t) => ops.setBenchField(t, f, value))) {
+        this.log.appendLine(`[actions] editBench ${field} = ${raw}`);
+      }
+    } catch (e) {
+      // e.g. a top name on a VIP — refused rather than written
+      void vscode.window.showWarningMessage(
+        vscode.l10n.t("QuickUVM Architect: {0}", (e as Error).message)
+      );
     }
   }
 
@@ -2999,7 +3018,7 @@ export class Actions {
         "the external RAL package (user-provided input — QuickUVM consumes it, it does not generate it)"
       ),
       value: `${cfg.current.project?.name ?? cfg.current.dut?.name ?? "dut"}_ral_pkg`,
-      validateInput: (v) => (SV_IDENT_RE.test(v) ? undefined : vscode.l10n.t("SV identifier")),
+      validateInput: (v) => (isSvName(v) ? undefined : vscode.l10n.t("not a SystemVerilog identifier, or a reserved word")),
     });
     if (!pkg) {
       return;
@@ -3008,7 +3027,7 @@ export class Actions {
       title: vscode.l10n.t("Register model: uvm_reg_block class"),
       prompt: vscode.l10n.t("the register block class inside that package"),
       value: `${cfg.current.project?.name ?? cfg.current.dut?.name ?? "dut"}_reg_block`,
-      validateInput: (v) => (SV_IDENT_RE.test(v) ? undefined : vscode.l10n.t("SV identifier")),
+      validateInput: (v) => (isSvName(v) ? undefined : vscode.l10n.t("not a SystemVerilog identifier, or a reserved word")),
     });
     if (!block) {
       return;
@@ -3422,8 +3441,8 @@ export class Actions {
       value: Actions.uniqueName(p.name, taken),
       prompt: vscode.l10n.t("XMR path, relative to the DUT instance: {0}", p.path),
       validateInput: (v) =>
-        !SV_IDENT_RE.test(v)
-          ? vscode.l10n.t("invalid SystemVerilog identifier")
+        !isSvName(v)
+          ? vscode.l10n.t("not a SystemVerilog identifier, or a reserved word")
           : taken.has(v)
             ? vscode.l10n.t(
                 "the name collides with another probe, an agent port/interface, the clock or the reset"
@@ -3986,8 +4005,7 @@ export class Actions {
     ]);
     if (
       preset &&
-      SV_IDENT_RE.test(preset) &&
-      !SV_KEYWORDS.has(preset) &&
+      isSvName(preset) &&
       !taken.has(preset)
     ) {
       return preset;
@@ -4118,7 +4136,7 @@ export class Actions {
     if (nn === name) {
       return;
     }
-    if (!SV_IDENT_RE.test(nn) || SV_KEYWORDS.has(nn)) {
+    if (!isSvName(nn)) {
       void vscode.window.showWarningMessage(
         vscode.l10n.t("QuickUVM Architect: \"{0}\" is not a valid SystemVerilog identifier.", nn)
       );
@@ -4225,8 +4243,8 @@ export class Actions {
         "SystemVerilog identifier; prefixes the generated files"
       ),
       validateInput: (v) =>
-        !SV_IDENT_RE.test(v) || SV_KEYWORDS.has(v)
-          ? vscode.l10n.t("invalid SystemVerilog identifier")
+        !isSvName(v)
+          ? vscode.l10n.t("not a SystemVerilog identifier, or a reserved word")
           : existing.has(v)
             ? vscode.l10n.t("an agent with this name already exists")
             : undefined,
@@ -4262,5 +4280,5 @@ export function suggestName(pinNames: string[]): string {
     }
   }
   prefix = prefix.replace(/_+$/, "");
-  return SV_IDENT_RE.test(prefix) ? prefix : "agent1";
+  return isSvName(prefix) ? prefix : "agent1";
 }

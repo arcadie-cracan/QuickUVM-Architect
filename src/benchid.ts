@@ -95,6 +95,11 @@ export function kindBlockers(
   push("probes", cfg.probes?.length);
   push("virtual_sequences", cfg.virtual_sequences?.length);
   push("regress", cfg.regress);
+  // (these four since quick-uvm 1.9.0)
+  push("sim", (cfg as { sim?: unknown }).sim);
+  push("top_name", cfg.top_name && cfg.top_name !== "tb_top");
+  push("auto_virtual_sequences", autoVseqsOff(cfg));
+  push("dut.unverified_ports", cfg.dut?.unverified_ports?.length);
   push("analysis.scoreboards", cfg.analysis?.scoreboards?.length);
   // A user-declared test list only. QuickUVM compares against the DEFAULT value of
   // the field (`[TestConfig(name="test1")]`), so an ABSENT `tests:` key is the
@@ -118,4 +123,32 @@ export function kindBlockers(
     );
   }
   return out;
+}
+
+/** `auto_virtual_sequences: false` where a VIP would drop it. quick-uvm lets it
+ *  through next to a parameterized agent: two active agents there must have it */
+function autoVseqsOff(cfg: QuvmConfig): boolean {
+  return (
+    cfg.auto_virtual_sequences === false &&
+    !(cfg.agents ?? []).some((a) => (a as { parameters?: unknown[] } | null)?.parameters?.length)
+  );
+}
+
+/**
+ * Why a bench field cannot take `value` on a `kind: vip`, or null: a VIP is
+ * agent packages and a manifest, and quick-uvm 1.9.0 refuses the keys of the
+ * bench layer it would drop — the field's side of `kindBlockers`.
+ */
+export function vipFieldBlocker(cfg: QuvmConfig, field: string, value: unknown): string | null {
+  if (cfg.kind !== "vip") {
+    return null;
+  }
+  const tried = { ...cfg, [field]: value } as QuvmConfig;
+  const drops =
+    field === "top_name"
+      ? Boolean(value) && value !== "tb_top"
+      : field === "auto_virtual_sequences" && autoVseqsOff(tried);
+  return drops
+    ? `not on a VIP — it is agent packages and a manifest, and quick-uvm refuses \`${field}\` there: write it in the consuming bench`
+    : null;
 }

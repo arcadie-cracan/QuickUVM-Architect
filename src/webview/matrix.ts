@@ -78,7 +78,7 @@ const IMPLICIT =
  *
  * The rules are the generator's: a scoreboard has exactly ONE source (moving it
  * is a click on another row, never a clear), at most one monitor (a click on it
- * clears it — single-stream again, `match` and `match_key` go with it), and the
+ * clears it — single-stream again, `match`, `match_key` and `max_latency` go with it), and the
  * two are different agents. A scoreboard that cannot be addressed by name
  * (unnamed, or sharing its name) is shown and not editable. null without agents.
  */
@@ -162,7 +162,7 @@ export function analysisMatrix(
           // the mutation drops `window` with it — said here, not found out later
           const windowed = field === "monitor" && !sb.monitor && sb.window != null;
           cell.title = on
-            ? `Clear the monitor of ${sb.name} — single-stream again (match and match_key go too)`
+            ? `Clear the monitor of ${sb.name} — single-stream again (match, match_key and max_latency go too)`
             : field === "source"
               ? `Make ${row.id} the source of ${sb.name}`
               : `Make ${row.id} the monitor of ${sb.name}` +

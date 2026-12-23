@@ -163,8 +163,8 @@ sends stimulus only — the other agents are not driven by that test.
 
 Released 22 Dec 2026 (QuickUVM#156, #157), after the series was simulated on
 the candidate (`docs/tutorial-candy-lovers.md`, "What was simulated").
-Architect's minimum is 1.8.0 from the same day (decision D33,
-`docs/06-plan-mvp.md`).
+Architect's minimum was 1.8.0 from the same day (decision D33; 1.9.0 since
+23 Dec 2026, D34; `docs/06-plan-mvp.md`).
 
 - **#134** — fixed with comments, not code: the timing of a read is the
   protocol's, so the generator writes none. The `drive_item_additional`
@@ -184,7 +184,7 @@ Architect's minimum is 1.8.0 from the same day (decision D33,
 Released 22 Dec 2026 (QuickUVM#154, #155), after the series and four benches
 for this fix were simulated on the candidate (`docs/tutorial-candy-lovers.md`,
 "What was simulated"). Architect's minimum was 1.7.0 from the same day
-(decision D32; 1.8.0 since the same day, D33; `docs/06-plan-mvp.md`).
+(decision D32; 1.8.0 from the same day, D33; `docs/06-plan-mvp.md`).
 
 - **#132** — a test's `num_items` is what the default sequences send in that
   test: when the tests that may start a default sequence do not all send one
@@ -210,7 +210,7 @@ for this fix were simulated on the candidate (`docs/tutorial-candy-lovers.md`,
 
 Released 20 Dec 2026, after the series and two more benches were simulated
 on the candidate (`docs/tutorial-candy-lovers.md`, "What was simulated").
-Architect's minimum was 1.6.0 from the same day (decision D31; 1.7.0 and then 1.8.0 since 22 Dec 2026, D32 and D33;
+Architect's minimum was 1.6.0 from the same day (decision D31; 1.7.0 and then 1.8.0 from 22 Dec 2026, D32 and D33;
 `docs/06-plan-mvp.md`), so nothing below is limited by version: the older
 generators are refused for "Generate testbench".
 

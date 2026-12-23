@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import esbuild from "esbuild";
+import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 
 /** the full paths of the generated files (recursive) */
 function listFiles(dir) {
@@ -39,7 +40,7 @@ await esbuild.build({
 });
 const ops = await import(pathToFileURL(join(outDir, "yamlops.mjs")));
 
-// The extension supports quick-uvm 1.8.0 and newer (`MIN_GENERATOR`, D33): the
+// The extension supports quick-uvm 1.9.0 and newer (`MIN_GENERATOR`, D34): the
 // facts held here are that generator's, so an older one, or one whose version
 // cannot be read, is refused rather than half-tested. The version is said to the
 // rules as the extension says it (a rule limited to the generators before a
@@ -2380,16 +2381,16 @@ endpackage
   //      class `<agent>_seq` repeated the FIRST test's count, and the Items row
   //      said so on every later test). Each test that may start a default
   //      sequence sets its own count in the config DB, the sequences read it; a
-  //      test that runs a library sequence sets none, and the Items row says that
-  //      its count has no effect (`testItemsNote`) — which is true only while
-  //      the generator writes no `set` for it.
+  //      test that runs a library sequence sets none, and since 1.9.0 (D34) a
+  //      count written on such a test is refused: the gesture drops it, the Items
+  //      row is closed there (`itemsUnread` / `testItemsNote`).
   {
     let two = ops.setTestField(sub.sequences, "jelly_bean_taster_subsystem_test", "num_items", 777);
     two = ops.setTestField(ops.addTest(two, "short_test"), "short_test", "num_items", 333);
     two = ops.setTestField(ops.addTest(two, "lib_test"), "lib_test", "num_items", 555);
     two = ops.setTestSequence(two, "lib_test", { agent: "jb1", name: "two_beans" });
     const cfg = ops.parseQuvm(two);
-    assert.deepEqual(cfg.tests.map((t) => t.num_items), [777, 333, 555], "the three counts were not written");
+    assert.deepEqual(cfg.tests.map((t) => t.num_items), [777, 333, undefined], "the library-sequence test should have lost its count");
     assert.deepEqual(cfg.tests[2].sequence, { agent: "jb1", name: "two_beans" }, "the library sequence was not selected");
     assert.deepEqual([0, 1].map((i) => ops.testItemsNote(cfg, i)), [null, null]);
     assert.equal(ops.testItemsNote(cfg, 2).kind, "library");
@@ -2406,13 +2407,29 @@ endpackage
     for (const seq of ["jb1_seq.svh", "jb2_seq.svh"]) {
       assert.match(code(r.dir, seq), /uvm_config_db#\(int unsigned\)::get\(null, get_full_name\(\), "num_items", count\)/, seq);
     }
-    // the library-sequence test: no `set`, and its count is read nowhere — the Items note
+    // the library-sequence test: no `set`; a count written there by hand is refused,
+    // the default written out is not — and the mutation says so first
     assert.deepEqual(setOf("lib_test.svh"), []);
-    assert.deepEqual(holding(555), [], "the library-sequence test's num_items should appear nowhere");
-    console.log("  ok    candy: each test's num_items is what its default sequences send (set in the test, read by the sequences); a library-sequence test's appears nowhere — the Items row's note is true");
+    const byHand = (n) => {
+      const doc = parseYaml(two);
+      doc.tests[2].num_items = n;
+      return refused(stringifyYaml(doc));
+    };
+    const counted = byHand(555);
+    assert.notEqual(counted.status, 0, `quick-uvm ${GEN} takes num_items next to a library sequence — itemsUnread's wall may go`);
+    assert.match(counted.out, /num_items/, `refused for another reason:\n${counted.out}`);
+    assert.equal(byHand(100).status, 0, "the default count written out should generate");
+    assert.throws(() => ops.setTestField(two, "lib_test", "num_items", 555), /starts no default sequence/);
+    console.log("  ok    candy: each test's num_items is what its default sequences send (set in the test, read by the sequences); one next to a library sequence is refused, by the generator and by the mutation");
     // a test whose declared virtual sequence starts library sequences only: no
-    // default sequence runs in it, whatever count it sets — the same note
-    const v = ops.setTestField(sub.vseq, "recipe_test", "num_items", 333);
+    // default sequence runs in it — the same refusal, the same note
+    const v = sub.vseq;
+    assert.throws(() => ops.setTestField(v, "recipe_test", "num_items", 333), /starts no default sequence \(it has `vseq`\)/);
+    const vh = parseYaml(v);
+    vh.tests.find((t) => t.name === "recipe_test").num_items = 333;
+    const rvh = refused(stringifyYaml(vh));
+    assert.notEqual(rvh.status, 0, `quick-uvm ${GEN} takes num_items next to an all-library vseq`);
+    assert.match(rvh.out, /num_items/);
     const vcfg = ops.parseQuvm(v);
     assert.equal(vcfg.tests[1].name, "recipe_test");
     assert.equal(ops.testItemsNote(vcfg, 1).kind, "library");
@@ -2430,7 +2447,7 @@ endpackage
     const testFile = code(rv.dir, "recipe_test.svh");
     assert.match(testFile, /\brecipe_vseq\b[\s\S]*\.start\(/, "recipe_test.svh does not start recipe_vseq");
     assert.doesNotMatch(testFile, /\bjb[12]_seq\b/, "recipe_test.svh starts a default sequence");
-    console.log("  ok    candy: a virtual sequence of library sequences only starts no default sequence — its test's num_items has no effect, as the Items row says");
+    console.log("  ok    candy: a virtual sequence of library sequences only starts no default sequence — its test's num_items is refused, by the generator and by the mutation");
   }
   // (b) the rules the editor's lists are built from: each is a refusal of the generator
   const wall = (label, text, re) => {
@@ -3821,33 +3838,44 @@ endpackage
   base = ops.createAgent(base, { name: "a", inputs: [{ name: "d_a", width: 8 }], outputs: [{ name: "q_a", width: 8 }] });
   base = ops.createAgent(base, { name: "b", inputs: [{ name: "d_b", width: 8 }], outputs: [{ name: "q_b", width: 8 }] });
 
-  // (1) max_latency on the bench's only scoreboard, single-stream: dropped
+  // (1) max_latency on a scoreboard without a monitor: dropped up to 1.8.0,
+  //     refused since 1.9.0 (D34) — on a bench's only one, and next to a second
   const one = ops.addScoreboard(base, { name: "s", source: "a" });
-  const oneLat = ops.setScoreboardField(one, "s", "max_latency", 5);
-  assert.equal(ops.maxLatencyIgnored(ops.parseQuvm(oneLat)), 0);
-  const g1 = askGen(one);
-  const g1l = askGen(oneLat);
-  assert.equal(g1.status, 0, g1.out.slice(-500));
-  assert.equal(g1l.status, 0, g1l.out.slice(-500));
-  assert.deepEqual(differ(g1, g1l), [], `quick-uvm ${GEN} now applies max_latency to a sole single-stream scoreboard — maxLatencyIgnored may go`);
-  //     control: with a second scoreboard the bound reaches a comparator
+  assert.throws(() => ops.setScoreboardField(one, "s", "max_latency", 5), /two-stream/);
   const two = ops.addScoreboard(one, { name: "u", source: "b" });
-  const twoLat = ops.setScoreboardField(two, "s", "max_latency", 5);
-  assert.equal(ops.maxLatencyIgnored(ops.parseQuvm(twoLat)), -1);
-  const g2 = askGen(two);
-  const g2l = askGen(twoLat);
+  const late = (text) => {
+    const t = text.replace(/name: s, source: a\b/, "name: s, source: a, max_latency: 5");
+    assert.notEqual(t, text);
+    assert.deepEqual(ops.latencyWithoutMonitor(ops.parseQuvm(t)), [0]);
+    return askGen(t);
+  };
+  for (const [what, text] of [["the only scoreboard", one], ["one of two", two]]) {
+    const g = askGen(text);
+    assert.equal(g.status, 0, g.out.slice(-500));
+    const l = late(text);
+    assert.notEqual(l.status, 0, `quick-uvm ${GEN} takes max_latency without a monitor (${what})`);
+    assert.match(l.out, /max_latency/);
+  }
+  //     control: on two streams the bound reaches the comparator
+  const streams = ops.setScoreboardField(one, "s", "monitor", "b");
+  const bound = ops.setScoreboardField(streams, "s", "max_latency", 5);
+  assert.deepEqual(ops.latencyWithoutMonitor(ops.parseQuvm(bound)), []);
+  const g2 = askGen(streams);
+  const g2l = askGen(bound);
   assert.equal(g2l.status, 0, g2l.out.slice(-500));
-  assert.notDeepEqual(differ(g2, g2l), [], "the control: a second scoreboard's comparator no longer takes max_latency");
+  assert.notDeepEqual(differ(g2, g2l), [], "the control: a two-stream comparator no longer takes max_latency");
 
-  // (2) a single clock mapping named other than `clk` is refused; collapsing a
-  //     one-domain list puts the name into dut.clock and generates
-  const named = base.replace(/^clock:\n/m, "clock:\n  name: sysclk\n").replace(/^(  clock: )clk$/m, "$1sysclk");
-  assert.match(named, /^clock:\n  name: sysclk\n/m);
+  // (2) a single clock mapping's `name` is the clock's NET since 1.9.0 (1.8.0
+  //     refused one other than `clk`): it is connected to the port `dut.clock`;
+  //     collapsing a one-domain list keeps the port and generates
+  const named = base.replace(/^clock:\n/m, "clock:\n  name: core\n").replace(/^(  clock: )clk$/m, "$1sysclk");
+  assert.match(named, /^clock:\n  name: core\n/m);
   const gn = askGen(named);
-  assert.notEqual(gn.status, 0, `quick-uvm ${GEN} takes a clock mapping named other than clk — collapseClocks may keep the name`);
-  assert.match(gn.out, /is not connected to the DUT/);
+  assert.equal(gn.status, 0, gn.out.slice(-500));
+  assert.match(gn.files["tb_top.sv"] ?? "", /\.sysclk\(core\)/);
   let list = ops.addClockDomain(base, "sysclk");
   list = ops.removeClockDomain(list, "clk");
+  assert.equal(askGen(list).status, 0, "a one-domain list");
   const collapsed = ops.collapseClocks(list);
   assert.equal(ops.parseQuvm(collapsed).dut.clock, "sysclk");
   const gc = askGen(collapsed);
@@ -3859,7 +3887,119 @@ endpackage
   assert.equal(askGen(off(0)).status, 0, "drive_offset_pct 0 no longer generates");
   assert.match(askGen(off(100)).out, /must be in 0\.\.99/);
   console.log(
-    `  ok    schema review (Dec 2026): on quick-uvm ${GEN} max_latency is dropped on a sole single-stream scoreboard and applied with a second one; a clock mapping named sysclk is refused and the collapsed list generates through dut.clock; drive_offset_pct takes 0 and refuses 100`
+    `  ok    schema review (Dec 2026): on quick-uvm ${GEN} max_latency is refused without a monitor and applied with one; a clock mapping's name is the net connected to dut.clock, and the collapsed list generates; drive_offset_pct takes 0 and refuses 100`
+  );
+}
+
+// --- scenario 27 (Dec 2026, D34): WHAT quick-uvm 1.9.0 REFUSES, and the walls
+// that say it with the edit. Each shape is asked of the generator by hand (the
+// mutation refuses to write it), next to a control that generates.
+{
+  const rules = async (name) => {
+    const outfile = join(outDir, `${name}-190.mjs`);
+    await esbuild.build({ entryPoints: [`src/${name}.ts`], outfile, bundle: true, format: "esm", platform: "node", logLevel: "silent",
+      banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" } });
+    return import(pathToFileURL(outfile));
+  };
+  const { isSvName } = await rules("heuristics");
+  const { passiveResetAgent } = await rules("configcheck");
+  const askGen = (text) => {
+    const d = mkdtempSync(join(tmpdir(), "quickuvm-e2e-190-"));
+    writeFileSync(join(d, "pipe.quickuvm.yaml"), text);
+    const r = quickUvm(["generate", "-c", join(d, "pipe.quickuvm.yaml"), "-o", join(d, "tb")], d);
+    return { status: r.status, out: (r.stdout ?? "") + (r.stderr ?? "") };
+  };
+  let base = ops.setDut(ops.newConfigText("pipe"), { module: "pipe", clock: "clk_i", reset: "rst_n", resetActiveLow: true, combinational: false });
+  base = ops.createAgent(base, { name: "a", inputs: [{ name: "d_a", width: 8 }], outputs: [{ name: "q_a", width: 8 }], inouts: [{ name: "sd", width: 4 }] });
+  const pair = ops.createAgent(base, { name: "b", inputs: [{ name: "d_b", width: 8 }], outputs: [{ name: "q_b", width: 8 }] });
+  const edit = (text, change) => {
+    const doc = parseYaml(text);
+    change(doc);
+    return stringifyYaml(doc);
+  };
+  const generates = (what, text) => {
+    const r = askGen(text);
+    assert.equal(r.status, 0, `${what} (the control) should generate:\n${r.out.slice(-600)}`);
+  };
+  const refusedFor = (what, text, re) => {
+    const r = askGen(text);
+    assert.notEqual(r.status, 0, `quick-uvm ${GEN} takes ${what} — Architect's wall may go`);
+    assert.match(r.out, re, `${what}: refused for another reason:\n${r.out.slice(-600)}`);
+  };
+  generates("the bench", pair);
+
+  // (1) dut.clock under a list: one of the domains; the gestures keep it so
+  const list = ops.addClockDomain(pair, "sck");
+  generates("two clock domains", list);
+  refusedFor("a dut.clock outside the clock list", edit(list, (d) => { d.dut.clock = "other"; }), /dut\.clock/);
+  generates("the DUT's clock domain renamed", ops.setClockDomainField(list, "clk_i", "name", "clk_a"));
+  generates("the DUT's clock domain removed", ops.removeClockDomain(list, "clk_i"));
+  generates("an agent's domain renamed", ops.setClockDomainField(ops.setAgentField(list, "b", "clock", "sck"), "sck", "name", "sck2"));
+
+  // (2) port names the generated interface already has
+  for (const name of ["clk", "cb1"]) {
+    refusedFor(`a port named ${name}`, edit(base, (d) => { d.agents[0].ports.inputs[0].name = name; }), new RegExp(name));
+    assert.throws(() => ops.createAgent(base, { name: "x", inputs: [{ name, width: 1 }], outputs: [] }), /cannot have a port named/);
+  }
+  // each shape below is also the `port-refused` finding of a hand-written file
+  const flagged = (text) => ops.portRefusals(ops.parseQuvm(text)).map((p) => p.key);
+  // (3) an inout's line is no random field; pullup / open drain on an input
+  const port = (dir, keys) => edit(base, (d) => Object.assign(d.agents[0].ports[dir][0], keys));
+  assert.deepEqual(flagged(port("inouts", { enum: { P: 0, Q: 1 } })), ["enum"]);
+  assert.deepEqual(flagged(port("inouts", { constraint: "sd == 0" })), ["constraint"]);
+  assert.deepEqual(flagged(port("inputs", { pullup: true })), ["pullup"]);
+  assert.deepEqual(flagged(port("inputs", { open_drain: true })), ["open_drain"]);
+  assert.deepEqual(flagged(port("outputs", { pullup: true })), []);
+  refusedFor("an inout with an enum", port("inouts", { enum: { P: 0, Q: 1 } }), /enum/);
+  refusedFor("a constraint on an inout's line", port("inouts", { constraint: "sd == 0" }), /sd/);
+  refusedFor("a pullup on an input", port("inputs", { pullup: true }), /pullup/);
+  refusedFor("open drain on an input", port("inputs", { open_drain: true }), /open_drain/);
+  assert.throws(() => ops.setAgentPortField(base, "a", "sd", "enum", { P: 0, Q: 1 }), /no symbolic type/);
+  assert.throws(() => ops.setAgentPortField(base, "a", "sd", "constraint", "sd == 0"), /never random/);
+  assert.throws(() => ops.setAgentPortField(base, "a", "d_a", "pullup", true), /no effect on an input/);
+  assert.throws(() => ops.setAgentPortField(base, "a", "d_a", "open_drain", true), /only an inout/);
+  generates("a constraint on what the bench drives", ops.setAgentPortField(base, "a", "sd", "constraint", "sd_o != 0"));
+  generates("a pullup on an output", ops.setAgentPortField(base, "a", "q_a", "pullup", true));
+
+  // (4) replicas next to a virtual sequence
+  const solo = edit(base, (d) => { delete d.agents[0].ports.inouts; });
+  const rep = ops.setAgentField(solo, "a", "replicas", "2");
+  generates("replicas", rep);
+  const step = { name: "v", mode: "sequential", steps: [{ agent: "a", sequence: "a_seq" }] };
+  generates("a virtual sequence", ops.addVirtualSequence(solo, step));
+  refusedFor("replicas next to a virtual sequence", edit(ops.addVirtualSequence(solo, step), (d) => { d.agents[0].replicas = 2; }), /virtual sequence/);
+  assert.throws(() => ops.addVirtualSequence(rep, step), /virtual sequence/);
+
+  // (5) a VIP has no top and no virtual sequences of its own
+  const vip = edit(ops.setBenchField(ops.setBenchField(solo, "layout", "packaged"), "kind", "vip"), (d) => { delete d.tests; });
+  generates("a VIP", vip);
+  for (const [key, value] of [["top_name", "my_top"], ["auto_virtual_sequences", false]]) {
+    refusedFor(`${key} on a VIP`, edit(vip, (d) => { d[key] = value; }), new RegExp(key));
+    assert.throws(() => ops.setBenchField(vip, key, value), /not on a VIP/);
+  }
+  refusedFor("unverified_ports on a VIP", edit(vip, (d) => { d.dut.unverified_ports = ["x"]; }), /unverified_ports/);
+
+  // (6) a reset only passive agents declare; the polarity of a reset that is not there
+  const passive = edit(solo, (d) => {
+    delete d.reset;
+    d.agents[0].active = false;
+    d.agents[0].ports.inputs.push({ name: "rst_n" });
+  });
+  refusedFor("a reset that only a passive agent declares", passive, /rst_n/);
+  assert.deepEqual(passiveResetAgent(ops.parseQuvm(passive)), { agent: "a", port: "rst_n" });
+  generates("every agent passive, the reset from the top", ops.setAgentActive(solo, "a", false));
+  const noReset = ops.setDut(solo, { module: "pipe", clock: "clk_i", reset: null, resetActiveLow: true, combinational: false });
+  generates("no reset", noReset);
+  refusedFor("a polarity without a reset", edit(noReset, (d) => { d.reset = { active_low: false }; }), /active_low/);
+  assert.throws(() => ops.setResetDomainField(noReset, "rst_n", "active_low", false), /no polarity/);
+
+  // (7) reserved words, in names an identifier check lets through
+  for (const word of ["small", "checker"]) {
+    refusedFor(`a test named ${word}`, ops.addTest(base, word), /reserved word/);
+    assert.equal(isSvName(word), false);
+  }
+  console.log(
+    `  ok    1.9.0 (D34): dut.clock outside a clock list, ports clk / cb1, a type or a line constraint on an inout, pullup / open drain on an input, replicas with a virtual sequence, a bench key on a VIP, a reset only a passive agent declares, a polarity without a reset and reserved words are refused by quick-uvm ${GEN}, and Architect says so first`
   );
 }
 

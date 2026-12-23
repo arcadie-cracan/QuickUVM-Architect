@@ -72,7 +72,7 @@ test("analysis: a source is moved, never cleared; a monitor is set and cleared; 
   assert.deepEqual(at(m, "rsp", "sb0.monitor").click, {
     action: "editScoreboard", args: { name: "sbd", field: "monitor", value: "" },
   });
-  assert.ok(at(m, "rsp", "sb0.monitor").title.includes("match and match_key go too"));
+  assert.ok(at(m, "rsp", "sb0.monitor").title.includes("match, match_key and max_latency go too"));
   // the source cannot also be the monitor
   assert.ok(at(m, "cmd", "sb0.monitor").disabled.includes("already this scoreboard's source"));
   // a single-stream scoreboard gets a monitor with one click

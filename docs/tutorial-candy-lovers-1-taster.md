@@ -398,9 +398,9 @@ sequence, which is all the original's test does in its run phase.
 
 A test's **Items** is the number of beans `jb_seq` sends when that test runs
 it: `jelly_bean_taster_test` leaves it empty, so a hundred. The row of
-`gift_box_test` carries a note: that test runs a library sequence, not the
-default one, so a value there would have no effect — the gift box's length is
-its own sequences' counts, set in step 4.
+`gift_box_test` is closed, with a note: that test runs a library sequence, not
+the default one, so it has no use for a count (quick-uvm refuses one there) —
+the gift box's length is its own sequences' counts, set in step 4.
 
 What the original's test does besides — replacing the transaction with a
 sugar-free variant through a factory override — has no key in the configuration.

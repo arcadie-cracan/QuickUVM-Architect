@@ -40,31 +40,55 @@ export function resetIsActiveLow(name: string): boolean {
 export const CLOCK_QUALIFIER_RE =
   /(^|_)(en|ena|enable|gate|gating|sel|select|req|ack|stable|locked|lock|valid|ready)(_|\d|$)/i;
 
-/** valid SystemVerilog identifier (agent/probe/subenv name) */
+/** the FORM of a SystemVerilog identifier; a name must also be no reserved word
+ *  (`isSvName`) */
 export const SV_IDENT_RE = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 
 /** SystemVerilog keywords a GENERATED identifier must never be (an agent named
- *  `reg` or `input` compiles nowhere) — the common ones; a preset name that hits
- *  one falls back to the input box (docs/08 R12) */
+ *  `reg` or `input` compiles nowhere): every reserved word of IEEE 1800-2017, the
+ *  list quick-uvm 1.9.0 refuses a name from. A preset name that hits one falls
+ *  back to the input box (docs/08 R12) */
 export const SV_KEYWORDS = new Set([
-  "always", "and", "assert", "assign", "assume", "automatic", "begin", "bit", "break",
-  "buf", "byte", "case", "class", "const", "continue", "cover", "default", "disable",
-  "do", "edge", "else", "end", "enum", "event", "export", "extends", "for", "force",
-  "forever", "fork", "function", "generate", "genvar", "if", "import", "initial",
-  "inout", "input", "int", "integer", "interface", "join", "localparam", "logic",
-  "longint", "module", "nand", "negedge", "new", "nor", "not", "null", "or", "output",
-  "package", "packed", "parameter", "posedge", "program", "property", "real", "ref",
-  "reg", "repeat", "return", "sequence", "shortint", "signed", "static", "string",
-  "struct", "super", "supply0", "supply1", "task", "this", "time", "tri", "type",
-  "typedef", "union", "unsigned", "var", "virtual", "void", "wait", "while", "wire",
-  "xnor", "xor",
-  // the gate and switch primitives (IEEE 1800 §28) not already above: quick-uvm
-  // refuses them as names since QuickUVM#148 (`module buf` parses nowhere)
-  "bufif0", "bufif1", "notif0", "notif1", "nmos", "pmos", "cmos", "rnmos", "rpmos",
-  "rcmos", "tran", "tranif0", "tranif1", "rtran", "rtranif0", "rtranif1", "pullup",
-  "pulldown",
+  "accept_on", "alias", "always", "always_comb", "always_ff", "always_latch", "and",
+  "assert", "assign", "assume", "automatic", "before", "begin", "bind", "bins", "binsof",
+  "bit", "break", "buf", "bufif0", "bufif1", "byte", "case", "casex", "casez", "cell",
+  "chandle", "checker", "class", "clocking", "cmos", "config", "const", "constraint",
+  "context", "continue", "cover", "covergroup", "coverpoint", "cross", "deassign",
+  "default", "defparam", "design", "disable", "dist", "do", "edge", "else", "end",
+  "endcase", "endchecker", "endclass", "endclocking", "endconfig", "endfunction",
+  "endgenerate", "endgroup", "endinterface", "endmodule", "endpackage", "endprimitive",
+  "endprogram", "endproperty", "endsequence", "endspecify", "endtable", "endtask", "enum",
+  "event", "eventually", "expect", "export", "extends", "extern", "final", "first_match",
+  "for", "force", "foreach", "forever", "fork", "forkjoin", "function", "generate",
+  "genvar", "global", "highz0", "highz1", "if", "iff", "ifnone", "ignore_bins",
+  "illegal_bins", "implements", "implies", "import", "incdir", "include", "initial",
+  "inout", "input", "inside", "instance", "int", "integer", "interconnect", "interface",
+  "intersect", "join", "join_any", "join_none", "large", "let", "liblist", "library",
+  "local", "localparam", "logic", "longint", "macromodule", "matches", "medium", "modport",
+  "module", "nand", "negedge", "nettype", "new", "nexttime", "nmos", "nor",
+  "noshowcancelled", "not", "notif0", "notif1", "null", "option", "or", "output", "package",
+  "packed", "parameter", "pmos", "posedge", "primitive", "priority", "program", "property",
+  "protected", "pull0", "pull1", "pulldown", "pullup", "pulsestyle_ondetect",
+  "pulsestyle_onevent", "pure", "rand", "randc", "randcase", "randsequence", "rcmos",
+  "real", "realtime", "ref", "reg", "reject_on", "release", "repeat", "restrict", "return",
+  "rnmos", "rpmos", "rtran", "rtranif0", "rtranif1", "s_always", "s_eventually",
+  "s_nexttime", "s_until", "s_until_with", "scalared", "sequence", "shortint", "shortreal",
+  "showcancelled", "signed", "small", "soft", "solve", "specify", "specparam", "static",
+  "string", "strong", "strong0", "strong1", "struct", "super", "supply0", "supply1",
+  "sync_accept_on", "sync_reject_on", "table", "tagged", "task", "this", "throughout",
+  "time", "timeprecision", "timeunit", "tran", "tranif0", "tranif1", "tri", "tri0", "tri1",
+  "triand", "trior", "trireg", "type", "typedef", "union", "unique", "unique0", "unsigned",
+  "until", "until_with", "untyped", "use", "uwire", "var", "vectored", "virtual", "void",
+  "wait", "wait_order", "wand", "weak", "weak0", "weak1", "while", "wildcard", "wire",
+  "with", "within", "wor", "xnor", "xor",
 ]);
 
 /** a trailing direction/polarity token on a port name: PULP `_i/_o/_io`,
  *  `_in/_out`, active-low `_n/_ni/_no` — not a group of its own (docs/08 R12) */
 export const DIR_SUFFIX_RE = /_(i|o|io|in|out|n|ni|no)$/i;
+
+/** a name a generated class, instance or signal can have: an identifier that is
+ *  no reserved word (a test named `small`, a clock named `global`) */
+export function isSvName(name: string): boolean {
+  return SV_IDENT_RE.test(name) && !SV_KEYWORDS.has(name);
+}

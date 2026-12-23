@@ -152,11 +152,38 @@ test("R3: the unknown-agent findings target the scoreboard/coverage box with a r
   });
 });
 
-test("max-latency-ignored: a warning on the scoreboard's box, keyed by its drawn id, no repair", () => {
-  const decos = decosFromFindings([F("max-latency-ignored", "warning", { sb: "s", node: "s" })]);
-  assert.deepEqual(decos.map((d) => [d.scope, d.name, d.key, d.severity, d.fixes.length]), [["scoreboard", "s", "s", "warning", 0]]);
-  assert.match(decos[0].message, /max_latency has no effect/);
-  assert.ok(statusIdsTb(decos, new Set(["sb:s"])).has("sb:s"));
+test("latency-needs-monitor: on the scoreboard's box, keyed by its drawn id; the repair is by name", () => {
+  const F1 = (named) => decosFromFindings([F("latency-needs-monitor", "error", { sb: "s", node: "s", named })]);
+  assert.deepEqual(F1(1).map((d) => [d.scope, d.name, d.key, d.severity]), [["scoreboard", "s", "s", "error"]]);
+  assert.match(F1(1)[0].message, /max_latency needs a monitor/);
+  assert.deepEqual(F1(1)[0].fixes.map((x) => [x.action, x.args]), [["editScoreboard", { name: "s", field: "max_latency", value: "" }]]);
+  assert.deepEqual(F1(0)[0].fixes, [], "unnamed, or a name two entries have: no by-name repair");
+  assert.ok(statusIdsTb(F1(1), new Set(["sb:s"])).has("sb:s"));
+});
+
+test("items-unread, dut-clock-unlisted, a reset only passive agents declare (quick-uvm 1.9.0)", () => {
+  const items = decosFromFindings([F("items-unread", "error", { test: "t", by: "vseq" })]);
+  assert.deepEqual(items.map((d) => [d.scope, d.severity]), [["env", "error"]]);
+  assert.match(items[0].message, /its virtual sequence runs library sequences only/);
+  assert.deepEqual(items[0].fixes.map((x) => [x.action, x.args]), [["editTest", { name: "t", field: "num_items", value: "" }]]);
+  const block = decosFromFindings([F("items-unread", "warning", { test: "t", by: "sequence", composed: 1 })]);
+  assert.match(block[0].message, /refuses this block as a bench of its own/);
+  assert.deepEqual(block[0].fixes, [], "the count may be the one the parent's bench sends");
+  const clk = decosFromFindings([F("dut-clock-unlisted", "error", { port: "clk_i", listed: "a, b" })]);
+  assert.deepEqual(clk.map((d) => [d.scope, d.fixes.length]), [["port", 0], ["env", 0]]);
+  const rst = decosFromFindings([F("reset-undriven", "error", { port: "rst_n", agent: "cmd", repair: "none", why: "passive" })]);
+  assert.deepEqual(rst.map((d) => [d.scope, d.fixes.length]), [["port", 0], ["env", 0]]);
+  assert.match(rst[0].message, /every agent is passive/);
+});
+
+test("port-refused: on the pin and the agent's box; the key's removal, where the port editor has it", () => {
+  const at = (key) => decosFromFindings([F("port-refused", "error", { agent: "a", port: "x", key, side: "inputs" })]);
+  assert.deepEqual(at("pullup").map((d) => d.scope), ["port", "agent"]);
+  assert.deepEqual(at("pullup")[0].fixes.map((x) => [x.action, x.args]), [["editAgentPort", { agent: "a", port: "x", field: "pullup", value: "" }]]);
+  assert.match(at("constraint")[0].message, /constrain x_o or x_oe/);
+  for (const key of ["name", "struct"]) {
+    assert.deepEqual(at(key)[0].fixes, [], key);
+  }
 });
 
 test("reset-undriven: the reset PIN and the Env box, both with the editReset repair", () => {

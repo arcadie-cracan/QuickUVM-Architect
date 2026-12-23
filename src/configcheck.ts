@@ -21,13 +21,15 @@ import {
   resetPortRefusals,
   enumClashes,
   isCrossBlockSb,
-  maxLatencyIgnored,
+  latencyWithoutMonitor,
+  portRefusals,
+  unlistedDutClock,
   ownNamesBlocker,
   scoreboardNodeIds,
   sharedAgentNames,
 } from "./quickuvm";
 import type { QuvmConfig } from "./quickuvm";
-import { sequenceIssues } from "./sequences";
+import { itemsUnread, no, sequenceIssues } from "./sequences";
 
 /** the prefix of the diagnostic code that carries the width quick-fix */
 export const WIDTH_CODE = "quickuvm.width";
@@ -53,10 +55,23 @@ export type FindingKind =
   /** analysis.scoreboards[i].{source|monitor} names no agent of this config —
    *  {sb, field, agent}; quick-uvm refuses it only at generate (docs/08 R3) */
   | "sb-unknown-agent"
-  /** the bench's only scoreboard is single-stream and has `max_latency`, which
-   *  quick-uvm accepts and drops (`maxLatencyIgnored`; probed on 1.8.0) —
-   *  {sb, node?}. A warning on the key; no repair (the way out is a choice). */
-  | "max-latency-ignored"
+  /** a scoreboard has `max_latency` and no `monitor` — {sb, named, node?};
+   *  quick-uvm 1.9.0 refuses it (`latencyWithoutMonitor`). On the key. The
+   *  gestures no longer write it; a file of an older Architect may have it. */
+  | "latency-needs-monitor"
+  /** a test has `num_items` and starts no default sequence, the ones it counts
+   *  for — {test, by}: `sequence` or `vseq` (`itemsUnread`); quick-uvm 1.9.0
+   *  refuses it. In a block a parent composes (`opts.composedChild`) a warning:
+   *  only the block's own bench is refused. */
+  | "items-unread"
+  /** `dut.clock` is none of the domains of a `clock:` list — {port, listed}
+   *  (`unlistedDutClock`); quick-uvm 1.9.0 refuses it. No repair: the port's
+   *  name, or the list's, is wrong, and only the RTL says which. */
+  | "dut-clock-unlisted"
+  /** a port with something its direction, or the generated interface, does not
+   *  allow — {agent, port, key, side} (`portRefusals`); quick-uvm 1.9.0 refuses
+   *  it. On the key. The gestures do not write it. */
+  | "port-refused"
   /** an analysis.coverage entry names no agent of this config — {agent} */
   | "cov-unknown-agent"
   /** the DUT's reset port is driven by nobody — {port, repair, why?}: `dut.reset`
@@ -67,7 +82,10 @@ export type FindingKind =
    *  fixes it: `external` (the testbench top drives the reset) or `clear`
    *  (`dut.reset: ''`), the latter with `why`: `no-port` (the model's DUT has no
    *  such port) or `reset-port` (an agent drives the reset through `reset_port`,
-   *  and quick-uvm refuses `external: true` next to it). Carries `code`. */
+   *  and quick-uvm refuses `external: true` next to it). Carries `code`.
+   *  With `why: passive` ({port, agent}, `repair: none`, no code) an agent
+   *  declares the port and every agent of the bench is passive: quick-uvm 1.9.0
+   *  refuses it — a passive agent has no driver. */
   | "reset-undriven"
   /** a sequence QuickUVM will refuse at generate (decision D28) — {what, owner,
    *  agent, sequence, why, detail?}, the fields of `SequenceIssue`
@@ -411,15 +429,49 @@ export function checkConfig(
       return undefined;
     },
   });
-  if (!usesMerge && maxLatencyIgnored(cfg) === 0) {
-    const sb = cfg.analysis?.scoreboards?.[0];
-    const node = isSeq(sbsNode) ? sbsNode.items[0] : undefined;
-    const drawn = sbIds[0];
+  for (const i of usesMerge ? [] : latencyWithoutMonitor(cfg)) {
+    const sb = cfg.analysis?.scoreboards?.[i];
+    const node = isSeq(sbsNode) ? sbsNode.items[i] : undefined;
+    const drawn = sbIds[i];
+    const twins = (cfg.analysis?.scoreboards ?? []).filter((s) => s?.name === sb?.name).length;
     findings.push({
-      kind: "max-latency-ignored",
+      kind: "latency-needs-monitor",
       span: spanOf(isMap(node) ? node.get("max_latency", true) : undefined) ?? spanOf(node),
-      severity: "warning",
-      params: { sb: sb?.name ?? "sbd", ...(drawn ? { node: drawn.id.slice("sb:".length) } : {}) },
+      severity: "error",
+      params: {
+        sb: sb?.name ?? "sbd",
+        named: sb?.name && twins === 1 ? 1 : 0,
+        ...(drawn ? { node: drawn.id.slice("sb:".length) } : {}),
+      },
+    });
+  }
+  (!usesMerge && Array.isArray(cfg.tests) ? cfg.tests : []).forEach((t, i) => {
+    const by = t?.name && (t.num_items ?? 100) !== 100 ? itemsUnread(cfg, t) : null;
+    if (by) {
+      findings.push({
+        kind: "items-unread",
+        span: spanOf(ydoc.getIn(["tests", i, "num_items"], true)) ?? spanOf(ydoc.getIn(["tests", i], true)),
+        severity: opts.composedChild ? "warning" : "error",
+        params: { test: String(t.name), by, ...(opts.composedChild ? { composed: 1 } : {}) },
+      });
+    }
+  });
+  for (const p of usesMerge ? [] : portRefusals(cfg)) {
+    const path = ["agents", p.agentIndex, "ports", p.side, p.portIndex];
+    findings.push({
+      kind: "port-refused",
+      span: spanOf(ydoc.getIn([...path, p.key], true)) ?? spanOf(ydoc.getIn(path, true)) ?? spanOf(ydoc.getIn(["agents", p.agentIndex], true)),
+      severity: "error",
+      params: { agent: p.agent, port: p.port, key: p.key, side: p.side },
+    });
+  }
+  const unlisted = usesMerge ? null : unlistedDutClock(cfg);
+  if (unlisted) {
+    findings.push({
+      kind: "dut-clock-unlisted",
+      span: spanOf(ydoc.getIn(["dut", "clock"], true)),
+      severity: "error",
+      params: { port: unlisted.port, listed: unlisted.listed.join(", ") },
     });
   }
   for (const issue of usesMerge ? [] : sequenceIssues(cfg)) {
@@ -623,6 +675,15 @@ export function checkConfig(
       },
     });
   }
+  const passive = usesMerge || opts.composedChild ? null : passiveResetAgent(cfg);
+  if (passive) {
+    findings.push({
+      kind: "reset-undriven",
+      span: spanOf(ydoc.getIn(["dut", "reset"], true)) ?? spanOf(ydoc.getIn(["dut", "name"], true)),
+      severity: "error",
+      params: { port: passive.port, agent: passive.agent, repair: "none", why: "passive" },
+    });
+  }
   const undriven = undrivenReset(cfg);
   const noPort = Boolean(undriven && def) && !modelPorts.has(undriven?.port ?? "");
   // a reset the top drives (written, or an `external` left unset — inferred
@@ -646,6 +707,34 @@ export function checkConfig(
     });
   }
   return { findings, orphans };
+}
+
+/**
+ * The agent whose port is the DUT's reset on a bench where EVERY agent is
+ * passive, or null: nothing drives that reset, and quick-uvm 1.9.0 refuses the
+ * bench (`_check_passive_reset`; until then the tests ran on an unreset DUT). A
+ * block its parent composes is not asked — "Wire connections" makes such a
+ * block's agents passive because another block drives the port — and neither is
+ * a bench with a VIP agent (its ports are in the manifest).
+ */
+export function passiveResetAgent(cfg: QuvmConfig): { port: string; agent: string } | null {
+  const agents = (Array.isArray(cfg.agents) ? cfg.agents : []).filter((a) => a && typeof a === "object");
+  if (
+    (cfg.kind ?? "bench") !== "bench" ||
+    (Array.isArray(cfg.subenvs) && cfg.subenvs.length > 0) ||
+    !agents.length ||
+    agents.some((a) => a.from_vip !== undefined || !no(a.active)) ||
+    resetDriver(cfg) !== "agent"
+  ) {
+    return null;
+  }
+  const port = String(cfg.dut?.reset ?? "rst_n");
+  const owner = agents.find((a) =>
+    [a.ports?.inputs, a.ports?.outputs, a.ports?.inouts].some(
+      (l) => Array.isArray(l) && l.some((p) => p?.name === port)
+    )
+  );
+  return { port, agent: owner?.name ?? "" };
 }
 
 /**

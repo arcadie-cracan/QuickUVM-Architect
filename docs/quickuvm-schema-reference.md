@@ -24,7 +24,8 @@ verbatim. Anything not verified is listed at the end under
 > `1.0.0` (the stable release, schema frozen with a teaching-error deprecation
 > policy).** Architect can gate on `quick-uvm --version` ≥ 1.0.0 for
 > everything in this document, including `dut.unverified_ports`. **Architect
-> itself requires 1.8.0** (D33, 22 Dec 2026; 1.7.0 from the same day, D32;
+> itself requires 1.9.0** (D34, 23 Dec 2026; 1.8.0 from 22 Dec 2026, D33;
+> 1.7.0 from the same day, D32;
 > 1.6.0 from 20 Dec 2026, D31; 1.5.0 from 2 Dec 2026, D30; 1.4.0 from 30 Nov
 > 2026, D29 — `MIN_GENERATOR` in
 > `src/quickuvm.ts`): it warns about
@@ -33,7 +34,10 @@ verbatim. Anything not verified is listed at the end under
 > which for 1.4.0; with 1.6.0, the findings `sb-source-not-first` and
 > `constraint-semicolon`). **The rows below that quick-uvm 1.6.0 changed are
 > marked "1.6.0"**: several things that exited 0 are refused at load, and two
-> are rendered correctly.
+> are rendered correctly. **Those that quick-uvm 1.9.0 changed are marked
+> "1.9.0"** (re-probed 23 Dec 2026; `test:e2e` scenarios 18, 26 and 27): names,
+> ports and keys that exited 0 and gave a bench that does not compile, or that
+> changed nothing, are refused at load.
 
 Changes that break or invalidate an Architect assumption, most impactful first:
 
@@ -80,11 +84,11 @@ Internal (loader-set) fields are in [§1.12](#internal-and-renamed-keys).
 | `probes` | list | `[]` | absent ≡ `[]` (byte-identical, proven); see §1.8 |
 | `regress` | mapping \| absent | absent | presence adds a `Makefile`; see §1.9 |
 | `virtual_sequences` | list | `[]` | see §1.10 |
-| `auto_virtual_sequences` | bool | `true` | with ≥2 agents and no explicit vseq, generates+wires `<dut>_vseq` into tests; see §3 |
+| `auto_virtual_sequences` | bool | `true` | with ≥2 agents and no explicit vseq, generates+wires `<dut>_vseq` into tests; see §3. `false` is refused on a `kind: vip` (1.9.0; one with a parameterized agent may keep it) |
 | `auto_vseq_mode` | `parallel` \| `sequential` | `parallel` | body shape of the auto vseq |
 | `layout` | `flat` \| `packaged` | `flat` | `packaged` = per-agent/env/test packages + chained `.f` filelists |
 | `kind` | `bench` \| `vip` \| `selftest` | `bench` | `vip` emits only agent package(s) + `.qvip` manifest; `selftest` a DUT-less loopback top |
-| `top_name` | str | `tb_top` | name of the generated top module/file |
+| `top_name` | str | `tb_top` | name of the generated top module/file. Refused on a `kind: vip`, which has no top — as `sim` is (1.9.0) |
 | `subenvs` | list | `[]` | composition; requires `layout: packaged`; see §1.11 and §4 |
 | `connections` | list | `[]` | inter-block wiring; absent ≡ `[]` (proven); see §1.11 |
 
@@ -104,10 +108,10 @@ Internal (loader-set) fields are in [§1.12](#internal-and-renamed-keys).
 | key | type | default | notes |
 |-----|------|---------|-------|
 | `name` | str | **required** | module name; a stub `<name>.sv` is generated (see §6) |
-| `clock` | str | `clk` | **port name only** |
+| `clock` | str | `clk` | **port name only**, a SystemVerilog identifier. Next to a `clock:` LIST it is one of the domains: `dut.clock 'other' is not one of the declared `clock:` domains […]` (1.9.0; the default `clk` is let through, and a combinational DUT, a VIP and a selftest are not asked). Up to 1.8.0 it was ignored there, and the port left unconnected. Architect: `dut-clock-unlisted`, and the domain gestures keep it in step |
 | `reset` | str | `rst_n` | **port name only**; `''` disables the reset port |
 | `combinational` | bool | `false` | no clocked processes assumed; subsystem container tops use `combinational: true, reset: ''` |
-| `unverified_ports` | list[str] | `[]` | *(v0.10.0)* port-coverage waiver — DUT ports deliberately out of scope (scan/test pins). Not checked against the RTL; walls: legal SV identifiers, `unverified_ports has duplicate entries: […]`, `dut.unverified_ports '<p>' is connected by agent '<a>' — a port cannot be both verified (an agent drives/monitors it) and declared unverified. Remove it from one side.`, `dut.unverified_ports '<p>' is the bench clock/reset net — the bench itself drives it; only DUT data ports can be waived.` Renders `// Deliberately UNVERIFIED DUT ports …` above `dut_inst`. **This replaces `x_quickuvm_architect.ignored_ports`.** |
+| `unverified_ports` | list[str] | `[]` | *(v0.10.0)* port-coverage waiver — DUT ports deliberately out of scope (scan/test pins). Not checked against the RTL; walls: legal SV identifiers, `unverified_ports has duplicate entries: […]`, `dut.unverified_ports '<p>' is connected by agent '<a>' — a port cannot be both verified (an agent drives/monitors it) and declared unverified. Remove it from one side.`, `dut.unverified_ports '<p>' is the bench clock/reset net — the bench itself drives it; only DUT data ports can be waived.`, refused on a `kind: vip` (1.9.0). Renders `// Deliberately UNVERIFIED DUT ports …` above `dut_inst`. **This replaces `x_quickuvm_architect.ignored_ports`.** |
 
 Reset polarity/externality does **not** live here anymore (see §1.4). Old keys
 teach:
@@ -129,7 +133,7 @@ as the mapping** — declaring a list engages the multi-domain machinery
 
 | key | type | default | rule (verbatim excerpt) |
 |-----|------|---------|------|
-| `name` | str | `clk` | On a list entry: the domain's name, which is the DUT's clock **port** (tb_top connects `.name(name)`). On the single **mapping** of a clocked DUT: anything but `clk` is refused at `generate` (the phantom-clock guard; a combinational DUT or a selftest generates it) — ``tb_top.sv: clock 'sysclk' is not connected to the DUT — there is no `.sysclk(...)` inside the `dut_connections` pragma.`` — whatever `dut.clock` says (re-probed on 1.8.0, Dec 2026). The mapping's port is `dut.clock`; leave `name` out. Architect's "Back to a single clock" writes the sole domain's name into `dut.clock`, none on the mapping, and removes the agents', reset entries' and probes' `clock:` that named the domain (under a mapping the one declared clock is `clk`). |
+| `name` | str | `clk` | On a list entry: the domain's name, which is the DUT's clock **port** (tb_top connects `.name(name)`). On the single **mapping** it is the name of the clock's **net** in tb_top, connected to the port `dut.clock` (1.9.0, re-probed: `clock: {name: core}` with `dut.clock: clk_i` gives `.clk_i(core)`; up to 1.8.0 anything but `clk` was refused at `generate` on a clocked DUT). The one declared clock an agent, a reset entry or a probe can name is then this one. Architect's "Back to a single clock" writes the sole domain's name into `dut.clock`, none on the mapping, and removes the agents', reset entries' and probes' `clock:` that named the domain. |
 | `period` | int | `10` | `clock 'clk': period must be >= 1 (got 0) — period 0 generates a zero-delay infinite loop that hangs at t=0.` |
 | `unit` | str | `ns` | `clock 'clk': unknown unit 'sec' (one of ['fs', 'ms', 'ns', 'ps', 's', 'us']).` |
 | `drive_offset_pct` | int | `20` | `0..99`: `clock 'clk': drive_offset_pct must be in 0..99 (got 100) — it is a percentage of the period.` (0 generates; re-probed on 1.8.0, Dec 2026 — this row said 1..99) |
@@ -260,8 +264,8 @@ no reset. A reference without a reset gets the clock only.
 
 | key | type | default | notes |
 |-----|------|---------|-------|
-| `name` | str | **required** | The generator checks only that it has no spaces: `my-agent` generates (exit 0) class names like `my-agent_agent`, which are not SystemVerilog identifiers (re-probed on 1.8.0, Dec 2026, not compiled; this row said "SV identifier", which is Architect's rule: its gestures refuse a name that is not an identifier, or is a keyword — a keyword alone, `input`, is only ever used with a suffix, `input_agent`). |
-| `interface` | str | **required** | no defaulting from `name`. **Unique per bench, letter case ignored** (1.6.0, QuickUVM#138): `Two generated files are named 'a_if.sv': …` (two names that differ by case: `… — one file wherever letter case is not told apart (Windows, macOS)`); refused at load, on every platform. Up to 1.5.0 the file was written twice, exit 0, `*E,DUPIDN` on the instance in tb_top. Architect says it before a generate: `agent-name-shared`, with a repair. |
+| `name` | str | **required** | A SystemVerilog identifier (1.9.0; up to 1.8.0 only spaces were refused, and `my-agent` generated class names no compiler takes). It only ever starts a name, so a reserved word is accepted (`int` → `int_driver`); `uvm` is refused (`class uvm_agent extends uvm_agent`). Architect's name boxes refuse the reserved words too: the conventional `interface` / `sequence_item` carry a suffix, but the name is shown on its own. |
+| `interface` | str | **required** | no defaulting from `name`. An identifier and no reserved word (1.9.0), as `sequence_item`. **Unique per bench, letter case ignored** (1.6.0, QuickUVM#138): `Two generated files are named 'a_if.sv': …` (two names that differ by case: `… — one file wherever letter case is not told apart (Windows, macOS)`); refused at load, on every platform. Up to 1.5.0 the file was written twice, exit 0, `*E,DUPIDN` on the instance in tb_top. Architect says it before a generate: `agent-name-shared`, with a repair. |
 | `sequence_item` | str | **required** | no defaulting from `name`. **Unique per bench, letter case ignored** (1.6.0, QuickUVM#138): two agents with one `sequence_item` are one `<sequence_item>.svh` and refused at load (`Two generated files are named …`), and so is an item named like another agent's component class (`a_driver`) or like a file of a `from_vip` agent. Up to 1.5.0: exit 0 — `*E,DUPIDN` flat, `*E,NOTCLM` packaged. Not refused: a class and an interface of one name (two files, `.svh` and `.sv`; they elaborate), and one item with one content for two agents that each have a package of their own (two boundary agents of a subsystem top with the same ports). |
 | `seq_item_style` | `manual` \| `field_macros` | `manual` | |
 | `active` | bool | `true` | |
@@ -273,7 +277,7 @@ no reset. A reference without a reset gets the clock only.
 | `emit_when` | str \| null | null | monitor gating expression |
 | `parameters` | list | `[]` | `{name (req), type: int, default (req int)}` |
 | `instances` | list | `[]` | per-instance param overrides `{name (req), values: {param: int}}`; requires `parameters` (`agent 'ch': `instances` requires `parameters` — each instance overrides the agent's parameter values.`) |
-| `replicas` | int | `1` | replicate the agent N× onto one vectored DUT; needs `reset: {external: true}` (`` `replicas` (agent 'cmd') needs `reset: {external: true}` — a shared vectored DUT binds the top-level reset net. ``) |
+| `replicas` | int | `1` | replicate the agent N× onto one vectored DUT; needs a reset the top drives — `reset: {external: true}` or, since 1.2.0, one left unset that no agent declares (re-probed on 1.9.0); without one: (`` `replicas` (agent 'cmd') needs `reset: {external: true}` — a shared vectored DUT binds the top-level reset net. ``). Refused next to `virtual_sequences` or a test's `vseq` (1.9.0: a test starts every replica's default sequence, and the virtual sequencer has no handle for a replica) |
 | `clock` | str \| null | null | multi-clock: which `clock:` domain this agent samples |
 | `reset` | str \| null | null | multi-reset: which reset domain gates this agent |
 | `reset_port` / `reset_port_active_low` | str/bool \| null | null | agent-side reset output port |
@@ -300,16 +304,16 @@ Missing manifest (CLI): `Error: Invalid config: agent 'io': VIP manifest not fou
 
 | key | type | default | notes |
 |-----|------|---------|-------|
-| `name` | str | **required** | |
-| `width` | int | `1` | |
+| `name` | str | **required** | an identifier and no reserved word, once per agent; not `clk` or `cb1`, which the generated interface has already (1.9.0) |
+| `width` | int | `1` | ≥ 1 (1.9.0; 0 and negative ones gave a 1-bit signal) |
 | `width_param` | str \| null | null | width from a declared parameter |
-| `randomize` / `rand_mode` | bool | `true` | |
-| `open_drain` | bool | `false` | inouts; `pullup: false` — a pullup is mandatory for open-drain nets (validator-enforced) |
-| `enum` | dict[str,int] \| null | null | symbolic values (also drives symbolic coverage bins). The value names are declared at PACKAGE level: two enums of one package cannot share a name — the whole bench in the flat layout, one agent in `layout: packaged` and in a block a subsystem composes. **Refused at load** (1.6.0, QuickUVM#130): `enum value name 'IDLE' is declared twice in one package: by … and by …`; the enum members of a `struct:` port count, and the covered enums of two probes are held to the same rule. Up to 1.5.0: exit 0, `*E,DUPIDN` at compile. Architect says it before a generate (`enum-clash`) and refuses the edit that introduces it. On an inout no typedef is generated |
+| `randomize` / `rand_mode` | bool | `true` | on an inout, of what the bench drives (`<n>_o`, `<n>_oe`): `randomize: false` leaves the line released until a sequence drives it (1.9.0; ignored before) |
+| `open_drain` | bool | `false` | inouts only (1.9.0 refuses it elsewhere); `pullup: false` — a pullup is mandatory for open-drain nets (validator-enforced). `pullup` on an output makes the signal a net with a weak 1 (1.9.0; ignored before), on an input it is refused |
+| `enum` | dict[str,int] \| null | null | symbolic values (also drives symbolic coverage bins). The value names are declared at PACKAGE level: two enums of one package cannot share a name — the whole bench in the flat layout, one agent in `layout: packaged` and in a block a subsystem composes. **Refused at load** (1.6.0, QuickUVM#130): `enum value name 'IDLE' is declared twice in one package: by … and by …`; the enum members of a `struct:` port count, and the covered enums of two probes are held to the same rule. Up to 1.5.0: exit 0, `*E,DUPIDN` at compile. Architect says it before a generate (`enum-clash`) and refuses the edit that introduces it. Refused on an inout, as `type` and `struct` are (1.9.0: a line can read z or x) |
 | `type` | str \| null | null | user SV type name |
 | `packed_dims` | list[int] \| null | null | |
 | `struct` | list \| null | null | inline struct members `{name, width: 1, packed_dims, struct, enum}` (recursive) |
-| `constraint` | str \| null | null | per-port constraint expression, with or without the closing `;` (rendered as one statement, like `constraints` — 1.6.0; Architect's port editor writes it without) |
+| `constraint` | str \| null | null | per-port constraint expression, with or without the closing `;` (rendered as one statement, like `constraints` — 1.6.0; Architect's port editor writes it without). On an inout it is over `<n>_o` / `<n>_oe`; one that names the line `<n>` is refused (1.9.0) |
 
 #### 1.5.2 The sequence library and a test's selector (probed on 1.3.0, Nov 2026) {#sequence-library}
 
@@ -354,13 +358,14 @@ not all send one count, each sets its own in the config DB at the top of its
 a `set` of the user's in the section below wins) and `<agent>_seq` reads it in
 `body`; a bench whose tests all send one count is generated as before. Up to
 1.6.0 `<agent>_seq` repeated `tests[0].num_items` — the FIRST test's — whichever
-test started it. A test that runs a library sequence (`sequence:`) sets no
-count: its `num_items` is read nowhere; neither is that of a test whose virtual
-sequence starts library sequences only (it sets one, and no sequence of it
-reads it) — except next to a replicated or multi-instance agent, whose test
-forks every instance's default sequence whatever its `vseq:` says. Architect
-says both on the test's Items row. A responder-only bench sends nothing: each test waits its own
-`num_items` clock periods (edges of the primary agent's clock; `#(N * period)`
+test started it. **On a test that starts no default sequence the key is refused**
+(1.9.0): next to `sequence:` (`` `num_items: 555` is not read next to
+`sequence: two_beans` ``) or to a `vseq:` made of library sequences only, nested
+ones included; the default, 100, written out is accepted, and so is any count next
+to a replicated or multi-instance agent, whose test forks every instance's default
+sequence whatever its `vseq:` says. Up to 1.8.0 it was accepted and read nowhere.
+Architect closes the test's Items row there (`itemsUnread`). A responder-only bench sends nothing: each test waits its own
+`num_items` clock periods — and so does one whose agents are all passive (1.9.0; before, its tests started a sequence on a sequencer that is not there) — (edges of the primary agent's clock; `#(N * period)`
 when the DUT drives it). On a composition the top's tests do not reach the
 blocks' sequences that way, and `generate` names each test whose count is not
 what it sends. An agent parameter named `count` is refused where the sequence
@@ -397,7 +402,7 @@ Scoreboard entries (`ScoreboardSpec`):
 | `monitor` | str \| null | null | absent ⇒ single-stream. `analysis.scoreboards 'sbd': monitor must differ from source (a two-stream scoreboard needs distinct in/out streams); omit monitor for a single-stream scoreboard.` |
 | `match` | `in_order` \| `out_of_order` | `in_order` | |
 | `match_key` | str \| null | null | `scoreboard 'sbd': match_key is only used with match='out_of_order'.` |
-| `max_latency` | int \| null | null | `scoreboard 'sbd': max_latency must be >= 1 cycle.` Applied with both match modes on a two-stream scoreboard, and on a single-stream one when the bench has a **second** scoreboard (each then has its own comparator). On a bench's **only** scoreboard, single-stream, it is accepted and **dropped** — the generated files are byte for byte the same without it (re-probed on 1.8.0, Dec 2026; `generator.py` reads it from the two-stream scoreboard only on that path). Architect: the `max-latency-ignored` warning, and a note under the panel's row. |
+| `max_latency` | int \| null | null | `scoreboard 'sbd': max_latency must be >= 1 cycle.` **Two-stream scoreboards only** (1.9.0: `max_latency needs a two-stream …` — with one stream both values come from one transaction); applied with both match modes. Up to 1.8.0 it was dropped on a bench's only scoreboard, single-stream, and next to a second one compared a transaction with itself. Architect: the row exists with a monitor, removing the monitor removes the bound, and one written by hand is the `latency-needs-monitor` error. |
 | `window` | `{boundary (req), length (req)}` \| null | null | windowed N:1 statistic checking (single-stream only) |
 | `reference_model` | `{language: sv|c}` | `{language: sv}` | per-scoreboard predict() language (C via DPI bridge). **`c` is legal on ONE shape** (probed on 1.3.0, again on 1.6.0): the bench's sole scoreboard, single-stream, unwindowed, no `replicas` / `instances` / parameterized agent, not on a composition, the fields of the scoreboard's `source` agent ≤ 64 bits — `reference_model.language 'c' needs the SOLE scoreboard (multi-scoreboard benches emit one SV predict() per set — the language would be silently ignored).`, `a two-stream scoreboard requires reference_model.language 'sv'`, `a windowed scoreboard needs a SystemVerilog reference model`. Architect's `cPredictorBlocker` (`src/quickuvm.ts`) holds them. **The walls outside the scoreboard** (a one-agent bench with a C scoreboard, then the one change): a field over 64 bits — input, output or inout, packed dimensions multiplied, struct members added — on the scoreboard's **source** agent (`reference_model.language='c': field 'x' is 65 bits, but the GENERATED DPI-C bridge marshals <=64-bit SCALARS by value.`; 1.6.0: with two agents and the scoreboard on the second, 65 bits on the second is refused and 65 bits on the first **generates** — up to 1.5.0 the bridge carried the FIRST agent's fields, and it was the other way round); `replicas` / `instances` (`reference_model.language 'c' is not supported with `instances`/`replicas` (those paths emit per-instance SV predict() files — the language would be silently ignored).`); `parameters` on ANY agent (`a parameterized agent requires reference_model.language 'sv' (DPI-C marshaling needs concrete field widths).`); a composition — single-stream (`a composition scoreboard is two-stream — name a `monitor:` endpoint`, which a SystemVerilog scoreboard gets too) or cross-block (`match/match_key/max_latency/window/reference_model are not supported on a composition scoreboard yet`). **Not walls** (exit 0, the `.c` file generated): a port with `type:` or `enum:`, a second agent (wide or not), a `from_vip` agent, a passive agent, a responder, `seq_item_style: field_macros`, `layout: packaged`, `kind: selftest`, a probe, a register model, a second clock domain, a reset list. (`kind: vip` refuses any `analysis.scoreboards`, C or not.) Architect's mutations refuse an edit that introduces one of the walls (`assertCPredictors`, `src/yamlops.ts`; `test:e2e` scenario 18 asks the generator for each). |
 

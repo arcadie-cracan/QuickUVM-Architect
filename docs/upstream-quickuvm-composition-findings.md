@@ -31,7 +31,7 @@ the walls of `IGNORED_ON_COMPOSITION` (a virtual sequence, a test's own
 sequence, the automatic-sequence settings, a VIP agent) stood on quick-uvm <
 1.4.0 only, and scenario 21 was run against both generators. On 30 Nov
 2026 the minimum supported quick-uvm became **1.4.0** (D29; **1.5.0** since 2
-Dec 2026, D30; **1.6.0** since 20 Dec 2026, D31; **1.7.0** and then **1.8.0** since 22 Dec 2026, D32 and D33 — `MIN_GENERATOR` in `src/quickuvm.ts`; an older generator is
+Dec 2026, D30; **1.6.0** since 20 Dec 2026, D31; **1.7.0** and then **1.8.0** since 22 Dec 2026, D32 and D33; **1.9.0** since 23 Dec 2026, D34 — `MIN_GENERATOR` in `src/quickuvm.ts`; an older generator is
 warned about and refused for "Generate testbench"), so both went:
 
 - there is no `boundary-clock-undriven` finding; scenario 21 of
@@ -82,7 +82,7 @@ One gap that the fix did not close, and that decided how useful a hybrid
 composition over clocked blocks was: the boundary agents had **no reset** and
 drove from the first clock edge, while the clocked blocks were held in theirs
 — [arcadie-cracan/QuickUVM#145](https://github.com/arcadie-cracan/QuickUVM/issues/145),
-**fixed in quick-uvm 1.8.0** (the minimum since 22 Dec 2026, D33): the top
+**fixed in quick-uvm 1.8.0** (the minimum from 22 Dec 2026, D33): the top
 generates `rst_n` for its boundary agents, released once every clocked block
 is out of reset, and a boundary agent may take a block's clock and reset
 instead (`block: <subenv>`). Simulated before the release (Xcelium 25.09):

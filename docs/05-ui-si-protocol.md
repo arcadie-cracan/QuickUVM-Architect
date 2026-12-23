@@ -137,27 +137,53 @@ confirmation) adds its messages here as well, at implementation time.
   (`sequenceIssues` in `src/sequences.ts`): an error in Problems and on the
   agent's box, with "Run the default sequence" as a test's repair. It is
   reported, never cascaded.
-- **A test's Items row says what the count does where it is not this
-  test's number of items** (Nov 2026, rewritten Dec 2026 — D32). Since
-  quick-uvm 1.7.0 (D32) each test's `num_items` is what the default
+- **A test's Items row takes a count only where the test sends one** (Nov 2026,
+  rewritten Dec 2026 — D32, D34). Each test's `num_items` is what the default
   sequences send in that test (QuickUVM#132: the test sets it in the config
-  DB, `<agent>_seq` reads it); up to 1.6.0 every test repeated the FIRST
-  test's count, and the row said so on every later test. The Tests section
-  puts a note under the row (`testItemsNote` in `src/sequences.ts`, pure)
-  in two cases only. On a test that runs a library sequence (`sequence:`),
-  whose count is read nowhere: "this test runs a library sequence (the
-  Sequence row), not the default one — a value here would have no effect",
-  or, with a value, "no effect — … Clear it" — and the same, naming the Vseq
-  row, on a test whose declared virtual sequence starts plain library
-  sequences only (a default, nested or unknown step is not certain: no
-  note; nor next to a replicated or multi-instance agent, whose test forks
-  every instance's default sequence whatever its `vseq:` says); the row's placeholder is empty there, not `100`. On a responder-only bench every row says the count is
-  how long that test waits, in clock periods (edges of the primary agent's
-  clock, or wall-clock time when the DUT drives it). No note where it
-  cannot be known from the file: a `from_vip` agent, a composition, no
-  agents, a YAML merge key on an agent or a test. `active` / `proactive`
-  are read as the generator reads them (`yes`, `0`, `"f"` …). A note, not a
-  finding: the key is legal and does no harm.
+  DB, `<agent>_seq` reads it). A test that starts no default sequence — it has
+  a `sequence:`, or its `vseq:` is made of library sequences only, nested ones
+  included — has no use for the key, and quick-uvm refuses it there since 1.9.0
+  (the default, 100, written out is let through). `itemsUnread` in
+  `src/sequences.ts` (pure) is the rule: the row is closed on such a test, with
+  the note "not used — this test runs a library sequence (the Sequence row),
+  not the default one" (or the Vseq row's), or, on a file that has the key,
+  "quick-uvm refuses a count here — … Clear it", and there the field stays open
+  to be cleared. Selecting a library sequence or such a virtual sequence drops
+  the count in the same edit; `setTestField` refuses to write one; one written
+  by hand is the finding `items-unread` (an error on Env and in Problems, with
+  `Remove num_items from "<test>"`; a warning without a repair in a block another
+  configuration composes, which is generated there, may well send that count, and
+  is refused only as a bench of its own). Not judged:
+  a step on a VIP agent or on a name the file does not declare, and a bench with
+  a replicated or multi-instance agent. On a responder-only bench, and since
+  1.9.0 on one whose agents are all passive, every row says the count is how
+  long that test waits, in clock periods. No such note where it cannot be known
+  from the file: a `from_vip` agent, a composition, no agents, a YAML merge key
+  on an agent or a test. `active` / `proactive` are read as the generator reads
+  them (`yes`, `0`, `"f"` …).
+- **What quick-uvm 1.9.0 refuses is said with the gesture** (Dec 2026, D34).
+  *Latency*: `max_latency` needs a monitor on every scoreboard; the row and the
+  multi-selection field exist only with one, removing the monitor removes the
+  bound, and a bound written by hand is `latency-needs-monitor` (an error on the
+  scoreboard's box, `Remove the latency bound of "<sb>"`). *Clock domains*: under a list
+  `dut.clock` is one of the domains; the first domain of a new list takes the
+  DUT's clock port's name, a rename carries `dut.clock` and every `clock:` that
+  named the domain (agents, reset entries, probes), a removal is refused while
+  one of the three uses it and otherwise moves `dut.clock` to the first domain
+  left; a `dut.clock` outside the list is `dut-clock-unlisted` (on the pin and
+  on Env, no repair: which side is wrong is the user's). *Ports*: no agent port
+  is named `clk` or `cb1`; an inout has no Enum, and its constraint is over
+  `<port>_o` / `<port>_oe`, not the line; open drain is an inout's, a pullup not
+  an input's; written by hand each is `port-refused` (an error on the pin and on
+  the agent's box, with the key's removal as the repair, a name apart). *Replicas and virtual sequences* exclude each other
+  (`replicasRefusal`, `vseqForbids`). *A VIP* takes no `top_name`, no
+  `auto_virtual_sequences: false`, no `sim`, no `dut.unverified_ports`
+  (`kindBlockers`, `vipFieldBlocker`, `ignorePorts`); written by hand they are the
+  generator's refusal, not a finding, as is a polarity without a reset (the Resets
+  section offers to remove that one). *A reset only passive agents declare* is
+  `reset-undriven` with its own message (not in a composed block, where another
+  block may drive the port). *Names* are identifiers and no reserved word of
+  SystemVerilog, the whole list (`isSvName` in `src/heuristics.ts`).
 - **Enumerations that share a value name** (Nov 2026; QuickUVM#130): a port's
   `enum:` becomes a `typedef enum` in its agent's item file, and an
   enumeration's names belong to the package — two of them cannot declare
@@ -748,7 +774,7 @@ confirmation) adds its messages here as well, at implementation time.
   SAME actions the canvas gestures and the Properties panel send:
   `editScoreboard` (a source is MOVED by clicking another row and never
   cleared; a monitor is set, and cleared by clicking it — single-stream again,
-  `match` and `match_key` go with it; the two are different agents),
+  `match`, `match_key` and `max_latency` go with it; the two are different agents),
   `addCoverage` / `deleteComponent {kind: coverage}` (the removal keeps its
   confirmation), `addConnection` (with its legality and its multi-file plan)
   and the new `removeConnection {from, to}`. A cell that cannot be toggled is
@@ -1119,9 +1145,12 @@ confirmation) adds its messages here as well, at implementation time.
    composition, where the panel's button is disabled. Not done: a cross-block
    scoreboard (`xsb:`) still has no editor and no delete in the panel.
    **The rules follow the installed generator** (Nov 2026). The minimum
-   supported quick-uvm is **1.8.0** (D33, 22 Dec 2026; it was 1.7.0 from the
-   same day, D32, 1.6.0 from 20 Dec 2026, D31, 1.5.0 from 2 Dec 2026, D30, and
+   supported quick-uvm is **1.9.0** (D34, 23 Dec 2026; it was 1.8.0 from 22 Dec
+   2026, D33, 1.7.0 from the same day, D32, 1.6.0 from 20 Dec 2026, D31, 1.5.0 from 2 Dec 2026, D30, and
    1.4.0 from 30 Nov 2026, D29 — `MIN_GENERATOR` in `src/quickuvm.ts`). With
+   D34 the rules follow what 1.9.0 refuses ("What quick-uvm 1.9.0 refuses is
+   said with the gesture", above), and the `max-latency-ignored` warning became
+   the `latency-needs-monitor` error; with
    D33 "Add VIP agent" and "Create subenv" accept a VIP agent with a reset on
    a composition when its manifest says the reset's level (QuickUVM#145: the
    subsystem top drives its boundary agents' reset); with D32 the Items row's note about

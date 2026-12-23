@@ -609,8 +609,9 @@ export interface CompositionViolation {
 
 // ------------------------------------------------- the installed generator
 //
-// The extension supports quick-uvm 1.8.0 and newer (`MIN_GENERATOR`; D33, 22 Dec
-// 2026 — it was 1.7.0 from the same day, D32, 1.6.0 from 20 Dec 2026, D31,
+// The extension supports quick-uvm 1.9.0 and newer (`MIN_GENERATOR`; D34, 23 Dec
+// 2026 — it was 1.8.0 from 22 Dec 2026, D33, 1.7.0 from the same day, D32,
+// 1.6.0 from 20 Dec 2026, D31,
 // 1.5.0 from 2 Dec 2026, D30, and 1.4.0 from 30 Nov 2026, D29; each time the
 // rules for the older generators went). A rule of this module that describes a DEFECT of the generator — a thing it accepts and does
 // not do — is right until a release fixes it, and wrong from then on: a wall
@@ -628,8 +629,8 @@ export interface CompositionViolation {
 // (`generatorBelowMinimum`).
 
 /** the oldest quick-uvm the extension supports */
-export const MIN_GENERATOR = "1.8.0";
-const MIN_AT = [1, 8, 0] as const;
+export const MIN_GENERATOR = "1.9.0";
+const MIN_AT = [1, 9, 0] as const;
 
 let generator: { version: string; at: readonly [number, number, number]; pre: boolean } | null =
   null;
@@ -932,6 +933,17 @@ export function replicasForbids(
   return r ? `not on this bench — ${REPLICAS_WHY[r.why]}` : null;
 }
 
+/** why a virtual sequence cannot be added to this bench, or null: next to a
+ *  replicated agent quick-uvm 1.9.0 refuses it (the mutation's wall is
+ *  `packagedReplicasGuarded`) */
+export function vseqForbids(config: QuvmConfig | null | undefined): string | null {
+  if (!config || replicasRefusal(config)) {
+    return null;
+  }
+  const r = replicasRefusal({ ...config, virtual_sequences: [{ name: "v" }] });
+  return r?.why === "vseq" ? `not on this bench — ${REPLICAS_WHY.vseq}` : null;
+}
+
 /** what quick-uvm refuses about `replicas` > 1 (`validate_replicas`, 1.6.0),
  *  in the order it asks; the packaged layout is `replicasWherePackaged`'s */
 export type ReplicasWhy =
@@ -942,6 +954,7 @@ export type ReplicasWhy =
   | "no-reset"
   | "inouts"
   | "coverage"
+  | "vseq"
   | "scoreboard";
 
 /** the reason of each `ReplicasWhy`, as a phrase (the panel's note, the wall) */
@@ -953,6 +966,7 @@ export const REPLICAS_WHY: Record<ReplicasWhy, string> = {
   "no-reset": "`replicas` needs a DUT with a reset port driven by the testbench top — a shared vectored DUT binds the top's reset net, and this DUT has none (or is combinational)",
   inouts: "`replicas` does not support `inouts` yet",
   coverage: "`replicas` does not wire coverage yet — no `analysis.coverage` next to it",
+  vseq: "`replicas` does not support a virtual sequence (`virtual_sequences`, a test's `vseq`) — a test starts every replica's default sequence, and the virtual sequencer has one handle per agent",
   scoreboard: "next to `replicas` a scoreboard must be a plain single-stream one (no monitor, window, match, match_key or max_latency)",
 };
 
@@ -962,7 +976,8 @@ export const REPLICAS_WHY: Record<ReplicasWhy, string> = {
  * the generator stops at the first. Mirrored rule by rule: at most one
  * replicated agent; it is the bench's ONLY agent; no clock / reset LISTS; the
  * reset is driven by the testbench top (`resetDriver` = `top`); no `inouts`; no
- * `analysis.coverage`; every scoreboard plain single-stream. The packaged
+ * `analysis.coverage`; no virtual sequence, declared or named by a test (since
+ * 1.9.0); every scoreboard plain single-stream. The packaged
  * layout is `replicasWherePackaged`'s (its own finding). A composition's top is
  * left to the composition walls. `instances` is not this rule's (the generator
  * reads `replicas` only here). Found by the validation checklist of Dec 2026
@@ -1015,6 +1030,12 @@ export function replicasRefusal(
   const coverageModels: unknown = (config as { coverage_models?: unknown }).coverage_models;
   if ((an && nonEmptyList(an.coverage)) || nonEmptyList(coverageModels)) {
     return refuse("coverage");
+  }
+  if (
+    nonEmptyList(config.virtual_sequences) ||
+    mappings<{ vseq?: unknown }>(config.tests).some((t) => t.vseq !== undefined && t.vseq !== null)
+  ) {
+    return refuse("vseq");
   }
   for (const sb of mappings<{
     monitor?: unknown;
@@ -1269,54 +1290,151 @@ export function compositionClockUnitMismatch(
   return onClk && top !== leaf ? { top, blocks: leaf } : null;
 }
 
+/** why a scoreboard without a monitor takes no `max_latency` (the panel's note,
+ *  the wall of `setScoreboardField`) */
+export const LATENCY_NEEDS_MONITOR =
+  "a latency bound needs a two-stream scoreboard (set a monitor): with one stream the expected and the actual value come from the same transaction, so there is no latency to measure";
+
 /**
- * Why a scoreboard's `max_latency` has no effect, or null. quick-uvm (probed on
- * 1.8.0; `Generator._flat_files`) renders a bench with exactly ONE declared
- * scoreboard through the single-scoreboard files, which read `max_latency`
- * only from a TWO-STREAM scoreboard: on a single-stream one the key is
- * accepted and dropped (the generated files are byte for byte the same).
- * With a second scoreboard each one has its own comparator, which applies it.
- * A composition is left to its walls (it refuses the key).
+ * The indices of the scoreboards that have `max_latency` and no `monitor`:
+ * quick-uvm 1.9.0 refuses them. (Up to 1.8.0 the key was accepted and dropped
+ * on a bench's only scoreboard, and compared a transaction with itself on the
+ * others.) An empty `monitor:` text is refused for itself, first.
  */
-export function maxLatencyIgnoredWhy(
-  config: QuvmConfig | null | undefined,
-  sb: { monitor?: unknown } | null | undefined
-): string | null {
+export function latencyWithoutMonitor(config: QuvmConfig | null | undefined): number[] {
+  const list: unknown = (config?.analysis as { scoreboards?: unknown } | null | undefined)?.scoreboards;
+  if (!Array.isArray(list)) {
+    return [];
+  }
+  return list.flatMap((sb: { monitor?: unknown; max_latency?: unknown } | null, i) =>
+    sb && typeof sb === "object" && (sb.max_latency ?? null) !== null && (sb.monitor ?? null) === null
+      ? [i]
+      : []
+  );
+}
+
+/**
+ * Whether the constraint of an INOUT port names the line itself: the line is
+ * sampled, never random, and quick-uvm 1.9.0 refuses it — `<port>_o` (the value
+ * driven) and `<port>_oe` (whether it is driven) are the random fields.
+ * Comments, based literals (`1'd0` names no `d0`) and `$bits(…)` are not read,
+ * as in the generator.
+ */
+export function constrainsLine(port: string, constraint: string): boolean {
+  const code = constraint.replace(
+    /\/\*[\s\S]*?\*\/|\/\/[^\n]*|'s?[bodh]\s*[0-9a-fxz?_]+|\$bits\s*\([^)]*\)/gi,
+    " "
+  );
+  const name = port.replace(/[$]/g, "\\$&");
+  return new RegExp(`(?:\\bthis\\s*\\.\\s*|(?<![.\\w$]))${name}(?![\\w$])`).test(code);
+}
+
+/** a port quick-uvm 1.9.0 refuses for what it says next to its direction */
+export interface PortRefusal {
+  agent: string;
+  agentIndex: number;
+  side: "inputs" | "outputs" | "inouts";
+  portIndex: number;
+  port: string;
+  /** the key at fault; `name` where the generated interface has that name */
+  key: "name" | "open_drain" | "pullup" | "enum" | "type" | "struct" | "constraint";
+}
+
+/**
+ * The ports written by hand (or by an older Architect) in a shape quick-uvm
+ * 1.9.0 refuses, one entry per key: named `clk` / `cb1` (the generated interface
+ * declares both), `open_drain` off an inout, `pullup` on an input, a symbolic
+ * type on an inout, an inout's constraint over the sampled line. The gestures
+ * refuse to write each (`createAgent`, `addAgentPorts`, `setAgentPortField`).
+ */
+export function portRefusals(config: QuvmConfig | null | undefined): PortRefusal[] {
+  const out: PortRefusal[] = [];
+  (Array.isArray(config?.agents) ? config.agents : []).forEach((a, agentIndex) => {
+    if (!a || typeof a !== "object" || a.from_vip !== undefined) {
+      return;
+    }
+    for (const side of ["inputs", "outputs", "inouts"] as const) {
+      const list = a.ports?.[side];
+      (Array.isArray(list) ? list : []).forEach((raw, portIndex) => {
+        const p = raw as Record<string, unknown> | null;
+        if (!p || typeof p !== "object" || typeof p.name !== "string") {
+          return;
+        }
+        const port = p.name;
+        const add = (key: PortRefusal["key"]): void => {
+          out.push({ agent: String(a.name ?? ""), agentIndex, side, portIndex, port, key });
+        };
+        if (port === "clk" || port === "cb1") {
+          add("name");
+        }
+        if (side !== "inouts" && yes(p.open_drain)) {
+          add("open_drain");
+        }
+        if (side === "inputs" && yes(p.pullup)) {
+          add("pullup");
+        }
+        if (side === "inouts") {
+          for (const key of ["enum", "type", "struct"] as const) {
+            const v = p[key];
+            if (v && !(typeof v === "object" && Object.keys(v).length === 0)) {
+              add(key);
+            }
+          }
+          if (typeof p.constraint === "string" && constrainsLine(port, p.constraint)) {
+            add("constraint");
+          }
+        }
+      });
+    }
+  });
+  return out;
+}
+
+/** who names the clock domain `name` — the agents, the reset domains, the probes:
+ *  `removeClockDomain` refuses while anyone does, and the panel says who */
+export function clockDomainUsers(config: QuvmConfig | null | undefined, name: string): string[] {
+  const c = config as Record<string, unknown> | null | undefined;
+  return (
+    [
+      ["agents", "agent"],
+      ["reset", "reset domain"],
+      ["probes", "probe"],
+    ] as const
+  ).flatMap(([key, what]) => {
+    const list = c?.[key];
+    return (Array.isArray(list) ? list : []).flatMap((e: { name?: unknown; clock?: unknown } | null) =>
+      e && typeof e === "object" && e.clock === name ? [`${what} ${String(e.name)}`] : []
+    );
+  });
+}
+
+/**
+ * `dut.clock` where it names none of the domains of a `clock:` LIST, or null:
+ * quick-uvm 1.9.0 refuses it, because under a list every clock is connected to
+ * the DUT port of its own name, and this one would be left unconnected. The
+ * default (`clk`) is let through, and a combinational DUT, a VIP and a selftest
+ * are not asked — as the generator has it (`_check_dut_clock`).
+ */
+export function unlistedDutClock(
+  config: QuvmConfig | null | undefined
+): { port: string; listed: string[] } | null {
+  const port: unknown = config?.dut?.clock;
   if (
     !config ||
-    isComposition(config) ||
-    !sb ||
-    typeof sb !== "object" ||
-    // refused by the generator first: a scoreboard on a VIP, `max_latency`
-    // next to replicas / instances (`validate_replicas`)
+    !Array.isArray(config.clock) ||
+    typeof port !== "string" ||
+    !port ||
+    port === "clk" ||
     config.kind === "vip" ||
-    replicatedAgents(config).length > 0
+    config.kind === "selftest" ||
+    yes((config.dut as { combinational?: unknown }).combinational)
   ) {
     return null;
   }
-  const list: unknown = (config.analysis as { scoreboards?: unknown } | null | undefined)?.scoreboards;
-  if (!Array.isArray(list) || list.length !== 1 || (sb.monitor !== undefined && sb.monitor !== null)) {
-    return null;
-  }
-  return "quick-uvm applies no latency bound to a bench's only scoreboard when it is single-stream: the key has no effect here (a bound is applied on a two-stream scoreboard, or when the bench has a second scoreboard — whose files are then renamed after each scoreboard)";
-}
-
-/** the index of the scoreboard whose `max_latency` quick-uvm drops, or -1 */
-export function maxLatencyIgnored(config: QuvmConfig | null | undefined): number {
-  const list: unknown = (config?.analysis as { scoreboards?: unknown } | null | undefined)?.scoreboards;
-  if (!Array.isArray(list) || list.length !== 1) {
-    return -1;
-  }
-  const sb = list[0] as { monitor?: unknown; max_latency?: unknown } | null;
-  if (!sb || typeof sb !== "object") {
-    return -1;
-  }
-  // only a bound the generator accepts: an integer >= 1 (a number, or a text
-  // that is one — pydantic's lax int; YAML 1.1 `yes` is not read here); 2.5,
-  // a list or 0 are refused for that, first
-  const v = sb.max_latency;
-  const n = typeof v === "number" ? v : typeof v === "string" && /^\s*\d+\s*$/.test(v) ? Number(v) : NaN;
-  return Number.isInteger(n) && n >= 1 && maxLatencyIgnoredWhy(config, sb) ? 0 : -1;
+  const listed = mappings<{ name?: unknown }>(config.clock)
+    .map((c) => c.name)
+    .filter((n): n is string => typeof n === "string" && n !== "");
+  return listed.length && !listed.includes(port) ? { port, listed } : null;
 }
 
 /** the reset a subsystem top generates for its boundary agents (quick-uvm
