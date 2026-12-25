@@ -27,7 +27,7 @@ await esbuild.build({
   platform: "node",
   logLevel: "silent",
 });
-const { actionList, subjectOf, selectedNet, buildSchematicScene, netOfPin, buildTbScene, pinIdentities } =
+const { actionList, deleteTarget, renameTarget, subjectOf, selectedNet, buildSchematicScene, netOfPin, buildTbScene, pinIdentities } =
   await import(pathToFileURL(outFile));
 const model = JSON.parse(readFileSync("examples/model.json", "utf8"));
 
@@ -257,6 +257,68 @@ test("nothing open and no configuration: where to start, and nothing to press", 
   assert.match(l.about, /Design Hierarchy/);
   assert.deepEqual(l.available, []);
   assert.ok(l.unavailable.every((r) => r.blocked === "set the DUT first"));
+});
+
+test("the selected object's gestures and its removal: one object, never a group", () => {
+  const g = (i) => { const l = actionList(i); return { moves: l.gestures.map((x) => x.id), gone: l.remove?.args ?? null }; };
+  const cfg = {
+    project: { name: "d" }, dut: { name: "soc_top" }, agents: [{ name: "cmd" }, { name: "rsp" }],
+    analysis: { scoreboards: [{ name: "sbd", source: "cmd" }, { source: "rsp" }], coverage: ["cmd"] },
+  };
+  const at = (select, more = {}) => ({ ...tb({ config: cfg, select }), ...more });
+  assert.deepEqual(g(at(["agent:cmd"])), { moves: ["open", "collapse", "flip-h", "flip-v"], gone: { kind: "agent", name: "cmd" } });
+  assert.deepEqual(actionList(at(["agent:cmd"])).gestures[0].move, { do: "focus", drill: "agent:cmd" });
+  assert.equal(actionList(at(["agent:cmd"], { isCollapsed: () => true })).gestures[1].label, "Expand (C)");
+  assert.deepEqual(g(at(["cov:cmd"])).gone, { kind: "coverage", name: "cmd" });
+  assert.deepEqual(g(at(["sb:sbd"])).gone, { kind: "scoreboard", name: "sbd" });
+  assert.deepEqual(g(at(["agent:cmd", "agent:rsp"])), { moves: [], gone: null });
+  assert.deepEqual(g(at([])), { moves: [], gone: null });
+  const flag = at([]).tbScene.boundary[0].id;
+  assert.deepEqual(g(at([flag])), { moves: ["flip-h"], gone: null }, "one connection: no order to reverse");
+  // a component quick-uvm infers is in no file: it can be moved, not deleted
+  const ghost = { ...at(["sb:sbd"]) };
+  ghost.tbScene = { ...ghost.tbScene, nodes: ghost.tbScene.nodes.map((n) => ({ ...n, inferred: true })) };
+  assert.equal(g(ghost).gone, null);
+
+  assert.deepEqual(g(rtl({ select: ["u_add"] })).moves, ["symbol", "source", "flip-h", "flip-v"], "a leaf has no schematic to open");
+  assert.deepEqual(g(rtl({ viewId: "demo_top", select: ["u_soc"] })).moves, ["schematic", "symbol", "source", "flip-h", "flip-v"]);
+  assert.deepEqual(g(rtl({ select: ["g_ch[0..2].u_ch"] })).moves, ["expand", "flip-h", "flip-v"]);
+  assert.deepEqual(g(rtl({ select: ["u_add", "u_inv"] })).moves, []);
+  assert.deepEqual(g(rtl({ mode: "symbol", select: ["<port>.din"] })).moves, []);
+  // a net: how it is drawn; through a pin the row says which net
+  const net = (select, sidecar) => actionList({ ...rtl({ select }), sidecar }).gestures.map((x) => x.label);
+  assert.deepEqual(net(["sum"]), ["Show as label"]);
+  assert.deepEqual(net(["<port>.sum"]), ["Show net sum as label"]);
+  const edge = rtl({}).scene.edges.find((e) => e.net === "sum").id;
+  assert.deepEqual(net(["sum"], { views: { [SOC]: { edges: { [edge]: { route: "source+16" } } } } }), ["Show as label", "Reset route"]);
+  assert.deepEqual(net(["sum"], { views: { [SOC]: { nets: { sum: { render: "label" } } } } }), ["Show as wire"]);
+  // the way to the testbench: from a design view, once there is one
+  assert.equal(actionList(rtl({})).openTb, null);
+  assert.deepEqual(actionList(rtl({ config: cfg })).openTb.move, { do: "openTb" });
+  assert.equal(actionList(at([])).openTb, null);
+});
+
+test("what Delete and Rename address, with no panel rendered (the diagram has none)", () => {
+  const cfg = {
+    agents: [{ name: "cmd" }, { name: "v", from_vip: "lib.vip" }],
+    analysis: { scoreboards: [{ name: "x", source: "cmd" }, { name: "x", source: "v" }, { source: "cmd" }] },
+  };
+  const n = (id, kind, label, more = {}) => ({ id, kind, label, ...more });
+  const both = (node) => [deleteTarget(cfg, node), renameTarget(cfg, node)].map((t) => t && [t.kind, t.name]);
+  assert.deepEqual(both(n("agent:cmd", "tbagent", "cmd")), [["agent", "cmd"], ["agent", "cmd"]]);
+  assert.deepEqual(both(n("agent:v", "tbagent", "v")), [["agent", "v"], null], "a VIP agent's name is the VIP's");
+  assert.deepEqual(both(n("cov:cmd", "tbcov", "cmd_cov")), [["coverage", "cmd"], null], "a derived name");
+  assert.deepEqual(both(n("sb:x", "tbsb", "x")), [["scoreboard", "x"], ["scoreboard", "x"]]);
+  assert.deepEqual(both(n("sb:sbd", "tbsb", "sbd")), [null, null], "an unnamed scoreboard");
+  assert.equal(renameTarget(cfg, n("sb:x#2", "tbsb", "x")).id, "sb:x#2", "a duplicate renames its own entry");
+  assert.deepEqual(both(n("sub:u_a", "tbsubenv", "u_a")), [null, ["subenv", "u_a"]]);
+  assert.deepEqual(both(n("sub:u_a#2", "tbsubenv", "u_a")), [null, null]);
+  for (const id of ["env", "dut", "vsqr", "probes", "xsb:q"]) {
+    assert.deepEqual(both(n(id, "tb" + id, id)), [null, null], id);
+  }
+  // a GHOST has no YAML entry: a delete would report success having done nothing
+  assert.deepEqual(both(n("sb:x", "tbsb", "x", { inferred: true })), [null, null]);
+  assert.deepEqual(both(n("cov:cmd", "tbcov", "cmd_cov", { inferred: true })), [null, null]);
 });
 
 test("every row that cannot be pressed has a reason, in every state; nothing is listed twice", () => {

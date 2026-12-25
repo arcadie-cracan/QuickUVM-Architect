@@ -3,16 +3,17 @@
 // draws it and the action palette (docs/08 R17) lists it, so the two cannot offer
 // different things. `npm run test:actionlist`.
 //
-// Properties says what the selection IS; this says what can be done with it. An
-// action that belongs to one row or one entry (⟲, "Add sequence…", "Delete agent…")
-// stays in Properties, next to the thing it changes.
+// Properties shows what the selection IS and edits its values; whatever is DONE to
+// the selected object is here — opening, flipping, deleting it included. Only what
+// belongs to one row or one entry of the panel (⟲, "Add sequence…", "Delete <one
+// probe of the list>") stays in Properties, next to the thing it changes.
 
 import type { ActionKind } from "../protocol";
 import { rtlActionTarget } from "../inspector";
-import { compositionForbids, vipForbids, vseqForbids } from "../quickuvm";
-import type { SchematicScene } from "./scene";
+import { compositionForbids, scoreboardNodeIds, vipForbids, vseqForbids } from "../quickuvm";
+import { hasSchematic, type SchematicScene } from "./scene";
 import type { State } from "./state";
-import type { TbScene } from "./tbscene";
+import { canCollapse, type TbScene } from "./tbscene";
 
 export interface ActionRow {
   id: string;
@@ -26,11 +27,34 @@ export interface ActionRow {
   args: Record<string, unknown>;
 }
 
+/** a gesture of the diagram: it moves, opens or redraws and never writes the YAML,
+ *  so it is the panel's to carry out (the side bar relays it) */
+export type Move =
+  | { do: "focus"; drill: string }
+  | { do: "flip"; id: string; axis: "h" | "v" }
+  | { do: "collapse" | "fold"; id: string }
+  | { do: "netRender" | "resetRoute"; net: string }
+  | { do: "navigate"; path: string; mode: "schematic" | "symbol" }
+  | { do: "source"; path: string }
+  | { do: "openTb" };
+
+export interface Gesture {
+  id: string;
+  label: string;
+  move: Move;
+}
+
 export interface ActionList {
   /** what the actions are about: "5 pins of soc_top", "module soc_top", "agent cmd" */
   about: string;
   available: ActionRow[];
   unavailable: ActionRow[];
+  /** what the diagram can do with the ONE object selected */
+  gestures: Gesture[];
+  /** takes the selected component out of the configuration */
+  remove: ActionRow | null;
+  /** the way from a design view to the testbench, once there is one */
+  openTb: Gesture | null;
   /** the one row drawn as the main button, if there is an obvious next step */
   primary: string | null;
   /** the whole bench's, whatever is selected: it keeps its own place */
@@ -47,6 +71,175 @@ export interface ActionInput {
   /** the symbol's pins (empty in a schematic: the boundary flags are the scene's) */
   pins: { name: string; iface: boolean }[];
   netOfPin(id: string): string | null;
+  /** the layout sidecar: how a net is drawn, by hand or not */
+  sidecar?: {
+    views?: Record<
+      string,
+      | {
+          nets?: Record<string, { render?: string } | undefined>;
+          /** docs/04 level 3 — the hand-placed routes, by edge id */
+          edges?: Record<string, { route?: string } | undefined>;
+        }
+      | undefined
+    >;
+  } | null;
+  /** docs/08 R18 — a TB block drawn as its header */
+  isCollapsed?(id: string): boolean;
+}
+
+/** how a net of the shown schematic is drawn: as wires or as labels (the user's
+ *  choice over the model's suggestion), and how many of its wires go by hand */
+export function netDrawing(
+  i: Pick<ActionInput, "state" | "scene" | "sidecar">,
+  net: { name: string; render: string }
+): { render: string; override: boolean; routed: number } {
+  const view = i.sidecar?.views?.[i.state.viewId ?? ""];
+  const own = view?.nets?.[net.name]?.render;
+  const render = own ?? net.render;
+  const edges = (i.scene?.edges ?? []).filter((e) => e.net === net.name);
+  return {
+    render,
+    override: own !== undefined,
+    routed: render === "wire"
+      ? edges.filter((e) => typeof view?.edges?.[e.id]?.route === "string").length
+      : 0,
+  };
+}
+
+/**
+ * What "Delete" removes for a component — for the Actions row, the Delete key and
+ * the context menu at once. `null` for what no single gesture deletes: `tbvsqr` and
+ * the probes (they aggregate entries, deleted one by one in Properties), DUT / Env /
+ * unit / subenv, the cross-block scoreboards `xsb:` or the ones without a name.
+ */
+export function deleteTarget(
+  config: State["config"],
+  node: TbScene["nodes"][number]
+): { kind: string; name: string; label: string } | null {
+  if (node.inferred) {
+    // A GHOST (docs/07): quick-uvm supplies it, the YAML does not mention it, so
+    // there is nothing to delete — the gesture would silently do nothing. Gated
+    // HERE because this one function serves every surface; gating the call sites
+    // separately is how one of them gets missed. The way to "remove" an inferred
+    // component is to declare an `analysis:` block, which Properties says.
+    return null;
+  }
+  if (node.kind === "tbsb" && node.id.startsWith("sb:")) {
+    const sb = config?.analysis?.scoreboards?.find((s) => (s.name ?? "sbd") === node.label);
+    return sb?.name
+      ? { kind: "scoreboard", name: sb.name, label: "Delete scoreboard" }
+      : null;
+  }
+  if (node.kind === "tbcov") {
+    const agent = node.id.startsWith("cov:") ? node.id.slice(4) : node.label.replace(/_cov$/, "");
+    return { kind: "coverage", name: agent, label: "Delete coverage" };
+  }
+  if (node.kind === "tbagent") {
+    return { kind: "agent", name: node.label, label: "Delete agent…" };
+  }
+  return null;
+}
+
+/** docs/08 R14 — the component an in-place rename addresses: agents, named
+ *  scoreboards and subenvs. A ghost (nothing in the YAML), an unnamed scoreboard
+ *  and the derived names (coverage `<agent>_cov`, the vsqr/probes aggregates) have
+ *  nothing to rename. The ONE resolver for F2, the title's double-click and the
+ *  context menu — like `deleteTarget` for deletion. */
+export function renameTarget(
+  config: State["config"],
+  node: TbScene["nodes"][number]
+): { kind: "agent" | "scoreboard" | "subenv"; name: string; id?: string } | null {
+  if (node.inferred) {
+    return null;
+  }
+  if (node.kind === "tbagent") {
+    // a VIP reference is resolved by its entry name against the manifest's
+    // agents: renaming it breaks the load — its name is the VIP's
+    const decl = config?.agents?.find((a) => a.name === node.label);
+    return decl?.from_vip ? null : { kind: "agent", name: node.label };
+  }
+  if (node.kind === "tbsb" && node.id.startsWith("sb:")) {
+    // by ORDINAL, not by label: duplicates draw as `sb:x#2` and must rename
+    // their OWN entry (the id scheme of scoreboardNodeIds)
+    const i = config ? scoreboardNodeIds(config).findIndex((n) => n?.id === node.id) : -1;
+    const sb = i >= 0 ? config?.analysis?.scoreboards?.[i] : undefined;
+    return sb?.name ? { kind: "scoreboard", name: sb.name, id: node.id } : null;
+  }
+  if (node.id.startsWith("sub:")) {
+    const name = node.id.slice("sub:".length);
+    // a duplicate subenv name (`sub:u_a#2`) is an invalid config: ambiguous, no rename
+    return name.includes("#") ? null : { kind: "subenv", name };
+  }
+  return null;
+}
+
+const flips = (id: string): Gesture[] => [
+  { id: "flip-h", label: "Flip horizontal (H)", move: { do: "flip", id, axis: "h" } },
+  { id: "flip-v", label: "Flip vertical (V)", move: { do: "flip", id, axis: "v" } },
+];
+
+function tbGestures(i: ActionInput): Gesture[] {
+  const picked = (i.tbScene?.nodes ?? []).filter((n) => i.state.selection.has(n.id));
+  if (picked.length > 1) {
+    return [];
+  }
+  const n = picked[0];
+  if (!n) {
+    const flag = i.tbScene?.boundary.find((b) => i.state.selection.has(b.id));
+    return flag ? flips(flag.id).slice(0, 1) : []; // one connection: nothing to reorder
+  }
+  const out: Gesture[] = [];
+  if (n.drill) {
+    out.push({ id: "open", label: "Open (double-click)", move: { do: "focus", drill: n.drill } });
+  }
+  if (canCollapse(n)) {
+    out.push({
+      id: "collapse",
+      label: i.isCollapsed?.(n.id) ? "Expand (C)" : "Collapse to header (C)",
+      move: { do: "collapse", id: n.id },
+    });
+  }
+  return [...out, ...flips(n.id)];
+}
+
+function rtlGestures(i: ActionInput): Gesture[] {
+  const { state } = i;
+  if (state.mode !== "schematic" || !i.scene) {
+    return [];
+  }
+  const out: Gesture[] = [];
+  const net = selectedNet(i);
+  if (net) {
+    const { render, routed } = netDrawing(i, net);
+    // through a pin the net is not what the line above names
+    const which = state.selection.has(net.name) ? "" : `net ${net.name} `;
+    out.push({
+      id: "net-render",
+      label: `Show ${which}as ${render === "wire" ? "label" : "wire"}`,
+      move: { do: "netRender", net: net.name },
+    });
+    if (routed) {
+      out.push({ id: "reset-route", label: "Reset route", move: { do: "resetRoute", net: net.name } });
+    }
+  }
+  const picked = i.scene.nodes.filter((n) => state.selection.has(n.id));
+  if (picked.length !== 1) {
+    return out;
+  }
+  const n = picked[0];
+  if (n.kind === "fold") {
+    out.push({ id: "expand", label: "Expand group", move: { do: "fold", id: n.id } });
+  } else if (n.instPath) {
+    const path = n.instPath;
+    if (state.model && hasSchematic(state.model, path)) {
+      out.push({ id: "schematic", label: "Open schematic", move: { do: "navigate", path, mode: "schematic" } });
+    }
+    out.push(
+      { id: "symbol", label: "Open symbol", move: { do: "navigate", path, mode: "symbol" } },
+      { id: "source", label: "Go to source", move: { do: "source", path } }
+    );
+  }
+  return [...out, ...flips(n.id)];
 }
 
 interface Pin {
@@ -414,12 +607,29 @@ function tbActions(i: ActionInput): { rows: ActionRow[]; primary: string | null 
 }
 
 export function actionList(i: ActionInput): ActionList {
-  const { rows, primary } = i.state.mode === "tb" ? tbActions(i) : rtlActions(i);
+  const tb = i.state.mode === "tb";
+  const { rows, primary } = tb ? tbActions(i) : rtlActions(i);
+  const picked = tb ? (i.tbScene?.nodes ?? []).filter((n) => i.state.selection.has(n.id)) : [];
+  const gone = picked.length === 1 ? deleteTarget(i.state.config, picked[0]) : null;
   const free = rows.filter((r) => !r.blocked);
   return {
     about: subjectOf(i).about,
     available: [...free.filter((r) => r.onSelection), ...free.filter((r) => !r.onSelection)],
     unavailable: rows.filter((r) => r.blocked),
+    gestures: tb ? tbGestures(i) : rtlGestures(i),
+    remove: gone && {
+      id: "deleteComponent",
+      label: gone.label,
+      blocked: null,
+      onSelection: true,
+      action: "deleteComponent",
+      args: { kind: gone.kind, name: gone.name },
+    },
+    openTb:
+      // the diagram's own condition for its "Testbench" button (`tbAvailable`)
+      !tb && (i.state.config?.dut?.name || i.state.config?.agents?.length || i.state.config?.subenvs?.length)
+        ? { id: "open-tb", label: "Open verification view", move: { do: "openTb" } }
+        : null,
     primary,
     generate: {
       id: "generate",

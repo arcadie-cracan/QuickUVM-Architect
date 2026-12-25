@@ -121,7 +121,7 @@ entries, and two sets of generated classes (`jb1_driver.svh`, `jb2_driver.svh`,
 
 ## 3. A sequence for each stream
 
-Press **"Open verification view"**, double-click **Env**, and select the agent
+In Actions, press **"Open verification view"**; double-click **Env**, and select the agent
 **jb1**. (Once the file is saved, a strip above the canvas offers to write into
 the YAML the components QuickUVM infers — the scoreboard and the collector it
 adds by itself while the file has no `analysis:` block, part 1's step 5; leave

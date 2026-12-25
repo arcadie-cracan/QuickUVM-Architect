@@ -179,7 +179,7 @@ The original's transaction has enumerated fields (a flavour, a colour, a taste)
 and a constraint block. In QuickUVM the transaction is the agent's ports; the
 enumerations and the constraints are properties of each port.
 
-1. In Properties, press **"Open verification view"**. The testbench root shows
+1. In Actions, press **"Open verification view"**. The testbench root shows
    the **DUT** and the **Env**; double-click **Env**, then click the agent **jb**.
 2. Properties shows **Agent properties** and, below, **Ports (5)**. Under
    `flavor (in)` open **More options** and fill in:

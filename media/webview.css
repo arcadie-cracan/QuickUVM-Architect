@@ -269,6 +269,24 @@ body.sidebar #inspector .subject {
   padding-bottom: 0;
 }
 
+/* the diagram's gestures on the selected object: two on a row, one where a label
+   does not fit */
+#actions .act-moves {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+  gap: 4px;
+  margin: 4px 0;
+}
+
+#actions .act-moves .btn {
+  margin: 0;
+  padding: 4px 2px;
+}
+
+#actions .act-gap {
+  height: 6px;
+}
+
 #actions .act-fold {
   display: flex;
   align-items: center;

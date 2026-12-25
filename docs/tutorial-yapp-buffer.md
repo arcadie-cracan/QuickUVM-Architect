@@ -145,7 +145,7 @@ remain, as clock / reset). ✔️ *"two or more agents"*
 
 Two equivalent ways — the second one validates **slice 4**:
 
-- **A.** In the inspector, press **"Open verification view"** (or the
+- **A.** In Actions, press **"Open verification view"** (or the
   **"Testbench"** button in the diagram's header).
 - **B.** *(slice 4)* In the **Explorer**, double-click
   `yapp_buffer.quickuvm.yaml` → the file opens **directly as the verification

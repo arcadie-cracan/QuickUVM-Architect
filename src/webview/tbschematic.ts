@@ -384,7 +384,7 @@ function drawBox(p: TbPlaced): SVGGElement {
   g.dataset.id = n.id;
   if (n.inferred) {
     // a DOM hook for probes and the harness only — the delete gate reads
-    // `TbNode.inferred` from the scene (`tbDeleteTarget`), not the DOM
+    // `TbNode.inferred` from the scene (`deleteTarget`), not the DOM
     g.dataset.inferred = "1";
   }
   if (n.drill) {

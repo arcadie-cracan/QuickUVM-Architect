@@ -118,9 +118,14 @@ confirmation) adds its messages here as well, at implementation time.
   as the main button when there is an obvious next step), the ones that cannot,
   folded under "Currently unavailable (N)", each with what it is waiting for, and
   "Generate testbench", always at the bottom edge. The action palette lists the
-  same rows. A row sends the `action/request` its button always sent. What
-  belongs to one row or one entry of the configuration ("Add sequence…",
-  "Delete agent…", ⟲) stays in Properties, next to what it changes. Both sections
+  same rows. A row sends the `action/request` its button always sent. With ONE
+  object selected the list has its gestures too, two on a row — "Open",
+  "Collapse", the flips, "Open schematic / symbol", "Go to source", "Show as
+  label" — and its removal ("Delete agent…"): a gesture (`Move`) never writes the
+  YAML and is the panel's to do (`tb/focus`, `nav/drill`, `relay/*`). They stayed
+  in Properties at first, above the properties themselves (the user asked why).
+  Only what belongs to one row or one entry of the configuration ("Add
+  sequence…", "Delete sequence x", ⟲) stays there, next to what it changes. Both sections
   are one bundle (`dist/properties.js`; the page's element, `#actions` or
   `#inspector`, says which is drawn) and get the same messages; the snapshot sent
   at `ready` includes the selection, because a section can be opened after the
@@ -427,7 +432,7 @@ confirmation) adds its messages here as well, at implementation time.
   applies; a bad name (not an SV identifier, a keyword, a name an agent /
   scoreboard / subenv / probe already uses) is flagged live and keeps the
   editor; Escape cancels; leaving the field with a change applies. One resolver
-  (`tbRenameTarget`, next to `tbDeleteTarget`) decides what can be renamed:
+  (`renameTarget`, next to `deleteTarget`) decides what can be renamed:
   agents, named scoreboards, subenvs — a ghost, an unnamed scoreboard and the
   derived names (coverage `<agent>_cov`, the aggregates) cannot; nor can a VIP
   reference (`from_vip` — its name is the manifest's) or a duplicate subenv
@@ -537,7 +542,7 @@ confirmation) adds its messages here as well, at implementation time.
 - **Collapse, hide, preview** (docs/08 R18, Oct 2026): three view-state
   gestures, none of which touches the YAML. (1) A TB block **collapsed to its
   header** — `C` on the selection, "Collapse to header (C)" / "Expand (C)" in
-  the context menu, the palette and the inspector: the box keeps its title,
+  the context menu, the palette and the side bar's Actions: the box keeps its title,
   stereotype and ports (the wires still connect, re-routed by the A* router),
   the compartments and the inline widgets are not drawn, the title ends in `⋯`;
   `layoutTb` sizes it from `boxSize(n, measure, collapsed)` and marks

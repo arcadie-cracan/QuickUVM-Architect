@@ -23,10 +23,8 @@ import { pruneNcPins, buildLeafScene, buildSchematicScene, coneOf, hasSchematic,
 import {
   h,
   renderInspector as renderInspectorInto,
-  tbDeleteTarget,
-  tbRenameTarget,
 } from "./inspector-view";
-import { actionList, type ActionInput } from "./actionlist";
+import { actionList, deleteTarget, renameTarget, type ActionInput, type Move } from "./actionlist";
 import { renderActions } from "./actions-view";
 import { multiGroups } from "../inspector";
 import { SV_KEYWORDS } from "../heuristics";
@@ -440,7 +438,7 @@ function selectPins(names: string[]): void {
 function renderInspectorHere(): void {
   renderNodeTools(); // docs/08 R1: a (de)selection changes which node gets the "+" strip
   if (actionsPanel) {
-    renderActions({ root: actionsPanel, ...actionInput(), postAction, vscode });
+    renderActions({ root: actionsPanel, ...actionInput(), postAction, move: doMove, vscode });
   }
   if (!inspector) {
     return;
@@ -461,7 +459,37 @@ function renderInspectorHere(): void {
 /** what the Actions list is computed from — the side bar's section, the harness's
  *  copy of it and the action palette ask the same question (`actionlist.ts`) */
 function actionInput(): ActionInput {
-  return { state, tbScene: currentTbScene, scene: currentScene, pins: currentPins, netOfPin };
+  return {
+    state, tbScene: currentTbScene, scene: currentScene, pins: currentPins, netOfPin,
+    sidecar, isCollapsed,
+  };
+}
+
+/** carries out a gesture of the Actions list: the side bar's arrive one by one as
+ *  `relay/*` and land on the same functions */
+function doMove(m: Move): void {
+  switch (m.do) {
+    case "focus":
+      return tbOpen(m.drill);
+    case "flip":
+      return toggleFlip(m.id, m.axis);
+    case "collapse":
+      return toggleCollapse(m.id);
+    case "fold":
+      return toggleFold(m.id);
+    case "netRender":
+      return toggleNetRender(m.net);
+    case "resetRoute": {
+      const edge = currentScene?.edges.find((e) => e.net === m.net);
+      return edge && resetWireRoutes(edge.id);
+    }
+    case "navigate":
+      return navigateTo(m.path, m.mode);
+    case "source":
+      return post({ v: 1, type: "action/request", action: "openSource", args: { viewId: m.path } });
+    case "openTb":
+      return openTbView();
+  }
 }
 
 /** the inspector's render context for `root` — the panel's aside, or a
@@ -477,26 +505,10 @@ function inspectorCtx(root: HTMLElement, allOpen = false): Parameters<typeof ren
     post,
     postAction,
     vscode,
-    onOpen: tbOpen,
-    onFlip: toggleFlip,
-    onCollapse: toggleCollapse,
-    isCollapsed,
     onSelectPins: selectPins,
     findInstance,
-    tbAvailable,
-    openTbView,
     netOfPin,
     sidecar,
-    toggleNetRender,
-    resetNetRoute: (net) => {
-      const edge = currentScene?.edges.find((e) => e.net === net);
-      if (edge) {
-        resetWireRoutes(edge.id);
-      }
-    },
-    toggleFold,
-    hasSchematic,
-    navigateTo,
   };
 }
 
@@ -2534,7 +2546,7 @@ canvas.addEventListener("dblclick", (e) => {
       : undefined;
     // not at the overview level: the enlarged title covers most of its box
     // there, and the box's double-click is the drill (F2 still renames)
-    if (lod !== "low" && titled && tbRenameTarget(titled)) {
+    if (lod !== "low" && titled && renameTarget(state.config, titled)) {
       startRename(titled.id);
       return;
     }
@@ -3435,7 +3447,7 @@ function cancelRename(): void {
 function startRename(nodeId: string): void {
   cancelRename();
   const node = currentTbScene?.nodes.find((n) => n.id === nodeId);
-  const target = node ? tbRenameTarget(node) : null;
+  const target = node ? renameTarget(state.config, node) : null;
   const title = canvas.querySelector<SVGGraphicsElement>(
     `.tbnode[data-id="${CSS.escape(nodeId)}"] .tb-name`
   );
@@ -6991,8 +7003,11 @@ function paletteItems(): PaletteItem[] {
   }
   // the side bar's Actions section: the rows that can be pressed now
   const actions = actionList(actionInput());
-  for (const r of [...actions.available, actions.generate]) {
-    if (!r.blocked) {
+  for (const g of [...actions.gestures, ...(actions.openTb ? [actions.openTb] : [])]) {
+    add("Actions", g.label, () => doMove(g.move));
+  }
+  for (const r of [...actions.available, actions.remove, actions.generate]) {
+    if (r && !r.blocked) {
       add("Actions", r.label, () => postAction(r.action, r.args));
     }
   }
@@ -7334,7 +7349,7 @@ window.addEventListener("keydown", (e) => {
       state.selection.size === 1
         ? currentTbScene?.nodes.find((n) => state.selection.has(n.id))
         : undefined;
-    if (node && tbRenameTarget(node)) {
+    if (node && renameTarget(state.config, node)) {
       e.preventDefault();
       startRename(node.id);
     }
@@ -7345,7 +7360,7 @@ window.addEventListener("keydown", (e) => {
   // the TB view; RTL has no deletion (the nodes come from the design, not from the config)
   if ((key === "delete" || key === "backspace") && state.mode === "tb") {
     const node = currentTbScene?.nodes.find((n) => state.selection.has(n.id));
-    const target = node ? tbDeleteTarget(node) : null;
+    const target = node ? deleteTarget(state.config, node) : null;
     if (target) {
       e.preventDefault();
       postAction("deleteComponent", { kind: target.kind, name: target.name });
@@ -7680,7 +7695,7 @@ function rtlMenuItemsFor(t: Element): { items: CtxItem[]; selectId: string | nul
 }
 
 // Right-click on a component in the verification (TB) view: Open / Flip / Delete.
-// The actions are the SAME as in the inspector and on the Delete key — `tbDeleteTarget`
+// The actions are the SAME as in the inspector and on the Delete key — `deleteTarget`
 // remains the single source of id->name resolution, and the modal confirmation is the host's.
 canvas.addEventListener("contextmenu", (e) => {
   // docs/04 level 3 — a wire with a hand-placed route: back to automatic.
@@ -7783,10 +7798,10 @@ function tbMenuItems(id: string): CtxItem[] {
       });
     }
     items.push(...problemItems(id)); // docs/08 R3: the problems + repairs
-    if (tbRenameTarget(node)) {
+    if (renameTarget(state.config, node)) {
       items.push({ label: "Rename… (F2)", action: () => startRename(id) });
     }
-    const dt = tbDeleteTarget(node);
+    const dt = deleteTarget(state.config, node);
     if (dt) {
       items.push({
         label: dt.label,

@@ -209,7 +209,7 @@ demonstrated demand (D7). That demand came in Nov 2026, from the user arranging
 diagrams by hand: level 3 is implemented (D27, below). Level 2 is still open.
 
 **Level 4, implemented (Jul 2026)**: a net is selected by a click on its route
-or on its label, and the inspector offers the "Show as label" / "Show as wire"
+or on its label, and the side bar's Actions offers the "Show as label" / "Show as wire"
 switch (the `net/render` message, docs/05). On a selection of ONE pin / flag the
 inspector derives its net (from the edges or `pin.nets` / `bport.nets`) and
 shows the same switch — discoverable from either end, not only from the route or
@@ -346,7 +346,7 @@ the same net may share them. A net with a hand-placed edge is never redrawn as
 a comb.
 
 **Back to automatic.** "Reset wire route" in the wire's context menu and in the
-action palette, "Reset route" in the inspector's Net section (schematic views),
+action palette, "Reset route" in the side bar's Actions with the net selected (schematic views),
 and "Wires: reset all hand-placed routes" in the palette; a reset works on the
 whole wire group. "Re-arrange all" (⟲) discards the view's routes with its
 positions — they describe the arrangement being discarded. A wire gesture is
@@ -364,8 +364,8 @@ so removing another connection does not move its route). On a trunk shared by
 edges with NO pin in common (two drivers and two sinks) each segment follows
 its own edge's pin, and moving one block can split the trunk. The suspended
 state is shown on the wire (tooltip, context menu), not in the sidebar
-inspector, which has no geometry; the inspector's "Reset route" exists in the
-schematic views only (the verification view has no Net section — context menu
+inspector, which has no geometry; the side bar's "Reset route" exists in the
+schematic views only (the verification view selects no net — context menu
 and palette there). There are no visible handles — the cursor is the
 affordance.
 

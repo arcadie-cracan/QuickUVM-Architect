@@ -917,7 +917,7 @@ designs — do not reintroduce the name collision.
   reads the file on **DISK**, so `buildTbScene` drops every ghost the moment the
   LIVE config has an `analysis:` key — otherwise hand-typing `analysis:` renders a
   declared scoreboard next to the inferred ghosts, a state the generator cannot
-  produce. Ghosts are READ-ONLY: `tbDeleteTarget` returns `null` for them, which
+  produce. Ghosts are READ-ONLY: `deleteTarget` returns `null` for them, which
   disables the inspector button, the `Delete` key and the context menu at once
   (all three resolve through it — gating the call sites separately is how one gets
   missed). The origin filter needs its OWN suite (`test:resolved`): at scene level
@@ -1121,9 +1121,9 @@ designs — do not reintroduce the name collision.
 - **In-place rename (docs/08 R14)**: `.tb-name` takes pointer events (the
   title's double-click renames; everywhere else the node labels stay
   `pointer-events: none` — the ghost hit-testing note above); the click still
-  bubbles to the box, so selection and drag are unchanged. `tbRenameTarget` in
-  `inspector-view.ts` is the ONE resolver for F2, the double-click and the
-  menu (ghost, unnamed scoreboard, derived names → null), like `tbDeleteTarget`.
+  bubbles to the box, so selection and drag are unchanged. `renameTarget` in
+  `actionlist.ts` is the ONE resolver for F2, the double-click and the
+  menu (ghost, unnamed scoreboard, derived names → null), like `deleteTarget`.
   The webview carries the sidecar positions to the new ids (`agent:` + its
   `cov:` and `<if>.` flag, and the agent's own level key
   `tb:<config>|agent:<name>`) on the RENDER that shows the new id
@@ -2705,9 +2705,15 @@ designs — do not reintroduce the name collision.
   can be done with a selection — the section draws it, the palette (R17) lists
   it; do not put such a button back into `inspector-view.ts`, or the palette
   offers it twice and the reasons diverge. Every row that cannot be pressed has a
-  REASON that says what to do first (the suite refuses an empty one). Properties
-  keeps what belongs to one row or one entry (⟲, "Add sequence…", "Delete …",
-  Flip, Open). Both sections are one bundle and one provider class
+  REASON that says what to do first (the suite refuses an empty one). Whatever is
+  done to the ONE selected object is there too — `gestures` (open, flip, collapse,
+  go to source: a `Move`, carried out by `doMove` in the panel and relayed by
+  `relayMove` from the side bar; a new one goes into both) and `remove`; Properties
+  keeps only what belongs to one row or one entry (⟲, "Add sequence…", "Delete
+  sequence x"). `deleteTarget` and `renameTarget` take the
+  configuration as an argument: read from the panel's render context they threw in
+  the diagram, which renders no panel (F2 and the context menu, until the palette was
+  opened once) — nothing `main.ts` calls may read `ctx` of `inspector-view.ts`. Both sections are one bundle and one provider class
   (`SidebarViewProvider`), told apart by the element in the page; `propsView` in
   `activate` posts to both and remembers the last `select/reveal`, because a
   section opened after the selection was made got none in its snapshot. The ▷ of
@@ -2976,7 +2982,7 @@ monitor (and vice versa), as at add. (5) The `tbsb` branch of the inspector is
 restricted to `id.startsWith("sb:")` — the cross-block `xsb:` nodes
 (`subenv_scoreboards`) have another source and have no editor/delete yet. (6)
 Deleting also has a **keyboard gesture** (`Delete`/`Backspace` on the selected
-TB node → the same `tbDeleteTarget` + modal confirmation as the button); the
+TB node → the same `deleteTarget` + modal confirmation as the button); the
 `keydown` handler (on `window`) short-circuits if `e.target` is
 `INPUT`/`SELECT`/`TEXTAREA`/contenteditable — otherwise `f`/`h`/`Delete` typed
 in the inspector's fields (match_key, max_latency) would command the diagram
@@ -2988,7 +2994,7 @@ sequence, on a flag only Flip H, on DUT/Env no Delete; on the background
 (before the selection is cleared), on a `pointerdown` outside (a listener on
 `window` in the **capture** phase, so that it precedes the canvas's handlers)
 and on zoom. A right-click on an element OUTSIDE the selection selects it (the
-editors' convention). `tbDeleteTarget` is the single source of the id→name
+editors' convention). `deleteTarget` is the single source of the id→name
 resolution for the button, the key AND the menu (they cannot diverge).
 **Slice 3 is in progress** — **the whitebox probe (K2) is implemented** (Jul
 2026): you select a net in the schematic view → "Create probe" in Actions (D35; it was in the Net

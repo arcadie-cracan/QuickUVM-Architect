@@ -52,13 +52,18 @@ import {
   clockDomainUsers,
   vipForbids,
   LATENCY_NEEDS_MONITOR,
-  scoreboardNodeIds,
 } from "../quickuvm";
 import type { Instance } from "../model";
-import { selectedNet, subjectOf, type Subject } from "./actionlist";
+import {
+  netDrawing,
+  selectedNet,
+  subjectOf,
+  type ActionInput,
+  type Subject,
+} from "./actionlist";
 import { clearPanel, holdFocus, restoreFocus } from "./panelfocus";
 import type { SchematicScene } from "./scene";
-import { canCollapse, type TbScene } from "./tbscene";
+import type { TbScene } from "./tbscene";
 import type { State } from "./state";
 
 /** Everything the inspector used to reach through module globals. */
@@ -77,37 +82,13 @@ export interface InspectorCtx {
       | undefined;
     setState(s: Record<string, unknown>): void;
   };
-  /** drill into a TB component / flip a node / select pins in the diagram */
-  onOpen(drill: string): void;
-  onFlip(id: string, axis: "h" | "v"): void;
-  /** docs/08 R18 — a TB block collapsed to its header, and its current state */
-  onCollapse?(id: string): void;
-  isCollapsed?(id: string): boolean;
+  /** select pins in the diagram */
   onSelectPins(names: string[]): void;
   findInstance(viewId: string): Instance | undefined;
-  tbAvailable(): boolean;
-  /** switch the diagram to the verification (TB) view */
-  openTbView(): void;
   /** the net a pin belongs to, and the ctx.sidecar's per-net render overrides */
   netOfPin(id: string): string | null;
   /** the layout sidecar (per-view net render overrides) */
-  sidecar: {
-    views?: Record<
-      string,
-      | {
-          nets?: Record<string, { render?: string } | undefined>;
-          /** docs/04 level 3 — the hand-placed routes, by edge id */
-          edges?: Record<string, { route?: string } | undefined>;
-        }
-      | undefined
-    >;
-  } | null;
-  toggleNetRender(net: string): void;
-  /** docs/04 level 3 — the net's hand-placed routes back to automatic */
-  resetNetRoute?(net: string): void;
-  toggleFold(id: string): void;
-  hasSchematic(model: unknown, viewId: string): boolean;
-  navigateTo(viewId: string, mode: "schematic" | "symbol"): void;
+  sidecar: ActionInput["sidecar"];
   /** docs/08 R17 — render EVERY section open (the action palette collects the
    *  enabled buttons from a detached render; a closed section would hide its
    *  actions). Never set for the visible panel. */
@@ -2386,80 +2367,6 @@ function tbScoreboardEditor(sb: QuvmScoreboard): void {
 }
 
 /**
- * The deletable component of a selected TB node: `{kind, name, label}` or null.
- * The single source of truth for the Delete button in the inspector AND for the
- * Delete key — so that the id→name resolution cannot diverge between them. Returns null
- * for what is NOT deleted through a single gesture: `tbvsqr` (aggregates all
- * the sequences → per-sequence deletion in the inspector), DUT/Env/unit/subenv/probe
- * and the cross-block scoreboards `xsb:` or the ones without a name.
- */
-export function tbDeleteTarget(
-  node: TbScene["nodes"][number]
-): { kind: string; name: string; label: string } | null {
-  if (node.inferred) {
-    // A GHOST (docs/07): quick-uvm supplies it, the YAML does not mention it, so
-    // there is nothing to delete — a delete mutation would find no entry and the
-    // gesture would silently do nothing. Gated HERE because this one function
-    // resolves the target for the inspector button, the Delete key AND the context
-    // menu; gating the three call sites separately is how one of them gets missed.
-    // The way to "remove" an inferred component is to declare an `analysis:` block,
-    // which is what the inspector tells the user when a ghost is selected.
-    return null;
-  }
-  if (node.kind === "tbsb" && node.id.startsWith("sb:")) {
-    const sb = ctx.state.config?.analysis?.scoreboards?.find(
-      (s) => (s.name ?? "sbd") === node.label
-    );
-    return sb?.name
-      ? { kind: "scoreboard", name: sb.name, label: "Delete scoreboard" }
-      : null;
-  }
-  if (node.kind === "tbcov") {
-    const agent = node.id.startsWith("cov:")
-      ? node.id.slice(4)
-      : node.label.replace(/_cov$/, "");
-    return { kind: "coverage", name: agent, label: "Delete coverage" };
-  }
-  if (node.kind === "tbagent") {
-    return { kind: "agent", name: node.label, label: "Delete agent…" };
-  }
-  return null;
-}
-
-/** docs/08 R14 — the component an in-place rename addresses: agents, named
- *  scoreboards and subenvs. A ghost (nothing in the YAML), an unnamed scoreboard
- *  and the derived names (coverage `<agent>_cov`, the vsqr/probes aggregates) have
- *  nothing to rename. The ONE resolver for F2, the title's double-click and the
- *  context menu — like `tbDeleteTarget` for deletion. */
-export function tbRenameTarget(
-  node: TbScene["nodes"][number]
-): { kind: "agent" | "scoreboard" | "subenv"; name: string; id?: string } | null {
-  if (node.inferred) {
-    return null;
-  }
-  const cfg = ctx.state.config;
-  if (node.kind === "tbagent") {
-    // a VIP reference is resolved by its entry name against the manifest's
-    // agents: renaming it breaks the load — its name is the VIP's
-    const decl = cfg?.agents?.find((a) => a.name === node.label);
-    return decl?.from_vip ? null : { kind: "agent", name: node.label };
-  }
-  if (node.kind === "tbsb" && node.id.startsWith("sb:")) {
-    // by ORDINAL, not by label: duplicates draw as `sb:x#2` and must rename
-    // their OWN entry (the id scheme of scoreboardNodeIds)
-    const i = cfg ? scoreboardNodeIds(cfg).findIndex((n) => n?.id === node.id) : -1;
-    const sb = i >= 0 ? cfg?.analysis?.scoreboards?.[i] : undefined;
-    return sb?.name ? { kind: "scoreboard", name: sb.name, id: node.id } : null;
-  }
-  if (node.id.startsWith("sub:")) {
-    const name = node.id.slice("sub:".length);
-    // a duplicate subenv name (`sub:u_a#2`) is an invalid config: ambiguous, no rename
-    return name.includes("#") ? null : { kind: "subenv", name };
-  }
-  return null;
-}
-
-/**
  * docs/08 R9 — the editor of a MULTI-SELECTION (Qt's property editor): for each
  * kind with two or more editable components selected, the fields they have in
  * common, each showing the shared value or "mixed" when they differ. Choosing a
@@ -2639,11 +2546,6 @@ function renderBenchContext(): void {
         ov?.configPath ?? 'no configuration yet — "Set as DUT" creates one')
     );
   }
-  if (ctx.state.mode !== "tb" && ctx.tbAvailable()) {
-    ctx.root.append(
-      button("Open verification view", true, () => ctx.openTbView(), true)
-    );
-  }
 
   if (ov?.dut) {
     ctx.root.append(h("h3", "", "DUT"), h("div", "", ov.dut));
@@ -2748,29 +2650,6 @@ export function renderInspector(c: InspectorCtx): void {
       tbMultiEditor(selNodes, multiGroups(ctx.state.config, selNodes));
     }
     if (selNode) {
-      if (selNode.drill) {
-        const target = selNode.drill;
-        ctx.root.append(
-          button("Open (double-click)", true, () => ctx.onOpen(target), true)
-        );
-      }
-      // flip (docs/04): H = the west<->east sides of the ports, V = the order.
-      // A drawing gesture — relayed to the panel, which owns the canvas.
-      ctx.root.append(
-        button("Flip horizontal (H)", true, () => ctx.onFlip(selNode.id, "h"), true),
-        button("Flip vertical (V)", true, () => ctx.onFlip(selNode.id, "v"), true)
-      );
-      if (ctx.onCollapse && canCollapse(selNode)) {
-        // docs/08 R18 — the header only (title + ports); the wires still connect
-        ctx.root.append(
-          button(
-            ctx.isCollapsed?.(selNode.id) ? "Expand (C)" : "Collapse to header (C)",
-            true,
-            () => ctx.onCollapse?.(selNode.id),
-            true
-          )
-        );
-      }
       // editing + deletion per component type (slice 2). Scoreboard/coverage/
       // vseq are leaves; the agent falls in cascade (host: modal confirmation).
       const del = (kind: string, dname: string): void =>
@@ -2806,12 +2685,6 @@ export function renderInspector(c: InspectorCtx): void {
         if (ag?.name) {
           tbAgentEditor(ag);
         }
-      }
-      // Delete button — the SAME id->name resolution as the Delete key on the diagram
-      // (tbDeleteTarget), so they cannot diverge from each other
-      const dt = tbDeleteTarget(selNode);
-      if (dt) {
-        ctx.root.append(button(dt.label, true, () => del(dt.kind, dt.name), true));
       }
       // docs/08 R3 — the problems of the selected component and their repairs: the
       // SAME findings as the diagram badge and the tree row (one source,
@@ -2854,18 +2727,6 @@ export function renderInspector(c: InspectorCtx): void {
       }
     }
     }
-    // selected boundary flag: LOCAL horizontal flip (mirrors the
-    // shape + moves the anchor to the opposite side of the flag, without changing its
-    // ELK position/side). On an inout flag (hexagon) it moves only the anchored tip.
-    const selB =
-      !selNode && !multi
-        ? ctx.tbScene?.boundary.find((b) => ctx.state.selection.has(b.id))
-        : undefined;
-    if (selB) {
-      ctx.root.append(
-        button("Flip horizontal (H)", true, () => ctx.onFlip(selB.id, "h"), true)
-      );
-    }
     // The bench-level sections belong to the BENCH, not to a component, so they show
     // only in bench scope — no component selected, which is exactly what selecting the
     // verification tree's root node produces (its selectId is null). Previously they
@@ -2880,74 +2741,24 @@ export function renderInspector(c: InspectorCtx): void {
     // through its wire or label, or through the one pin / flag selected on it
     const selNet = selectedNet(ctx);
     if (selNet) {
-      const ov = ctx.sidecar?.views?.[ctx.state.viewId ?? ""]?.nets?.[selNet.name];
-      const effective = ov?.render ?? selNet.render;
+      const { render, override, routed } = netDrawing(ctx, selNet);
       if (subject.kind !== "Net") {
         ctx.root.append(h("h3", "", `Net ${selNet.name}`)); // the net of the one pin
       }
       ctx.root.append(
-        h("div", "dim",
-          `fan-out ${selNet.fanout} — shown as ${effective}` +
-            (ov ? " (override)" : ""))
+        h("div", "dim", `fan-out ${selNet.fanout} — shown as ${render}` + (override ? " (override)" : ""))
       );
-      ctx.root.append(
-        button(
-          effective === "wire" ? "Show as label" : "Show as wire",
-          true,
-          () => ctx.toggleNetRender(selNet.name),
-          true
-        )
-      );
-      // docs/04 level 3 (D27) — the net's hand-placed routes: how many of its
-      // edges carry one, and the way back to the automatic router
-      const stored = ctx.sidecar?.views?.[ctx.state.viewId ?? ""]?.edges ?? {};
-      const routed = (ctx.scene?.edges ?? []).filter(
-        (e) => e.net === selNet.name && typeof stored[e.id]?.route === "string"
-      ).length;
-      if (routed && effective === "wire" && ctx.resetNetRoute) {
-        const reset = ctx.resetNetRoute;
-        ctx.root.append(
-          h("div", "dim", `hand-routed (${routed} ${routed === 1 ? "edge" : "edges"})`),
-          button("Reset route", true, () => reset(selNet.name), true)
-        );
+      if (routed) {
+        // docs/04 level 3 (D27)
+        ctx.root.append(h("div", "dim", `hand-routed (${routed} ${routed === 1 ? "edge" : "edges"})`));
       }
     }
   }
 
   if (ctx.state.mode === "schematic" && ctx.scene) {
     const picked = ctx.scene.nodes.filter((n) => ctx.state.selection.has(n.id));
-    const selNode = picked[0];
-    if (picked.length === 1) {
-      ctx.root.append(
-        button("Flip horizontal (H)", true,
-          () => ctx.onFlip(selNode.id, "h"), true),
-        button("Flip vertical (V)", true,
-          () => ctx.onFlip(selNode.id, "v"), true)
-      );
-      if (selNode.kind === "fold") {
-        ctx.root.append(
-          h("div", "dim", `${selNode.foldCount} folded instances`),
-          button("Expand group", true, () => ctx.toggleFold(selNode.id), true)
-        );
-      } else if (selNode.instPath) {
-        const p = selNode.instPath;
-        if (ctx.hasSchematic(ctx.state.model, p)) {
-          ctx.root.append(
-            button("Open schematic", true,
-              () => ctx.navigateTo(p, "schematic"), true)
-          );
-        }
-        ctx.root.append(
-          button("Open symbol", true, () => ctx.navigateTo(p, "symbol"), true),
-          button("Go to source", true, () =>
-            ctx.post({
-              v: 1,
-              type: "action/request",
-              action: "openSource",
-              args: { viewId: p },
-            }), true)
-        );
-      }
+    if (picked.length === 1 && picked[0].kind === "fold") {
+      ctx.root.append(h("div", "dim", `${picked[0].foldCount} folded instances`));
     }
   }
 }

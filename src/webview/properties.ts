@@ -22,6 +22,7 @@
 
 import { buildSchematicScene, hasSchematic, netOfPin as sceneNetOfPin } from "./scene";
 import { buildTbScene } from "./tbscene";
+import type { ActionInput, Move } from "./actionlist";
 import { renderActions } from "./actions-view";
 import { renderInspector } from "./inspector-view";
 import { busyPointer } from "./panelfocus";
@@ -165,13 +166,44 @@ function render(): void {
 
   const pins = def ? pinIdentities(def) : [];
   const netOfPin = (id: string): string | null => (scene ? sceneNetOfPin(scene, id) : null);
+  // the collapse state is read from this view's copy of the sidecar under the
+  // panel's level key (docs/08 R18)
+  const level = `tb:${state.configPath ?? ""}|${state.tbFocus}`;
+  const input: ActionInput = {
+    state, tbScene, scene, pins, netOfPin, sidecar,
+    isCollapsed: (id) => sidecar.views[level]?.nodes?.[id]?.collapsed === true,
+  };
   if (actionsRoot) {
-    renderActions({
-      root: actionsRoot, state, tbScene, scene, pins, netOfPin, postAction, vscode,
-    });
+    renderActions({ root: actionsRoot, ...input, postAction, move: relayMove, vscode });
   }
   if (inspectorRoot) {
     renderProperties(inspectorRoot, tbScene, scene, pins, netOfPin);
+  }
+}
+
+/** The drawing gestures need a canvas this view does not have, so they are relayed:
+ *  the host forwards each to the panel, which applies it as if it were its own. With
+ *  no panel open they are dropped — nothing here depends on their effect. */
+function relayMove(m: Move): void {
+  switch (m.do) {
+    case "focus":
+      return post({ v: 1, type: "tb/focus", focus: m.drill });
+    case "flip":
+      return post({ v: 1, type: "relay/flip", nodeId: m.id, axis: m.axis });
+    case "collapse":
+      return post({ v: 1, type: "relay/collapse", nodeId: m.id });
+    case "fold":
+      return post({ v: 1, type: "relay/fold", foldId: m.id });
+    case "netRender":
+      return post({ v: 1, type: "relay/netRender", net: m.net });
+    case "resetRoute":
+      return post({ v: 1, type: "relay/resetRoute", net: m.net });
+    case "navigate":
+      return post({ v: 1, type: "nav/drill", instancePath: m.path, mode: m.mode });
+    case "source":
+      return postAction("openSource", { viewId: m.path });
+    case "openTb":
+      return post({ v: 1, type: "relay/openTb" });
   }
 }
 
@@ -195,31 +227,10 @@ function renderProperties(
       post,
       postAction,
       vscode,
-      // The drawing gestures need a canvas this view does not have, so they are
-      // relayed: the host forwards each to the panel, which applies it as if its own
-      // inspector had sent it. With no panel open they are dropped — nothing here
-      // depends on their effect.
-      onOpen: (drill) => post({ v: 1, type: "tb/focus", focus: drill }),
-      onFlip: (id, axis) =>
-        post({ v: 1, type: "relay/flip", nodeId: id, axis }),
-      // docs/08 R18 — relayed like a flip; the state is read from this view's copy
-      // of the sidecar under the panel's level key
-      onCollapse: (id) => post({ v: 1, type: "relay/collapse", nodeId: id }),
-      isCollapsed: (id) =>
-        sidecar.views[`tb:${state.configPath ?? ""}|${state.tbFocus}`]?.nodes?.[id]?.collapsed === true,
       onSelectPins: (names) => post({ v: 1, type: "relay/selectPins", names }),
       findInstance: (v) => state.model?.instances.find((i) => i.path === v),
-      tbAvailable: () => Boolean(state.config),
-      openTbView: () => post({ v: 1, type: "relay/openTb" }),
       netOfPin,
       sidecar,
-      toggleNetRender: (net) => post({ v: 1, type: "relay/netRender", net }),
-      // docs/04 level 3 — relayed like the wire/label toggle
-      resetNetRoute: (net) => post({ v: 1, type: "relay/resetRoute", net }),
-      toggleFold: (id) => post({ v: 1, type: "relay/fold", foldId: id }),
-      hasSchematic: (_model, v) => Boolean(state.model && hasSchematic(state.model, v)),
-      navigateTo: (v, mode) =>
-        post({ v: 1, type: "nav/drill", instancePath: v, mode }),
     });
   } catch {
     const note = document.createElement("div");

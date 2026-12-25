@@ -3,12 +3,14 @@
 // what it is waiting for, and "Generate testbench" always at the bottom edge.
 
 import type { ActionKind } from "../protocol";
-import { actionList, type ActionInput } from "./actionlist";
+import { actionList, type ActionInput, type ActionRow, type Gesture, type Move } from "./actionlist";
 import { button, h } from "./inspector-view";
 
 export interface ActionsCtx extends ActionInput {
   root: HTMLElement;
   postAction(action: ActionKind, args: Record<string, unknown>): void;
+  /** the diagram's part: done by the panel, relayed from the side bar */
+  move(m: Move): void;
   vscode: {
     getState(): Record<string, unknown> | undefined;
     setState(s: Record<string, unknown>): void;
@@ -30,11 +32,35 @@ export function renderActions(ctx: ActionsCtx): void {
   if (list.about) {
     ctx.root.append(h("div", "dim act-about", list.about));
   }
-  for (const r of list.available) {
+  const act = (r: ActionRow): void => {
     const b = button(r.label, true, () => ctx.postAction(r.action, r.args), r.id !== list.primary);
     b.dataset.act = r.id;
     ctx.root.append(b);
+  };
+  const gesture = (g: Gesture): HTMLButtonElement => {
+    const b = button(g.label, true, () => ctx.move(g.move), true);
+    b.dataset.act = g.id;
+    return b;
+  };
+  // the selected object first — what is added to it, how it is drawn, its removal —
+  // then what is about the module or the bench whatever is selected
+  list.available.filter((r) => r.onSelection).forEach(act);
+  if (list.gestures.length) {
+    const grid = h("div", "act-moves");
+    grid.append(...list.gestures.map(gesture));
+    ctx.root.append(grid);
   }
+  if (list.remove) {
+    act(list.remove);
+  }
+  const rest = list.available.filter((r) => !r.onSelection);
+  if ((rest.length || list.openTb) && ctx.root.querySelector(".btn")) {
+    ctx.root.append(h("div", "act-gap"));
+  }
+  if (list.openTb) {
+    ctx.root.append(gesture(list.openTb));
+  }
+  rest.forEach(act);
 
   if (list.unavailable.length) {
     const open = ctx.vscode.getState()?.unavailableOpen === true;

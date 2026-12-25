@@ -98,7 +98,7 @@ imports `uvm_pkg` — and must not be parsed as part of the design.
 
 ## 2. Publish accesses, not clocks
 
-Press **"Open verification view"**, double-click **Env**, select the agent
+In Actions, press **"Open verification view"**; double-click **Env**, select the agent
 **bus**. In **Agent properties** open the group **More options** (the keys used less
 often) and, in the list **Emit when** — it offers the agent's one-bit ports —
 choose **`req`**.
