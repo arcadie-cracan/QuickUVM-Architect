@@ -153,7 +153,12 @@ export class QuvmConfigEditor implements vscode.CustomTextEditorProvider {
     /** docs/08 R20 — the diagram's selection, for the generated-code trace
      *  (the host applies it only when THIS document is the active config:
      *  the manifest is the active config's) */
-    private readonly traceSelect?: (uri: vscode.Uri, ids: string[]) => void
+    private readonly traceSelect?: (uri: vscode.Uri, ids: string[]) => void,
+    /** the findings and the generation state of THIS document, null when it is not
+     *  the active configuration (both are the active one's); the later ones come
+     *  through `postToConfigEditors`. This editor is the DEFAULT one of the file, and
+     *  until Dec 2026 it showed no badge at all */
+    private readonly status?: (uri: vscode.Uri) => HostMessage | null
   ) {}
 
   resolveCustomTextEditor(
@@ -357,6 +362,10 @@ export class QuvmConfigEditor implements vscode.CustomTextEditorProvider {
             viewId,
             mode: "tb",
           });
+          const status = this.status?.(document.uri);
+          if (status) {
+            void webview.postMessage(status);
+          }
           break;
         }
         // the layout (drag/flip/fold/re-arrange) goes into the SHARED sidecar,

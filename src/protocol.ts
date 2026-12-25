@@ -505,6 +505,9 @@ export type HostMessage =
       genUnsaved: string[];
       genMissing: string[];
       genStale: string[];
+      /** false = a per-file editor whose document is no longer the active
+       *  configuration: the sets are empty because nothing is known (absent = known) */
+      genKnown?: boolean;
     }
   // level navigation in the verification (TB) view (D24): opens the level
   // `focus` and, optionally, selects the block `select`

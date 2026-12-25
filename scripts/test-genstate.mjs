@@ -27,6 +27,7 @@ await esbuild.build({
   logLevel: "silent",
 });
 const {
+  boxGenState,
   ownerToNodeId,
   classify,
   declaredElements,
@@ -342,6 +343,23 @@ test("docs/08 R15: ownedFilesFor lists an element's own files with their flags, 
   assert.deepEqual(ownedFilesFor(manifest, "env"), [], "the aggregates belong to no box");
 });
 
+test("boxGenState: every level of the diagram shows the state, not only the one that draws the element", () => {
+  const states = (o) => ({ unsaved: new Set(o.unsaved), missing: new Set(o.missing), stale: new Set(o.stale) });
+  const m = states({ stale: ["agent:jb", "cov:jb", "sb:s"] });
+  // the element's own box
+  assert.deepEqual(boxGenState("agent:jb", "env", m), { kind: "stale", subject: "agent:jb" });
+  // the level above: one box for all of them, the most urgent state
+  assert.deepEqual(boxGenState("env", "", m), { kind: "stale", subject: "env" });
+  assert.deepEqual(boxGenState("env", "", states({ stale: ["agent:jb"], missing: ["sb:s"] })), { kind: "missing", subject: "env" });
+  assert.equal(boxGenState("env", "", states({})), null);
+  assert.equal(boxGenState("dut", "", m), null);
+  // the level below: the parts of the agent whose inside is shown, and of no other
+  assert.deepEqual(boxGenState("u.driver", "agent:jb", m), { kind: "stale", subject: "agent:jb" });
+  assert.equal(boxGenState("u.driver", "agent:other", m), null);
+  // a cross-block scoreboard is drawn at the root under its own id
+  assert.deepEqual(boxGenState("xsb:s", "", m), { kind: "stale", subject: "sb:s" });
+});
+
 // The host's side: the whole extension, activated over a stub of `vscode`, driven
 // by the message the "Generate testbench" button of the Actions section sends. Two
 // defects of the validation of Dec 2026, each of which left every later edit without
@@ -382,6 +400,7 @@ test("docs/08 R15: ownedFilesFor lists an element's own files with their flags, 
       window: over({
         showInformationMessage: later, showWarningMessage: later, showErrorMessage: later,
         registerWebviewViewProvider: (id, p) => { G.views[id] = p; return { dispose() {} }; },
+        registerCustomEditorProvider: (id, p) => { G.editor = p; return { dispose() {} }; },
         visibleTextEditors: [], activeTextEditor: undefined,
       }),
       workspace: over({
@@ -440,25 +459,51 @@ test("docs/08 R15: ownedFilesFor lists an element's own files with their flags, 
     },
     onDidChangeVisibility: () => undefined,
   });
-  const stale = () => G.posts.filter((m) => m.type === "status/decorations").at(-1)?.genStale;
+  // the file's own editor: the DEFAULT one, which showed no badge at all
+  const filePosts = [];
+  let sendFile;
+  G.editor.resolveCustomTextEditor(
+    { uri: uriOf(yaml), getText: () => readFileSync(yaml, "utf8") },
+    {
+      active: false,
+      onDidChangeViewState: () => undefined,
+      onDidDispose: () => undefined,
+      webview: {
+        cspSource: "",
+        asWebviewUri: (u) => u,
+        onDidReceiveMessage: (f) => void (sendFile = f),
+        postMessage: async (m) => void filePosts.push(m),
+      },
+    }
+  );
+  const fileStatus = () => filePosts.filter((m) => m.type === "status/decorations").at(-1);
+  sendFile({ v: 1, type: "ready" });
   const until = async (ok) => {
     for (let i = 0; i < 100 && !ok(); i++) await new Promise((r) => setTimeout(r, 100));
   };
   const recorded = () => Object.keys(Object.values(store.get("quickuvm.genHash") ?? {})[0] ?? {});
   const generated = () => { try { return readFileSync(join(ws, "tb", "a_agent.svh"), "utf8") === "x"; } catch { return false; } };
   G.watch.forEach((f) => f(uriOf(yaml))); // the configuration is found
-  await until(() => stale() && G.posts.some((m) => m.type === "status/decorations" && m.genMissing?.includes("agent:a")));
+  // the diagram hears of every change of state; the side bar only of the next check
+  await until(() => fileStatus()?.genMissing.includes("agent:a"));
   send({ v: 1, type: "action/request", action: "generate", args: {} });
-  await until(() => generated() && recorded().length);
-  const before = stale();
+  await until(() => generated() && recorded().length && !fileStatus().genMissing.length);
+  const before = fileStatus().genStale;
   writeFileSync(yaml, text(5));
   G.watch.forEach((f) => f(uriOf(yaml)));
-  await until(() => stale()?.length);
+  await until(() => fileStatus().genStale.length);
+  const pushed = fileStatus();
+  filePosts.length = 0;
+  sendFile({ v: 1, type: "ready" });
+  const opened = fileStatus();
   test("the Generate button, its notification unanswered: the next edit marks the blocks M", () => {
     assert.ok(generated(), "the generator ran");
     assert.ok(G.shown.length > 0, "the notification is shown");
-    assert.deepEqual(before ?? [], []);
-    assert.deepEqual(stale(), ["agent:a"]);
+    assert.deepEqual(before, []);
+    assert.deepEqual(pushed.genStale, ["agent:a"]);
+  });
+  test("the diagram opened from the file gets the badges when it opens too", () => {
+    assert.deepEqual(opened?.genStale, ["agent:a"]);
   });
 }
 

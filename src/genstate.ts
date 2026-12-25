@@ -155,6 +155,38 @@ export function classify(
   return { unsaved, missing, stale };
 }
 
+export type GenKind = "unsaved" | "missing" | "stale";
+
+/**
+ * What a BOX of the verification diagram shows of these states, on whichever level
+ * it is drawn. The states are kept per element (`agent:x`, `sb:x`, …), and only the
+ * Env level draws those elements themselves: the level above has one box for all of
+ * them, the level below the parts of one. Without this the two were bare, and a
+ * click on an agent in Verification Hierarchy — which opens its inside — took the
+ * user from the badge to a level where there was none (validation, Dec 2026).
+ * `subject` = whose state it is: the element's id, or `env` for the most urgent one
+ * in the environment; null = nothing to show.
+ */
+export function boxGenState(
+  boxId: string,
+  focus: string,
+  states: { [K in GenKind]: ReadonlySet<string> }
+): { kind: GenKind; subject: string } | null {
+  const kinds: GenKind[] = ["unsaved", "missing", "stale"]; // most urgent first
+  if (boxId === "env") {
+    const kind = kinds.find((k) => states[k].size > 0);
+    return kind ? { kind, subject: "env" } : null;
+  }
+  const subject =
+    boxId.startsWith("u.") && focus.startsWith("agent:")
+      ? focus
+      : boxId.startsWith("xsb:")
+        ? `sb:${boxId.slice("xsb:".length)}`
+        : boxId;
+  const kind = kinds.find((k) => states[k].has(subject));
+  return kind ? { kind, subject } : null;
+}
+
 /**
  * The manifest OWNERS the in-memory config declares — the same vocabulary the
  * manifest speaks (`agent:x`, `scoreboard:x`, `vseq:x`, `probes`), NOT node ids, so

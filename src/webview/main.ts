@@ -16,6 +16,7 @@ import type {
 import type { ElementCard, GenerateStatus, Proposal, ProposalApply, ProposalSet, SidecarData, SidecarNode, StatusDeco, UiConfig, XprobeTarget } from "../protocol";
 import { compositionForbids, setGeneratorVersion, vipForbids } from "../quickuvm";
 import { probeIds, ProbeViewCtx, remapSelection } from "../locmap";
+import { boxGenState } from "../genstate";
 import { ElementStatus, statusIdsRtl, statusIdsTb } from "../status";
 import { alignSnap, AlignPt, AlignSnap, centerChipSigns, drawSchematic, Flip, forksOf, layoutSchematic, pinTipOffsets, portLabelText, routeEdges } from "./schematic";
 import { cameraForMinimapPoint, minimapLayout, minimapUseTransform, minimapViewRect, MmLayout } from "./minimap";
@@ -652,7 +653,7 @@ window.addEventListener("message", (e: MessageEvent) => {
       // the quick-uvm status decorations (docs/05): badges + generate chip
       cardCache.clear(); // the generation state changed: the cards say so
       cardRequested.clear();
-      genStatusKnown = true;
+      genStatusKnown = m.genKnown !== false;
       statusDecos = m.decos;
       state.statusDecos = m.decos; // the Properties panel lists them too (R3)
       genStatus = m.generate;
@@ -2275,17 +2276,15 @@ function applyGenBadges(): void {
   }
   canvas.querySelectorAll<SVGGraphicsElement>(BADGED).forEach((g) => {
     const id = g.dataset.id ?? "";
-    // most urgent first, matching the tree's precedence
-    const kind = genUnsaved.has(id)
-      ? "unsaved"
-      : genMissing.has(id)
-        ? "missing"
-        : genStale.has(id)
-          ? "stale"
-          : null;
-    if (!kind) {
+    const st = boxGenState(id, state.tbFocus, {
+      unsaved: genUnsaved,
+      missing: genMissing,
+      stale: genStale,
+    });
+    if (!st) {
       return;
     }
+    const { kind, subject } = st;
     let bb: DOMRect;
     try {
       bb = badgeBox(g);
@@ -2303,11 +2302,16 @@ function applyGenBadges(): void {
       el(
         "title",
         {},
-        kind === "unsaved"
-          ? "New — not saved to the configuration yet"
-          : kind === "missing"
-            ? "Not generated — run Generate Testbench"
-            : "Modified — the config changed since Generate Testbench"
+        (subject === "env"
+          ? "In the environment: "
+          : subject !== id && subject.startsWith("agent:")
+            ? `Agent ${subject.slice("agent:".length)}: `
+            : "") +
+          (kind === "unsaved"
+            ? "New — not saved to the configuration yet"
+            : kind === "missing"
+              ? "Not generated — run Generate Testbench"
+              : "Modified — the config changed since Generate Testbench")
       )
     );
     g.append(badge);
@@ -3003,7 +3007,8 @@ let cardPinned = false;
 let cardTimer: ReturnType<typeof setTimeout> | undefined;
 let cardHideTimer: ReturnType<typeof setTimeout> | undefined;
 /** a `status/decorations` snapshot has arrived: the ●/U/M sets mean something.
- *  The per-file editor never sends one — its cards show no state line */
+ *  A per-file editor gets one only while its document is the active configuration —
+ *  otherwise its cards show no state line */
 let genStatusKnown = false;
 
 /** what a box's card is ABOUT, in the host's terms: the id to request (the YAML
@@ -3043,7 +3048,7 @@ function closeCard(): void {
 }
 
 /** the generation state of an element, as the badges say it (docs/07 line 1);
- *  null when nothing is known — no snapshot yet (the per-file editor), or an
+ *  null when nothing is known — no snapshot (the per-file editor of another configuration), or an
  *  element the badges do not track: no line beats a line that lies */
 function genStateOf(id: string | null): { text: string; cls: string } | null {
   if (!genStatusKnown || !id) {

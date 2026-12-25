@@ -2780,7 +2780,12 @@ designs — do not reintroduce the name collision.
   answer decides is a modal), and `Generator` records every successful run itself.
   A gesture has several ways in: test it through the one the user presses —
   `test:genstate` activates the whole extension over a stub of `vscode` and sends
-  the button's message.
+  the button's message. **And the state was right while the user saw nothing**: a
+  click on an agent in Verification Hierarchy opens its INSIDE, where no block had a
+  badge; the root and the per-file editor (the file's default one) had none either.
+  `boxGenState` (`src/genstate.ts`) answers for every level, `pushStatus`
+  (`src/extension.ts`) reaches both surfaces. "It does not appear" is first a
+  question of WHERE the user looks: walk it in a real window before a second fix.
 - **One signal is one shared PIN, not one `net`** (`forksOf` / `drawForks`,
   `src/webview/schematic.ts`, `test:router`): both view families draw their
   junction dots through it; the verification view had none.

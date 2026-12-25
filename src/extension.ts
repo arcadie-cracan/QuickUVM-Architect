@@ -210,13 +210,36 @@ export function activate(context: vscode.ExtensionContext): void {
     genMissing: [...genState.missing],
     genStale: [...genState.stale],
   });
+  const statusMessage = () => ({
+    v: 1 as const,
+    type: "status/decorations" as const,
+    ...statusSnapshot(),
+  });
+  /** the active configuration the per-file editors were last told about */
+  let statusUri: vscode.Uri | undefined;
+  /** the status to both kinds of diagram: the panel, and the per-file editors that
+   *  hold the active configuration (another one's know nothing any more) */
+  const pushStatus = (): void => {
+    DiagramPanel.current?.postStatus();
+    const uri = config.configUri;
+    if (statusUri && statusUri.toString() !== uri?.toString()) {
+      postToConfigEditors(statusUri, {
+        v: 1, type: "status/decorations", decos: [], generate: null,
+        genUnsaved: [], genMissing: [], genStale: [], genKnown: false,
+      });
+    }
+    statusUri = uri;
+    if (uri) {
+      postToConfigEditors(uri, statusMessage());
+    }
+  };
   // the tree star (FileDecoration), the row actions (Generate/Regenerate) and the
   // diagram badges all refresh when the generation state changes
   genState.onDidChange(() => {
     genDeco.refresh();
     vtree.refresh(); // re-render rows: contextValue carries the state
     trace.refresh(); // docs/08 R20: the lenses and the lit lines follow the manifest
-    DiagramPanel.current?.postStatus();
+    pushStatus();
   });
   context.subscriptions.push(
     log, slangDiags, configDiags, generateDiags, tree, vtree, backend, config,
@@ -271,7 +294,9 @@ export function activate(context: vscode.ExtensionContext): void {
           if (uri.toString() === config.configUri?.toString()) {
             trace.select(ids, true);
           }
-        }
+        },
+        (uri) =>
+          uri.toString() === config.configUri?.toString() ? statusMessage() : null
       ),
       {
         webviewOptions: { retainContextWhenHidden: true },
@@ -1025,7 +1050,7 @@ export function activate(context: vscode.ExtensionContext): void {
   // (re)creates files, so refresh the "not generated" decoration (docs/07 line 1)
   context.subscriptions.push(
     generator.onStatus(() => {
-      DiagramPanel.current?.postStatus();
+      pushStatus();
       propsView.post({ v: 1, type: "status/decorations", ...statusSnapshot() });
       void genState.refresh(config.configUri, config.current);
       void resolve.refresh(config.configUri);
@@ -1091,7 +1116,7 @@ export function activate(context: vscode.ExtensionContext): void {
         generator: resolve.generator,
       });
     }
-    DiagramPanel.current?.postStatus(); // the status decorations (docs/05)
+    pushStatus(); // the status decorations (docs/05)
     // the verification hierarchy: the tree derived from the current configuration
     vtree.setConfig(
       config.configUri ? config.current : null,
