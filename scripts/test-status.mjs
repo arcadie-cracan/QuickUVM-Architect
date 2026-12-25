@@ -171,6 +171,10 @@ test("items-unread, dut-clock-unlisted, a reset only passive agents declare (qui
   assert.deepEqual(block[0].fixes, [], "the count may be the one the parent's bench sends");
   const clk = decosFromFindings([F("dut-clock-unlisted", "error", { port: "clk_i", listed: "a, b" })]);
   assert.deepEqual(clk.map((d) => [d.scope, d.fixes.length]), [["port", 0], ["env", 0]]);
+  const noPort = (p) => decosFromFindings([F("clock-no-port", "error", { port: "sysclk", dut: "d", ...p })]);
+  assert.deepEqual(noPort({ repair: "clk" }).map((d) => [d.scope, d.fixes.map((x) => [x.action, x.args])]), [["env", [["editClock", { op: "port", value: "clk" }]]]]);
+  assert.deepEqual(noPort({ list: 1 }).map((d) => d.fixes.length), [0]);
+  assert.match(noPort({ list: 1 })[0].message, /rename the domain, or remove it/);
   const rst = decosFromFindings([F("reset-undriven", "error", { port: "rst_n", agent: "cmd", repair: "none", why: "passive" })]);
   assert.deepEqual(rst.map((d) => [d.scope, d.fixes.length]), [["port", 0], ["env", 0]]);
   assert.match(rst[0].message, /every agent is passive/);

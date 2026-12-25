@@ -40,6 +40,22 @@ export function resetIsActiveLow(name: string): boolean {
 export const CLOCK_QUALIFIER_RE =
   /(^|_)(en|ena|enable|gate|gating|sel|select|req|ack|stable|locked|lock|valid|ready)(_|\d|$)/i;
 
+/** a clock by name — not a reset, and not a clock's enable / gate / select
+ *  (`clk_en_i` is a data pin; `CLOCK_QUALIFIER_RE`). `dir`: the way the port
+ *  goes; a clock the DUT makes is an output */
+export function isClockPort(
+  p: { dir: string; width: number | null; name: string },
+  dir: "in" | "out" = "in"
+): boolean {
+  return (
+    p.dir === dir &&
+    p.width === 1 &&
+    CLOCK_RE.test(p.name) &&
+    !RESET_RE.test(p.name) &&
+    !CLOCK_QUALIFIER_RE.test(p.name)
+  );
+}
+
 /** the FORM of a SystemVerilog identifier; a name must also be no reserved word
  *  (`isSvName`) */
 export const SV_IDENT_RE = /^[a-zA-Z_][a-zA-Z0-9_]*$/;

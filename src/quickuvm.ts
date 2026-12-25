@@ -1467,6 +1467,33 @@ export function unlistedDutClock(
   return listed.length && !listed.includes(port) ? { port, listed } : null;
 }
 
+/**
+ * The DUT ports quick-uvm connects the clocks to — its own `dut_clock_ports`
+ * (1.9.0): under a LIST a port of each domain's name; for a single clock
+ * `dut.clock`, which next to a LIST of resets gives way to the clock's `name`
+ * while it is the default. None on a combinational DUT, unless the DUT drives
+ * one of the clocks; none where there is no DUT to connect (a VIP, a selftest, a
+ * composition's top, whose blocks have their own).
+ */
+export function dutClockPorts(config: QuvmConfig | null | undefined): string[] {
+  const dut = config?.dut as { clock?: unknown; combinational?: unknown } | null | undefined;
+  if (!config || !dut || typeof dut !== "object" || (config.kind ?? "bench") !== "bench" || isComposition(config)) {
+    return [];
+  }
+  const list = Array.isArray(config.clock);
+  const clocks = mappings<{ name?: unknown; source?: unknown }>(list ? config.clock : [config.clock]);
+  if (yes(dut.combinational) && !clocks.some((c) => c.source === "dut")) {
+    return [];
+  }
+  const text = (v: unknown): v is string => typeof v === "string" && v !== "";
+  if (list && clocks.length) {
+    return clocks.map((c) => c.name).filter(text);
+  }
+  const port = text(dut.clock) ? dut.clock : "clk";
+  const name = clocks[0]?.name;
+  return [port === "clk" && Array.isArray(config.reset) && config.reset.length && text(name) ? name : port];
+}
+
 /** the reset a subsystem top generates for its boundary agents (quick-uvm
  *  1.8.0, QuickUVM#145: `ProjectConfig.BOUNDARY_RESET`) */
 export const BOUNDARY_RESET = "rst_n";

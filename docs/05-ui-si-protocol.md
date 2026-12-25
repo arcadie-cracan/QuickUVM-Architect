@@ -202,7 +202,11 @@ confirmation) adds its messages here as well, at implementation time.
   one of the three uses it, or while no clock the bench drives would be left, and
   otherwise moves `dut.clock` to the first such domain; turning the reset into a
   list, or back, keeps the DUT port of a named single clock; a `dut.clock` outside the list is `dut-clock-unlisted` (on the pin and
-  on Env, no repair: which side is wrong is the user's). *Ports*: no agent port
+  on Env, no repair: which side is wrong is the user's). A clock connected to a
+  port the DUT does not have — `dut.clock`, or a domain's name under a list — is
+  `clock-no-port` (on Env; the repair, `editClock` with `op: port`, only where one
+  pin of the DUT is named like a clock). A single clock has no Name row: its
+  "DUT port" row chooses among the DUT's free 1-bit pins, the same `op: port`. *Ports*: no agent port
   is named `clk` or `cb1`; an inout has no Enum, and its constraint is over
   `<port>_o` / `<port>_oe`, not the line; open drain is an inout's, a pullup not
   an input's; a constraint is on a random field (no output, no `randomize:

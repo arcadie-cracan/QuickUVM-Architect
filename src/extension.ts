@@ -1559,6 +1559,11 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     ),
 
+    // the YAML quick-fix of the `clock-no-port` finding: the "DUT port" row's gesture
+    vscode.commands.registerCommand("quickuvm.fixClockPort", (port: string) => {
+      void actions.editClock("port", { value: port });
+    }),
+
     // the YAML quick-fix of the `agent-name-shared` finding
     vscode.commands.registerCommand("quickuvm.giveAgentOwnNames", (agent: string) => {
       void actions.giveAgentOwnNames(agent);

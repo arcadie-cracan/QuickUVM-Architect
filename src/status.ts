@@ -191,6 +191,19 @@ export function decosFromFindings(
         out.push({ scope: "env", severity: f.severity, message: msg, fixes: [] });
         break;
       }
+      case "clock-no-port": {
+        const to = f.params.repair ? String(f.params.repair) : "";
+        const msg = text(
+          f.params.list
+            ? `clock domain "${port}" is connected to the DUT port of its name, and "${f.params.dut}" has no such port — the bench does not elaborate with the real DUT (rename the domain, or remove it)`
+            : `the clock is connected to port "${port}", and "${f.params.dut}" has no such port — the bench does not elaborate with the real DUT`
+        );
+        const fixes: StatusFix[] = to
+          ? [{ label: `Connect the clock to "${to}" (dut.clock)`, action: "editClock", args: { op: "port", value: to } }]
+          : [];
+        out.push({ scope: "env", severity: f.severity, message: msg, fixes });
+        break;
+      }
       case "cov-unknown-agent":
         out.push({
           scope: "coverage",

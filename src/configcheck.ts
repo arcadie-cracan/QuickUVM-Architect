@@ -23,12 +23,14 @@ import {
   isCrossBlockSb,
   latencyWithoutMonitor,
   portRefusals,
+  dutClockPorts,
   unlistedDutClock,
   ownNamesBlocker,
   scoreboardNodeIds,
   sharedAgentNames,
 } from "./quickuvm";
 import type { QuvmConfig } from "./quickuvm";
+import { isClockPort } from "./heuristics";
 import { no, refusedItems, sequenceIssues } from "./sequences";
 
 /** the prefix of the diagnostic code that carries the width quick-fix */
@@ -36,6 +38,9 @@ export const WIDTH_CODE = "quickuvm.width";
 /** the prefix of the diagnostic code that carries the reset quick-fix
  *  (`quickuvm.reset-undriven:<repair>:<port>`, repair = external | clear) */
 export const RESET_CODE = "quickuvm.reset-undriven";
+/** the prefix of the diagnostic code that carries the clock-port quick-fix
+ *  (`quickuvm.clock-no-port:<port>`: the DUT port to connect the clock to) */
+export const CLOCK_CODE = "quickuvm.clock-no-port";
 /** the prefix of the diagnostic code that carries the shared-name quick-fix
  *  (`quickuvm.agent-name-shared:<agent>`: the agent to give its own names) */
 export const AGENT_NAMES_CODE = "quickuvm.agent-name-shared";
@@ -68,6 +73,13 @@ export type FindingKind =
    *  (`unlistedDutClock`); quick-uvm 1.9.0 refuses it. No repair: the port's
    *  name, or the list's, is wrong, and only the RTL says which. */
   | "dut-clock-unlisted"
+  /** a clock is connected to a port the model's DUT does not have — {port, dut,
+   *  list?, repair?}: `dut.clock` of a single clock, or a domain's name under a
+   *  `clock:` list (`dutClockPorts`). quick-uvm cannot see it (it never reads the
+   *  RTL, and its own DUT stub has the port); the real DUT does not elaborate.
+   *  `repair` (single clock only) is the one pin of the DUT named like a clock;
+   *  with it the finding carries `code`. */
+  | "clock-no-port"
   /** a port with something its direction, or the generated interface, does not
    *  allow — {agent, port, key, side} (`portRefusals`); quick-uvm 1.9.0 refuses
    *  it. On the key. The gestures do not write it. */
@@ -472,6 +484,29 @@ export function checkConfig(
       span: spanOf(ydoc.getIn(["dut", "clock"], true)),
       severity: "error",
       params: { port: unlisted.port, listed: unlisted.listed.join(", ") },
+    });
+  }
+  // a clock on a port the DUT does not have: renaming a domain, or typing the
+  // name, writes it without a word (the validation of Dec 2026)
+  const clockPorts = usesMerge || !def ? [] : dutClockPorts(cfg);
+  for (const port of new Set(clockPorts)) {
+    if (modelPorts.has(port)) {
+      continue;
+    }
+    const domain = Array.isArray(cfg.clock)
+      ? (cfg.clock as ({ name?: unknown } | null)[]).findIndex((c) => c?.name === port)
+      : -1;
+    const source = (cfg.clock as { source?: unknown } | undefined)?.source === "dut" ? "out" : "in";
+    const pins = domain < 0 ? (def?.ports ?? []).filter((p) => isClockPort(p, source)) : [];
+    const repair = pins.length === 1 ? pins[0].name : undefined;
+    findings.push({
+      kind: "clock-no-port",
+      span:
+        spanOf(ydoc.getIn(domain < 0 ? ["dut", "clock"] : ["clock", domain, "name"], true)) ??
+        spanOf(ydoc.getIn(["dut", "name"], true)),
+      severity: "error",
+      params: { port, dut: dutName ?? "", ...(domain < 0 ? {} : { list: 1 }), ...(repair ? { repair } : {}) },
+      ...(repair ? { code: `${CLOCK_CODE}:${repair}` } : {}),
     });
   }
   for (const issue of usesMerge ? [] : sequenceIssues(cfg)) {

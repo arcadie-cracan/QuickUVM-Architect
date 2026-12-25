@@ -39,6 +39,7 @@ import {
   LATENCY_NEEDS_MONITOR,
   vipForbids,
   portUsers,
+  dutClockPorts,
 } from "./quickuvm";
 // the rule is quickuvm.ts's (the panel uses it too); re-exported for the host and the tests
 export {
@@ -58,6 +59,7 @@ export {
   portRefusals,
   vseqForbids,
   LATENCY_NEEDS_MONITOR,
+  dutClockPorts,
   unlistedDutClock,
   compositionClockUnitMismatch,
   compositionGeneratedNames,
@@ -3985,6 +3987,27 @@ export function setClockDomainField(
       }
     }
   }
+  return textOrOriginal(text, doc);
+}
+
+/**
+ * The DUT port the SINGLE clock is connected to (`dut.clock`). Under a list each
+ * clock is connected to the port of its own name: there the domain is renamed.
+ */
+export function setDutClock(text: string, port: string): string {
+  const doc = parse(text);
+  if (isSeq(doc.getIn(["clock"]))) {
+    throw new Error("under a list of clock domains each clock is connected to the DUT port of its own name — rename the domain");
+  }
+  if (!isMap(doc.getIn(["dut"]))) {
+    throw new Error("the configuration names no DUT");
+  }
+  assertDomainName("clock port", port);
+  if (dutClockPorts(configOf(doc))[0] === port) {
+    return text;
+  }
+  setNameIn(doc, ["dut", "clock"], port);
+  keepClockPort(doc, port);
   return textOrOriginal(text, doc);
 }
 

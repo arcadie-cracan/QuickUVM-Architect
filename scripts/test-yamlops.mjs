@@ -1392,6 +1392,20 @@ test("reset domains: collapsing a list restores `external: true`", () => {
   assert.deepEqual(ops.parseQuvm(high).reset, { active_low: false, external: true });
 });
 
+test("setDutClock: the DUT port of the single clock", () => {
+  const t = (clock, more = "") => `${more}dut:\n  name: d\n${clock}  reset: ''   # none\n`;
+  assert.match(ops.setDutClock(t("  clock: sysclk # c\n"), "clk"), /\n  clock: clk # c\n/, "the comment stays");
+  for (const same of [t("  clock: clk\n"), t("")]) {
+    assert.equal(ops.setDutClock(same, "clk"), same, "already that port: the original text");
+  }
+  // next to a reset list the default port follows the clock's name: the name goes
+  const list = "clock: { name: core, period: 5 }\nreset: [ { name: rst_n } ]\n";
+  const back = YAML.parse(ops.setDutClock(t("  clock: clk\n", list), "clk"));
+  assert.deepEqual([back.clock, back.dut.clock], [{ period: 5 }, "clk"]);
+  assert.throws(() => ops.setDutClock(t("", "clock: [ { name: a } ]\n"), "clk"), /rename the domain/);
+  assert.throws(() => ops.setDutClock(t(""), "small"), /reserved word/);
+});
+
 test("setResetDomainField: a no-op returns the ORIGINAL text (the reset-undriven repair)", () => {
   // the repair of an OLD-shape config (dut.reset set, no `reset:` block, no agent port)
   const old = [

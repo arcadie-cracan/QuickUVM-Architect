@@ -2804,6 +2804,14 @@ designs — do not reintroduce the name collision.
   (selected, not reported): lit in the diagram, "testbench" in Properties, for every
   component row since the tree exists. Only a real window shows it — the harness has
   no host.
+- **The clock's port is checked against the DUT, like the reset's** (`clock-no-port`,
+  `dutClockPorts` in `src/quickuvm.ts` = the generator's `dut_clock_ports`; `test:configcheck`):
+  renaming a domain and going back to a single clock left `dut.clock: sysclk` on a DUT
+  whose port is `clk`, exit 0 and no word (quick-uvm's DUT stub HAS the port; the real
+  one does not elaborate), and the panel had no row to put it right. A single clock has no
+  name to edit: its "DUT port" row (`setDutClock`, `editClock` `op: port`) chooses among the
+  DUT's pins; under a list the domain's Name is that port. A gesture that carries a name
+  into a key that means an RTL port asks the model whether the port exists.
 - **A wire carries the `data-id` of the component it leaves from** (its net:
   `agent:jb` on the `ap` wire). A pass over `[data-id]` that decorates BLOCKS
   must leave out `[data-edge]` — the "U" badge of `jb` was drawn a second time at

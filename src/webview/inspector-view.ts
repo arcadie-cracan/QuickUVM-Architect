@@ -34,6 +34,7 @@ import {
   type OtherField,
 } from "../inspector";
 import { incrementableFields, nestableSteps, testItemsNote, testSequenceBlocker } from "../sequences";
+import { isResetPort } from "../heuristics";
 import { statusIdsTb } from "../status";
 import type { ActionKind, WebviewMessage } from "../protocol";
 import type {
@@ -52,6 +53,7 @@ import {
   cPredictorBlocker,
   constraintBody,
   clockDomainUsers,
+  dutClockPorts,
   vipForbids,
   vseqForbids,
   portUsers,
@@ -1104,6 +1106,36 @@ function tbResetDomains(cfg: QuvmConfig): void {
   }
 }
 
+/** the DUT port of the single clock: a choice of the DUT's free 1-bit pins, or a
+ *  name to type where the design is not loaded (the file's own diagram) */
+function clockPortControl(cfg: QuvmConfig, cur: string, dir: "in" | "out"): HTMLElement {
+  const send = (value: string): void => ctx.postAction("editClock", { op: "port", value });
+  const ports = ctx.state.model?.modules[cfg.dut?.name ?? ""]?.ports;
+  if (!ports) {
+    const inp = h("input", "prop");
+    inp.value = cur;
+    inp.title = "the port of the DUT the clock is connected to (dut.clock)";
+    inp.addEventListener("change", () => sendName(inp, cur, (_f, v) => send(v)));
+    return inp;
+  }
+  const taken = new Set(
+    (cfg.agents ?? []).flatMap((a) =>
+      (["inputs", "outputs", "inouts"] as const).flatMap((side) => (a.ports?.[side] ?? []).map((p) => p.name))
+    )
+  );
+  const free = ports
+    .filter((p) => p.dir === dir && p.width === 1 && !taken.has(p.name) && !isResetPort(p) && p.name !== cfg.dut?.reset)
+    .map((p) => [p.name, p.name] as const);
+  const known = ports.some((p) => p.name === cur);
+  const sel = tbSelect(
+    free.some(([n]) => n === cur) ? free : [[cur, known ? cur : `${cur} (not a port of the DUT)`], ...free],
+    cur,
+    send
+  );
+  sel.title = "the port of the DUT the clock is connected to (dut.clock)";
+  return sel;
+}
+
 /** renames a domain; the host may refuse the name (a reserved word, a duplicate)
  *  and writes nothing then, so the field shows the YAML's until the re-render */
 function sendName(input: HTMLInputElement, name: string, send: (field: string, value: string) => void): void {
@@ -1129,9 +1161,10 @@ function tbClockDomains(cfg: QuvmConfig): void {
       ? (clock as { name?: string }[])
       : [
           {
-            name: cfg.dut?.clock || "clk",
+            name: dutClockPorts(cfg)[0] ?? (cfg.dut?.clock || "clk"),
             period: (clock as { period?: number })?.period,
             unit: (clock as { unit?: string })?.unit,
+            source: (clock as { source?: string })?.source,
           },
         ];
 
@@ -1167,6 +1200,11 @@ function tbClockDomains(cfg: QuvmConfig): void {
     send: (field: string, value: string) => void,
     used: string | null
   ): void {
+    // a single clock has no name to change: what it is called is the DUT port it is
+    // connected to, so the row offers the DUT's ports (under a list: "Name")
+    if (!isList && dutClockPorts(cfg).length) {
+      put(tbPropRow("DUT port", clockPortControl(cfg, name, d.source === "dut" ? "out" : "in")));
+    }
     const perIn = h("input", "prop");
     perIn.type = "number";
     perIn.min = "1";

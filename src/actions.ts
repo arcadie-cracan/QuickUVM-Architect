@@ -2117,6 +2117,9 @@ export class Actions {
         case "collapse":
           done = await cfg.apply((t) => ops.collapseClocks(t));
           break;
+        case "port":
+          done = await cfg.apply((t) => ops.setDutClock(t, args.value ?? ""));
+          break;
         case "set": {
           const f = args.field as ops.ClockField;
           let value: string | number | undefined = args.value ?? "";
