@@ -1342,10 +1342,13 @@ file the diagram cannot draw needs a one-step route to its text.
   `analysis.scoreboards`) that is not a list, or an entry that is not a
   mapping — a bare `-` typed as the start of a new entry parses, to `null`
   ("agents: entry 2 is empty", with its line). Behind it the view has a wall
-  of its own: a scene builder that throws is caught, the canvas is cleared and
-  the banner says the file has an entry the diagram cannot read — before, the
-  PREVIOUS diagram stayed on screen with no banner and gestures acted on boxes
-  the file no longer had. `config` still carries what could be read, and the view
+  of its own: a scene builder that throws is caught and asked again about what
+  CAN be read (`readableConfig` in `src/quickuvm.ts`: a section that must be a
+  list and is not one is left out, and so is an entry that is not a mapping);
+  only when that throws too is the canvas cleared. Before, the PREVIOUS diagram
+  stayed on screen with no banner and gestures acted on boxes the file no longer
+  had; then one broken section — `subenvs: 5` under two good agents — cleared
+  the whole diagram. `config` still carries what could be read, and the view
   draws it; the banner says that the diagram is partial ("the diagram shows
   only what could be read"), or that nothing could be drawn, names the line,
   and offers **Open as text**. A file that does not parse is never presented

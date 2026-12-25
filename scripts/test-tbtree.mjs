@@ -127,4 +127,12 @@ test("generationContext (checklist D3.10): an agent consumed from a VIP gets no 
   }
 });
 
+test("the DUT row follows the diagram: a subsystem with agents of its own has one", () => {
+  const subenvs = [{ name: "u1", config: "a.yaml" }, { name: "u2", config: "a.yaml" }];
+  const rows = (cfg) => buildVTree(cfg, "c.yaml").roots.flatMap((r) => r.children ?? []).map((n) => n.label);
+  assert.ok(rows({ dut: { name: "d" }, agents: [{ name: "a" }], subenvs }).includes("d"), "hybrid");
+  assert.ok(!rows({ dut: { name: "d" }, subenvs }).includes("d"), "a pure composition: only the Env");
+  assert.ok(rows({ dut: { name: "d" }, agents: [{ name: "a" }] }).includes("d"), "an ordinary bench");
+});
+
 console.log(`\ntest-tbtree: ${passed} tests passed.`);

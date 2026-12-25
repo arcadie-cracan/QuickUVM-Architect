@@ -159,6 +159,30 @@ def test_compile_errors_reach_stderr_and_refuse_the_model(tmp_path):
     assert "unknown module" in r.stderr
 
 
+def test_an_instance_lists_only_the_parameters_it_can_set(tmp_path):
+    """A localparam is the module's own constant. Listed with the parameters, it was
+    shown on the instance and an integer one was written by "Create subenv" as the
+    subenv's `params:` (found in the "Create subenv" list of the Candy subsystem)."""
+    src = tmp_path / "m.sv"
+    src.write_text(
+        "module leaf #(parameter int W = 8, localparam int H = W/2) (input logic [W-1:0] a);\n"
+        "  localparam int N = 4; localparam logic [2:0] C = 3'd4; parameter int BODY = 3;\n"
+        "endmodule\n"
+        "module old (input logic a);\n"
+        "  parameter int P = 2; localparam int Q = P*2;\n"
+        "endmodule\n"
+        "module top (input logic [15:0] a);\n"
+        "  leaf #(.W(16)) u (.a(a)); old #(.P(5)) v (.a(a[0]));\n"
+        "endmodule\n")
+    r = subprocess.run(
+        [sys.executable, str(ROOT / "backend" / "svmodel.py"), str(src), "--top", "top"],
+        capture_output=True, text=True, check=True)
+    m = json.loads(r.stdout)
+    # BODY too: next to a `#(...)` list a body `parameter` is local (LRM 6.20.1)
+    assert inst(m, "top.u")["params"] == {"W": "16"}
+    assert inst(m, "top.v")["params"] == {"P": "5"}
+
+
 def test_cli_writes_the_same_model(tmp_path, examples_dir):
     """The CLI (the path the extension uses) produces the same JSON."""
     out = tmp_path / "model.json"

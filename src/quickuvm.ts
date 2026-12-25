@@ -2300,3 +2300,55 @@ export function portUsers(config: QuvmConfig | undefined, agent: string, port: s
   }
   return users;
 }
+
+/**
+ * What the diagram can draw of a configuration that has a SHAPE no reader can
+ * walk (docs/08 R8) — `subenvs: 5`, a bare `-` under `agents:`, `inputs: 5` in
+ * an agent: a section that must be a list and is not one is left out, and so is
+ * an entry that is not a mapping. Everything else is the configuration's own,
+ * untouched. The scene builder throws on the shapes this removes, and one of
+ * them in one section used to clear the whole diagram while the banner's other
+ * half ("only what could be read") was never reached.
+ */
+export function readableConfig(config: QuvmConfig): QuvmConfig {
+  type Obj = Record<string, unknown>;
+  const isObj = (v: unknown): v is Obj => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+  const entries = (o: Obj, key: string, each: (e: Obj) => Obj = (e) => e): Obj => {
+    if (o[key] === undefined || o[key] === null) {
+      return o;
+    }
+    const { [key]: value, ...rest } = o;
+    return Array.isArray(value) ? { ...o, [key]: value.filter(isObj).map(each) } : rest;
+  };
+  /** a key that must be a mapping: left out when it is something else */
+  const mapping = (o: Obj, key: string, each: (e: Obj) => Obj = (e) => e): Obj => {
+    if (o[key] === undefined || o[key] === null) {
+      return o;
+    }
+    const { [key]: value, ...rest } = o;
+    return isObj(value) ? { ...o, [key]: each(value) } : rest;
+  };
+  let c: Obj = isObj(config) ? (config as Obj) : {};
+  for (const key of ["project", "dut"]) {
+    c = mapping(c, key);
+  }
+  c = entries(c, "agents", (a) =>
+    entries(
+      mapping(a, "ports", (p) => ["inputs", "outputs", "inouts"].reduce((o, k) => entries(o, k), p)),
+      "sequences"
+    )
+  );
+  c = entries(c, "virtual_sequences", (v) => entries(v, "body"));
+  for (const key of ["subenvs", "connections", "probes", "tests"]) {
+    c = entries(c, key);
+  }
+  // `analysis` itself is kept whatever it is: absent and present are two
+  // different benches (the implicit mode), and the scene reads it by that
+  if (isObj(c.analysis)) {
+    c = mapping(c, "analysis", (a) => {
+      const { coverage, ...rest } = a;
+      return entries(coverage === undefined || Array.isArray(coverage) ? a : rest, "scoreboards");
+    });
+  }
+  return c as QuvmConfig;
+}

@@ -14,7 +14,7 @@ import type {
   WebviewMessage,
 } from "../protocol";
 import type { ElementCard, GenerateStatus, Proposal, ProposalApply, ProposalSet, SidecarData, SidecarNode, StatusDeco, UiConfig, XprobeTarget } from "../protocol";
-import { compositionForbids, setGeneratorVersion, vipForbids } from "../quickuvm";
+import { compositionForbids, readableConfig, setGeneratorVersion, vipForbids } from "../quickuvm";
 import { probeIds, ProbeViewCtx, remapSelection } from "../locmap";
 import { boxGenState } from "../genstate";
 import { ElementStatus, statusIdsRtl, statusIdsTb } from "../status";
@@ -8463,17 +8463,27 @@ async function renderTb(refit: boolean): Promise<void> {
   // foo` a string — and a throw here used to leave the previous diagram on
   // screen with no banner, gestures acting on boxes the file no longer has.
   // The host names the entry in `parseError` when it can; this is the wall for
-  // any shape it does not check.
+  // any shape it does not check. What CAN be read is still drawn: one broken
+  // section used to take the whole diagram away.
   let scene: ReturnType<typeof buildTbScene> = null;
   let unreadable = false;
+  let config = state.config;
+  const build = (focus: string): ReturnType<typeof buildTbScene> =>
+    buildTbScene(config, focus, state.configPath, state.resolved, childConfigs);
   try {
-    scene = buildTbScene(state.config, state.tbFocus, state.configPath, state.resolved, childConfigs);
+    try {
+      scene = build(state.tbFocus);
+    } catch {
+      unreadable = true;
+      config = readableConfig(state.config);
+      scene = build(state.tbFocus);
+    }
     if (!scene && state.tbFocus !== "") {
       // the focus level disappeared (config changed): it falls onto the root and
       // notifies the host, so that the reveal from the tree does not stay on the old level
       state.tbFocus = "";
       post({ v: 1, type: "tb/focus", focus: "", select: null });
-      scene = buildTbScene(state.config, "", state.configPath, state.resolved, childConfigs);
+      scene = build("");
     }
   } catch {
     scene = null;
@@ -8521,11 +8531,14 @@ async function renderTb(refit: boolean): Promise<void> {
     return;
   }
   renderTbHeader(scene);
-  if (configError) {
+  if (configError || unreadable) {
     // docs/08 R8 — the YAML is broken but part of it reads: the diagram shows
     // that part, and says it is not the whole file
     showBanner(
-      configErrorText("the diagram shows only what could be read."),
+      configError
+        ? configErrorText("the diagram shows only what could be read.")
+        : "The configuration has an entry the diagram cannot read (an empty " +
+            "list item?) — the diagram shows only what could be read.",
       [OPEN_AS_TEXT],
       true
     );

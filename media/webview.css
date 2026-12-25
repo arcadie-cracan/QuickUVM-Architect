@@ -138,6 +138,11 @@ body.sidebar #actions {
   font-size: 12px;
 }
 
+/* the header of the panel and the foot of the actions are sticky: a control
+   reached with Tab is scrolled clear of them, not under them */
+#inspector { scroll-padding-top: 60px; }
+#actions { scroll-padding-bottom: 48px; }
+
 #inspector h3 {
   font-size: 11px;
   text-transform: uppercase;

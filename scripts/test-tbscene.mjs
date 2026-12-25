@@ -35,7 +35,7 @@ await esbuild.build({
   platform: "node",
   logLevel: "silent",
 });
-const { scoreboardNodeIds } = await import(pathToFileURL(outQ));
+const { scoreboardNodeIds, readableConfig } = await import(pathToFileURL(outQ));
 
 let passed = 0;
 function test(name, fn) {
@@ -657,6 +657,54 @@ test("1.4.0 review: a composition's virtual sequencer is its `<top>_vseq`", () =
     nodeById(buildTbScene({ dut: { name: "d" }, agents: [{ name: "a" }] }, "env", null), "vsqr"),
     undefined
   );
+});
+
+test("a broken section leaves the rest of the diagram drawn (docs/08 R8)", () => {
+  const good = {
+    project: { name: "p" },
+    dut: { name: "d", clock: "clk" },
+    agents: [
+      { name: "a", interface: "a_if", ports: { inputs: [{ name: "x" }], outputs: [{ name: "y" }] } },
+      { name: "b", interface: "b_if", ports: { inputs: [{ name: "z" }] }, sequences: [{ name: "s" }] },
+    ],
+    tests: [{ name: "t" }],
+    virtual_sequences: [{ name: "v", body: [{ agent: "a", sequence: "a_seq" }] }],
+    analysis: { scoreboards: [{ name: "sb", source: "a" }], coverage: ["a", { agent: "b" }] },
+  };
+  const ids = (cfg, focus) => buildTbScene(readableConfig(cfg), focus, "x.quickuvm.yaml")?.nodes.map((n) => n.id);
+  assert.deepEqual(readableConfig(good), good, "a good configuration is itself");
+  const whole = ids(good, "env");
+  assert.ok(["agent:a", "agent:b", "sb:sb", "cov:a", "cov:b", "vsqr"].every((i) => whole.includes(i)), whole.join());
+  // each broken shape, in each section: nothing throws, and the agents are drawn
+  let threw = 0;
+  for (const junk of [5, "x", true, [null], [7], ["x"], [[]], {}]) {
+    for (const key of ["subenvs", "connections", "probes", "tests", "virtual_sequences", "project"]) {
+      const cfg = { ...good, [key]: junk };
+      try {
+        buildTbScene(cfg, "env", null);
+      } catch {
+        threw += 1;
+      }
+      for (const focus of ["", "env", "agent:a"]) {
+        assert.ok(ids(cfg, focus), `${key}: ${JSON.stringify(junk)} at "${focus}"`);
+      }
+      assert.ok(["agent:a", "agent:b"].every((i) => ids(cfg, "env").includes(i)), `${key}: ${JSON.stringify(junk)}`);
+    }
+    // inside `analysis` and inside an agent
+    assert.ok(ids({ ...good, analysis: { ...good.analysis, scoreboards: junk } }, "env").includes("cov:a"));
+    assert.ok(ids({ ...good, analysis: { ...good.analysis, coverage: junk } }, "env").includes("sb:sb"));
+    for (const k of ["ports", "sequences"]) {
+      const agents = [{ ...good.agents[0], [k]: junk }, good.agents[1]];
+      assert.ok(ids({ ...good, agents }, "env").includes("agent:a"), `agent ${k}: ${JSON.stringify(junk)}`);
+      assert.ok(ids({ ...good, agents }, "agent:a"));
+    }
+    ids({ ...good, agents: junk }, "env");
+    ids({ ...good, dut: junk }, "");
+    ids(junk, "");
+  }
+  assert.ok(threw > 0, "the builder itself throws on some of them: the rule is needed");
+  // a bare `-` before the first agent, the common one: both agents stay
+  assert.deepEqual(ids({ ...good, agents: [null, ...good.agents] }, "env"), whole);
 });
 
 console.log(`\ntest-tbscene: ${passed} tests passed.`);

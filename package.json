@@ -78,6 +78,7 @@
           "name": "%view.signals.name%",
           "icon": "media/icon.svg",
           "contextualTitle": "%view.signals.contextualTitle%",
+          "initialSize": 1,
           "visibility": "collapsed"
         },
         {

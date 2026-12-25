@@ -75,7 +75,7 @@
         "params": {
           "type": "object",
           "additionalProperties": { "type": "string" },
-          "description": "the effective parameter values, as text"
+          "description": "the effective values, as text, of the parameters an instantiation can set (no localparam)"
         },
         "loc": { "$ref": "#/$defs/loc" },
         "iface": {

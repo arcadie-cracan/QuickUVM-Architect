@@ -2435,21 +2435,15 @@ function tbAgentEditor(agent: QuvmAgent): void {
         );
         // (a count that is already there keeps its field — to take it back to 1)
         const noReplicas =
-          (agent.replicas ?? 1) > 1
-            ? null
-            : (compositionForbids(ctx.state.config, "replicated") ??
-              replicasForbids(ctx.state.config, agent.name));
+          compositionForbids(ctx.state.config, "replicated") ??
+          replicasForbids(ctx.state.config, agent.name);
         if (noReplicas) {
-          repIn.disabled = true;
+          repIn.disabled = (agent.replicas ?? 1) <= 1;
           repIn.title = noReplicas;
         }
         put(prow("Replicas", repIn));
+        // (under a count already there too: why quick-uvm refuses THIS bench)
         compositionNote("Replicas", noReplicas);
-        if ((agent.replicas ?? 1) > 1) {
-          put(
-            h("div", "note", "replicas needs reset: {external: true} — a shared vectored DUT binds the top reset")
-          );
-        }
         break;
       }
       case "clock":
@@ -3163,7 +3157,7 @@ export function renderInspector(c: InspectorCtx): void {
         put(h("h3", "", `Net ${selNet.name}`)); // the net of the one pin
       }
       put(
-        h("div", "dim", `fan-out ${selNet.fanout} — shown as ${render}` + (override ? " (override)" : ""))
+        h("div", "dim", `connects ${selNet.fanout} pins — shown as ${render}` + (override ? " (override)" : ""))
       );
       if (routed) {
         // docs/04 level 3 (D27)
