@@ -148,7 +148,7 @@ agent `jb`, the enumerations and constraints).
   needed: the generator ends the statement, and the field drops one that adds
   nothing."
 - [ ] **A1.2 …but keeps the `;` a constraint set needs** (#104). Under `sour
-  (in)` → **All** → Constraint, type `sour -> {sugar_free};`. Expect the field
+  (in)` → **More options** → Constraint, type `sour -> {sugar_free};`. Expect the field
   to keep the text **with** its `;`, and the YAML to read
   `- { name: sour, constraint: "sour -> {sugar_free};" }`. Then press the
   row's ⟲: the key goes and the file is the step-3 text again (the `item`
@@ -296,7 +296,7 @@ docs/tutorial-candy-lovers-2-subsystem.md"**.
   default ones" (`recipe_vseq` starts `two_beans` and `three_beans`).
   Compare with figure `2-03`.
 - [ ] **A2.5 The Predictor row with two scoreboards** (end of step 5). Select
-  `taste2_sb` → **All**: Predictor disabled, and the note under it reads "C is
+  `taste2_sb` → **More options**: Predictor disabled, and the note under it reads "C is
   not available here: a C predictor needs the bench's only scoreboard — with
   several, QuickUVM writes one SystemVerilog predict() per scoreboard".
 - [ ] **A2.6 Step 7.** "Generate testbench" succeeds (the output channel ends
@@ -581,7 +581,7 @@ This shape is legal. It is the bench's only scoreboard, single-stream, with sour
   The Source select shows `jb1` again.
   3. Then set `jb2_flavor`'s Width back to `3`. The warning goes, and the file is again exactly what the Set-Analysis command above wrote.
 - [ ] **B2.4 Replicas.**
-  1. Select `jb1`, open its **All** section, set **Replicas** to `2` and press Enter.
+  1. Select `jb1`, open its **More options** section, set **Replicas** to `2` and press Enter.
 
   An error message says:
   `QuickUVM Architect: scoreboard "taste1_sb" predicts in C: a bench with a replicated or multi-instance agent predicts in SystemVerilog, per instance — set its predictor back to SystemVerilog first`
@@ -599,7 +599,7 @@ Go back to the tutorial bench: run `Write-TutorialBench`.
 
 - [ ] **B3.1 Packaged: the Replicas field says why it is off.**
   1. In the verification view, with nothing selected, open Properties › **Identity** and set **Layout** to "Packaged (per-agent packages)". `layout: packaged` is written, with no message.
-  2. Select `jb1` and open **All**.
+  2. Select `jb1` and open **More options**.
 
   **Replicas** is disabled, and the note under it says:
   `Replicas: not on a packaged bench — the packaged env does not carry the per-replica components: switch the layout to flat first`
@@ -715,7 +715,7 @@ The choices are disabled and the value a control already shows is not. Each reas
 - [ ] **B6.2 An agent** (select `jb1`):
   - In the Mode select, "Responder (answers the DUT)" is disabled.
     `Responder: not on a composition (a bench with subenvs) — a responder belongs to a block's configuration`
-  - Under **All**, Replicas is disabled.
+  - Under **More options**, Replicas is disabled.
     `Replicas: not on a composition (a bench with subenvs) — no replicas on a composition's top`
 - [ ] **B6.3 The canvas.**
   - The selected `jb1` box offers only **"+ scoreboard"**, not "+ coverage".
@@ -734,7 +734,7 @@ The choices are disabled and the value a control already shows is not. Each reas
   `On a composition (a bench with subenvs) a scoreboard compares two streams, in order, and predicts in SystemVerilog — the other choices are not offered.`
   - In Monitor, "None (single-stream)" is disabled, and there is no ⟲ on the row.
   - In Match, "Out of order" is disabled.
-  - Under **All**, Max latency is disabled. The Predictor's "C" choice is disabled, with the note:
+  - Under **More options**, Max latency is disabled. The Predictor's "C" choice is disabled, with the note:
     `C is not available here: a two-stream scoreboard predicts in SystemVerilog (the C bridge handles one transaction type)`
   - The `sbd` box draws no `match` / `latency` pills.
 - [ ] **B6.6 What is no longer walled** (gone since quick-uvm 1.4.0):

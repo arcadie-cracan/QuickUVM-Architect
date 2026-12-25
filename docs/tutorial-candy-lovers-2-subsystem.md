@@ -234,7 +234,7 @@ Each generated comparator buffers the expected and the observed transactions in
 two analysis FIFOs and pairs them as they arrive — the structure the original
 builds by hand in its post 19 (`…_taste1_sb_comparator.svh`).
 
-Select `taste2_sb` and open **All**: the **Predictor** row is disabled, and a note
+Select `taste2_sb` and open **More options**: the **Predictor** row is disabled, and a note
 says that C is not available on a bench with several scoreboards. That is the
 limit mentioned at the end of part 1.
 

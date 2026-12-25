@@ -27,6 +27,17 @@ const {
   fieldGroups, summarizeValue, AGENT_SPEC, SCOREBOARD_SPEC, PORT_SPEC,
 } = await import(pathToFileURL(outFile));
 
+const focusFile = join(outDir, "panelfocus.mjs");
+await esbuild.build({
+  entryPoints: ["src/webview/panelfocus.ts"],
+  outfile: focusFile,
+  bundle: true,
+  format: "esm",
+  platform: "node",
+  logLevel: "silent",
+});
+const { controlKeys } = await import(pathToFileURL(focusFile));
+
 let passed = 0;
 function test(name, fn) {
   fn();
@@ -444,6 +455,38 @@ test("rtlActionTarget: the ONE selected instance block, else the view's own inst
   assert.equal(at(["u_soc"], "symbol"), "demo_top");
   assert.equal(rtlActionTarget("demo_top", "schematic", undefined, new Set(["u_soc"])), "demo_top", "no scene yet");
   assert.equal(rtlActionTarget(undefined, "schematic", nodes, new Set()), undefined, "no view: no target");
+});
+
+// the panel is rebuilt on every edit: the field the user moved to is found again by
+// what it is — leaving Enum moves its row up, and Constraint is no longer where it was
+const panel = (...flavorRows) => [
+  { kind: "section", text: "Agent properties" },
+  { kind: "control", text: "Role", slot: 0 },
+  { kind: "group", text: "flavor (in)" },
+  ...flavorRows,
+  { kind: "group", text: "color (in)" },
+  { kind: "control", text: "Constraint", slot: 0 },
+  { kind: "control", text: "Enum", slot: 0 },
+];
+const field = (text, slot = 0) => ({ kind: "control", text, slot });
+
+test("controlKeys: a field keeps its key when another row moves out of its group", () => {
+  const before = controlKeys(panel(field("Width"), field("Constraint"), field("Enum")));
+  const after = controlKeys(panel(field("Width"), field("Enum"), field("Enum", 1), field("Constraint")));
+  assert.equal(before[4], after[6], "Constraint of flavor");
+  assert.equal(before[5], after[4], "Enum of flavor");
+  assert.notEqual(after[4], after[5], "the field and its reset button");
+});
+
+test("controlKeys: the same label on two ports, and twice in one place, stays apart", () => {
+  const keys = controlKeys(panel(field("Constraint"), field("Constraint"))).filter(Boolean);
+  assert.equal(new Set(keys).size, keys.length);
+  assert.equal(keys.length, 5, "a heading has no key");
+});
+
+test("controlKeys: a new section forgets the port before it", () => {
+  const rows = [{ kind: "section", text: "Scoreboard" }, field("Match")];
+  assert.equal(controlKeys([{ kind: "group", text: "flavor (in)" }, ...rows])[2], controlKeys(rows)[1]);
 });
 
 console.log(`\ntest-inspector: ${passed} tests passed.`);

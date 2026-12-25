@@ -1974,6 +1974,18 @@ let genStatus: GenerateStatus | null = null;
  *  the problems list read the SAME map, so none of them can disagree) */
 let statusByElement: Map<string, ElementStatus> = new Map();
 
+/** What a corner badge sits on: the block's own rectangle, not its group, whose
+ *  extent includes the port labels drawn outside it. A pin has no rectangle. */
+function badgeBox(g: SVGGraphicsElement): DOMRect {
+  return (
+    g.querySelector<SVGGraphicsElement>(":scope > .tb-box, :scope > .module-box") ?? g
+  ).getBBox();
+}
+
+/** Every drawn element with an id except the WIRES: a wire carries the id of the
+ *  component it leaves from (its net), and would show the component's badge again. */
+const BADGED = "[data-id]:not([data-edge])";
+
 function applyStatusBadges(): void {
   renderNodeTools(); // docs/08 R1: every render rebuilds the DOM the strip is anchored to
   canvas.querySelectorAll(".status-badge").forEach((b) => b.remove());
@@ -2005,14 +2017,14 @@ function applyStatusBadges(): void {
     });
   }
   statusByElement = map;
-  canvas.querySelectorAll<SVGGraphicsElement>("[data-id]").forEach((g) => {
+  canvas.querySelectorAll<SVGGraphicsElement>(BADGED).forEach((g) => {
     const st = map.get(g.dataset.id ?? "");
     if (!st) {
       return;
     }
     let bb: DOMRect;
     try {
-      bb = g.getBBox();
+      bb = badgeBox(g);
     } catch {
       return; // element still unattached/invisible
     }
@@ -2248,7 +2260,7 @@ function applyGenBadges(): void {
   ) {
     return;
   }
-  canvas.querySelectorAll<SVGGraphicsElement>("[data-id]").forEach((g) => {
+  canvas.querySelectorAll<SVGGraphicsElement>(BADGED).forEach((g) => {
     const id = g.dataset.id ?? "";
     // most urgent first, matching the tree's precedence
     const kind = genUnsaved.has(id)
@@ -2263,7 +2275,7 @@ function applyGenBadges(): void {
     }
     let bb: DOMRect;
     try {
-      bb = g.getBBox();
+      bb = badgeBox(g);
     } catch {
       return;
     }

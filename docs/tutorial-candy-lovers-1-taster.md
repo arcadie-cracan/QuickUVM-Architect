@@ -182,17 +182,17 @@ enumerations and the constraints are properties of each port.
 1. In Properties, press **"Open verification view"**. The testbench root shows
    the **DUT** and the **Env**; double-click **Env**, then click the agent **jb**.
 2. Properties shows **Agent properties** and, below, **Ports (5)**. Under
-   `flavor (in)` open **All** and fill in:
+   `flavor (in)` open **More options** and fill in:
    - **Enum**: `NO_FLAVOR=0, APPLE=1, BLUEBERRY=2, BUBBLE_GUM=3, CHOCOLATE=4`
    - **Constraint**: `flavor != NO_FLAVOR`
-3. Under `color (in)`, **All**:
+3. Under `color (in)`, **More options**:
    - **Enum**: `RED=0, GREEN=1, BLUE=2`
    - **Constraint**: `(flavor != APPLE || color != BLUE) && (flavor != BLUEBERRY || color == BLUE)`
-4. Under `taste (out)`, **All**:
+4. Under `taste (out)`, **More options**:
    - **Enum**: `UNKNOWN=0, YUMMY=1, YUCKY=2`
 
 (A field is written when you leave it or press Enter. Once a key is in the YAML
-its row moves up, out of "All". Fill in **Enum** before **Constraint**, although
+its row moves up, out of "More options". Fill in **Enum** before **Constraint**, although
 the panel lists them the other way round: the constraint uses the enumeration's
 names, and the YAML keeps the keys in the order they were entered.)
 
@@ -586,7 +586,7 @@ stops at the first transaction with the `UNFILLED_PREDICTOR` fatal.
 
 *Original: post 25 — the check moved into a C function, called through DPI.*
 
-Click the scoreboard **`taste_sb`**. In its properties open **All** and set
+Click the scoreboard **`taste_sb`**. In its properties open **More options** and set
 **Predictor** to **C (DPI bridge)**.
 
 <!-- listing: cmodel -->

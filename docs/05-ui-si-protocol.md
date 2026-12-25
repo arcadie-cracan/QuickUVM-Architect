@@ -559,7 +559,7 @@ confirmation) adds its messages here as well, at implementation time.
   sidebar Properties view relays its button as `relay/collapse {nodeId}`, like
   `relay/flip`. The symbol and the schematic of one instance share the
   `hidePins` flag (one view key).
-- **Declared / Common / All inspector** (docs/08 R16, Oct 2026): the agent,
+- **Declared / Common / More options inspector** (docs/08 R16, Oct 2026): the agent,
   scoreboard and port editors of the Properties panel are structured by the
   PROVENANCE of each field — the third rule of the pure `src/inspector.ts`
   (`fieldGroups` + the `AGENT_SPEC` / `SCOREBOARD_SPEC` / `PORT_SPEC`
@@ -578,13 +578,19 @@ confirmation) adds its messages here as well, at implementation time.
   declared keys the editor has no control for (`interface`, `sequence_item`,
   `packed_dims`, …) are read-only rows with the value summarised. "Common"
   holds the relevant rows the YAML does not declare, their control dimmed and
-  the default as the placeholder — shown, never written; "All" (the former
-  "Advanced" disclosure, same persisted key) the rare ones. The ports section
+  the default as the placeholder — shown, never written; "More options" (first
+  "Advanced", then "All", which said nothing — the validation of Dec 2026;
+  the persisted key never changed) the rare ones. The ports section
   stays open (the row's own rule), each port's declared and common rows open
-  and its rare ones under "All". The third provenance of the row — derived
+  and its rare ones under "More options". The third provenance of the row — derived
   from the model — is not surfaced: the TB webview has no model widths (the
   overlay carries pin names only), and a width that disagrees with the design
   is already a validation finding with its quick fix. No protocol change.
+  The panel is rebuilt on every `config/full`, and leaving a field IS the edit:
+  `src/webview/panelfocus.ts` gives the focus back to the control the user moved
+  to — found by heading, port and label, because rows move between the groups —,
+  carries over what was typed there and not sent, keeps it at the same height,
+  and holds a rebuild while the mouse button is down or a list is open.
 - **Generated code next to the diagram** (docs/08 R20, Oct 2026): the
   selection in the TB view drives the generated code, and the generated code
   leads back to the view. Probed on quick-uvm 1.1.0: the generated files carry

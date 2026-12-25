@@ -25,7 +25,7 @@
 //   generator would refuse is a problem to see, not to hide), in bold when its
 //   value differs from the generator's default, with a reset that deletes the key;
 //   the relevant rows the YAML does not declare come next ("Common") with the
-//   default as a dimmed placeholder, never written; the rare ones last ("All").
+//   default as a dimmed placeholder, never written; the rare ones last ("More options").
 //   Android's Declared / Common / All attributes, Qt's bold-and-reset.
 
 import type { ModuleDef } from "./model";

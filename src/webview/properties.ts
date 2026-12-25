@@ -24,6 +24,7 @@ import { buildSchematicScene, hasSchematic, netOfPin as sceneNetOfPin } from "./
 import { buildTbScene } from "./tbscene";
 import { renderActions } from "./actions-view";
 import { renderInspector } from "./inspector-view";
+import { busyPointer } from "./panelfocus";
 import { pinIdentities } from "../inspector";
 import { setGeneratorVersion } from "../quickuvm";
 import type {
@@ -92,7 +93,28 @@ function postAction(action: ActionKind, args: Record<string, unknown>): void {
   post({ v: 1, type: "action/request", action, args });
 }
 
+/** a redraw waits for the end of a press (`panelfocus.ts`); one is enough for all
+ *  the messages that arrived meanwhile, since it draws the state */
+const busy = busyPointer();
+let waiting = false;
+
 function render(): void {
+  if (waiting) {
+    return;
+  }
+  if (busy()) {
+    waiting = true;
+    const again = (): void => {
+      if (busy()) {
+        setTimeout(again, 50);
+      } else {
+        waiting = false;
+        render();
+      }
+    };
+    setTimeout(again, 50);
+    return;
+  }
   // Both scenes come from the same pure builders the diagram uses, so the two
   // surfaces cannot disagree about what exists.
   // a config whose shape the scene builder cannot read (a bare `-` is a null

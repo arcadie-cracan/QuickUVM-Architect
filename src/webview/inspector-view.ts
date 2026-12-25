@@ -56,6 +56,7 @@ import {
 } from "../quickuvm";
 import type { Instance } from "../model";
 import { selectedNet } from "./actionlist";
+import { clearPanel, holdFocus, restoreFocus } from "./panelfocus";
 import type { SchematicScene } from "./scene";
 import { canCollapse, type TbScene } from "./tbscene";
 import type { State } from "./state";
@@ -204,7 +205,13 @@ function tbPropRow(
   return row;
 }
 
-/** the heading of a provenance group (docs/08 R16): Declared / Common / All */
+/** the rare fields the YAML does not set (docs/08 R16), closed at first */
+const MORE_OPTIONS = "More options";
+const MORE_OPTIONS_HINT =
+  "Optional settings that are not in the YAML: the generator's default applies. " +
+  "One you fill in moves up, among the settings the YAML has.";
+
+/** the heading of a provenance group (docs/08 R16): Declared / Common */
 function tbGroupHead(title: string, count?: number): void {
   ctx.root.append(
     h("div", "prop-grouphead", count !== undefined ? `${title} (${count})` : title)
@@ -1272,6 +1279,9 @@ function tbSection(
     openSections.has(id) ||
     (defaultOpen && !openSections.has(`!${id}`));
   const head = h("div", "sec-head");
+  if (title === MORE_OPTIONS) {
+    head.title = MORE_OPTIONS_HINT;
+  }
   head.append(h("span", "sec-twisty", open ? "▾" : "▸"), h("span", "", title));
   // the context of THIS render: a later detached render (the R17 palette)
   // reassigns the module's `ctx`, and a click on a visible head must still
@@ -1593,7 +1603,7 @@ function tbAgentPorts(agent: QuvmAgent): void {
             continue;
           }
           const rows = portRows(kind, p);
-          // docs/08 R16: declared + common open (the row's rule: ports stay open), the rest under "All"
+          // docs/08 R16: declared + common open (the row's rule: ports stay open), the rest under "More options"
           const groups = fieldGroups(rows, p as unknown as Record<string, unknown>, PORT_SPEC);
           ctx.root.append(h("div", "prop-group", `${p.name} (${kind})`));
           renderPort(p, [...groups.declared, ...groups.common]);
@@ -1601,7 +1611,7 @@ function tbAgentPorts(agent: QuvmAgent): void {
             tbOtherRow(o);
           }
           if (groups.all.length) {
-            tbSection(`port.advanced.${name}.${p.name}`, "All", () => renderPort(p, groups.all));
+            tbSection(`port.advanced.${name}.${p.name}`, MORE_OPTIONS, () => renderPort(p, groups.all));
           }
         }
       }
@@ -1769,7 +1779,7 @@ function tbAgentEditor(agent: QuvmAgent): void {
   // which rows are worth showing at all — the tested rule, not an inline condition
   const rows = agentRows(agent);
   // docs/08 R16 — the PROVENANCE rule (src/inspector.ts): the declared keys first,
-  // then the common rows with the default dimmed, then "All"
+  // then the common rows with the default dimmed, then "More options"
   const groups = fieldGroups(rows, agent as unknown as Record<string, unknown>, AGENT_SPEC);
   // clock/reset domains: only meaningful when they were DECLARED AS LISTS (M1) —
   // a 1-element list is still multi-domain, so the gate is "is it a list?"
@@ -2067,14 +2077,14 @@ function tbAgentEditor(agent: QuvmAgent): void {
       row(f.id, f);
     }
   }
-  // the undeclared domain selectors join "All" (a single-domain bench: noise, skipped)
+  // the undeclared domain selectors join "More options" (a single-domain bench: noise, skipped)
   const domainRows = (["clock", "reset"] as const).filter(
     (f) =>
       (f === "clock" ? clockDomains : resetDomains).length &&
       !groups.declared.some((d) => d.id === f)
   );
   if (groups.all.length || domainRows.length) {
-    tbSection("agent.advanced", "All", () => {
+    tbSection("agent.advanced", MORE_OPTIONS, () => {
       for (const f of groups.all) {
         row(f.id, f);
       }
@@ -2367,7 +2377,7 @@ function tbScoreboardEditor(sb: QuvmScoreboard): void {
     }
   }
   if (groups.all.length) {
-    tbSection("sb.advanced", "All", () => {
+    tbSection("sb.advanced", MORE_OPTIONS, () => {
       for (const f of groups.all) {
         row(f.id, f);
       }
@@ -2630,12 +2640,14 @@ export function renderInspector(c: InspectorCtx): void {
   const key = panelIdentity();
   const keep = key === lastPanelIdentity;
   const scrollTop = keep ? ctx.root.scrollTop : 0;
+  const held = keep ? holdFocus(ctx.root) : null;
   lastPanelIdentity = key;
   const root = ctx.root;
   queueMicrotask(() => {
     root.scrollTop = scrollTop; // the browser clamps if the content got shorter
+    restoreFocus(root, held);
   });
-  ctx.root.replaceChildren();
+  clearPanel(root);
   const inst = ctx.state.viewId ? ctx.findInstance(ctx.state.viewId) : undefined;
   const ov = ctx.state.overlay;
   const matches = Boolean(ov && inst && ov.dut === inst.module);

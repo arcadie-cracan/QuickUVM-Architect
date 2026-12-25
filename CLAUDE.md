@@ -1296,14 +1296,14 @@ designs — do not reintroduce the name collision.
   viewport is rebuilt), on a press and on leaving the box; the cache is per
   child name and cleared on every `config/full`. The children's configs ride
   on `config/full` (the panel only — the per-file editor has no ConfigService).
-- **Declared / Common / All inspector (docs/08 R16)**: the third rule of
+- **Declared / Common / More options inspector (docs/08 R16; "More options" was "All")**: the third rule of
   `src/inspector.ts`, PROVENANCE (`fieldGroups`, `test:inspector`), sits
   NEXT to relevance/rarity, not instead: `agentRows`/`scoreboardRows`/
   `portRows` still decide what is relevant; `fieldGroups` then lifts the
   DECLARED keys out (always shown — a declared key relevance would hide is a
   problem to see, not to hide; it comes last), keeps the undeclared relevant
   ones as "Common" (the default dimmed as the placeholder) and the rare ones
-  as "All" (the persisted section key stays `agent.advanced` / `sb.advanced`).
+  as "More options" (the persisted section key stays `agent.advanced` / `sb.advanced`).
   The defaults are the schema reference's (§1.5, §1.5.1, §1.6) in
   `AGENT_SPEC` / `SCOREBOARD_SPEC` / `PORT_SPEC` — a new editable key must be
   added to the spec's `rows`, or a declared value of it lands among the
@@ -1920,7 +1920,7 @@ designs — do not reintroduce the name collision.
   one), `proposalsFor`, a real `quick-uvm resolve`, and for the results figure
   the Xcelium fixtures. After a UI change, re-run it and READ the figures
   against the steps' text: the walkthrough still said "MORE" / "ADVANCED"
-  three months after R16 renamed them "ALL". `docs/tutorial-shots/layouts.json`
+  three months after R16 renamed them "ALL" ("MORE OPTIONS" since Dec 2026). `docs/tutorial-shots/layouts.json`
   is the user's HAND ARRANGEMENT (`--arrange`: every drag in the served
   harness is POSTed back and saved, one sidecar per bench — the views of a
   bench share it); it is keyed by the layout keys, so renaming a scene's
@@ -2717,6 +2717,25 @@ designs — do not reintroduce the name collision.
   the previous labels. The labels say "Add …" because there is no "Add component"
   heading above them any more.
 
+- **The Properties panel is rebuilt under the user's hands** (Dec 2026, the
+  validation): leaving a field sends the edit, `config/full` comes back a moment
+  later and `renderInspector` replaces every element — the field just clicked
+  lost the focus and the text typed in it, and a button replaced between press
+  and release got no click. `src/webview/panelfocus.ts` holds the answer
+  (`controlKeys` pure, `test:inspector`): a control is found again by heading,
+  port and label, never by position (the edited row moves from "More options" to
+  "Declared"); typed and unsent text is carried over and still sent on leaving
+  (a value set by a script raises no `change`); the redraw waits for the end of
+  a press or an open list; only while the document has the focus. A new row goes
+  through `tbPropRow` (`.prop-row` / `.prop-label`) and a new per-item heading is
+  a `.prop-group`, or its fields cannot be told apart. Only a browser shows any
+  of it: drive the real `dist/properties.js` with real mouse events.
+- **A wire carries the `data-id` of the component it leaves from** (its net:
+  `agent:jb` on the `ap` wire). A pass over `[data-id]` that decorates BLOCKS
+  must leave out `[data-edge]` — the "U" badge of `jb` was drawn a second time at
+  the start of its wire — and a corner badge sits on the block's own rectangle
+  (`badgeBox`), not on the group, whose extent includes the port labels.
+
 ## Current phase
 
 Phases 0–2 are closed: 0 (backend validation), 1 (extension skeleton + the
@@ -3052,7 +3071,7 @@ header (`C`, `node/collapsed`), an RTL view's nc / ignored pins hidden
 (`Ctrl+H`, `view/pins`, `pruneNcPins` in `test:scene`), the hover preview of a
 composed child (`config/full.children`); `setCollapsed` / `setHidePins` in
 `test:sidecar`, the collapsed height in `test:tblayout`.
-**R16 (docs/08) is implemented** (Oct 2026): the Declared / Common / All
+**R16 (docs/08) is implemented** (Oct 2026): the Declared / Common / More options
 inspector — provenance per field (`fieldGroups` + the schema defaults in
 `src/inspector.ts`, `test:inspector`), bold when off the default, ⟲ removes the
 key, dimmed placeholders for the generator's defaults.

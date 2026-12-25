@@ -54,7 +54,7 @@ automatic layout. Edit it by arranging, not by hand.
 | `5-rtl-symbol.png`          | RTL — the `yapp_router` symbol, i.e. the "top module" node (Step 2) |
 | `8-rtl-leaf-ports.png`      | RTL — the same module from INSIDE: ports as boundary flags, "ports only" (Step 2) |
 | `6-rtl-symbol-selected.png` | RTL — the symbol with the 9 data ports selected (Step 3) |
-| `7-properties-agent.png`    | Properties — agent selected: Declared / Common / All, per-port fields (Step 4) |
+| `7-properties-agent.png`    | Properties — agent selected: Declared / Common / More options, per-port fields (Step 4) |
 | `4-schematic-agent.png`     | Verification View — inside the agent: sequencer · driver · monitor (Step 4) |
 | `1-properties-panel.png`    | Actions and Properties, nothing selected — what can be added, Generate, the bench sections (Step 5) |
 | `2-schematic-top.png`       | Verification View — testbench top: DUT ↔ Env through `pkt_if` (Step 6) |
