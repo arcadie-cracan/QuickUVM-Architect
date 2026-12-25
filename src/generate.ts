@@ -24,7 +24,11 @@ export class Generator {
     private readonly log: vscode.OutputChannel,
     private readonly diagnostics: vscode.DiagnosticCollection,
     /** asks the installed quick-uvm for its version again (`ResolveService`) */
-    private readonly reprobe?: () => Promise<void>
+    private readonly reprobe?: () => Promise<void>,
+    /** records that these elements ("all" = the bench) were generated from the
+     *  current configuration. Called HERE, after every successful run: left to the
+     *  callers, the Generate button did not do it, and no edit got its M badge */
+    private readonly record?: (nodeIds: readonly string[] | "all") => Promise<void>
   ) {}
 
   /**
@@ -63,8 +67,7 @@ export class Generator {
     this.statusEmitter.fire(this.status);
   }
 
-  /** @returns true when quick-uvm ran and succeeded (the caller records it as
-   *  "generated from the current config"). */
+  /** @returns true when quick-uvm ran and succeeded. */
   async generate(): Promise<boolean> {
     const uri = this.config.configUri;
     if (!uri) {
@@ -148,8 +151,8 @@ export class Generator {
     this.setStatus(r.code === 0, r.code, detail);
 
     if (r.code === 0) {
-      // not awaited: a notification that hides by itself never answers, and the
-      // caller records what was generated from when this returns (the M badge)
+      await this.record?.("all");
+      // not awaited: a notification that hides by itself never answers
       void vscode.window
         .showInformationMessage(
           vscode.l10n.t("QuickUVM Architect: testbench generated in {0}.", abs),
@@ -176,7 +179,7 @@ export class Generator {
    *  + the aggregate co-regen set), via `generate --only`. Reuses the same
    *  diagnostics + status as a full generate (so the gen-state badges refresh),
    *  with a lighter prompt. `label` names the element in the confirmation toast. */
-  async generateItem(label: string, files: string[]): Promise<boolean> {
+  async generateItem(nodeId: string, label: string, files: string[]): Promise<boolean> {
     const uri = this.config.configUri;
     if (!uri || files.length === 0) {
       return false;
@@ -221,6 +224,7 @@ export class Generator {
     const detail = this.publishDiagnostics(uri, r.code, r.err);
     this.setStatus(r.code === 0, r.code, detail);
     if (r.code === 0) {
+      await this.record?.([nodeId]);
       void vscode.window.showInformationMessage(
         vscode.l10n.t("QuickUVM Architect: generated {0}.", label)
       );

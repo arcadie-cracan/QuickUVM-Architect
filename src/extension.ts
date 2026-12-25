@@ -74,8 +74,14 @@ export function activate(context: vscode.ExtensionContext): void {
   const actions = new Actions(() => model, config, log, preview, (text, uri) =>
     resolve.resolveText(text, uri)
   );
-  // `resolve` is created further down: the callback binds late
-  const generator = new Generator(config, log, generateDiags, () => resolve.probeGenerator());
+  // `resolve` and `genState` are created further down: the callbacks bind late
+  const generator = new Generator(
+    config,
+    log,
+    generateDiags,
+    () => resolve.probeGenerator(),
+    (ids) => genState.markGenerated(ids)
+  );
   const layout = new LayoutStore(log);
   // docs/07 line 1 — the "not generated" star on the verification tree, driven by
   // `quick-uvm manifest` (which elements have no generated code behind them yet).
@@ -1338,12 +1344,7 @@ export function activate(context: vscode.ExtensionContext): void {
       void actions.ignorePorts(DiagramPanel.current?.selection ?? [], true);
     }),
 
-    vscode.commands.registerCommand("quickuvm.generate", async () => {
-      if (await generator.generate()) {
-        // every element is now generated from THIS config — clears every ● stale
-        await genState.markGenerated("all");
-      }
-    }),
+    vscode.commands.registerCommand("quickuvm.generate", () => generator.generate()),
 
     // docs/07 line 2 — regenerate just one element's files (+ the aggregate set),
     // from the verification-hierarchy context menu. `node` is the VNode the tree
@@ -1380,10 +1381,7 @@ export function activate(context: vscode.ExtensionContext): void {
           log.show(true);
           return;
         }
-        if (await generator.generateItem(node.label ?? "item", files)) {
-          // this element is now generated from THIS config — clears its ● stale
-          await genState.markGenerated([nodeId]);
-        }
+        await generator.generateItem(nodeId, node.label ?? "item", files);
       }
     ),
 
@@ -1425,8 +1423,8 @@ export function activate(context: vscode.ExtensionContext): void {
             return;
           }
           const files = genState.scopedFiles(nodeId);
-          if (files && (await generator.generateItem(label, files))) {
-            await genState.markGenerated([nodeId]);
+          if (files) {
+            await generator.generateItem(nodeId, label, files);
           }
         }
         try {

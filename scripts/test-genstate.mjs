@@ -342,49 +342,65 @@ test("docs/08 R15: ownedFilesFor lists an element's own files with their flags, 
   assert.deepEqual(ownedFilesFor(manifest, "env"), [], "the aggregates belong to no box");
 });
 
-// The host's side, against a stub of `vscode`. A notification with a button that
-// hides by itself never answers: "Generate testbench" waited for it before it
-// recorded what was generated from, so no edit was ever marked M (the validation
-// of Dec 2026). `generate` / `manifest` are run by node as files of the workspace.
+// The host's side: the whole extension, activated over a stub of `vscode`, driven
+// by the message the "Generate testbench" button of the Actions section sends. Two
+// defects of the validation of Dec 2026, each of which left every later edit without
+// its M badge: the run waited for the answer to a notification that hides by itself,
+// and the button (unlike the command) never recorded what was generated from.
+// `generate` / `manifest` / `resolve` are run by node, as files of the workspace.
 {
   const ws = mkdtempSync(join(tmpdir(), "quickuvm-genflow-"));
   const yaml = join(ws, "b.quickuvm.yaml");
+  const text = (n) => `dut: { name: b }\nagents:\n  - { name: a }\ntests:\n  - { name: t, num_items: ${n} }\n`;
   mkdirSync(join(ws, "tb"));
-  writeFileSync(yaml, "count: 4\n");
+  writeFileSync(yaml, text(4));
   writeFileSync(join(ws, "generate"), 'require("fs").writeFileSync("tb/a_agent.svh", "x");');
+  writeFileSync(join(ws, "resolve"), "process.exit(2);");
   writeFileSync(
     join(ws, "manifest"),
     `console.log(JSON.stringify({ version: "1", layout: "flat", kind: "bench", output_dir: "tb",
       elements: [{ owner: "agent:a", files: [{ file: "a_agent.svh", exists: true }] }] }));`
   );
-  globalThis.__genflow = { ws, node: process.execPath, shown: 0 };
+  const G = (globalThis.__genflow = { ws, yaml, node: process.execPath, shown: [], views: {}, watch: [], posts: [] });
   const stub = `
     const G = globalThis.__genflow, fs = require("fs"), path = require("path");
     class EventEmitter { constructor() { this.l = []; this.event = (f) => { this.l.push(f); return { dispose() {} }; }; } fire(x) { this.l.forEach((f) => f(x)); } dispose() {} }
-    const file = (p) => ({ fsPath: p, path: p, toString: () => "file:" + p });
-    const ev = () => ({ dispose() {} });
+    const file = (p) => ({ fsPath: p, path: p.replace(/\\\\/g, "/"), scheme: "file", toString: () => "file:" + p, with() { return this; } });
+    // what the test does not look at: callable, constructible, any property, no promise
+    const any = () => new Proxy(function () {}, {
+      get: (t, k) => (k === "then" || typeof k === "symbol" ? undefined : (t[k] ??= any())),
+      apply: () => any(), construct: () => any(), });
+    const over = (known) => new Proxy(known, { get: (t, k) => (k in t ? t[k] : typeof k === "symbol" ? undefined : (t[k] = any())) });
+    const later = () => { G.shown.push(1); return new Promise(() => {}); };
+    const doc = (u) => { const s = fs.readFileSync(u.fsPath, "utf8"); return { uri: u, fileName: u.fsPath, isDirty: false, version: 1, eol: 1, getText: () => s, positionAt: () => ({ line: 0, character: 0 }), save: async () => true }; };
     module.exports = {
-      EventEmitter, RelativePattern: class {}, Uri: { file },
+      EventEmitter,
+      TreeItem: class {}, ThemeIcon: class {}, ThemeColor: class {}, Range: class {}, Position: class {}, Diagnostic: class {}, RelativePattern: class { constructor(base, pattern) { this.pattern = pattern; } },
+      Uri: { file, joinPath: (u, ...p) => file(path.join(u.fsPath, ...p)), parse: file },
       l10n: { t: (s) => s },
-      window: { showInformationMessage: () => { G.shown++; return new Promise(() => {}); }, showWarningMessage: async () => undefined, showErrorMessage: async () => undefined },
-      commands: { executeCommand: async () => undefined },
-      workspace: {
-        workspaceFolders: [{ uri: file(G.ws) }],
-        getConfiguration: () => ({ get: (k, d) => (k === "quickUvm" ? G.node : d) }),
-        openTextDocument: async () => ({ isDirty: false }),
-        createFileSystemWatcher: () => ({ onDidCreate: ev, onDidDelete: ev, onDidChange: ev, dispose() {} }),
-        fs: { stat: async (u) => fs.statSync(u.fsPath), readFile: async (u) => fs.readFileSync(u.fsPath) },
-      },
-    };`;
-  const flowFile = join(outDir, "flow.cjs");
+      commands: over({ registerCommand: (id, f) => { (G.commands ??= {})[id] = f; return { dispose() {} }; }, executeCommand: async (id, ...a) => G.commands[id]?.(...a) }),
+      window: over({
+        showInformationMessage: later, showWarningMessage: later, showErrorMessage: later,
+        registerWebviewViewProvider: (id, p) => { G.views[id] = p; return { dispose() {} }; },
+        visibleTextEditors: [], activeTextEditor: undefined,
+      }),
+      workspace: over({
+        workspaceFolders: [{ uri: file(G.ws), name: "ws", index: 0 }],
+        textDocuments: [],
+        asRelativePath: (u) => path.basename(u.fsPath ?? u),
+        getConfiguration: () => ({ get: (k, d) => (k === "quickUvm" || k === "python" ? G.node : d), inspect: () => undefined, update: async () => undefined }),
+        findFiles: async (p) => (String(p.pattern ?? p).includes("quickuvm.yaml") ? [file(G.yaml)] : []),
+        openTextDocument: async (u) => doc(u),
+        createFileSystemWatcher: () => { const on = (f) => { G.watch.push(f); return { dispose() {} }; }; return { onDidCreate: on, onDidDelete: on, onDidChange: on, dispose() {} }; },
+        fs: over({ stat: async (u) => fs.statSync(u.fsPath), readFile: async (u) => fs.readFileSync(u.fsPath) }),
+      }),
+    };
+    // as the prototype: the bundler copies the own properties of a CJS module
+    Object.setPrototypeOf(module.exports, over({}));`;
+  const hostFile = join(outDir, "host.cjs");
   await esbuild.build({
-    stdin: {
-      contents:
-        'export { Generator } from "./src/generate.ts"; export { GenStateService } from "./src/genstate-service.ts";',
-      resolveDir: ".",
-      loader: "ts",
-    },
-    outfile: flowFile,
+    entryPoints: ["src/extension.ts"],
+    outfile: hostFile,
     bundle: true,
     format: "cjs",
     platform: "node",
@@ -399,33 +415,52 @@ test("docs/08 R15: ownedFilesFor lists an element's own files with their flags, 
       },
     ],
   });
-  const { Generator, GenStateService } = (await import(pathToFileURL(flowFile))).default;
-  const uri = { fsPath: yaml, toString: () => "file:" + yaml };
-  const log = { appendLine() {}, show() {} };
+  const host = (await import(pathToFileURL(hostFile))).default;
   const store = new Map();
-  const memento = { get: (k) => store.get(k), update: async (k, v) => void store.set(k, v) };
-  const states = new GenStateService(log, memento);
-  const gen = new Generator({ configUri: uri, lastOverlay: null }, log, { clear() {}, set() {} });
-  await states.refresh(uri);
-  const done = await Promise.race([
-    gen.generate(),
-    new Promise((r) => setTimeout(() => r("still waiting for the notification"), 8000)),
-  ]);
-  if (done === true) {
-    await states.markGenerated("all"); // what the command does next
-  }
-  const fresh = [...states.stale];
-  writeFileSync(yaml, "count: 5\n");
-  await states.refresh(uri);
-  const edited = [...states.stale];
-  test("the bench counts as generated without an answer to the notification, and an edit marks it M", () => {
-    assert.equal(done, true);
-    assert.equal(globalThis.__genflow.shown, 1, "the notification is shown");
-    assert.ok(readFileSync(join(ws, "tb", "a_agent.svh")), "the generator ran");
-    assert.deepEqual(fresh, []);
-    assert.deepEqual(edited, ["agent:a"]);
+  const memento = { get: (k, d) => store.get(k) ?? d, update: async (k, v) => void store.set(k, v) };
+  const uriOf = (p) => ({ fsPath: p, path: p, toString: () => "file:" + p });
+  await host.activate({
+    subscriptions: [],
+    workspaceState: memento,
+    globalState: memento,
+    extensionUri: uriOf(process.cwd()),
+    extensionPath: process.cwd(),
+    storageUri: uriOf(join(ws, ".store")),
+    globalStorageUri: uriOf(join(ws, ".store")),
+    asAbsolutePath: (p) => join(process.cwd(), p),
+  });
+  let send;
+  G.views["quickuvm.actions"].resolveWebviewView({
+    visible: true,
+    webview: {
+      cspSource: "",
+      asWebviewUri: (u) => u,
+      onDidReceiveMessage: (f) => void (send = f),
+      postMessage: async (m) => void G.posts.push(m),
+    },
+    onDidChangeVisibility: () => undefined,
+  });
+  const stale = () => G.posts.filter((m) => m.type === "status/decorations").at(-1)?.genStale;
+  const until = async (ok) => {
+    for (let i = 0; i < 100 && !ok(); i++) await new Promise((r) => setTimeout(r, 100));
+  };
+  const recorded = () => Object.keys(Object.values(store.get("quickuvm.genHash") ?? {})[0] ?? {});
+  const generated = () => { try { return readFileSync(join(ws, "tb", "a_agent.svh"), "utf8") === "x"; } catch { return false; } };
+  G.watch.forEach((f) => f(uriOf(yaml))); // the configuration is found
+  await until(() => stale() && G.posts.some((m) => m.type === "status/decorations" && m.genMissing?.includes("agent:a")));
+  send({ v: 1, type: "action/request", action: "generate", args: {} });
+  await until(() => generated() && recorded().length);
+  const before = stale();
+  writeFileSync(yaml, text(5));
+  G.watch.forEach((f) => f(uriOf(yaml)));
+  await until(() => stale()?.length);
+  test("the Generate button, its notification unanswered: the next edit marks the blocks M", () => {
+    assert.ok(generated(), "the generator ran");
+    assert.ok(G.shown.length > 0, "the notification is shown");
+    assert.deepEqual(before ?? [], []);
+    assert.deepEqual(stale(), ["agent:a"]);
   });
 }
 
 console.log(`\ntest-genstate: ${passed} tests passed.`);
-process.exit(0); // the unanswered race timer
+process.exit(0); // the host's watchers and timers
