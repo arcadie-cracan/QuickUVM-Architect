@@ -80,12 +80,12 @@ export function activate(context: vscode.ExtensionContext): void {
     log,
     generateDiags,
     () => resolve.probeGenerator(),
-    (ids) => genState.markGenerated(ids)
+    (ids) => genState.generated(ids)
   );
   const layout = new LayoutStore(log);
   // docs/07 line 1 — the "not generated" star on the verification tree, driven by
   // `quick-uvm manifest` (which elements have no generated code behind them yet).
-  const genState = new GenStateService(log, context.workspaceState);
+  const genState = new GenStateService(log);
   const genDeco = new GenDecorationProvider(
     () => genState.unsaved,
     () => genState.missing,

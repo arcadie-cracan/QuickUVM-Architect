@@ -2772,20 +2772,24 @@ designs — do not reintroduce the name collision.
 - **A coverage collector's badge is its own file's** (`classify`,
   `src/genstate.ts`): the manifest lists `<agent>_cov.svh` under the agent, so
   the collector's box stayed bare next to a "U" agent and read as generated.
-- **Why no edit was ever marked M** (Dec 2026, the validation; two defects, the
-  second found only after the first was "fixed"): "Generate testbench" awaited the
-  "Show Files" notification, which hides by itself and never answers; and the
-  BUTTON called `generator.generate()` while only the COMMAND called
-  `markGenerated`. Nothing waits for a notification's answer now (a question whose
-  answer decides is a modal), and `Generator` records every successful run itself.
-  A gesture has several ways in: test it through the one the user presses —
-  `test:genstate` activates the whole extension over a stub of `vscode` and sends
-  the button's message. **And the state was right while the user saw nothing**: a
-  click on an agent in Verification Hierarchy opens its INSIDE, where no block had a
-  badge; the root and the per-file editor (the file's default one) had none either.
-  `boxGenState` (`src/genstate.ts`) answers for every level, `pushStatus`
-  (`src/extension.ts`) reaches both surfaces. "It does not appear" is first a
-  question of WHERE the user looks: walk it in a real window before a second fix.
+- **"I changed it, I saved it, no badge"** (Dec 2026, the validation; FIVE rounds).
+  Three were defects of the memory behind the M: "Generate testbench" awaited the
+  "Show Files" notification, which hides by itself and never answers; the BUTTON,
+  unlike the command, recorded nothing; and with no record the badge kept silent, on
+  purpose ("never lies") — a bench generated in a terminal, or before the fix, got
+  nothing and nothing said why. The memory is GONE: `quick-uvm status` says which
+  files a generation would change (`changedFiles`, `src/genstate.ts`; its text is
+  locked by scenario 28 of `test:e2e`), asked in the background when the saved
+  configuration, a composed block's or a generated file changes. Do not bring a
+  record back. The fourth was WHERE the user looks: a click on an agent in
+  Verification Hierarchy opens its INSIDE, where no block had a badge; the root and
+  the per-file editor (the file's default one) had none either. `boxGenState` answers
+  for every level, `pushStatus` (`src/extension.ts`) reaches both surfaces, and the
+  header's chip says `M generate` everywhere. Rules: a state that depends on something
+  the user cannot see must say so or not depend on it; "it does not appear" is walked
+  in a real window, by the user's own steps, before the first fix, not after the
+  second; test a gesture through the way the user presses (`test:genstate` activates
+  the whole extension over a stub of `vscode` and sends the button's message).
 - **One signal is one shared PIN, not one `net`** (`forksOf` / `drawForks`,
   `src/webview/schematic.ts`, `test:router`): both view families draw their
   junction dots through it; the verification view had none.

@@ -25,10 +25,9 @@ export class Generator {
     private readonly diagnostics: vscode.DiagnosticCollection,
     /** asks the installed quick-uvm for its version again (`ResolveService`) */
     private readonly reprobe?: () => Promise<void>,
-    /** records that these elements ("all" = the bench) were generated from the
-     *  current configuration. Called HERE, after every successful run: left to the
-     *  callers, the Generate button did not do it, and no edit got its M badge */
-    private readonly record?: (nodeIds: readonly string[] | "all") => Promise<void>
+    /** hears which elements ("all" = the bench) were just generated. Called HERE,
+     *  after every successful run: left to the callers, the Generate button did not */
+    private readonly generated?: (nodeIds: readonly string[] | "all") => Promise<void>
   ) {}
 
   /**
@@ -151,7 +150,7 @@ export class Generator {
     this.setStatus(r.code === 0, r.code, detail);
 
     if (r.code === 0) {
-      await this.record?.("all");
+      await this.generated?.("all");
       // not awaited: a notification that hides by itself never answers
       void vscode.window
         .showInformationMessage(
@@ -224,7 +223,7 @@ export class Generator {
     const detail = this.publishDiagnostics(uri, r.code, r.err);
     this.setStatus(r.code === 0, r.code, detail);
     if (r.code === 0) {
-      await this.record?.([nodeId]);
+      await this.generated?.([nodeId]);
       void vscode.window.showInformationMessage(
         vscode.l10n.t("QuickUVM Architect: generated {0}.", label)
       );

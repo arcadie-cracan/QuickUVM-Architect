@@ -4,7 +4,7 @@
 //
 //   ●  green   unsaved       the mark VS Code puts on a dirty editor tab
 //   U  amber   not generated git's "untracked": it exists, the tool has no record
-//   M  blue    stale         git's "modified": recorded, but changed since
+//   M  blue    stale         git's "modified": a generation would change its files
 //
 // Colour carries it at a glance and the badge is the fallback — in High Contrast
 // themes VS Code flattens decoration colours, and colour alone is unreadable for
@@ -67,7 +67,7 @@ export class GenDecorationProvider implements vscode.FileDecorationProvider {
     if (this.stale().has(elementId)) {
       return {
         badge: "M",
-        tooltip: vscode.l10n.t("Modified — the config changed since Generate Testbench"),
+        tooltip: vscode.l10n.t("Modified — Generate Testbench would change its files"),
         color: new vscode.ThemeColor("charts.blue"),
       };
     }

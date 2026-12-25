@@ -363,7 +363,7 @@
   "{0} has unsaved changes. Generation, the manifest and the U/M badges read the file from disk, so they do not see them yet. Click to save.": "{0} are modificări nesalvate. Generarea, manifestul și insignele U/M citesc fișierul de pe disc, deci nu le văd încă. Click pentru salvare.",
   "QuickUVM Architect: could not resolve the files for this element — see the QuickUVM Architect output channel (needs quick-uvm >= 1.1.0).": "QuickUVM Architect: nu s-au putut rezolva fișierele acestui element — vezi canalul de ieșire QuickUVM Architect (necesită quick-uvm >= 1.1.0).",
   "New — not saved to the configuration yet": "Nou — încă nesalvat în configurație",
-  "Modified — the config changed since Generate Testbench": "Modificat — configul s-a schimbat de la Generate Testbench",
+  "Modified — Generate Testbench would change its files": "Modificat — Generate Testbench i-ar schimba fișierele",
   "Open in the verification view": "Deschide în vederea de verificare",
   "QuickUVM Architect: quick-uvm {0} is installed, and the extension needs {1} or newer. The diagram and the configuration still work; generating a testbench is refused until quick-uvm is upgraded.": "QuickUVM Architect: este instalat quick-uvm {0}, iar extensia are nevoie de {1} sau mai nou. Diagrama și configurația funcționează în continuare; generarea unui testbench este refuzată până la actualizarea quick-uvm.",
   "QuickUVM Architect: quick-uvm {0} is installed, and the extension needs {1} or newer — upgrade quick-uvm, then generate again.": "QuickUVM Architect: este instalat quick-uvm {0}, iar extensia are nevoie de {1} sau mai nou — actualizează quick-uvm, apoi generează din nou.",

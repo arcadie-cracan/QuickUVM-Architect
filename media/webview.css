@@ -1482,6 +1482,15 @@ text.split-sign {
   color: var(--vscode-testing-iconPassed, #2ea043);
 }
 
+/* the badges' own colours (.gen-badge) */
+.gen-chip.gen-behind-M {
+  color: var(--vscode-charts-blue, #3794ff);
+}
+
+.gen-chip.gen-behind-U {
+  color: var(--vscode-list-warningForeground, #cca700);
+}
+
 .gen-chip.gen-fail {
   color: var(--vscode-editorError-foreground, #f14c4c);
 }

@@ -2311,7 +2311,7 @@ function applyGenBadges(): void {
             ? "New — not saved to the configuration yet"
             : kind === "missing"
               ? "Not generated — run Generate Testbench"
-              : "Modified — the config changed since Generate Testbench")
+              : "Modified — Generate Testbench would change its files")
       )
     );
     g.append(badge);
@@ -2323,6 +2323,18 @@ function applyGenBadges(): void {
 function updateGenChip(): void {
   head.querySelector(".gen-chip")?.remove();
   const tgl = head.querySelector(".mode-toggle");
+  // the code is behind: said on EVERY level and in the design views, whatever block
+  // it is about (docs/07) — unless the last run failed, which comes first
+  const behind = genMissing.size ? "U" : genStale.size ? "M" : null;
+  if (tgl && behind && genStatus?.ok !== false) {
+    const chip = h("span", `gen-chip gen-behind-${behind}`, `${behind} generate`);
+    chip.title =
+      behind === "U"
+        ? "Some of the testbench is not generated yet — run Generate Testbench"
+        : "The generated testbench is behind the saved configuration — run Generate Testbench";
+    tgl.prepend(chip);
+    return;
+  }
   if (!tgl || !genStatus) {
     return;
   }
@@ -3061,7 +3073,7 @@ function genStateOf(id: string | null): { text: string; cls: string } | null {
     return { text: "U not generated — run Generate Testbench", cls: "missing" };
   }
   if (genStale.has(id)) {
-    return { text: "M modified — the config changed since Generate Testbench", cls: "stale" };
+    return { text: "M modified — Generate Testbench would change its files", cls: "stale" };
   }
   return { text: "✓ generated from this configuration", cls: "ok" };
 }

@@ -1,7 +1,7 @@
 // Node tests for the pure generation-state detector (src/genstate.ts): the
-// `quick-uvm manifest` element→files map + the files present on disk + the
-// per-element "generated from this config hash" records -> the `missing` (absent)
-// and `stale` (generated from a different config) element-id sets. No DOM, no vscode.
+// `quick-uvm manifest` element→files map + the files present on disk + what
+// `quick-uvm status` says a generation would change -> the `missing` (absent) and
+// `stale` (behind the configuration) element-id sets. No DOM, no vscode.
 //   npm run test:genstate
 
 import assert from "node:assert/strict";
@@ -28,6 +28,7 @@ await esbuild.build({
 });
 const {
   boxGenState,
+  changedFiles,
   ownerToNodeId,
   classify,
   declaredElements,
@@ -77,52 +78,57 @@ test("classify: a missing file -> `missing`; all present & same hash -> generate
     el("scoreboard:sbd", ["c"]),
   ]);
   const present = new Set(["a", "b"]); // c absent
-  const gen = new Map([["agent:cmd", "H1"]]); // generated from the current config
-  const { missing, stale } = classify(m, present, gen, "H1");
+  const { missing, stale } = classify(m, present, new Set());
   assert.deepEqual([...missing], ["sb:sbd"]);
-  assert.equal(stale.size, 0); // agent:cmd present & same hash -> generated
+  assert.equal(stale.size, 0); // agent:cmd present & unchanged -> generated
 });
 
-test("classify: all present but generated from another config hash -> `stale`", () => {
-  const m = manifest([el("agent:cmd", ["a", "b"])]);
-  const present = new Set(["a", "b"]);
-  const { missing, stale } = classify(m, present, new Map([["agent:cmd", "OLD"]]), "H1");
+test("classify: all present, a generation would change one file -> `stale`, that element only", () => {
+  const m = manifest([el("agent:cmd", ["a", "b"]), el("agent:rsp", ["c"])]);
+  const present = new Set(["a", "b", "c"]);
+  const { missing, stale } = classify(m, present, new Set(["b"]));
   assert.equal(missing.size, 0);
   assert.deepEqual([...stale], ["agent:cmd"]);
+  assert.equal(classify(m, present, new Set()).stale.size, 0);
 });
 
-test("classify: regenerating clears `stale` even if no file content changed", () => {
-  // the bug this design fixes: quick-uvm does not rewrite unchanged files, so an
-  // mtime-based check latched `stale` forever. Re-recording the hash clears it.
-  const m = manifest([el("agent:cmd", ["a"])]);
-  const present = new Set(["a"]);
-  assert.deepEqual([...classify(m, present, new Map([["agent:cmd", "OLD"]]), "H1").stale], [
-    "agent:cmd",
-  ]);
-  const after = classify(m, present, new Map([["agent:cmd", "H1"]]), "H1"); // markGenerated
-  assert.equal(after.stale.size, 0);
+test("changedFiles: what the next run would change, not what the user wrote in a marked section", () => {
+  // quick-uvm 1.9.0's own output, one entry per kind of note
+  const out = [
+    "  same_flavor_run.svh",
+    "      - user-modified: body",
+    "      - out-of-band edits to generated region (regen will overwrite)",
+    "  jelly_bean_taster_reference_model.svh",
+    "      - user-modified: prediction_logic",
+    "  tb_top.sv",
+    "      - generated content, never edited (regen will refresh): dut_connections",
+    "  a_driver.svh",
+    "      - user-modified: drive_item",
+    "      - user-modified, and the generated content has changed since (review): drive_item",
+    "  b_cov.svh",
+    "      - ORPHANED (will be LOST): old_section",
+    "  dut.sv",
+    "      - none of QuickUVM's markers: your design, which `generate` leaves as it is",
+    "",
+  ];
+  const want = ["a_driver.svh", "b_cov.svh", "same_flavor_run.svh", "tb_top.sv"];
+  assert.deepEqual([...changedFiles(out.join("\n"))].sort(), want);
+  assert.deepEqual([...changedFiles(out.join("\r\n"))].sort(), want, "a Windows console");
+  assert.equal(changedFiles("  Clean: every file matches the generator (no user edits, no drift).\n").size, 0);
 });
 
-test("classify: no record for an element -> never claimed stale", () => {
-  // generated outside the extension (CLI): we cannot know, so we do not badge it
-  const m = manifest([el("agent:cmd", ["a"])]);
-  const { missing, stale } = classify(m, new Set(["a"]), new Map(), "H1");
-  assert.equal(missing.size, 0);
-  assert.equal(stale.size, 0);
-});
-
-test("classify: aggregate/test owners are ignored even if missing", () => {
-  const m = manifest([el("aggregate", ["x"]), el("test:t1", ["y"])]);
-  const { missing, stale } = classify(m, new Set(), new Map(), "H1"); // both absent
-  assert.equal(missing.size, 0);
-  assert.equal(stale.size, 0);
+test("classify: a file no box owns is the environment's", () => {
+  const m = manifest([el("aggregate", ["pkg.sv"]), el("test:t1", ["t1.svh"]), el("agent:cmd", ["a"])]);
+  const none = classify(m, new Set(), new Set());
+  assert.deepEqual([[...none.missing], [...none.stale]], [["agent:cmd"], []], "nothing generated: said by the elements");
+  assert.deepEqual([...classify(m, new Set(["pkg.sv", "t1.svh", "a"]), new Set(["t1.svh"])).stale], ["env"]);
+  assert.deepEqual([...classify(m, new Set(["pkg.sv", "a"]), new Set()).stale], ["env"], "a test added since");
 });
 
 test("classify: vseqs collapse onto vsqr — missing wins over stale", () => {
   const m = manifest([el("vseq:a", ["a"]), el("vseq:b", ["b"])]);
-  // a is stale (old hash), b is missing -> vsqr should be MISSING, not stale
-  const gen = new Map([["vsqr", "OLD"]]);
-  const { missing, stale } = classify(m, new Set(["a"]), gen, "H1");
+  // a is stale, b is missing -> vsqr should be MISSING, not stale
+  const { missing, stale } = classify(m, new Set(["a"]), new Set(["a"]));
   assert.deepEqual([...missing], ["vsqr"]);
   assert.equal(stale.size, 0);
 });
@@ -169,8 +175,7 @@ test("declaredElements: only what the manifest can ever own (1.4.0 review)", () 
     classify(
       manifest(owners.map((o) => el(o, [o]))),
       new Set(owners),
-      new Map(),
-      "H",
+      new Set(),
       declaredElements(cfg)
     ).unsaved;
   // flat, automatic: the saved, generated bench has no ●
@@ -232,12 +237,11 @@ test("classify: a JUST-ADDED element is UNSAVED, its own state (● green)", () 
   // gets its own badge rather than borrowing the "not generated" one.
   const m = manifest([el("agent:cmd", ["a"])]);
   const present = new Set(["a"]);
-  const gen = new Map([["agent:cmd", "H1"]]);
-  const saved = classify(m, present, gen, "H1");
+  const saved = classify(m, present, new Set());
   assert.equal(saved.unsaved.size, 0);
   assert.equal(saved.missing.size, 0, "the saved state is clean");
 
-  const dirty = classify(m, present, gen, "H1", ["agent:cmd", "vseq:v"]);
+  const dirty = classify(m, present, new Set(), ["agent:cmd", "vseq:v"]);
   assert.deepEqual([...dirty.unsaved], ["vsqr"]);
   assert.equal(dirty.missing.size, 0, "an unsaved element is NOT `missing` as well");
   assert.equal(dirty.stale.size, 0);
@@ -251,28 +255,27 @@ test("classify: a coverage collector has the state of its own file", () => {
     ],
   };
   const all = new Set(["jb_agent.svh", "jb_cov.svh", "vip_agent.svh"]);
-  const of = (present, hash = new Map(), declared = []) => classify(m, present, hash, "h2", declared);
+  const of = (present, changed = [], declared = []) => classify(m, present, new Set(changed), declared);
   assert.deepEqual([...of(new Set()).missing].sort(), ["agent:jb", "agent:vip", "cov:jb"], "nothing generated yet");
   assert.ok(!of(new Set(["jb_cov.svh"])).missing.has("cov:jb"), "its file is there");
-  assert.deepEqual([...of(all, new Map([["agent:jb", "h1"]])).stale].sort(), ["agent:jb", "cov:jb"]);
-  assert.deepEqual([...of(all, new Map([["agent:jb", "h2"]])).stale], []);
-  assert.deepEqual([...of(all, new Map(), ["agent:fresh"]).unsaved].sort(), ["agent:fresh", "cov:fresh"]);
+  assert.deepEqual([...of(all, ["jb_cov.svh"]).stale].sort(), ["agent:jb", "cov:jb"]);
+  assert.deepEqual([...of(all, ["jb_agent.svh"]).stale], ["agent:jb"], "another file of its agent");
+  assert.deepEqual([...of(all, [], ["agent:fresh"]).unsaved].sort(), ["agent:fresh", "cov:fresh"]);
 });
 
 test("classify: precedence is unsaved > missing > stale on a shared node", () => {
   // every vseq collapses onto the single `vsqr` node, so one node can qualify for
   // several states at once; the most urgent must win, or the badge understates it.
   const m = manifest([el("vseq:a", ["a"]), el("vseq:b", ["b"])]);
-  // `a` is stale (old hash), `b` is missing (absent file), and a THIRD vseq is
+  // `a` is stale, `b` is missing (absent file), and a THIRD vseq is
   // declared but unsaved -> vsqr is UNSAVED. The node was already known, so this
   // only works because declarations are matched at OWNER level.
-  const gen = new Map([["vsqr", "OLD"]]);
-  const all = classify(m, new Set(["a"]), gen, "H1", ["vseq:a", "vseq:b", "vseq:c"]);
+  const all = classify(m, new Set(["a"]), new Set(["a"]), ["vseq:a", "vseq:b", "vseq:c"]);
   assert.deepEqual([...all.unsaved], ["vsqr"]);
   assert.equal(all.missing.size, 0);
   assert.equal(all.stale.size, 0);
   // without the declaration it falls back to missing, still ahead of stale
-  const noDecl = classify(m, new Set(["a"]), gen, "H1");
+  const noDecl = classify(m, new Set(["a"]), new Set(["a"]));
   assert.deepEqual([...noDecl.missing], ["vsqr"]);
   assert.equal(noDecl.stale.size, 0);
 });
@@ -361,18 +364,26 @@ test("boxGenState: every level of the diagram shows the state, not only the one 
 });
 
 // The host's side: the whole extension, activated over a stub of `vscode`, driven
-// by the message the "Generate testbench" button of the Actions section sends. Two
-// defects of the validation of Dec 2026, each of which left every later edit without
-// its M badge: the run waited for the answer to a notification that hides by itself,
-// and the button (unlike the command) never recorded what was generated from.
-// `generate` / `manifest` / `resolve` are run by node, as files of the workspace.
+// by the message the "Generate testbench" button of the Actions section sends. The
+// validation of Dec 2026 found, one after the other: a bench whose generation the
+// extension had not seen never got an M; the run waited for the answer to a
+// notification that hides by itself; the button (unlike the command) told nobody.
+// The generator's commands are run by node, as files of the workspace: a "generated"
+// file is a copy of the configuration, and `status` compares the two.
 {
   const ws = mkdtempSync(join(tmpdir(), "quickuvm-genflow-"));
   const yaml = join(ws, "b.quickuvm.yaml");
   const text = (n) => `dut: { name: b }\nagents:\n  - { name: a }\ntests:\n  - { name: t, num_items: ${n} }\n`;
   mkdirSync(join(ws, "tb"));
   writeFileSync(yaml, text(4));
-  writeFileSync(join(ws, "generate"), 'require("fs").writeFileSync("tb/a_agent.svh", "x");');
+  writeFileSync(join(ws, "tb", "a_agent.svh"), text(3)); // generated once, not by this window
+  const fs = 'const fs = require("fs"); const made = "tb/a_agent.svh", cfg = "b.quickuvm.yaml";';
+  writeFileSync(join(ws, "generate"), `${fs} fs.copyFileSync(cfg, made);`);
+  writeFileSync(
+    join(ws, "status"),
+    `${fs} if (fs.readFileSync(made, "utf8") !== fs.readFileSync(cfg, "utf8"))
+      console.log("  a_agent.svh\\n      - out-of-band edits to generated region (regen will overwrite)");`
+  );
   writeFileSync(join(ws, "resolve"), "process.exit(2);");
   writeFileSync(
     join(ws, "manifest"),
@@ -481,13 +492,13 @@ test("boxGenState: every level of the diagram shows the state, not only the one 
   const until = async (ok) => {
     for (let i = 0; i < 100 && !ok(); i++) await new Promise((r) => setTimeout(r, 100));
   };
-  const recorded = () => Object.keys(Object.values(store.get("quickuvm.genHash") ?? {})[0] ?? {});
-  const generated = () => { try { return readFileSync(join(ws, "tb", "a_agent.svh"), "utf8") === "x"; } catch { return false; } };
+  const generated = () => readFileSync(join(ws, "tb", "a_agent.svh"), "utf8") === text(4);
   G.watch.forEach((f) => f(uriOf(yaml))); // the configuration is found
   // the diagram hears of every change of state; the side bar only of the next check
-  await until(() => fileStatus()?.genMissing.includes("agent:a"));
+  await until(() => fileStatus()?.genStale.length);
+  const unseen = fileStatus()?.genStale;
   send({ v: 1, type: "action/request", action: "generate", args: {} });
-  await until(() => generated() && recorded().length && !fileStatus().genMissing.length);
+  await until(() => generated() && !fileStatus().genStale.length);
   const before = fileStatus().genStale;
   writeFileSync(yaml, text(5));
   G.watch.forEach((f) => f(uriOf(yaml)));
@@ -496,6 +507,9 @@ test("boxGenState: every level of the diagram shows the state, not only the one 
   filePosts.length = 0;
   sendFile({ v: 1, type: "ready" });
   const opened = fileStatus();
+  test("a bench generated outside this window: behind the configuration, so M", () => {
+    assert.deepEqual(unseen, ["agent:a"]);
+  });
   test("the Generate button, its notification unanswered: the next edit marks the blocks M", () => {
     assert.ok(generated(), "the generator ran");
     assert.ok(G.shown.length > 0, "the notification is shown");

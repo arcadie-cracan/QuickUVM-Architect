@@ -2,10 +2,12 @@
 // - runs `quick-uvm manifest -c <yaml>` (QuickUVM >= 1.1.0) for the element → files
 //   map, CACHED and re-run only on config change (the file list only changes then);
 // - checks those files' EXISTENCE in-process on every recompute (cheap, no
-//   subprocess) and hashes the config, so both `missing` (absent) and `stale`
-//   (generated from a different config content) are derived by the pure `classify`
-//   (genstate.ts). Staleness needs the hash rather than mtimes because quick-uvm
-//   does not rewrite files whose content is unchanged;
+//   subprocess) -> `missing`;
+// - asks `quick-uvm status` which of them a generation would CHANGE -> `stale`. It is
+//   the generator's own comparison of the disk with the saved configuration, so it
+//   needs no memory of who generated and when. About as slow as the manifest (a
+//   Python start), so it runs only when something it reads has changed: the saved
+//   configuration, a composed block's, or a generated file (`signature`);
 // - recomputes on config change, generate completion, and output-dir file changes
 //   (a debounced watcher, so manual deletes/regens are picked up too).
 
@@ -14,19 +16,16 @@ import * as path from "path";
 import * as vscode from "vscode";
 import { invokeQuickUvm } from "./generate";
 import {
+  changedFiles,
   classify,
   declaredElements,
   ElementStates,
   Manifest,
-  ownerToNodeId,
   primaryFile,
   scopedFilesFor,
 } from "./genstate";
 import { ownedFilesFor } from "./genstate";
 import type { QuvmConfig } from "./quickuvm";
-
-/** workspaceState key holding, per config uri, the element → config-hash records */
-const STORE_KEY = "quickuvm.genHash";
 
 export class GenStateService implements vscode.Disposable {
   private _states: ElementStates = { unsaved: new Set(), missing: new Set(), stale: new Set() };
@@ -38,9 +37,12 @@ export class GenStateService implements vscode.Disposable {
   private outDirAbs: string | undefined;
   private watcher: vscode.FileSystemWatcher | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
-  /** element id → the config hash it was last generated FROM (persisted) */
-  private genHash = new Map<string, string>();
-  private configHash = "";
+  /** the files a generation would change, as `quick-uvm status` last said */
+  private changed: ReadonlySet<string> = new Set();
+  /** what that answer (or the one on its way) was about; "" = ask again */
+  private asked = "";
+  /** the composed blocks' configurations, which `status` reads too */
+  private blocks: vscode.Uri[] = [];
   /** the elements the IN-MEMORY config declares. The manifest is produced from the
    *  file on DISK, so between an edit and its save it does not know about a
    *  just-added component; this is what lets its badge appear immediately. */
@@ -49,10 +51,7 @@ export class GenStateService implements vscode.Disposable {
    *  card's ✓/○ flags come from HERE, not from the manifest's snapshot */
   private present: Set<string> | undefined;
 
-  constructor(
-    private readonly log: vscode.OutputChannel,
-    private readonly memento?: vscode.Memento
-  ) {}
+  constructor(private readonly log: vscode.OutputChannel) {}
 
   get unsaved(): ReadonlySet<string> {
     return this._states.unsaved;
@@ -119,9 +118,14 @@ export class GenStateService implements vscode.Disposable {
     configUri: vscode.Uri | undefined,
     config?: QuvmConfig
   ): Promise<void> {
+    if (configUri?.toString() !== this.config?.toString()) {
+      this.manifest = undefined; // another bench's files say nothing about this one
+      this.changed = new Set();
+      this.asked = "";
+    }
     this.config = configUri;
     this.declared = config ? declaredElements(config) : [];
-    this.restore(); // the per-config generated-from hashes (survive a reload)
+    this.blocks = configUri ? blockUris(configUri, config) : [];
     if (!configUri) {
       this.manifest = undefined;
       this.set({ unsaved: new Set(), missing: new Set(), stale: new Set() });
@@ -133,6 +137,7 @@ export class GenStateService implements vscode.Disposable {
     const cwd = root?.uri.fsPath ?? path.dirname(configUri.fsPath);
     this.outDirAbs = path.isAbsolute(outDir) ? outDir : path.join(cwd, outDir);
     this.retarget(this.outDirAbs);
+    void this.recompute(); // with the list at hand: `status` need not wait for the manifest
 
     // `-o`: without it quick-uvm computes the `exists` flags against its default
     // `tb/` under the cwd, not the extension's output dir (review finding)
@@ -161,8 +166,9 @@ export class GenStateService implements vscode.Disposable {
     await this.recompute();
   }
 
-  /** Re-check the generated files' existence + the config hash against the CACHED
-   *  manifest (no subprocess). Called on generate completion and output-dir changes. */
+  /** Re-check the generated files against the CACHED manifest. Existence is known at
+   *  once; what would change is asked of the generator when it may have moved, and
+   *  drawn when it answers (not awaited: about a second or three). */
   async recompute(): Promise<void> {
     if (!this.manifest || !this.config || !this.outDirAbs) {
       return;
@@ -170,60 +176,87 @@ export class GenStateService implements vscode.Disposable {
     const files = new Set(
       this.manifest.elements.flatMap((e) => e.files.map((f) => f.file))
     );
+    const { config, manifest, outDirAbs } = this;
     const present = new Set<string>();
+    const seen: string[] = [config.toString(), await this.hashOf(config)];
+    for (const u of this.blocks) {
+      seen.push(await this.hashOf(u));
+    }
     for (const f of files) {
-      if (await this.exists(vscode.Uri.file(path.join(this.outDirAbs, f)))) {
+      const stamp = await this.stampOf(vscode.Uri.file(path.join(outDirAbs, f)));
+      if (stamp !== null) {
         present.add(f);
+        seen.push(`${f}:${stamp}`);
       }
     }
+    if (config !== this.config || manifest !== this.manifest) {
+      return; // a newer refresh recomputes with its own
+    }
     this.present = present;
-    this.configHash = await this.hashOf(this.config);
-    this.set(
-      classify(
-        this.manifest,
-        present,
-        this.genHash,
-        this.configHash,
-        this.declared
-      )
+    this.classifyNow();
+    const signature = seen.join("\n");
+    if (signature === this.asked) {
+      return; // answered, or on its way
+    }
+    this.asked = signature;
+    if (!present.size) {
+      this.changed = new Set();
+      return;
+    }
+    void this.askChanged(signature, config, outDirAbs);
+  }
+
+  private async askChanged(signature: string, config: vscode.Uri, outDir: string): Promise<void> {
+    const root = vscode.workspace.workspaceFolders?.[0];
+    const r = await invokeQuickUvm(
+      ["status", "-c", config.fsPath, "-o", outDir],
+      root?.uri.fsPath ?? path.dirname(config.fsPath),
+      vscode.workspace.getConfiguration("quickuvm", root?.uri)
     );
+    if (signature !== this.asked) {
+      return; // the files moved meanwhile: a later question is out
+    }
+    if (r.code !== 0) {
+      this.log.appendLine(`[genstate] quick-uvm status: ${r.err.trim() || `exit ${r.code}`}`);
+      this.asked = ""; // no answer: the next recompute asks again
+    }
+    this.changed = r.code === 0 ? changedFiles(r.out) : new Set();
+    this.classifyNow();
+  }
+
+  private classifyNow(): void {
+    if (this.manifest && this.present) {
+      this.set(classify(this.manifest, this.present, this.changed, this.declared));
+    }
   }
 
   /**
-   * Record that `nodeIds` ("all" = every decoratable element) were just generated
-   * from the CURRENT config, so they stop being reported stale. Content-hash based:
-   * a regeneration whose output is unchanged still clears the flag (quick-uvm does
-   * not rewrite unchanged files, so mtimes cannot express this).
+   * A generation of `nodeIds` ("all" = the bench) has just succeeded: their files are
+   * what the generator writes, so the badges go at once. The question that follows
+   * the new files confirms it.
    */
-  async markGenerated(nodeIds: readonly string[] | "all"): Promise<void> {
-    const hash = (this.configHash = this.config
-      ? await this.hashOf(this.config)
-      : "");
-    const ids =
-      nodeIds === "all"
-        ? [...new Set(
-            (this.manifest?.elements ?? [])
-              .map((e) => ownerToNodeId(e.owner))
-              .filter((x): x is string => x !== null)
-          )]
-        : nodeIds;
-    for (const id of ids) {
-      this.genHash.set(id, hash);
+  async generated(nodeIds: readonly string[] | "all"): Promise<void> {
+    if (nodeIds === "all") {
+      this.changed = new Set();
+    } else {
+      const written = new Set(nodeIds.flatMap((id) => this.scopedFiles(id) ?? []));
+      this.changed = new Set([...this.changed].filter((f) => !written.has(f)));
     }
-    await this.persist();
+    this.asked = ""; // an answer on its way is about the files before
     await this.recompute();
   }
 
-  private async exists(uri: vscode.Uri): Promise<boolean> {
+  /** a file's modification time and size, null when it is not there */
+  private async stampOf(uri: vscode.Uri): Promise<string | null> {
     try {
-      await vscode.workspace.fs.stat(uri);
-      return true;
+      const s = await vscode.workspace.fs.stat(uri);
+      return `${s.mtime}/${s.size}`;
     } catch {
-      return false;
+      return null;
     }
   }
 
-  /** sha1 of the config's bytes — the identity of "what was generated from". */
+  /** sha1 of a configuration's bytes as saved */
   private async hashOf(uri: vscode.Uri): Promise<string> {
     try {
       const bytes = await vscode.workspace.fs.readFile(uri);
@@ -231,22 +264,6 @@ export class GenStateService implements vscode.Disposable {
     } catch {
       return "";
     }
-  }
-
-  /** the recorded hashes survive a reload (else the badge would forget) */
-  private async persist(): Promise<void> {
-    const key = this.config?.toString() ?? "";
-    await this.memento?.update(STORE_KEY, {
-      ...(this.memento.get<Record<string, Record<string, string>>>(STORE_KEY) ?? {}),
-      [key]: Object.fromEntries(this.genHash),
-    });
-  }
-
-  private restore(): void {
-    const key = this.config?.toString() ?? "";
-    const all =
-      this.memento?.get<Record<string, Record<string, string>>>(STORE_KEY) ?? {};
-    this.genHash = new Map(Object.entries(all[key] ?? {}));
   }
 
   private set(next: ElementStates): void {
@@ -288,6 +305,15 @@ export class GenStateService implements vscode.Disposable {
     this.watcher?.dispose();
     this.emitter.dispose();
   }
+}
+
+/** the configurations of the blocks a composition names, beside its own */
+function blockUris(configUri: vscode.Uri, config: QuvmConfig | undefined): vscode.Uri[] {
+  const subs: unknown = config?.subenvs;
+  return (Array.isArray(subs) ? subs : [])
+    .map((s: { config?: unknown } | null) => s?.config)
+    .filter((c): c is string => typeof c === "string" && c !== "")
+    .map((c) => vscode.Uri.file(path.resolve(path.dirname(configUri.fsPath), c)));
 }
 
 function eqSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {

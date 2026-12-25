@@ -61,33 +61,35 @@ export interface ElementStates {
   /** on disk, but with no generated file behind it. Badge U — git's "untracked":
    *  it exists, and the tool has no record of it. */
   missing: Set<string>;
-  /** generated from an OLDER version of the config — the code is behind what the
-   *  config now says. Badge M, git's "modified". */
+  /** a generation would change its files: the code is behind what the config now
+   *  says (or a generated part was edited by hand). Badge M, git's "modified". */
   stale: Set<string>;
 }
 
 /**
  * Classify each decoratable element as `missing` (some owned file absent),
- * `stale` (all present, but generated from a different config content) or
+ * `stale` (all present, but a generation would change one) or
  * up-to-date (in neither set). Missing wins when several owners collapse onto one
  * node (vseq → vsqr).
  *
  * `declared` lists the OWNERS the in-memory config declares (see `declaredElements`).
- * `present` is the set of filenames that exist in the output dir. `generatedHash`
- * maps an element id to the config HASH it was last generated from (recorded by the
- * extension when it generates); `configHash` is the config's current hash.
+ * `present` is the set of filenames that exist in the output dir. `changed` is what
+ * the GENERATOR says a run would change there (`changedFiles`, from `quick-uvm
+ * status`): the files on disk against the files of the saved configuration. Until
+ * Dec 2026 the extension remembered the configuration's hash at each of its own
+ * generations instead, and an element with no record was silently not `stale` — a
+ * bench generated in a terminal, on another computer or before the record existed
+ * never got a badge, and nothing said why (the validation: four rounds of "I
+ * changed it, I saved it, no badge"). It also marked every element for any edit;
+ * this marks the ones whose files change.
  *
- * Staleness is content-based ON PURPOSE. File mtimes cannot express it: quick-uvm
- * deliberately does NOT rewrite a file whose content is unchanged (that is what keeps
- * downstream builds from recompiling), so after a regeneration the mtimes of unchanged
- * files stay old — an mtime heuristic would latch "stale" forever. An element with no
- * recorded hash is NOT claimed stale (we cannot know), so the badge never lies.
+ * The files no box owns (packages, filelists, tests, tb_top) are the ENVIRONMENT's:
+ * the id `env`, so an edit of a test alone is not without a trace.
  */
 export function classify(
   manifest: Manifest,
   present: ReadonlySet<string>,
-  generatedHash: ReadonlyMap<string, string>,
-  configHash: string,
+  changed: ReadonlySet<string>,
   declared: readonly string[] = []
 ): ElementStates {
   const unsaved = new Set<string>();
@@ -99,15 +101,21 @@ export function classify(
   const knownOwners = new Set<string>();
   for (const el of manifest.elements) {
     const nodeId = ownerToNodeId(el.owner);
-    if (nodeId === null) continue;
-    knownOwners.add(el.owner);
     const files = el.files.map((f) => f.file);
+    if (nodeId === null) {
+      // nothing generated at all is every element's own `missing`; a file short in
+      // a bench that exists is one the next run adds
+      if (present.size && files.some((f) => !present.has(f) || changed.has(f))) {
+        stale.add("env");
+      }
+      continue;
+    }
+    knownOwners.add(el.owner);
     if (files.some((f) => !present.has(f))) {
       missing.add(nodeId);
       continue;
     }
-    const was = generatedHash.get(nodeId);
-    if (was !== undefined && was !== configHash) {
+    if (files.some((f) => changed.has(f))) {
       stale.add(nodeId);
     }
   }
@@ -131,11 +139,8 @@ export function classify(
     if (file === undefined) continue; // an agent by reference: no file here
     if (!present.has(file)) {
       missing.add(`cov:${name}`);
-    } else {
-      const was = generatedHash.get(el.owner);
-      if (was !== undefined && was !== configHash) {
-        stale.add(`cov:${name}`);
-      }
+    } else if (changed.has(file)) {
+      stale.add(`cov:${name}`);
     }
   }
   for (const id of [...unsaved]) {
@@ -153,6 +158,29 @@ export function classify(
     stale.delete(id);
   }
   return { unsaved, missing, stale };
+}
+
+/**
+ * The files `quick-uvm status` says the next generation would CHANGE. Its output is
+ * a file name indented by two spaces, then one `- note` per finding. What the user
+ * wrote in a marked section is reported too and is NOT a difference to act on — the
+ * next run keeps it — and neither is the user's own design in the stub's place.
+ */
+export function changedFiles(statusOutput: string): Set<string> {
+  const out = new Set<string>();
+  let file: string | null = null;
+  for (const line of statusOutput.split(/\r?\n/)) {
+    const note = /^\s+- (.*)$/.exec(line);
+    if (!note) {
+      file = /^ {2}(\S.*)$/.exec(line)?.[1].trim() ?? null;
+    } else if (
+      file &&
+      /regen will overwrite|regen will refresh|content has changed since|will be LOST/.test(note[1])
+    ) {
+      out.add(file);
+    }
+  }
+  return out;
 }
 
 export type GenKind = "unsaved" | "missing" | "stale";
