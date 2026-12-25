@@ -101,7 +101,7 @@ confirmation) adds its messages here as well, at implementation time.
   configuration that does not resolve: then no ghost is drawn, never a broken
   diagram.
 - **The header of Properties** (Dec 2026): the panel starts with WHOSE properties
-  it shows — what it is, its name, what tells it apart and where it is ("Agent
+  it shows — its name with what it is as a label beside it, what tells it apart and where it is ("Agent
   jb, active agent, jelly_bean_taster (tb) › Env"; "Testbench jelly_bean_taster"
   with the configuration's path when nothing is selected; a module, an instance,
   a net, the pins by name) — and the header stays in view while the rest scrolls,

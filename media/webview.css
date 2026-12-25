@@ -152,28 +152,38 @@ body.sidebar #actions {
   top: -8px; /* the panel's own padding: a sticky box stops inside it */
   z-index: 1;
   margin: -8px -10px 8px;
+  /* the panel's own indent: the name starts where every row under it does */
   padding: 8px 10px 7px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 8px;
   background: var(--vscode-editor-background);
   border-bottom: 1px solid var(--vscode-panel-border);
-  border-left: 3px solid var(--vscode-focusBorder);
 }
 
 body.sidebar #inspector .subject {
   background: var(--vscode-sideBar-background, var(--vscode-editor-background));
 }
 
+/* what it is, as a label next to its name */
 #inspector .subject-kind {
   font-size: 11px;
-  opacity: 0.8;
+  padding: 1px 7px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--vscode-focusBorder) 18%, transparent);
+  white-space: nowrap;
 }
 
 #inspector .subject-name {
   font-size: 15px;
   font-weight: 600;
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 
 #inspector .subject-more {
+  flex: 0 0 100%;
   opacity: 0.75;
   overflow: hidden;
   text-overflow: ellipsis;

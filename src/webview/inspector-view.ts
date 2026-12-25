@@ -2614,7 +2614,7 @@ function tbMultiEditor(
  *  scrolls — the trees that show the selection may be folded or out of sight. */
 function renderSubject(s: Subject): void {
   const head = h("div", "subject");
-  head.append(h("div", "subject-kind", s.kind), h("div", "subject-name", s.name));
+  head.append(h("div", "subject-name", s.name), h("div", "subject-kind", s.kind));
   for (const line of [s.detail, s.where]) {
     if (line) {
       head.append(h("div", "subject-more", line));
