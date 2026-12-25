@@ -184,8 +184,8 @@ agent `jb`, the enumerations and constraints).
   in same_flavor_run.svh (the "body" section)`.
 - [ ] **A1.6 The nested sequence.** Step 4.3 (`gift_box`, Nested). No count is
   asked. A multi-select QuickPick titled **"Sequence gift_box: the sequences it
-  starts, in this order"** with the placeholder "to start one twice, or in
-  another order, edit Steps in the Properties panel afterwards" lists
+  starts, in this order"** with the placeholder "to repeat or
+  reorder: edit Steps in Properties afterwards" lists
   `one_bean` and `same_flavor_run`, both ticked. Untick `one_bean`, confirm;
   then step 4.4 (the Steps field). The `sequences` listing of step 4 matches,
   and the section header reads **Sequences (3)**, with the line

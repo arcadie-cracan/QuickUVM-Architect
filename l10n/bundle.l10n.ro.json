@@ -278,7 +278,7 @@
   "Sequence {0}: the field it steps": "Secvența {0}: câmpul pe care îl parcurge",
   "QuickUVM Architect: a nested sequence starts other sequences of agent {0}, and it has none yet — add a plain sequence first.": "QuickUVM Architect: o secvență imbricată pornește alte secvențe ale agentului {0}, iar el nu are încă niciuna — adaugă întâi o secvență simplă.",
   "Sequence {0}: the sequences it starts, in this order": "Secvența {0}: secvențele pe care le pornește, în această ordine",
-  "to start one twice, or in another order, edit Steps in the Properties panel afterwards": "ca să pornești una de două ori, sau în altă ordine, editează apoi Steps în panoul Properties",
+  "to repeat or reorder: edit Steps in Properties afterwards": "ca să repeți sau să reordonezi: editează apoi Steps în Properties",
   "New sequence of agent {0}": "Secvență nouă a agentului {0}",
   "Sequence {0}: kind": "Secvența {0}: tipul",
   "Sequence {0}: number of items": "Secvența {0}: numărul de elemente",

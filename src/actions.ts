@@ -2685,7 +2685,7 @@ export class Actions {
           canPickMany: true,
           title: vscode.l10n.t("Sequence {0}: the sequences it starts, in this order", name),
           placeHolder: vscode.l10n.t(
-            "to start one twice, or in another order, edit Steps in the Properties panel afterwards"
+            "to repeat or reorder: edit Steps in Properties afterwards"
           ),
         }
       );
