@@ -577,7 +577,11 @@ window.addEventListener("message", (e: MessageEvent) => {
           "showing the last valid model."
       );
       break;
-    case "view/show":
+    case "view/show": {
+      // the verification view asked for while it is shown (every click in Verification
+      // Hierarchy): what is selected is `tb/navigate`'s to say, right after — an
+      // empty selection reported in between sent the tree back to the level's row
+      const sameTb = state.mode === "tb" && m.mode === "tb" && state.viewId === m.viewId;
       if (m.mode === "tb" || m.viewId.startsWith("tb:")) {
         rememberDesignView(); // the host opens the verification view over a design view
       }
@@ -591,11 +595,14 @@ window.addEventListener("message", (e: MessageEvent) => {
         // verification (TB) view was open: the tb mode is not inherited
         state.mode = "symbol";
       }
-      state.selection.clear();
-      postSelection();
+      if (!sameTb) {
+        state.selection.clear();
+        postSelection();
+      }
       persistState();
       void render(true);
       break;
+    }
     case "select/reveal": {
       state.selection = new Set(m.ids);
       // docs/08 R23 — what a rule hides cannot be selected (nothing on screen
@@ -684,6 +691,9 @@ window.addEventListener("message", (e: MessageEvent) => {
     case "tb/navigate":
       state.tbFocus = m.focus;
       state.selection = new Set(m.select ? [m.select] : []);
+      // said back, as `select/reveal` does: the last thing the host heard may be
+      // `view/show`'s empty selection, and it passes it on to the side bar
+      postSelection();
       if (state.mode === "tb") {
         void render(true);
       }

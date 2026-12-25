@@ -2797,6 +2797,13 @@ designs — do not reintroduce the name collision.
 - **`validNodeKeys` answers for every view a user can arrange**: a leaf's inside
   view (ports only) has no schematic scene, and each model load moved its placed
   ports to the orphans (seen in the user's sidecar, no gesture reported it).
+- **A message that SETS the diagram's selection says it back** (`postSelection`, in
+  `select/reveal` and `tb/navigate`): the host passes what the diagram reports on to
+  the side bar, and the LAST report wins. A click on `taste_sb` in Verification
+  Hierarchy sent `view/show` (selection cleared, reported empty), then `tb/navigate`
+  (selected, not reported): lit in the diagram, "testbench" in Properties, for every
+  component row since the tree exists. Only a real window shows it — the harness has
+  no host.
 - **A wire carries the `data-id` of the component it leaves from** (its net:
   `agent:jb` on the `ap` wire). A pass over `[data-id]` that decorates BLOCKS
   must leave out `[data-edge]` — the "U" badge of `jb` was drawn a second time at
