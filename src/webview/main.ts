@@ -26,6 +26,8 @@ import {
   tbDeleteTarget,
   tbRenameTarget,
 } from "./inspector-view";
+import { actionList, type ActionInput } from "./actionlist";
+import { renderActions } from "./actions-view";
 import { multiGroups } from "../inspector";
 import { SV_KEYWORDS } from "../heuristics";
 import type { State } from "./state";
@@ -437,6 +439,9 @@ function selectPins(names: string[]): void {
  */
 function renderInspectorHere(): void {
   renderNodeTools(); // docs/08 R1: a (de)selection changes which node gets the "+" strip
+  if (actionsPanel) {
+    renderActions({ root: actionsPanel, ...actionInput(), postAction, vscode });
+  }
   if (!inspector) {
     return;
   }
@@ -451,6 +456,12 @@ function renderInspectorHere(): void {
   // nothing selected). An empty 250px column is exactly the space the diagram wanted
   // back, so it collapses rather than sitting there blank.
   inspector.hidden = inspector.childElementCount === 0;
+}
+
+/** what the Actions list is computed from — the side bar's section, the harness's
+ *  copy of it and the action palette ask the same question (`actionlist.ts`) */
+function actionInput(): ActionInput {
+  return { state, tbScene: currentTbScene, scene: currentScene, pins: currentPins, netOfPin };
 }
 
 /** the inspector's render context for `root` — the panel's aside, or a
@@ -4951,7 +4962,7 @@ function nodeToolsFor(id: string): NodeTool[] {
     return [];
   }
   // a composition's top wires no collector (the host would refuse it): the
-  // tool is not drawn there — the Properties panel says why
+  // tool is not drawn there — the Actions section says why
   const coverage = compositionForbids(state.config, "coverage") === null;
   const scoreboard = vipForbids(state.config, "analysis.scoreboards") === null;
   if (n.kind === "tbagent") {
@@ -6793,7 +6804,7 @@ function openFind(): void {
 // actions that are LEGAL right now, recent ones first (GLSP's command palette,
 // Figma's quick actions): the selected element's own actions (the context
 // menu's items, the "+" tools, the inline widgets' steps, the generation card),
-// the Properties panel's enabled buttons (rendered into a detached element so
+// the side bar's Actions list, the Properties panel's enabled buttons (rendered into a detached element so
 // the enabling rules stay in ONE place — the panel's), the applicable proposals
 // of the assistance strip, and the view/config commands. Every row runs exactly
 // what its surface would (the same host action, the same confirmations); the
@@ -6821,7 +6832,7 @@ function inspectorButtons(): { group: string; label: string; run: () => void }[]
     return [];
   }
   const out: { group: string; label: string; run: () => void }[] = [];
-  let group = "Actions";
+  let group = "Properties";
   root.querySelectorAll<HTMLElement>("h3, .sec-head, button.btn").forEach((el) => {
     if (el.tagName === "H3") {
       group = el.textContent?.trim() || group;
@@ -6862,7 +6873,7 @@ function paletteItems(): PaletteItem[] {
       }
     }
     if (state.mode === "tb") {
-      // the "+" tools are NOT added: the panel's add buttons below carry the
+      // the "+" tools are NOT added: the Actions rows below carry the
       // same preselected actions ("Scoreboard from cmd") — one row per action
       const node = currentTbScene?.nodes.find((n) => n.id === selId);
       for (const w of node?.widgets ?? []) {
@@ -6953,6 +6964,13 @@ function paletteItems(): PaletteItem[] {
           );
         }
       }
+    }
+  }
+  // the side bar's Actions section: the rows that can be pressed now
+  const actions = actionList(actionInput());
+  for (const r of [...actions.available, actions.generate]) {
+    if (!r.blocked) {
+      add("Actions", r.label, () => postAction(r.action, r.args));
     }
   }
   for (const b of inspectorButtons()) {
@@ -7816,6 +7834,8 @@ window.addEventListener("blur", () => {
 // ------------------------------------------------------------- inspector
 
 const inspector = document.getElementById("inspector") as HTMLElement;
+/** the harness only, like `#inspector`: in VS Code it is a section of the side bar */
+const actionsPanel = document.getElementById("actions");
 
 function postAction(action: ActionKind, args: Record<string, unknown>): void {
   post({

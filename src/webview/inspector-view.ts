@@ -27,7 +27,6 @@ import {
   isBenchScope,
   multiGroups,
   portRows,
-  rtlActionTarget,
   scoreboardRows,
   type FieldInfo,
   type OtherField,
@@ -53,10 +52,10 @@ import {
   clockDomainUsers,
   vipForbids,
   LATENCY_NEEDS_MONITOR,
-  vseqForbids,
   scoreboardNodeIds,
 } from "../quickuvm";
 import type { Instance } from "../model";
+import { selectedNet } from "./actionlist";
 import type { SchematicScene } from "./scene";
 import { canCollapse, type TbScene } from "./tbscene";
 import type { State } from "./state";
@@ -2606,7 +2605,8 @@ function tbMultiEditor(
   }
 }
 
-/** The side inspector: configuration, DUT, agents, coverage, actions.
+/** The side inspector: configuration, DUT, agents, coverage, the selection's own
+ *  editors. What can be DONE with it is the Actions view's (`actionlist.ts`).
  *  Without own state: everything is derived from the model + overlay (invariant 2). */
 export function renderInspector(c: InspectorCtx): void {
   ctx = c;
@@ -2639,50 +2639,6 @@ export function renderInspector(c: InspectorCtx): void {
   const inst = ctx.state.viewId ? ctx.findInstance(ctx.state.viewId) : undefined;
   const ov = ctx.state.overlay;
   const matches = Boolean(ov && inst && ov.dut === inst.module);
-  const sel = [...ctx.state.selection];
-  const selNames = sel.map((s) => s.replace(/^<port>\./, ""));
-  // the selectable pins for the agent gestures: the symbol's pins OR
-  // the boundary flags from the schematic view — the ports of the view's module,
-  // with the same stable IDs `<port>.x` (the restriction to the symbol was
-  // a phase 2 legacy, not a design decision)
-  const byName = new Map<string, { name: string; iface: boolean }>(
-    ctx.pins.map((p) => [p.name, p])
-  );
-  if (ctx.state.mode === "schematic" && ctx.scene) {
-    for (const b of ctx.scene.boundary) {
-      byName.set(b.name, b);
-    }
-  }
-  const selPins = selNames
-    .map((n) => byName.get(n))
-    .filter((p): p is { name: string; iface: boolean } => Boolean(p));
-  // the pins of a CHILD BLOCK from the schematic = the ports of that block's module:
-  // the agent gesture targets the block's config (the recursive flow, docs/03).
-  // Conditions: no boundary pin in the selection and all pins of the same
-  // instance (the folds are excluded — they have no single target instance)
-  let childAgent:
-    | { viewId: string; pins: { port: string; iface: boolean }[] }
-    | null = null;
-  if (ctx.state.mode === "schematic" && ctx.scene && selPins.length === 0) {
-    const owners = new Set<string>();
-    const pins: { port: string; iface: boolean }[] = [];
-    for (const id of sel) {
-      for (const n of ctx.scene.nodes) {
-        const p = n.pins.find((sp) => sp.id === id);
-        if (p) {
-          owners.add(n.instPath ?? `fold:${n.id}`);
-          if (n.kind === "instance" && n.instPath) {
-            pins.push({ port: p.port, iface: p.iface });
-          }
-        }
-      }
-    }
-    const owner = [...owners];
-    if (pins.length > 0 && owner.length === 1 && !owner[0].startsWith("fold:")) {
-      childAgent = { viewId: owner[0], pins };
-    }
-  }
-  const roles = matches && ov ? ov.roles : {};
 
   ctx.root.append(
     h("h3", "", "QuickUVM configuration"),
@@ -2757,8 +2713,6 @@ export function renderInspector(c: InspectorCtx): void {
     if (multi) {
       tbMultiEditor(selNodes, multiGroups(ctx.state.config, selNodes));
     }
-    // the selected agent preloads the source of the add gestures (docs/05)
-    const selAgent = selNode?.kind === "tbagent" ? selNode.label : undefined;
     if (selNode) {
       ctx.root.append(
         h("h3", "", "Component"),
@@ -2893,44 +2847,6 @@ export function renderInspector(c: InspectorCtx): void {
         button("Flip horizontal (H)", true, () => ctx.onFlip(selB.id, "h"), true)
       );
     }
-    // the add palette (slice 2, docs/05): the connections are not free
-    // edges in QuickUVM — source/monitor are fields, so "add" creates the
-    // component ALREADY connected (the selected agent preloads the source)
-    const hasAgents = Boolean(ctx.state.config?.agents?.length);
-    const hasActive = Boolean(
-      ctx.state.config?.agents?.some((a) => a.active !== false)
-    );
-    const noCoverage = compositionForbids(ctx.state.config, "coverage");
-    const noVseq = vseqForbids(ctx.state.config) ?? vipForbids(ctx.state.config, "virtual_sequences");
-    const noSb = vipForbids(ctx.state.config, "analysis.scoreboards");
-    ctx.root.append(h("h3", "", "Add component"));
-    ctx.root.append(
-      button(
-        selAgent ? `Coverage for ${selAgent}` : "Coverage collector",
-        hasAgents && !noCoverage,
-        () => ctx.postAction("addCoverage", selAgent ? { agent: selAgent } : {}),
-        true,
-        noCoverage ?? undefined
-      ),
-      button(
-        selAgent ? `Scoreboard from ${selAgent}` : "Scoreboard",
-        hasAgents && !noSb,
-        () => ctx.postAction("addScoreboard", selAgent ? { source: selAgent } : {}),
-        true,
-        noSb ?? undefined
-      ),
-      button("Virtual sequence", hasActive && !noVseq,
-        () => ctx.postAction("addVirtualSequence", {}), true, noVseq ?? undefined),
-      // docs/07 P5 — consume an agent BY REFERENCE from a generated VIP (F2'):
-      // its source is never regenerated, the VIP's filelist is chained instead
-      button("VIP agent (by reference)…", true,
-        () => ctx.postAction("addVipAgent", {}), true)
-    );
-    compositionNote("Coverage collector", noCoverage);
-    compositionNote("Scoreboard", noSb);
-    if (noVseq) {
-      ctx.root.append(h("div", "note", `Virtual sequence: ${noVseq}`));
-    }
     // The bench-level sections belong to the BENCH, not to a component, so they show
     // only in bench scope — no component selected, which is exactly what selecting the
     // verification tree's root node produces (its selectId is null). Previously they
@@ -2938,26 +2854,12 @@ export function renderInspector(c: InspectorCtx): void {
     if (ctx.state.config && isBenchScope(multi ? "multi" : selNode?.kind)) {
       tbBenchSettings(ctx.state.config);
     }
-    ctx.root.append(h("h3", "", "Actions"));
-    ctx.root.append(
-      button("Generate testbench", Boolean(ov?.dut), () =>
-        ctx.postAction("generate", {})
-      )
-    );
     return;
   }
 
   if (ctx.state.mode === "schematic" && ctx.state.model && ctx.state.viewId) {
-    const nets = ctx.state.model.views[ctx.state.viewId]?.nets ?? [];
-    // the net is selected through the wire/label (data-id = the net's name), BUT also
-    // from a pin/flag: on a selection of ONE pin we derive its net, so that
-    // the wire/label toggle is discoverable from any endpoint (observation at
-    // validation — B1)
-    let selNet = nets.find((n) => ctx.state.selection.has(n.name));
-    if (!selNet && ctx.state.selection.size === 1) {
-      const nm = ctx.netOfPin([...ctx.state.selection][0]);
-      selNet = nm ? nets.find((n) => n.name === nm) : undefined;
-    }
+    // through its wire or label, or through the one pin / flag selected on it
+    const selNet = selectedNet(ctx);
     if (selNet) {
       const ov = ctx.sidecar?.views?.[ctx.state.viewId ?? ""]?.nets?.[selNet.name];
       const effective = ov?.render ?? selNet.render;
@@ -2989,22 +2891,6 @@ export function renderInspector(c: InspectorCtx): void {
           button("Reset route", true, () => reset(selNet.name), true)
         );
       }
-      // whitebox probe (K2, slice 3): the XMR path and the width are derived from the model
-      // on the host (src/probe.ts) — the webview sends only (viewId, net). The host
-      // refuses with a reason if the net is not probeable (unpacked, interface, subsystem
-      // bench, port already mapped to an agent).
-      // `ov` is shadowed here by the net override: the DUT is taken from the overlay
-      const noProbe = compositionForbids(ctx.state.config, "probe");
-      ctx.root.append(
-        button(
-          "Create probe",
-          Boolean(ctx.state.overlay?.dut) && !noProbe,
-          () => ctx.postAction("createProbe", { net: selNet.name }),
-          true,
-          noProbe ?? "set the DUT first — a probe path is relative to the DUT instance"
-        )
-      );
-      compositionNote("Probe", noProbe);
     }
   }
 
@@ -3048,99 +2934,4 @@ export function renderInspector(c: InspectorCtx): void {
       }
     }
   }
-
-  ctx.root.append(h("h3", "", "Actions"));
-  // the blocks selected in the schematic view (instances and folds, not interfaces):
-  // the target of the "Create subenv" action (docs/03)
-  const selBlocks =
-    ctx.state.mode === "schematic" && ctx.scene
-      ? ctx.scene.nodes.filter(
-          (n) => ctx.state.selection.has(n.id) && n.kind !== "iface"
-        )
-      : [];
-  // the agent gesture: the boundary/symbol pins target the view's module;
-  // the pins of a child block target the block's module (explicit viewId in
-  // args); the DUT mismatch is resolved on the host, in the flow — the buttons no
-  // longer sit dead on the non-DUT views
-  const agentPins = selPins.length
-    ? selPins.map((p) => ({ port: p.name, iface: p.iface }))
-    : childAgent?.pins ?? [];
-  const agentView = selPins.length ? ctx.state.viewId : childAgent?.viewId;
-  const agentArgs = (extra: Record<string, unknown>) => ({
-    viewId: agentView,
-    ...extra,
-  });
-  const selectable = agentPins.filter((p) => !p.iface);
-  const ifaceSel =
-    agentPins.length === 1 && agentPins[0].iface ? agentPins[0] : undefined;
-  // the actions on pins receive ONLY the resolved pins — in the schematic, the selection
-  // can also contain blocks/folds, which are not ports of the DUT
-  const pinIds = agentPins.map((p) => `<port>.${p.port}`);
-  const allIgnored =
-    selPins.length > 0 && selPins.every((p) => roles[p.name] === "ignored");
-  // the module these two are about: the ONE block selected in the schematic,
-  // else the view's own (`rtlActionTarget`). It travels in `args.viewId`, like
-  // the agent gestures on a child block — the host must not guess it
-  const dutTarget = rtlActionTarget(
-    ctx.state.viewId, ctx.state.mode, ctx.scene?.nodes, ctx.state.selection
-  );
-  const dutInst = dutTarget ? ctx.findInstance(dutTarget) : undefined;
-  ctx.root.append(
-    button("Set as DUT", Boolean(dutInst), () =>
-      ctx.postAction("setDut", { viewId: dutTarget })
-    ),
-    // docs/08 R24 — a whole bench for this module from a template; the host
-    // shows what each template would create (and refuses to overwrite a config)
-    button("New testbench…", Boolean(dutInst), () =>
-      ctx.postAction("newTestbench", { viewId: dutTarget })
-    ),
-    button(
-      `Agent from selection${selectable.length ? ` (${selectable.length})` : ""}`,
-      selectable.length > 0,
-      () => ctx.postAction("createAgentFromPins", agentArgs({ pins: pinIds }))
-    ),
-    button("Agent from interface", Boolean(ifaceSel), () =>
-      ctx.postAction("createAgentFromIface", agentArgs({ port: ifaceSel?.port }))
-    ),
-    button(
-      `Create subenv${selBlocks.length ? ` (${selBlocks.length})` : ""}`,
-      // the DUT mismatch is resolved IN the flow (a config dedicated to the block,
-      // docs/03) — the button no longer sits dead on the non-DUT views
-      selBlocks.length > 0,
-      () => ctx.postAction("createSubenv", { nodes: selBlocks.map((n) => n.id) })
-    ),
-    // slice 3: composes the CURRENT block + its siblings into the immediate parent bench
-    // (createSubenv initiated from the child). Only when the view has a parent (is not
-    // a top module); the host computes the parent + the direct child blocks
-    button(
-      "Compose into parent bench",
-      Boolean(
-        ctx.state.model && ctx.state.viewId && !ctx.state.model.tops.includes(ctx.state.viewId)
-      ),
-      () => ctx.postAction("composeIntoParent", {}),
-      true,
-      "open a non-top block — it gets composed into its immediate parent bench"
-    ),
-    // the derived composition (slice 3): writes `connections` from the inter-block nets
-    // of this subsystem. Only on the DUT's OWN view (`matches`) — on
-    // other views it makes no sense; the host also validates that it has subenvs
-    button(
-      "Wire connections from design",
-      matches,
-      () => ctx.postAction("wireConnections", {}),
-      true,
-      "open the schematic of the subsystem DUT — connections are derived for the composed blocks"
-    ),
-    allIgnored
-      ? button("Un-ignore selection", true,
-          () => ctx.postAction("unignorePort",
-            { pins: selPins.map((p) => `<port>.${p.name}`) }), true)
-      : button("Ignore selection", matches && selPins.length > 0 && ctx.state.config?.kind !== "vip",
-          () => ctx.postAction("ignorePort",
-            { pins: selPins.map((p) => `<port>.${p.name}`) }), true,
-          ctx.state.config?.kind === "vip" ? "a VIP connects no DUT: waive the port in the consuming bench" : undefined),
-    button("Generate testbench", Boolean(ov?.dut), () =>
-      ctx.postAction("generate", {})
-    )
-  );
 }

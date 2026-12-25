@@ -41,8 +41,8 @@ agents the exercise needs.
 > YAML the gestures below write — taken by `npm run shots`
 > (`scripts/capture-shots.mjs`), not drawings. They are not captures of a VS
 > Code window: there is no activity bar, no tree and no QuickPick in them, and
-> the **Properties** panel is shown to the left of the diagram, where the side
-> bar is.
+> the **Actions** and **Properties** sections are shown to the left of the
+> diagram, where the side bar is.
 
 ---
 
@@ -55,8 +55,12 @@ window opens on the `examples-yapp/` folder, with `quickuvm.top = yapp_buffer`
 preset.
 
 In the new window, open the **QuickUVM Architect** side bar (its icon in the
-activity bar). It has four sections: **Design Hierarchy**, **Verification
-Hierarchy**, **Signals** (collapsed) and **Properties**.
+activity bar). It has five sections: **Design Hierarchy**, **Verification
+Hierarchy**, **Signals** (collapsed), **Actions** and **Properties**.
+
+> **Actions holds the buttons.** At the top, what can be done now with what is
+> selected; under **Currently unavailable**, the rest, each with what it is
+> waiting for; at the bottom edge, always, **"Generate testbench"**.
 
 > **Properties is the ONLY inspector.** The diagram has no inspector column of
 > its own; it takes the whole width of the editor. Wherever a step below says
@@ -73,8 +77,7 @@ Hierarchy**, **Signals** (collapsed) and **Properties**.
    as flags around an empty interior, the header saying "ports only": the
    module instantiates nothing, so there is no interconnect to draw. The
    steps below work there too; the figures show the symbol.)
-2. In the **Properties** panel of the side bar, in the configuration section,
-   press **"Set as DUT"**. The extension:
+2. In the **Actions** section of the side bar, press **"Set as DUT"**. The extension:
    - proposes the clock (`clk`) and the reset (`rst_n`, active-low — the `_n`
      suffix) heuristically, for you to confirm;
    - creates a `yapp_buffer.quickuvm.yaml` file next to the design.
@@ -105,12 +108,12 @@ Hierarchy**, **Signals** (collapsed) and **Properties**.
 1. On the symbol of `yapp_buffer`, **select** the pins of the command
    stream: `in_data`, `in_addr`, `in_valid` and the handshake `in_ready` (click
    each pin with Ctrl held, or drag a lasso over them).
-2. The inspector shows **"Agent from selection (4)"** — press it.
+2. Actions offers **"Agent from selection (4)"** — press it.
 3. Name it **`cmd`**. The extension inverts the perspective (docs/03): the DUT's
    **input** ports become what the agent **drives** (`in_data`, `in_addr`,
    `in_valid`), and `in_ready` (a DUT output) becomes what it **samples**.
 
-![The four command pins selected on the symbol — in_data, in_addr, in_valid and in_ready highlighted — and the Properties panel offering "Agent from selection (4)".](tutorial-shots/yapp-buffer/02-select-cmd-pins.png)
+![The four command pins selected on the symbol — in_data, in_addr, in_valid and in_ready highlighted — and the Actions section offering "Agent from selection (4)".](tutorial-shots/yapp-buffer/02-select-cmd-pins.png)
 
 The pins of `cmd` now take the agent's colour.
 
@@ -161,8 +164,8 @@ of the agents.
 
 ## 5. A two-stream scoreboard (`cmd` vs `rsp`)
 
-At the **Env** level (or from the inspector's "Add component" section), press
-**"Scoreboard"**. Answer the QuickPicks:
+With nothing selected in the verification view, press **"Add scoreboard"** in
+Actions. Answer the QuickPicks:
 
 1. **Source** (the stimulus stream) → `cmd`.
 2. **Monitor** (the observed stream, A2 two-stream) → `rsp`.
@@ -202,13 +205,13 @@ It is already there: step 5 kept the collector quick-uvm had inferred on `cmd`
 — `coverage: [ cmd ]` in the YAML, a solid `cmd_cov` box in the Env.
 ✔️ *"a coverage collector"*
 
-Do **not** press "Coverage collector" now unless you want a second one: `rsp`
+Do **not** press "Add coverage collector" now unless you want a second one: `rsp`
 is the only agent left without a collector, so the gesture adds it there
 without asking, and the configuration no longer matches the listing in step 9.
 (On a bench that already declares `analysis:` — every bench from here on —
-"Coverage collector" simply adds the one you pick.)
+"Add coverage collector" simply adds the one you pick.)
 
-*(Optional)* **"Virtual sequence"** → coordinates `cmd` (the active agent) — a
+*(Optional)* **"Add virtual sequence"** → coordinates `cmd` (the active agent) — a
 sequential `smoke`.
 
 ![Inside the Env after steps 5 and 6: the cmd and rsp agents, the pkt_sb scoreboard fed by both analysis ports, the cmd_cov collector on cmd, the virtual sequencer, and the two interface flags.](tutorial-shots/yapp-buffer/05-env.png)
@@ -234,8 +237,8 @@ None of this touches the YAML text. ✔️ *"re-arranged entirely on the diagram
 
 ## 8. Generate the testbench
 
-Press **"Generate testbench"** — the ▷ button in the title bar of the
-**Properties** panel, the button in the panel's body, or the command from the
+Press **"Generate testbench"** — the button at the bottom of the
+**Actions** section, the ▷ in the section's title bar, or the command from the
 palette. (NOT in the diagram's header: what is there is only the *status chip*
 of the last generate.) The extension runs `quick-uvm generate` (falling back to
 `python -c` when `quick-uvm` is not on the PATH) and writes the testbench into

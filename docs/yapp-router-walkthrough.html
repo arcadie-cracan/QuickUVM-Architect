@@ -352,7 +352,7 @@
       <div class="sub">select pins → Create Agent from Selection</div>
     </div>
     <div class="body">
-      <p>Rubber-band or <kbd>Ctrl</kbd>-click to select the data ports — the three inputs (<code>in_valid</code>, <code>in_addr</code>, <code>in_data</code>) and all six outputs — then, in the <b>Properties</b> panel, press <span class="menu">Agent from selection (9)</span>. Name it <b>pkt</b>. The count in the button label is your check that all nine pins are selected and <code>clk</code>/<code>rst_n</code> are not.</p>
+      <p>Rubber-band or <kbd>Ctrl</kbd>-click to select the data ports — the three inputs (<code>in_valid</code>, <code>in_addr</code>, <code>in_data</code>) and all six outputs — then, in the <b>Actions</b> section of the side bar, press <span class="menu">Agent from selection (9)</span>. Name it <b>pkt</b>. The count in the button label is your check that all nine pins are selected and <code>clk</code>/<code>rst_n</code> are not.</p>
       <p><kbd>Ctrl</kbd> <b>toggles</b>, for the rubber band as well as for a click: sweep over something already selected and it comes out. So the quickest route here is one band over everything, then <kbd>Ctrl</kbd>-click <code>clk</code> and <code>rst_n</code> back off.</p>
       <div class="ui">
         <div class="cap"><span class="dot"></span>Schematic — selection<span class="live">live capture</span></div>
@@ -406,12 +406,12 @@
     <div class="lead">
       <div class="num">05</div>
       <h2>Add the scoreboard and coverage</h2>
-      <div class="sub">Add component → Scoreboard · Coverage</div>
+      <div class="sub">Actions → Add scoreboard · Add coverage collector</div>
     </div>
     <div class="body">
-      <p>With nothing selected, the Properties panel shows the bench-level <b>Add component</b> palette. Add <b>both</b> — the reason they are a pair is below, and it is not obvious:</p>
-      <div class="do"><span class="arrow">▸</span><p class="txt"><span class="menu">Scoreboard</span> → a single-stream scoreboard <code>sbd</code>. With one agent there is nothing to choose, so the only prompt is the name, already filled in as <code>sbd</code> — press Enter. Its source is <code>pkt</code>; there is no separate monitor agent because this one agent already sees inputs and outputs together.</p></div>
-      <div class="do"><span class="arrow">▸</span><p class="txt"><span class="menu">Coverage collector</span> → no prompt at all, for the same reason. You get a collector with a coverpoint on <code>in_addr</code>; being an enum field it auto-bins one bin per destination, so closure means “we exercised P0, P1, P2 <em>and</em> DROP”.</p></div>
+      <p>With nothing selected in the verification view, the <b>Actions</b> section offers the components a bench can have. Add <b>both</b> — the reason they are a pair is below, and it is not obvious:</p>
+      <div class="do"><span class="arrow">▸</span><p class="txt"><span class="menu">Add scoreboard</span> → a single-stream scoreboard <code>sbd</code>. With one agent there is nothing to choose, so the only prompt is the name, already filled in as <code>sbd</code> — press Enter. Its source is <code>pkt</code>; there is no separate monitor agent because this one agent already sees inputs and outputs together.</p></div>
+      <div class="do"><span class="arrow">▸</span><p class="txt"><span class="menu">Add coverage collector</span> → no prompt at all, for the same reason. You get a collector with a coverpoint on <code>in_addr</code>; being an enum field it auto-bins one bin per destination, so closure means “we exercised P0, P1, P2 <em>and</em> DROP”.</p></div>
       <div class="note">
         <div class="h">Why both, when you would have had both for free</div>
         <p>Omit <code>analysis:</code> entirely and QuickUVM wires <em>one scoreboard and one coverage collector</em> to the first agent by itself. The block is <b>presence-switched</b>: writing it at all replaces that default with exactly what you list. So adding the scoreboard is what <em>removes</em> the collector you already had — which is why the second gesture is not optional here.</p>
@@ -419,8 +419,8 @@
         <p>Two newer generator features make this visible rather than something you have to know. A declared <code>analysis:</code> with scoreboards but no coverage now raises <code>UNCOVERED_AGENT</code> at elaboration — writing <code>coverage: []</code> means “measure nothing” deliberately and stays quiet. And <code>quick-uvm resolve -c &lt;yaml&gt;</code> prints the effective topology with every entry marked <code>declared</code> or <code>inferred</code>, so you can see what a config really produces without generating it. Both postdate quick-uvm 1.1.0; run <code>quick-uvm --help</code> to see whether your build has <code>resolve</code>.</p>
       </div>
       <div class="ui narrow">
-        <div class="cap"><span class="dot"></span>Properties — bench<span class="live">live capture</span></div>
-        <img class="shotimg" alt="The real QuickUVM Architect Properties panel for the yapp bench, nothing selected: the Add component palette (Coverage collector, Scoreboard, Virtual sequence, VIP agent by reference), the register-model and regression sections, and the blue Generate testbench button." src="tutorial-shots/1-properties-panel.png">
+        <div class="cap"><span class="dot"></span>Actions and Properties — bench<span class="live">live capture</span></div>
+        <img class="shotimg" alt="The real QuickUVM Architect side bar for the yapp bench, nothing selected: the Actions section (add a coverage collector, a scoreboard, a virtual sequence, a VIP agent by reference; the blue Generate testbench button) and, under it, Properties with the register-model and regression sections." src="tutorial-shots/1-properties-panel.png">
       </div>
       <div class="note">
         <div class="h">Single-stream ≠ no check</div>
@@ -485,7 +485,7 @@
       <div class="sub">Generate Testbench</div>
     </div>
     <div class="body">
-      <p>Hit <span class="menu">Generate Testbench</span> (the ▷ on the Properties title bar, or the command palette). QuickUVM writes the full environment — 23 files — into <code>tb/</code>, the <code>quickuvm.outputDir</code> setting.</p>
+      <p>Hit <span class="menu">Generate Testbench</span> (the button of the Actions section, the ▷ on its title bar, or the command palette). QuickUVM writes the full environment — 23 files — into <code>tb/</code>, the <code>quickuvm.outputDir</code> setting.</p>
       <div class="do"><span class="arrow">▸</span><p class="txt"><b>Point <code>quickuvm.outputDir</code> at your generated folder.</b> It is not just a destination — the extension <i>excludes</i> it from the SystemVerilog source glob. The generated tree contains a <b>DUT stub</b>: a second module with your DUT's name, ports declared outputs-first. If the folder stays in the glob, the symbol shows the stub's interface instead of your RTL, and the generated UVM sources make the parse fail on <code>uvm_pkg</code>. (The copy shipped in <code>QuickUVM/examples/yapp</code> generates into <code>gen/</code>, so its workspace sets <code>outputDir</code> to <code>gen</code>.)</p></div>
       <div class="ui">
         <div class="cap"><span class="dot"></span>tb/<span class="side">23 created</span></div>

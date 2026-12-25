@@ -502,7 +502,7 @@ Nothing of what quick-uvm 1.4.0+ removed is checked here. The `boundary-clock-un
 - Run `python -m pip show quick-uvm`. It must say `Version: 1.9.0` or later. An older generator is refused by "Generate testbench".
 - Launch **"Run the extension (candy 2: jelly_bean_taster_subsystem) -> docs/tutorial-candy-lovers-2-subsystem.md"**. Every step of this part runs in that window. The design is `jelly_bean_taster_subsystem`: two clocked `jelly_bean_taster` blocks, `u_taster1` and `u_taster2`.
 - `examples-candy/subsystem/` must hold no `*.quickuvm.yaml` and no `tb/` (both are git-ignored).
-- The configuration's editing controls (Width, Replicas, Mode, Layout, Auto vseq, the Tests rows, "Create subenv"…) are in the **Properties** view of the side bar, and they follow the diagram **panel**. Open the verification view from *Verification Hierarchy*, not from the file's own diagram editor.
+- The configuration's editing controls (Width, Replicas, Mode, Layout, Auto vseq, the Tests rows, …) are in the **Properties** view of the side bar and the buttons ("Create subenv"…) in the **Actions** view above it; both follow the diagram **panel**. Open the verification view from *Verification Hierarchy*, not from the file's own diagram editor.
 - To read or edit the YAML, use the **"Open Configuration as Text"** button in the title bar of the file's diagram editor.
 - The commands below write the configuration with **LF** line endings. A CRLF copy (the r24 setup's plain extraction produces one on a Windows checkout) used to make every gesture rewrite the whole file; that is fixed (the document's header), so either works now. Before running a command that writes the file, make sure the file is saved in VS Code.
 
@@ -532,7 +532,7 @@ This writes the tutorial bench exactly as part 2 of "Candy Lovers" ends:
 - [ ] **B1.1 Create subenv names everything at once.**
   1. In *Design Hierarchy*, click `jelly_bean_taster_subsystem` to open its schematic.
   2. Ctrl+click the two blocks `u_taster1` and `u_taster2`.
-  3. In Properties, press **"Create subenv (2)"**.
+  3. In Actions, press **"Create subenv (2)"**.
 
   An error message appears at once, with no QuickPick first:
   `QuickUVM Architect: QuickUVM generates no composition (subenvs) on a bench with coverage on jb1, jb2 (a composition's top wires no collector: coverage belongs to the blocks); the single-stream scoreboard "taste1_sb" (a composition's scoreboard compares two streams: give it a monitor); the single-stream scoreboard "taste2_sb" (a composition's scoreboard compares two streams: give it a monitor)`
@@ -545,9 +545,9 @@ This writes the tutorial bench exactly as part 2 of "Candy Lovers" ends:
   The same error appears, word for word, and nothing is created.
 - [ ] **B1.3 Nothing to wire yet.**
   1. Go back to the schematic of `jelly_bean_taster_subsystem`.
-  2. With nothing selected, press **"Wire connections from design"**.
+  2. With nothing selected, open **Currently unavailable** in Actions.
 
-  An information message says `QuickUVM Architect: compose blocks as subenvs first (Create subenv).`
+  "Wire connections from design" is listed there, with `compose the blocks first (Create subenv)`.
 
 ### B2. The C predictor's walls, from outside the scoreboard (#89, D31)
 
@@ -710,8 +710,8 @@ The choices are disabled and the value a control already shows is not. Each reas
   - **Resets**: only `no reset port on the DUT`, with no button.
   - **Identity**: in Layout, "Flat (one tb package)" is disabled.
     `` `subenvs` require the packaged layout (each child block is a reusable env package) ``
-  - **Add component**: "Coverage collector" is disabled.
-    `Coverage collector: not on a composition (a bench with subenvs) — a composition's top wires no collector: coverage belongs to the blocks`
+  - **Actions**: "Add coverage collector" is under **Currently unavailable**.
+    `not on a composition (a bench with subenvs) — a composition's top wires no collector: coverage belongs to the blocks`
 - [ ] **B6.2 An agent** (select `jb1`):
   - In the Mode select, "Responder (answers the DUT)" is disabled.
     `Responder: not on a composition (a bench with subenvs) — a responder belongs to a block's configuration`
@@ -720,7 +720,7 @@ The choices are disabled and the value a control already shows is not. Each reas
 - [ ] **B6.3 The canvas.**
   - The selected `jb1` box offers only **"+ scoreboard"**, not "+ coverage".
   - Drag from `jb1`'s analysis port into empty canvas. The menu offers "Scoreboard fed by jb1" and no "Coverage on jb1".
-- [ ] **B6.4 The Scoreboard flow.** Press "+ scoreboard", or Properties › "Scoreboard from jb1".
+- [ ] **B6.4 The Scoreboard flow.** Press "+ scoreboard", or Actions › "Add scoreboard from jb1".
   1. The monitor QuickPick opens. Title: "Scoreboard — compare the prediction from “jb1” AGAINST?". Placeholder: "the agent whose observed stream is compared (a composition's scoreboard has two streams)".
   2. Check the items:
      - There is **no** "None — single-stream" item.
@@ -738,19 +738,19 @@ The choices are disabled and the value a control already shows is not. Each reas
     `C is not available here: a two-stream scoreboard predicts in SystemVerilog (the C bridge handles one transaction type)`
   - The `sbd` box draws no `match` / `latency` pills.
 - [ ] **B6.6 What is no longer walled** (gone since quick-uvm 1.4.0):
-  - "Virtual sequence" and "VIP agent (by reference)…" under Add component are **enabled**.
+  - "Add virtual sequence" and "Add VIP agent (by reference)…" are among the **available** actions.
   - In **Tests**, each test's Vseq row offers `— none —`, `recipe_vseq` and `jelly_bean_taster_subsystem_vseq`. The Sequence row offers `jb1.two_beans` and `jb2.three_beans`, all enabled.
   - Above them is the note:
     `Vseq / Sequence: on a composition a test that names its own virtual sequence or sequence runs only that — the composed blocks get no stimulus; `jelly_bean_taster_subsystem_vseq` is what runs them`
   - Auto vseq "Off" and Auto mode "Sequential" are enabled.
 - [ ] **B6.7 The matrix.** Press Ctrl+Space and choose **"Matrix: agents × scoreboards / coverage"**. In the table:
-  - The `covered` cells of `jb1` and `jb2` are disabled. Their tooltip is the coverage reason of B6.1, without the "Coverage collector: " label.
+  - The `covered` cells of `jb1` and `jb2` are disabled. Their tooltip is the coverage reason of B6.1, word for word.
   - The block rows' `covered` cells say "a composed block's coverage belongs to its own configuration".
   - `jb2`'s **monitor** cell (on) is disabled:
     `not on a composition (a bench with subenvs) — a composition's scoreboard compares two streams: give it a monitor (click another agent to move the monitor)`
   - There is **no** "Read-only: implicit mode…" note. Before B6.4 this top had no `analysis:` key, and the matrix opened then (try it before B6.4) shows the same: the composition's reasons on the `covered` cells, not implicit mode's.
-- [ ] **B6.8 Create probe.** In the subsystem's schematic, click the `jb1_taste` wire. In the **Net** section, "Create probe" is disabled.
-  `Probe: not on a composition (a bench with subenvs) — a probe's path is relative to one DUT, and a composition has one per block: probe the block's own configuration`
+- [ ] **B6.8 Create probe.** In the subsystem's schematic, click the `jb1_taste` wire. In Actions, "Create probe" is under **Currently unavailable**.
+  `not on a composition (a bench with subenvs) — a probe's path is relative to one DUT, and a composition has one per block: probe the block's own configuration`
 
 ### B7. "Set as DUT" on the composed top (#90)
 
@@ -910,8 +910,8 @@ Launch **"Run the extension (tutorial: yapp_buffer) -> docs/tutorial-yapp-buffer
 
 - [ ] **C1.2 (optional) The unknown set is asked about, with its reason.** Add
   one line at the end of the YAML by hand: `foo: 1` (do not fix anything else).
-  Architect itself reports nothing for it. Press **"Coverage collector"** (the
-  inspector's *Add component* section at the Env level) → the QuickPick
+  Architect itself reports nothing for it. Press **"Add coverage collector"** (in
+  Actions, nothing selected) → the QuickPick
   "Coverage collector — which agent's transactions?" lists `cmd` and `rsp`;
   pick **`rsp`**. The status bar shows "QuickUVM Architect: asking quick-uvm
   what this bench infers…" for about a second, then a **modal** warning:
@@ -932,7 +932,7 @@ Launch **"Run the extension (tutorial: yapp_buffer) -> docs/tutorial-yapp-buffer
   it should say more.)*
 
 - [ ] **C1.3 (optional) A first coverage on the OTHER agent keeps both.**
-  Press **"Coverage collector"**, pick **`rsp`**. No modal this time. The YAML
+  Press **"Add coverage collector"**, pick **`rsp`**. No modal this time. The YAML
   gains at the end:
 
   ```yaml
@@ -948,7 +948,7 @@ Launch **"Run the extension (tutorial: yapp_buffer) -> docs/tutorial-yapp-buffer
   is new. **Undo** (Ctrl+Z in the YAML: one undo step removes all four lines).
 
 - [ ] **C1.4 (optional) A scoreboard on another source keeps the inferred one
-  beside it.** Press **"Scoreboard"**: Source → `rsp`; Monitor → **"None —
+  beside it.** Press **"Add scoreboard"**: Source → `rsp`; Monitor → **"None —
   single-stream"**. The name box ("Scoreboard name") proposes **`sbd2`** (the
   kept `sbd` has the name). Accept it. The YAML gains:
 
@@ -967,7 +967,7 @@ Launch **"Run the extension (tutorial: yapp_buffer) -> docs/tutorial-yapp-buffer
   written FIRST.) **Undo.**
 
 - [ ] **C1.5 Step 5: the scoreboard replaces `sbd` and keeps the collector.**
-  Now do the tutorial's step 5 exactly: **"Scoreboard"** → Source `cmd` (both
+  Now do the tutorial's step 5 exactly: **"Add scoreboard"** → Source `cmd` (both
   agents are described "active agent — drives + monitors") → Monitor `rsp`
   (the list also offers "None — single-stream") → "Out of order (keyed pool — a
   reordering DUT)" → Match key `out_addr` → the name box proposes **`sbd`**
@@ -988,7 +988,7 @@ Launch **"Run the extension (tutorial: yapp_buffer) -> docs/tutorial-yapp-buffer
     before you save). Problems stays empty.
 
 - [ ] **C1.6 Step 6: "Coverage collector" adds `rsp` without asking.** Press
-  **"Coverage collector"**: no QuickPick (only `rsp` is left), no modal, no
+  **"Add coverage collector"**: no QuickPick (only `rsp` is left), no modal, no
   message. The last line becomes `  coverage: [ cmd, rsp ]` and an `rsp_cov`
   box appears. **Undo** — the file must be the listing again for C2–C4. Save.
 
@@ -1013,7 +1013,7 @@ each step, put the listing's four lines back (Ctrl+Z or paste).
   - No dashed boxes in the Env.
 
 - [ ] **C2.2 "Coverage collector" writes a mapping over it.** Still with
-  `analysis: ""`: **"Coverage collector"** → the QuickPick offers `cmd` and
+  `analysis: ""`: **"Add coverage collector"** → the QuickPick offers `cmd` and
   `rsp` → pick `cmd`. No modal, no "kept …" message (quick-uvm infers nothing
   from a file it refuses). The line becomes:
 
@@ -1027,7 +1027,7 @@ each step, put the listing's four lines back (Ctrl+Z or paste).
 - [ ] **C2.3 `analysis: []`, then "Scoreboard".** Type `analysis: []`.
   Problems: the same error with "is an empty list ([]), not a mapping"; the Env
   badge says "analysis: is an empty list ([]), not a mapping — …". Press
-  **"Scoreboard"** → `cmd` → `rsp` → "In order (FIFO pair)" → name `sbd`
+  **"Add scoreboard"** → `cmd` → `rsp` → "In order (FIFO pair)" → name `sbd`
   (the default). The line becomes:
 
   ```yaml
@@ -1181,11 +1181,11 @@ monitor with one wire at each tip, and `ap` on the east (its wire arrives at its
 
 ---
 
-### C5. The Properties side bar's actions know their view (#83) — `examples/`
+### C5. The side bar's actions know their view (#83) — `examples/`
 
 Launch **"Run the extension (examples/: demo_top regression design)"** (with
 no `*.quickuvm.yaml` in `examples/`). Every button below is pressed in the
-**Properties** section of the side bar, never in the tree's context menu. Before
+**Actions** section of the side bar, never in the tree's context menu. Before
 the fix, each of them answered "QuickUVM Architect: open the symbol view of an
 instance first." (Create probe: "QuickUVM Architect: select a net in the
 schematic view first."; Compose into parent: nothing at all). "Set as DUT" from
@@ -1232,7 +1232,7 @@ the side bar was already confirmed; C5.4 checks the *target*.
 
 - [ ] **C5.5 "Create probe".** Double-click `u_soc` → its schematic. Click the
   wire of net **`sum`** (from `u_add`'s `dout` to the `sum` flag): Properties
-  shows the Net section. Press **"Create probe"** → an input box "Probe name"
+  shows the Net section. In Actions, press **"Create probe"** → an input box "Probe name"
   with the value `sum` and the prompt "XMR path, relative to the DUT instance:
   sum" (no width box: 8 bits are derived). Enter → the QuickPick "Probe:
   functional coverage" with "Observe only", "Also collect functional coverage",
@@ -1242,9 +1242,8 @@ the side bar was already confirmed; C5.4 checks the *target*.
   schematic, press **"Compose into parent bench"** → a warning:
   "QuickUVM Architect: the parent bench "demo_top" has only 1 composable
   block(s) — a subsystem needs at least 2 subenvs."
-- [ ] **C5.7 "Wire connections from design" before any subenv.** Press it
-  (enabled: the DUT `soc_top` is this view's module) → "QuickUVM Architect:
-  compose blocks as subenvs first (Create subenv)."
+- [ ] **C5.7 "Wire connections from design" before any subenv.** It is under
+  **Currently unavailable**: "compose the blocks first (Create subenv)".
 - [ ] **C5.8 "Create subenv".** Ctrl+click **`u_add`** and **`u_inv`** → the
   button reads **"Create subenv (2)"**; press it → the QuickPick "Create
   subenvs in soc_top", both checked: `u_add` "adder → adder.quickuvm.yaml" and
@@ -1276,7 +1275,7 @@ the side bar was already confirmed; C5.4 checks the *target*.
   `inverter.quickuvm.yaml` exist with `dut: {name: …, clock: clk, reset: "",
   combinational: true}`. The active configuration is still `soc_top` (the
   verification view draws two `sub:` boxes). "Create probe" on a net is now
-  disabled, with the note "Probe: not on a composition (a bench with subenvs) —
+  under **Currently unavailable**, with "not on a composition (a bench with subenvs) —
   a probe's path is relative to one DUT, and a composition has one per block:
   probe the block's own configuration".
 - [ ] **C5.9 "Wire connections from design" on the composition.** Back in
@@ -1473,8 +1472,8 @@ Continue in the same window.
 
   Problems shows nothing for it.
 - [ ] **D3.2 `takes-none`.** Open the verification view (**Open Verification
-  View**, or a click in *Verification Hierarchy*). In **Properties → Add
-  component** press **VIP agent (by reference)…**. The open dialog is titled
+  View**, or a click in *Verification Hierarchy*). In **Actions**
+  press **Add VIP agent (by reference)…**. The open dialog is titled
   "Consume a VIP agent", its button is "Use VIP" and its filter "QuickUVM VIP
   manifest". Pick `examples\tb\vip\norst\iovip.qvip`. No agent QuickPick (the
   manifest ships one agent), and an error notification:
@@ -1512,7 +1511,7 @@ Continue in the same window.
 - [ ] **D3.5 The name comes first.** Press the button again and pick the same
   `rst` manifest: a warning "QuickUVM Architect: this bench already has an
   agent named io." — and nothing else.
-- [ ] **D3.6 It generates.** **Properties → Actions → Generate testbench**. A
+- [ ] **D3.6 It generates.** **Actions → Generate testbench**. A
   modal asks "QuickUVM Architect: 4 unmapped ports (din, sum, inv, ch_out).
   Generate anyway?" (an agent by reference claims no pin of the design) →
   **Generate**. The file is saved, the Output channel shows `16 created, 0
@@ -1531,7 +1530,7 @@ Continue in the same window.
   ```
 
   Open the schematic of `u_soc` (click it in *Design Hierarchy*), click the
-  block **`u_add`**, and press **Create subenv (1)** in Properties. An error
+  block **`u_add`**, and press **Create subenv (1)** in Actions. An error
   notification, before any block list or file:
 
   > QuickUVM Architect: the VIP agent io takes a reset (rst_n), and the VIP's
@@ -1570,7 +1569,7 @@ dut:
 ```
 
 - [ ] **D3.8 `needs-reset`.** Run the block above; Problems stays empty.
-  Then **VIP agent (by reference)…** → `examples\tb\vip\rst\iovip.qvip`:
+  Then **Add VIP agent (by reference)…** → `examples\tb\vip\rst\iovip.qvip`:
 
   > QuickUVM Architect: the VIP agent io takes a reset (rst_n), and this bench
   > has no top-driven reset to connect to it — the port would float and every
@@ -1706,7 +1705,7 @@ analysis:
   the re-post itself cannot be seen.
 - [ ] **D5.3 The rest still works.** Problems still shows nothing for
   `soc_top.quickuvm.yaml`, the verification view still draws `io` and `sbd`,
-  and **VIP agent (by reference)…** with the `norst` manifest still answers
+  and **Add VIP agent (by reference)…** with the `norst` manifest still answers
   D3.5's "already has an agent named io".
 - [ ] **D5.4 "Generate testbench" is refused.** Note the modification time of
   `examples\tb\tb_top.sv` (`(Get-Item examples\tb\tb_top.sv).LastWriteTime`),

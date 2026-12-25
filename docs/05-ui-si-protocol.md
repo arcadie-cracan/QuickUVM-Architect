@@ -100,10 +100,24 @@ confirmation) adds its messages here as well, at implementation time.
   for its own uri). Absent (or `null`) on an older quick-uvm or for a
   configuration that does not resolve: then no ghost is drawn, never a broken
   diagram.
+- **The Actions section of the side bar** (Dec 2026, decision D35): what can be
+  DONE is a section of its own, between Signals and Properties; Properties says
+  what the selection IS and edits it. `actionList` (`src/webview/actionlist.ts`,
+  pure, `test:actionlist`) computes the rows from the state both sections mirror:
+  the ones that can be pressed now (those about the selection first, one of them
+  as the main button when there is an obvious next step), the ones that cannot,
+  folded under "Currently unavailable (N)", each with what it is waiting for, and
+  "Generate testbench", always at the bottom edge. The action palette lists the
+  same rows. A row sends the `action/request` its button always sent. What
+  belongs to one row or one entry of the configuration ("Add sequence…",
+  "Delete agent…", ⟲) stays in Properties, next to what it changes. Both sections
+  are one bundle (`dist/properties.js`; the page's element, `#actions` or
+  `#inspector`, says which is drawn) and get the same messages; the snapshot sent
+  at `ready` includes the selection, because a section can be opened after the
+  pins were selected. No protocol change.
 - **Editing — adding** (slice 2, Jul 2026): in QuickUVM the connections are
   NOT free edges — `source`/`monitor` are fields, so "add" creates the
-  component already connected. The "Add component" palette in the inspector
-  (the selected agent preloads the source) sends `action/request` with
+  component already connected. The "Add …" rows of the Actions section (the selected agent preloads the source) sends `action/request` with
   `addScoreboard {source?}`, `addCoverage {agent?}`, `addVirtualSequence`;
   the host completes it through QuickPicks (source/monitor/match, agent, mode +
   agents) and applies the yamlops mutation (`addScoreboard`/`addCoverage`/
@@ -464,6 +478,7 @@ confirmation) adds its messages here as well, at implementation time.
   palette, Figma's quick actions): the selected element's own actions (the
   context menu's items — `tbMenuItems` / `rtlMenuItemsFor`, the ONE list behind
   both surfaces —, the R1 "+" tools, the R13 widgets' steps, the R15 card), the
+  Actions section's available rows (`actionList`), the
   Properties panel's ENABLED buttons (the panel is rendered into a detached
   element with every section open — `InspectorCtx.allOpen` — and its `button.btn`
   rows are collected under their heading, so the enabling rules stay in one
@@ -842,7 +857,7 @@ confirmation) adds its messages here as well, at implementation time.
   detail is R18's collapse-to-header).
 - **"New Testbench…" templates** (docs/08 R24, Nov 2026): the command
   `quickuvm.newTestbench` — the Design Hierarchy's title bar and row menu, the
-  "New testbench…" button of the Properties panel (the `newTestbench {viewId}`
+  "New testbench…" button of the Actions section (the `newTestbench {viewId}`
   action, so the palette has it too) — builds a whole bench for a module from
   one of three starting points. Each is a FOLD of the existing text mutations
   over the skeleton of a new configuration (`src/templates.ts`, pure,
@@ -1000,7 +1015,7 @@ confirmation) adds its messages here as well, at implementation time.
   simulator-independent part); a run without coverage cannot be told from
   another bench's; a hand-edited generated file is not "stale".
 - **The whitebox probe** (slice 3, K2, Jul 2026): a **net** is selected in the
-  schematic view → the "Create probe" button in the Net section sends
+  schematic view → "Create probe" in Actions sends
   `createProbe {net}` (`viewId` is injected by `postAction`). The webview
   computes NOTHING: the XMR path (relative to the DUT instance) and the width
   are derived on the host from the model, in the **pure** module `src/probe.ts`
@@ -1112,11 +1127,11 @@ confirmation) adds its messages here as well, at implementation time.
    `setTestField`, `setTestSequence`, `addVipAgent`, `setBenchField`).
    **The panel does not offer them** (`compositionForbids` in
    `src/quickuvm.ts`, the same reasons as the refusal): on a composition the
-   Properties panel disables "Coverage collector", "Add register model…",
+   Actions section lists "Add coverage collector" and "Create probe" as currently
+   unavailable, and the Properties panel disables "Add register model…",
    "Add regression", "Add clock domain…" / "Add reset domain…", the agent's
    **Responder** mode and **Replicas** field, the scoreboard's "None
-   (single-stream)", "Out of order", **Max latency** and window rows, and
-   "Create probe" — each with the reason in a note under the row (a tooltip is
+   (single-stream)", "Out of order", **Max latency** and window rows — each with the reason in a note under the row (a tooltip is
    not shown on every disabled control). A choice is disabled, never the
    value a control already shows: a hand-written composition that has an
    out-of-order scoreboard or a responder keeps the way back. Elsewhere: the
@@ -1124,10 +1139,10 @@ confirmation) adds its messages here as well, at implementation time.
    a scoreboard's `match` / `latency` pills are drawn only where they show
    such a value, the matrix editor's cells for a new collector and for
    clearing a monitor are disabled with the reason, the palette lists what
-   the panel enables, and "Scoreboard" asks for the monitor without "None" and
+   the two sections enable, and "Add scoreboard" asks for the monitor without "None" and
    without the comparison strategy. `kind: vip` was already disabled by the
-   Identity section's own rule (`kindBlockers`). "Virtual sequence", "VIP
-   agent (by reference)…" and a test's **Vseq** / **Sequence** / **Auto
+   Identity section's own rule (`kindBlockers`). "Add virtual sequence",
+   "Add VIP agent (by reference)…" and a test's **Vseq** / **Sequence** / **Auto
    vseq** / **Auto mode** choices are offered on a composition (quick-uvm
    1.4.0 renders them); the panel says what a test's own sequence means there
    (`compositionStimulusNote`), offers `<top>_vseq` in the Vseq row, and

@@ -183,7 +183,7 @@ door** (the original's posts 24, 29 and 30).
 
 ## 4. The scoreboard
 
-At the **Env** level, **"Scoreboard"** → name **`taste_sb`**. As in part 1, the
+At the **Env** level, **"Add scoreboard"** → name **`taste_sb`**. As in part 1, the
 gesture also declares the coverage collector QuickUVM had inferred on `bus` (and
 the strip that offers to "Write analysis" is left alone).
 

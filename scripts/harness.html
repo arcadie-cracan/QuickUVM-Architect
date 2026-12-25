@@ -45,10 +45,41 @@
     --vscode-terminal-ansiMagenta: #d670d6;
   }
   /* figure captures (scripts/capture-shots.mjs): `?only=canvas` — the diagram
-     webview as the editor shows it (no inspector column); `?only=inspector` —
-     the Properties panel alone, as the side bar shows it; `?side=left` — the
-     panel on the left of the diagram, where the side bar is */
-  body.only-canvas #inspector { display: none; }
+     webview as the editor shows it (no side column); `?only=inspector` — the
+     Properties section alone, as the side bar shows it; `?only=side` — Actions
+     and Properties, one under the other; `?side=left` — the two on the left of
+     the diagram, where the side bar is */
+  #side {
+    width: 250px;
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    border-left: 1px solid var(--vscode-panel-border);
+  }
+  /* the section titles VS Code draws */
+  .side-title {
+    flex: none;
+    padding: 4px 10px;
+    font-size: 11px;
+    font-weight: 700;
+    border-top: 1px solid var(--vscode-panel-border);
+  }
+  .side-title:first-child { border-top: none; }
+  #side #actions, #side #inspector { width: auto; border-left: none; }
+  #side #actions { flex: none; max-height: 55%; padding-top: 2px; }
+  #side #inspector { flex: 1 1 auto; min-height: 0; padding-top: 2px; }
+  body.only-canvas #side { display: none; }
+  body.only-side #head,
+  body.only-side #canvas,
+  body.only-side #assist,
+  body.only-side #banner,
+  body.only-side #empty { display: none !important; }
+  body.only-side #main { display: block; }
+  body.only-side #side { width: 100%; display: block; border-left: none; }
+  body.only-side #actions { max-height: none; }
+  body.only-inspector #actions,
+  body.only-inspector .side-title { display: none; }
   body.only-inspector #head,
   body.only-inspector #canvas,
   body.only-inspector #assist,
@@ -56,12 +87,12 @@
   body.only-inspector #empty { display: none !important; }
   /* the side bar's own structure: the panel is the page (propertiesview.ts) */
   body.only-inspector #main { display: block; }
-  body.only-inspector #inspector { width: 100%; border-left: none; }
+  body.only-inspector #side { width: 100%; display: block; border-left: none; }
   /* `?minimap=0` — a figure leaves the overview navigator out: in a printed
      page it navigates nothing and covers a corner of the drawing */
   body.no-minimap #minimap { display: none; }
   body.side-left #main { flex-direction: row-reverse; }
-  body.side-left #inspector {
+  body.side-left #side {
     width: 300px;
     border-left: none;
     border-right: 1px solid var(--vscode-panel-border);
@@ -74,7 +105,12 @@
 <div id="assist" hidden></div>
 <div id="main">
   <svg id="canvas" xmlns="http://www.w3.org/2000/svg"></svg>
-  <aside id="inspector"></aside>
+  <div id="side">
+    <div class="side-title">Actions</div>
+    <div id="actions"></div>
+    <div class="side-title">Properties</div>
+    <aside id="inspector"></aside>
+  </div>
 </div>
 <div id="empty">Select an instance from the "Hierarchy" view.</div>
 <script>

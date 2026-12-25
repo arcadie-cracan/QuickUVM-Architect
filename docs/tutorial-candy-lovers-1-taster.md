@@ -62,7 +62,7 @@ yummy. The colour and the sugar change nothing — they exist to be covered.
 > with a real `svmodel` run of the fixture and with the YAML of the step they
 > illustrate (`npm run shots`). They are not captures of a VS Code window: the
 > activity bar, the trees and the QuickPicks are not in them, and the
-> **Properties** panel is shown where the side bar is.
+> **Actions** and **Properties** sections are shown where the side bar is.
 
 ---
 
@@ -74,8 +74,11 @@ whose name starts with **"Run the extension (candy 1: jelly_bean_taster)"** in
 **Run and Debug** and press F5. A new window opens on `examples-candy/taster/`, with
 `quickuvm.top = jelly_bean_taster` preset.
 
-Open the **QuickUVM Architect** side bar. Wherever a step says "Properties", it
-means the **Properties** section of that side bar — the only inspector.
+Open the **QuickUVM Architect** side bar. Two of its sections do the work:
+**Actions** holds the buttons for what can be done now with what is selected, and
+**Properties** shows and edits the selection itself. A button a step asks for
+that is not there is under **Currently unavailable**, at the end of Actions, with
+what it is waiting for.
 
 ---
 
@@ -88,7 +91,7 @@ means the **Properties** section of that side bar — the only inspector.
    `jelly_bean_taster` under it shows the same module from the inside — its
    ports as flags around an empty interior. The steps below work there too; the
    figures show the symbol.)
-2. In Properties, press **"Set as DUT"**. A list titled **"Set as DUT:
+2. In Actions, press **"Set as DUT"**. A list titled **"Set as DUT:
    jelly_bean_taster"** opens at the top of the window with what the extension
    proposes — the clock (`clk`) and the reset (`rst_n`, active low) — already
    ticked. Press Enter to confirm.
@@ -126,7 +129,7 @@ file whole.
    `flavor`, `color`, `sugar_free`, `sour`, `taste`. (The agent's ports are
    written in the order of the selection; another order gives the same agent
    with its ports listed differently.)
-2. Properties now offers **"Agent from selection (5)"**. Press it and name the
+2. Actions now offers **"Agent from selection (5)"**. Press it and name the
    agent **`jb`**.
 
 The ports keep the DUT's directions: the four `inputs` of the taster are what
@@ -296,8 +299,8 @@ agent, and the diagram draws what will be generated. A strip above the canvas
 offers to write the two into the YAML as they are ("Write analysis"); leave it —
 the gesture below does that and names the scoreboard.
 
-In Properties, under **Add component**, press **"Scoreboard"** (it reads
-"Scoreboard from jb" while the agent is selected). There is one agent, so the
+In Actions, press **"Add scoreboard"** (it reads "Add scoreboard from jb" while
+the agent is selected). There is one agent, so the
 only question is the name: **`taste_sb`**.
 
 <!-- listing: scoreboard -->
@@ -413,7 +416,7 @@ this series.
 
 ## 8. Generate the testbench
 
-Press **"Generate testbench"** in Properties (the ▷ button in its title bar does
+Press **"Generate testbench"** in Actions (the ▷ button in its title bar does
 the same). The extension runs `quick-uvm generate` and writes the testbench into
 `tb/`.
 

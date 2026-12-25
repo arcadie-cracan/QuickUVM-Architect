@@ -140,6 +140,7 @@ npm run test:minimap     # the minimap math (fitting, U = M ∘ V⁻¹, jump)
 npm run test:locmap      # editor->diagram cross-probing: loc->target + target->ids
 npm run test:status      # the status decorations: findings->decorations + decorations->ids
 npm run test:navfind     # keyboard navigation (docs/08 R5): view history, Ctrl+F ranking, up-level, fit bounds; level of detail (R6): hysteresis, title fit
+npm run test:actionlist  # the side bar's Actions section (D35): what can be pressed with a selection, what cannot and why, what each row sends
 npm run test:textedit    # the MINIMAL edit between two YAML texts + the span to highlight (docs/08 R4)
 npm run test:yamlmap     # YAML caret -> TB element and element -> YAML span (docs/08 R4)
 npm run test:wiring      # the temporary-wire rules (docs/08 R10/R11): origins, legality, drop outcomes
@@ -2699,6 +2700,23 @@ designs — do not reintroduce the name collision.
   uses it or refuses it — keep such a rule one function and one finding, so
   that turning it round is small.
 
+- **The side bar's Actions section (D35, Dec 2026)**: `actionList`
+  (`src/webview/actionlist.ts`, pure, `test:actionlist`) is the ONE list of what
+  can be done with a selection — the section draws it, the palette (R17) lists
+  it; do not put such a button back into `inspector-view.ts`, or the palette
+  offers it twice and the reasons diverge. Every row that cannot be pressed has a
+  REASON that says what to do first (the suite refuses an empty one). Properties
+  keeps what belongs to one row or one entry (⟲, "Add sequence…", "Delete …",
+  Flip, Open). Both sections are one bundle and one provider class
+  (`SidebarViewProvider`), told apart by the element in the page; `propsView` in
+  `activate` posts to both and remembers the last `select/reveal`, because a
+  section opened after the selection was made got none in its snapshot. The ▷ of
+  "Generate testbench" is in the title bar of Actions. The harness has the two in
+  its side column (`?only=side`; `?only=inspector` is Properties alone), and
+  `npm run shots` does NOT build: run `npm run build` first or the figures show
+  the previous labels. The labels say "Add …" because there is no "Add component"
+  heading above them any more.
+
 ## Current phase
 
 Phases 0–2 are closed: 0 (backend validation), 1 (extension skeleton + the
@@ -2938,8 +2956,8 @@ and on zoom. A right-click on an element OUTSIDE the selection selects it (the
 editors' convention). `tbDeleteTarget` is the single source of the id→name
 resolution for the button, the key AND the menu (they cannot diverge).
 **Slice 3 is in progress** — **the whitebox probe (K2) is implemented** (Jul
-2026): you select a net in the schematic view → "Create probe" in the Net
-section sends `createProbe {net}`; all the deduction lives in the **pure**
+2026): you select a net in the schematic view → "Create probe" in Actions (D35; it was in the Net
+section), which sends `createProbe {net}`; all the deduction lives in the **pure**
 module `src/probe.ts` (`proposeProbe` — it resolves the DUT instance from the
 MODULE name in the YAML, computes the XMR path relative to it and derives the
 width correctly; `test:probe`, 15 tests on the real model). The refusals

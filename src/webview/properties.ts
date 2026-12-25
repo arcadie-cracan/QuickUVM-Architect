@@ -1,4 +1,8 @@
-// The sidebar "Properties" view: the ONE inspector. It used to be the config-editing
+// The side bar's two webview sections, from one bundle: the page has either `#actions`
+// (what can be done now with the selection, `actions-view.ts`) or `#inspector`
+// ("Properties"), and both mirror the same state.
+//
+// "Properties" is the ONE inspector. It used to be the config-editing
 // half of a pair, with the diagram's `<aside>` keeping the drawing tools; the split
 // cost a whole column of horizontal space and had already drifted (the aside grew
 // Set as DUT / Agent from selection / Wire connections — config edits, not canvas
@@ -18,6 +22,7 @@
 
 import { buildSchematicScene, hasSchematic, netOfPin as sceneNetOfPin } from "./scene";
 import { buildTbScene } from "./tbscene";
+import { renderActions } from "./actions-view";
 import { renderInspector } from "./inspector-view";
 import { pinIdentities } from "../inspector";
 import { setGeneratorVersion } from "../quickuvm";
@@ -38,7 +43,8 @@ declare function acquireVsCodeApi(): {
 };
 
 const vscode = acquireVsCodeApi();
-const root = document.getElementById("inspector") as HTMLElement;
+const actionsRoot = document.getElementById("actions");
+const inspectorRoot = document.getElementById("inspector");
 
 const state: State = {
   model: undefined,
@@ -87,9 +93,6 @@ function postAction(action: ActionKind, args: Record<string, unknown>): void {
 }
 
 function render(): void {
-  if (!root) {
-    return;
-  }
   // Both scenes come from the same pure builders the diagram uses, so the two
   // surfaces cannot disagree about what exists.
   // a config whose shape the scene builder cannot read (a bare `-` is a null
@@ -138,44 +141,63 @@ function render(): void {
         ]
       : undefined;
 
+  const pins = def ? pinIdentities(def) : [];
+  const netOfPin = (id: string): string | null => (scene ? sceneNetOfPin(scene, id) : null);
+  if (actionsRoot) {
+    renderActions({
+      root: actionsRoot, state, tbScene, scene, pins, netOfPin, postAction, vscode,
+    });
+  }
+  if (inspectorRoot) {
+    renderProperties(inspectorRoot, tbScene, scene, pins, netOfPin);
+  }
+}
+
+function renderProperties(
+  root: HTMLElement,
+  tbScene: ReturnType<typeof buildTbScene> | undefined,
+  scene: ReturnType<typeof buildSchematicScene> | null,
+  pins: { name: string; iface: boolean }[],
+  netOfPin: (id: string) => string | null
+): void {
   // docs/08 R8 — the inspector's editors dereference the config's entries
   // too; on a file whose shape cannot be read the panel says so instead of
   // dying half-built (the diagram's banner names the entry and offers the text)
   try {
     renderInspector({
-    root,
-    state,
-    tbScene,
-    scene,
-    pins: def ? pinIdentities(def) : [],
-    post,
-    postAction,
-    vscode,
-    // The drawing gestures need a canvas this view does not have, so they are
-    // relayed: the host forwards each to the panel, which applies it as if its own
-    // inspector had sent it. With no panel open they are dropped — nothing here
-    // depends on their effect.
-    onOpen: (drill) => post({ v: 1, type: "tb/focus", focus: drill }),
-    onFlip: (id, axis) =>
-      post({ v: 1, type: "relay/flip", nodeId: id, axis }),
-    // docs/08 R18 — relayed like a flip; the state is read from this view's copy
-    // of the sidecar under the panel's level key
-    onCollapse: (id) => post({ v: 1, type: "relay/collapse", nodeId: id }),
-    isCollapsed: (id) =>
-      sidecar.views[`tb:${state.configPath ?? ""}|${state.tbFocus}`]?.nodes?.[id]?.collapsed === true,
-    onSelectPins: (names) => post({ v: 1, type: "relay/selectPins", names }),
-    findInstance: (v) => state.model?.instances.find((i) => i.path === v),
-    tbAvailable: () => Boolean(state.config),
-    openTbView: () => post({ v: 1, type: "relay/openTb" }),
-    netOfPin: (id) => (scene ? sceneNetOfPin(scene, id) : null),
-    sidecar,
-    toggleNetRender: (net) => post({ v: 1, type: "relay/netRender", net }),
-    // docs/04 level 3 — relayed like the wire/label toggle
-    resetNetRoute: (net) => post({ v: 1, type: "relay/resetRoute", net }),
-    toggleFold: (id) => post({ v: 1, type: "relay/fold", foldId: id }),
-    hasSchematic: (_model, v) => Boolean(state.model && hasSchematic(state.model, v)),
-    navigateTo: (v, mode) =>
-      post({ v: 1, type: "nav/drill", instancePath: v, mode }),
+      root,
+      state,
+      tbScene: tbScene ?? undefined,
+      scene,
+      pins,
+      post,
+      postAction,
+      vscode,
+      // The drawing gestures need a canvas this view does not have, so they are
+      // relayed: the host forwards each to the panel, which applies it as if its own
+      // inspector had sent it. With no panel open they are dropped — nothing here
+      // depends on their effect.
+      onOpen: (drill) => post({ v: 1, type: "tb/focus", focus: drill }),
+      onFlip: (id, axis) =>
+        post({ v: 1, type: "relay/flip", nodeId: id, axis }),
+      // docs/08 R18 — relayed like a flip; the state is read from this view's copy
+      // of the sidecar under the panel's level key
+      onCollapse: (id) => post({ v: 1, type: "relay/collapse", nodeId: id }),
+      isCollapsed: (id) =>
+        sidecar.views[`tb:${state.configPath ?? ""}|${state.tbFocus}`]?.nodes?.[id]?.collapsed === true,
+      onSelectPins: (names) => post({ v: 1, type: "relay/selectPins", names }),
+      findInstance: (v) => state.model?.instances.find((i) => i.path === v),
+      tbAvailable: () => Boolean(state.config),
+      openTbView: () => post({ v: 1, type: "relay/openTb" }),
+      netOfPin,
+      sidecar,
+      toggleNetRender: (net) => post({ v: 1, type: "relay/netRender", net }),
+      // docs/04 level 3 — relayed like the wire/label toggle
+      resetNetRoute: (net) => post({ v: 1, type: "relay/resetRoute", net }),
+      toggleFold: (id) => post({ v: 1, type: "relay/fold", foldId: id }),
+      hasSchematic: (_model, v) => Boolean(state.model && hasSchematic(state.model, v)),
+      navigateTo: (v, mode) =>
+        post({ v: 1, type: "nav/drill", instancePath: v, mode }),
     });
   } catch {
     const note = document.createElement("div");

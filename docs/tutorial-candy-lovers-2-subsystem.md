@@ -48,7 +48,7 @@ jelly_bean_taster_subsystem)"**, F5 — as in part 1's step 0. The new window op
 1. In **Design Hierarchy**, click `jelly_bean_taster_subsystem`. A module with
    instances opens as a **schematic**: the two tasters, the twelve ports of the
    subsystem as flags on the two sides.
-2. With nothing selected, press **"Set as DUT"** in Properties and confirm `clk`
+2. With nothing selected, press **"Set as DUT"** in Actions and confirm `clk`
    and `rst_n` (as in part 1's step 1: the list comes ticked, press Enter). The new file,
    `jelly_bean_taster_subsystem.quickuvm.yaml`, comes as in part 1 with a first
    test — `jelly_bean_taster_subsystem_test` — and `reset: external: true`.
@@ -150,7 +150,7 @@ runs it, and the editor refuses the second one.
 
 *Original: post 7.*
 
-Click an empty spot of the canvas. Under **Add component**, press **"Virtual
+Click an empty spot of the canvas. In Actions, press **"Add virtual
 sequence"**:
 
 1. name → **`recipe_vseq`**;
@@ -215,10 +215,10 @@ agent.*
 
 At the **Env** level, with nothing selected:
 
-1. **"Scoreboard"** → predicted from **`jb1`** → compared against **None —
+1. **"Add scoreboard"** → predicted from **`jb1`** → compared against **None —
    single-stream** → name **`taste1_sb`**.
-2. **"Scoreboard"** → **`jb2`** → **None — single-stream** → **`taste2_sb`**.
-3. **"Coverage collector"**. It asks nothing: `jb2` is the only agent without one.
+2. **"Add scoreboard"** → **`jb2`** → **None — single-stream** → **`taste2_sb`**.
+3. **"Add coverage collector"**. It asks nothing: `jb2` is the only agent without one.
 
 The first gesture declares `analysis:`, so it keeps what QuickUVM had inferred —
 the collector on `jb1` — and replaces the inferred scoreboard, as in part 1.
@@ -270,7 +270,7 @@ is refused by QuickUVM at "Generate testbench".
 
 ## 7. Generate the testbench
 
-**"Generate testbench"** in Properties. The configuration, as the steps leave it:
+**"Generate testbench"** in Actions. The configuration, as the steps leave it:
 
 <!-- listing: final -->
 ```yaml

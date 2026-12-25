@@ -56,7 +56,7 @@ automatic layout. Edit it by arranging, not by hand.
 | `6-rtl-symbol-selected.png` | RTL — the symbol with the 9 data ports selected (Step 3) |
 | `7-properties-agent.png`    | Properties — agent selected: Declared / Common / All, per-port fields (Step 4) |
 | `4-schematic-agent.png`     | Verification View — inside the agent: sequencer · driver · monitor (Step 4) |
-| `1-properties-panel.png`    | Properties (bench scope) — Add-component palette + Generate (Step 5) |
+| `1-properties-panel.png`    | Actions and Properties, nothing selected — what can be added, Generate, the bench sections (Step 5) |
 | `2-schematic-top.png`       | Verification View — testbench top: DUT ↔ Env through `pkt_if` (Step 6) |
 | `3-schematic-env.png`       | Verification View — inside the Env: agent · scoreboard · coverage (Step 6) |
 | `contact-sheet.png`         | all eight, labelled, stacked |

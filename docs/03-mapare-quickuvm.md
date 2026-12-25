@@ -246,7 +246,7 @@ Implementation (Jul 2026, the `createSubenv` action):
   register model, two clocks) is not asked: the gesture reads the top;
 - the same walls hold from the other side: a gesture that would ADD one of
   those things to a bench that already is a composition is refused with the
-  same message, and writes nothing — "Coverage collector", a single-stream
+  same message, and writes nothing — "Add coverage collector", a single-stream
   scoreboard, a scoreboard's monitor taken away or `match: out_of_order` /
   `max_latency` / a window / a C predictor set on it, "Create probe", the
   regression and register-model sections, a second clock or reset domain, an

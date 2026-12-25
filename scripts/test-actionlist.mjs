@@ -1,0 +1,230 @@
+// Node tests for the pure model of the side bar's Actions section
+// (src/webview/actionlist.ts): what can be pressed with a selection, what cannot and
+// why, and what each row sends. The model and the scene are the regression design's.
+//   npm run test:actionlist
+
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import esbuild from "esbuild";
+
+const outFile = join(mkdtempSync(join(tmpdir(), "quickuvm-actionlist-")), "a.mjs");
+await esbuild.build({
+  stdin: {
+    contents: `
+      export * from "./src/webview/actionlist";
+      export { buildSchematicScene, netOfPin } from "./src/webview/scene";
+      export { buildTbScene } from "./src/webview/tbscene";
+      export { pinIdentities } from "./src/inspector";`,
+    resolveDir: process.cwd(),
+    loader: "ts",
+  },
+  outfile: outFile,
+  bundle: true,
+  format: "esm",
+  platform: "node",
+  logLevel: "silent",
+});
+const { actionList, selectedNet, buildSchematicScene, netOfPin, buildTbScene, pinIdentities } =
+  await import(pathToFileURL(outFile));
+const model = JSON.parse(readFileSync("examples/model.json", "utf8"));
+
+let passed = 0;
+function test(name, fn) {
+  fn();
+  console.log(`  ok  ${name}`);
+  passed++;
+}
+
+const overlay = (dut, roles = {}) => ({ dut, roles, agents: [], coverage: {}, orphans: [] });
+const SOC = "demo_top.u_soc";
+function rtl({ mode = "schematic", viewId = SOC, select = [], config = null, ov = null }) {
+  const module = model.instances.find((i) => i.path === viewId)?.module;
+  const scene = mode === "schematic" ? buildSchematicScene(model, viewId, new Set(), new Map()) : null;
+  return {
+    state: { mode, viewId, model, selection: new Set(select), overlay: ov, config },
+    tbScene: null,
+    scene,
+    pins: mode === "symbol" && module ? pinIdentities(model.modules[module]) : [],
+    netOfPin: (id) => (scene ? netOfPin(scene, id) : null),
+  };
+}
+/** the scene of a configuration nobody can read is none, as in the two callers */
+function scene(config, focus) {
+  try {
+    return buildTbScene(config, focus, "x", null);
+  } catch {
+    return null;
+  }
+}
+function tb({ config, focus = "env", select = [], ov = overlay("soc_top") }) {
+  return {
+    state: { mode: "tb", viewId: "tb:x", model, selection: new Set(select), overlay: ov, config },
+    tbScene: scene(config, focus),
+    scene: null,
+    pins: [],
+    netOfPin: () => null,
+  };
+}
+const ids = (rows) => rows.map((r) => r.id);
+const find = (list, id) => [...list.available, ...list.unavailable, list.generate].find((r) => r.id === id);
+
+test("nothing selected, no DUT: Set as DUT is the next step, the pin actions say what to select", () => {
+  const l = actionList(rtl({ mode: "symbol" }));
+  assert.equal(l.about, "module soc_top");
+  assert.equal(l.primary, "setDut");
+  assert.deepEqual(find(l, "setDut").args, { viewId: SOC });
+  assert.match(find(l, "createAgentFromPins").blocked, /select the pins/);
+  assert.match(find(l, "ignorePort").blocked, /set the DUT first/);
+  assert.match(l.generate.blocked, /set the DUT first/);
+});
+
+test("pins selected on the symbol: the agent row counts them, comes first and is the main button", () => {
+  const l = actionList(rtl({ mode: "symbol", select: ["<port>.din", "<port>.sum"], ov: overlay("soc_top") }));
+  assert.equal(l.about, "2 pins of soc_top");
+  assert.equal(l.available[0].id, "createAgentFromPins");
+  assert.equal(l.available[0].label, "Agent from selection (2)");
+  assert.equal(l.primary, "createAgentFromPins");
+  assert.deepEqual(l.available[0].args, { viewId: SOC, pins: ["<port>.din", "<port>.sum"] });
+  assert.deepEqual(find(l, "ignorePort").args, { pins: ["<port>.din", "<port>.sum"] });
+  assert.equal(l.generate.blocked, null);
+});
+
+test("the boundary flags of a schematic are the same pins", () => {
+  const l = actionList(rtl({ select: ["<port>.din"], ov: overlay("soc_top") }));
+  assert.equal(l.about, "1 pin of soc_top");
+  assert.deepEqual(find(l, "createAgentFromPins").args.pins, ["<port>.din"]);
+});
+
+test("one interface pin: Agent from interface, and the other row says so", () => {
+  const module = model.modules.soc_top;
+  const bus = pinIdentities(module).find((p) => p.iface);
+  assert.ok(bus, "the fixture has an interface port");
+  const l = actionList(rtl({ mode: "symbol", select: [`<port>.${bus.name}`], ov: overlay("soc_top") }));
+  assert.equal(l.primary, "createAgentFromIface");
+  assert.equal(find(l, "createAgentFromIface").args.port, bus.name);
+  assert.match(find(l, "createAgentFromPins").blocked, /Agent from interface/);
+});
+
+test("the pins of ONE child block are that block's; pins of two blocks are nobody's", () => {
+  const base = rtl({});
+  const blocks = base.scene.nodes.filter((n) => n.kind === "instance" && n.instPath);
+  const adder = blocks.find((n) => n.pins.some((p) => !p.iface));
+  const pin = adder.pins.find((p) => !p.iface);
+  const one = actionList(rtl({ select: [pin.id] }));
+  const row = find(one, "createAgentFromPins");
+  assert.equal(row.blocked, null);
+  assert.deepEqual(row.args, { viewId: adder.instPath, pins: [`<port>.${pin.port}`] });
+  const module = model.instances.find((i) => i.path === adder.instPath).module;
+  assert.equal(one.about, `1 pin of ${module}`);
+  // waiving is about the DUT's own pins, never a block's
+  assert.ok(find(one, "ignorePort").blocked);
+
+  const top = rtl({ viewId: "demo_top" });
+  const all = [...base.scene.nodes, ...top.scene.nodes];
+  assert.ok(all.length > 1);
+  const two = base.scene.nodes.filter((n) => n.pins.length).slice(0, 2);
+  assert.equal(two.length, 2);
+  const l2 = actionList(rtl({ select: two.map((n) => n.pins[0].id) }));
+  assert.ok(find(l2, "createAgentFromPins").blocked);
+});
+
+test("a block selected: subenv for it, and the DUT actions are about THAT block", () => {
+  const block = rtl({}).scene.nodes.find((n) => n.kind === "instance" && n.instPath);
+  const l = actionList(rtl({ select: [block.id], ov: overlay("soc_top") }));
+  assert.equal(l.about, `block ${block.name}`);
+  assert.equal(l.primary, "createSubenv");
+  assert.deepEqual(find(l, "createSubenv").args, { nodes: [block.id] });
+  assert.equal(find(l, "setDut").args.viewId, block.instPath);
+  assert.equal(find(l, "newTestbench").args.viewId, block.instPath);
+});
+
+test("a net selected: a probe; without a DUT, or on a composition, the row says why not", () => {
+  const net = model.views[SOC].nets.find((n) => !["clk"].includes(n.name));
+  const with_ = (ov, config = null) => actionList(rtl({ select: [net.name], ov, config }));
+  assert.deepEqual(find(with_(overlay("soc_top")), "createProbe").args, { net: net.name });
+  assert.equal(find(with_(overlay("soc_top")), "createProbe").blocked, null);
+  assert.match(find(with_(null), "createProbe").blocked, /set the DUT first/);
+  const composed = { subenvs: [{ name: "a", config: "a" }, { name: "b", config: "b" }] };
+  assert.ok(find(with_(overlay("soc_top"), composed), "createProbe").blocked);
+  assert.equal(selectedNet(rtl({ select: [net.name] })).name, net.name);
+  assert.equal(selectedNet(rtl({ mode: "symbol", select: [net.name] })), undefined);
+});
+
+test("waived pins: the row takes the waiver back", () => {
+  const l = actionList(
+    rtl({ mode: "symbol", select: ["<port>.sum"], ov: overlay("soc_top", { sum: "ignored" }) })
+  );
+  assert.equal(find(l, "ignorePort"), undefined);
+  assert.deepEqual(find(l, "unignorePort").args, { pins: ["<port>.sum"] });
+  const vip = actionList(
+    rtl({ mode: "symbol", select: ["<port>.sum"], ov: overlay("soc_top"), config: { kind: "vip" } })
+  );
+  assert.match(find(vip, "ignorePort").blocked, /VIP/);
+});
+
+test("composing: wiring needs blocks and the DUT's own view, the parent gesture a parent", () => {
+  const composed = { subenvs: [{ name: "a", config: "a" }, { name: "b", config: "b" }] };
+  assert.match(find(actionList(rtl({ ov: overlay("soc_top") })), "wireConnections").blocked, /compose the blocks/);
+  assert.match(find(actionList(rtl({ ov: overlay("chan"), config: composed })), "wireConnections").blocked, /subsystem/);
+  assert.equal(find(actionList(rtl({ ov: overlay("soc_top"), config: composed })), "wireConnections").blocked, null);
+  assert.equal(find(actionList(rtl({})), "composeIntoParent").blocked, null);
+  assert.match(find(actionList(rtl({ viewId: "demo_top" })), "composeIntoParent").blocked, /non-top/);
+});
+
+const BENCH = {
+  project: { name: "demo" },
+  dut: { name: "soc_top" },
+  agents: [{ name: "cmd" }, { name: "rsp", active: false }],
+  analysis: { coverage: [], scoreboards: [] },
+};
+
+test("the testbench: what can be added; the selected agent is the source", () => {
+  const l = actionList(tb({ config: BENCH }));
+  assert.equal(l.about, "testbench demo");
+  assert.deepEqual(ids(l.available), ["addCoverage", "addScoreboard", "addVirtualSequence", "addVipAgent"]);
+  assert.deepEqual(find(l, "addScoreboard").args, {});
+  const s = actionList(tb({ config: BENCH, select: ["agent:cmd"] }));
+  assert.equal(s.about, "agent cmd");
+  assert.equal(find(s, "addScoreboard").label, "Add scoreboard from cmd");
+  assert.deepEqual(find(s, "addScoreboard").args, { source: "cmd" });
+  assert.deepEqual(find(s, "addCoverage").args, { agent: "cmd" });
+});
+
+test("the testbench: no agent, only passive agents, a composition — each with its reason", () => {
+  const none = actionList(tb({ config: { ...BENCH, agents: [] } }));
+  assert.deepEqual(ids(none.available), ["addVipAgent"]);
+  assert.match(find(none, "addCoverage").blocked, /create an agent first/);
+  const passive = actionList(tb({ config: { ...BENCH, agents: [{ name: "rsp", active: false }] } }));
+  assert.match(find(passive, "addVirtualSequence").blocked, /active/);
+  assert.equal(find(passive, "addScoreboard").blocked, null);
+  const composed = actionList(
+    tb({ config: { ...BENCH, subenvs: [{ name: "a", config: "a" }, { name: "b", config: "b" }] } })
+  );
+  assert.ok(find(composed, "addCoverage").blocked);
+  assert.equal(find(composed, "addVirtualSequence").blocked, null);
+});
+
+test("nothing open and no configuration: where to start, and nothing to press", () => {
+  const l = actionList({ ...tb({ config: BENCH, ov: null }), state: { mode: "tb", selection: new Set(), overlay: null, config: null }, tbScene: undefined });
+  assert.match(l.about, /Design Hierarchy/);
+  assert.deepEqual(l.available, []);
+  assert.ok(l.unavailable.every((r) => r.blocked === "set the DUT first"));
+});
+
+test("every row that cannot be pressed has a reason, in every state; nothing is listed twice", () => {
+  const states = [
+    rtl({ mode: "symbol" }), rtl({}), rtl({ viewId: undefined }), rtl({ viewId: "gone", mode: "symbol" }),
+    tb({ config: BENCH }), tb({ config: { agents: 5 }, ov: null }), tb({ config: { agents: [null] } }),
+  ].map(actionList);
+  for (const l of states) {
+    assert.ok(l.available.every((r) => r.blocked === null));
+    assert.ok(l.unavailable.every((r) => r.blocked && r.blocked.length > 8), JSON.stringify(l.unavailable));
+    const all = ids([...l.available, ...l.unavailable, l.generate]);
+    assert.equal(new Set(all).size, all.length);
+  }
+});
+
+console.log(`\ntest-actionlist: ${passed} tests passed.`);

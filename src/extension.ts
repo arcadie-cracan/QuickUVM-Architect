@@ -33,7 +33,7 @@ import {
   WebviewMessage,
   XprobeTarget,
 } from "./protocol";
-import { PropertiesViewProvider } from "./propertiesview";
+import { ACTIONS_VIEW, PROPERTIES_VIEW, SidebarViewProvider } from "./propertiesview";
 import { LayoutStore } from "./sidecar";
 import { SignalsProvider } from "./signals-view";
 import { VerificationProvider } from "./tbtree";
@@ -652,115 +652,127 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     };
 
-  // docs/07 UX slice 2 — the sidebar "Properties" view: the same inspector as the
-  // diagram's aside, minus the canvas tools. It can mount long after the config was
-  // loaded, so it asks for a state snapshot at `ready` rather than waiting for the
-  // next change.
-  const propsView = new PropertiesViewProvider(
-    context.extensionUri,
-    () => {
-      const c = config.configUri
-        ? {
-            configPath: vscode.workspace.asRelativePath(config.configUri),
-            config: config.current,
-            childAgents: config.childAgents,
-            // the replay must carry what the live push carries, or a sidebar that
-            // reloads (view moved, window reopened) loses its ghosts until the next
-            // config edit — the divergence that once left "Create agent" disabled
-            resolved: resolve.current,
-            generator: resolve.generator,
-          }
-        : null;
-      const overlay = config.lastOverlay;
-      const out: HostMessage[] = [];
-      // the model + sidecar come FIRST: the inspector's RTL half resolves the
-      // instance, its pins and the fold state out of them, so a config/full that
-      // arrived first would render a view/show it cannot yet interpret
-      if (model) {
-        out.push({ v: 1, type: "model/full", model });
-      }
-      out.push({ v: 1, type: "layout/full", sidecar: layout.sidecar });
-      const view = DiagramPanel.current;
-      if (view?.currentView) {
-        out.push({
-          v: 1, type: "view/show", viewId: view.currentView, mode: view.currentMode,
-        });
-      }
-      if (c) {
-        out.push({ v: 1, type: "config/full", ...c });
-      }
-      if (overlay) {
-        out.push({ v: 1, type: "overlay/config", ...overlay });
-      }
-      // docs/08 R3 — the Properties panel lists a selection's problems + repairs
-      out.push({ v: 1, type: "status/decorations", ...statusSnapshot() });
-      return out;
-    },
-    (m: WebviewMessage) => {
-      // an editing gesture from the sidebar: the same protocol the panel speaks.
-      // The sidebar has no view of its own — it mirrors the diagram panel's — so
-      // the view the gesture is about is the PANEL's, exactly what the panel
-      // passes for its own gestures. Without it every action that needs the
-      // view ("Set as DUT", "New testbench…", "Create subenv", "Wire
-      // connections", "Compose into parent", "Create probe") answered "open
-      // the symbol view of an instance first" from the day these buttons moved
-      // to the sidebar (found at the manual validation, Nov 2026)
-      if (m.type === "action/request") {
-        onWebviewAction(m.action, m.args, DiagramPanel.current?.currentView);
-        return;
-      }
-      // a DRAWING gesture from the sidebar inspector: it has no canvas, so the
-      // panel performs it. No panel open => dropped, which is correct: the gesture
-      // only ever changes what is drawn.
-      switch (m.type) {
-        case "relay/flip":
-          DiagramPanel.current?.postRelay({
-            v: 1, type: "relay/flip", nodeId: m.nodeId, axis: m.axis,
-          });
-          break;
-        case "relay/fold":
-          DiagramPanel.current?.postRelay({ v: 1, type: "relay/fold", foldId: m.foldId });
-          break;
-        case "relay/collapse":
-          DiagramPanel.current?.postRelay({ v: 1, type: "relay/collapse", nodeId: m.nodeId });
-          break;
-        case "relay/netRender":
-          DiagramPanel.current?.postRelay({ v: 1, type: "relay/netRender", net: m.net });
-          break;
-        case "relay/resetRoute":
-          DiagramPanel.current?.postRelay({ v: 1, type: "relay/resetRoute", net: m.net });
-          break;
-        case "relay/selectPins":
-          DiagramPanel.current?.postRelay({
-            v: 1, type: "relay/selectPins", names: m.names,
-          });
-          break;
-        case "relay/openTb":
-          DiagramPanel.current?.postRelay({ v: 1, type: "relay/openTb" });
-          break;
-        case "tb/focus":
-          DiagramPanel.current?.postRelay({
-            v: 1, type: "tb/navigate", focus: m.focus, select: m.select ?? null,
-          });
-          break;
-        case "nav/drill":
-          void vscode.commands.executeCommand(
-            m.mode === "symbol"
-              ? "quickuvm.openSymbolView"
-              : "quickuvm.openSchematicView",
-            m.instancePath
-          );
-          break;
-        default:
-          break;
-      }
+  // docs/07 UX slice 2 — the side bar's "Actions" and "Properties": two views of one
+  // state. Each can mount long after the config was loaded (or be opened again after
+  // it was collapsed), so it asks for a state snapshot at `ready` rather than waiting
+  // for the next change.
+  let sideSelection: string[] = [];
+  const sideSnapshot = (): HostMessage[] => {
+    const c = config.configUri
+      ? {
+          configPath: vscode.workspace.asRelativePath(config.configUri),
+          config: config.current,
+          childAgents: config.childAgents,
+          // the replay must carry what the live push carries, or a sidebar that
+          // reloads (view moved, window reopened) loses its ghosts until the next
+          // config edit — the divergence that once left "Create agent" disabled
+          resolved: resolve.current,
+          generator: resolve.generator,
+        }
+      : null;
+    const overlay = config.lastOverlay;
+    const out: HostMessage[] = [];
+    // the model + sidecar come FIRST: the inspector's RTL half resolves the
+    // instance, its pins and the fold state out of them, so a config/full that
+    // arrived first would render a view/show it cannot yet interpret
+    if (model) {
+      out.push({ v: 1, type: "model/full", model });
     }
-  );
+    out.push({ v: 1, type: "layout/full", sidecar: layout.sidecar });
+    const view = DiagramPanel.current;
+    if (view?.currentView) {
+      out.push({
+        v: 1, type: "view/show", viewId: view.currentView, mode: view.currentMode,
+      });
+    }
+    if (c) {
+      out.push({ v: 1, type: "config/full", ...c });
+    }
+    if (overlay) {
+      out.push({ v: 1, type: "overlay/config", ...overlay });
+    }
+    // docs/08 R3 — the Properties panel lists a selection's problems + repairs
+    out.push({ v: 1, type: "status/decorations", ...statusSnapshot() });
+    // a section opened AFTER the pins were selected must know the selection, or
+    // "Agent from selection" is unavailable with the pins selected on screen
+    out.push({ v: 1, type: "tb/navigate", focus: tbFocus, select: null });
+    out.push({ v: 1, type: "select/reveal", ids: sideSelection });
+    return out;
+  };
+  const onSideMessage = (m: WebviewMessage): void => {
+    // an editing gesture from the sidebar: the same protocol the panel speaks.
+    // The sidebar has no view of its own — it mirrors the diagram panel's — so
+    // the view the gesture is about is the PANEL's, exactly what the panel
+    // passes for its own gestures. Without it every action that needs the
+    // view ("Set as DUT", "New testbench…", "Create subenv", "Wire
+    // connections", "Compose into parent", "Create probe") answered "open
+    // the symbol view of an instance first" from the day these buttons moved
+    // to the sidebar (found at the manual validation, Nov 2026)
+    if (m.type === "action/request") {
+      onWebviewAction(m.action, m.args, DiagramPanel.current?.currentView);
+      return;
+    }
+    // a DRAWING gesture from the sidebar inspector: it has no canvas, so the
+    // panel performs it. No panel open => dropped, which is correct: the gesture
+    // only ever changes what is drawn.
+    switch (m.type) {
+      case "relay/flip":
+        DiagramPanel.current?.postRelay({
+          v: 1, type: "relay/flip", nodeId: m.nodeId, axis: m.axis,
+        });
+        break;
+      case "relay/fold":
+        DiagramPanel.current?.postRelay({ v: 1, type: "relay/fold", foldId: m.foldId });
+        break;
+      case "relay/collapse":
+        DiagramPanel.current?.postRelay({ v: 1, type: "relay/collapse", nodeId: m.nodeId });
+        break;
+      case "relay/netRender":
+        DiagramPanel.current?.postRelay({ v: 1, type: "relay/netRender", net: m.net });
+        break;
+      case "relay/resetRoute":
+        DiagramPanel.current?.postRelay({ v: 1, type: "relay/resetRoute", net: m.net });
+        break;
+      case "relay/selectPins":
+        DiagramPanel.current?.postRelay({
+          v: 1, type: "relay/selectPins", names: m.names,
+        });
+        break;
+      case "relay/openTb":
+        DiagramPanel.current?.postRelay({ v: 1, type: "relay/openTb" });
+        break;
+      case "tb/focus":
+        DiagramPanel.current?.postRelay({
+          v: 1, type: "tb/navigate", focus: m.focus, select: m.select ?? null,
+        });
+        break;
+      case "nav/drill":
+        void vscode.commands.executeCommand(
+          m.mode === "symbol"
+            ? "quickuvm.openSymbolView"
+            : "quickuvm.openSchematicView",
+          m.instancePath
+        );
+        break;
+      default:
+        break;
+    }
+  };
+  const actionsView = new SidebarViewProvider("actions", context.extensionUri, sideSnapshot, onSideMessage);
+  const inspectorView = new SidebarViewProvider("inspector", context.extensionUri, sideSnapshot, onSideMessage);
+  // one state, two sections: whatever is said to one is said to the other
+  const propsView = {
+    post(message: HostMessage): void {
+      if (message.type === "select/reveal") {
+        sideSelection = message.ids;
+      }
+      actionsView.post(message);
+      inspectorView.post(message);
+    },
+  };
   context.subscriptions.push(
-    vscode.window.registerWebviewViewProvider(
-      PropertiesViewProvider.viewType,
-      propsView
-    )
+    vscode.window.registerWebviewViewProvider(ACTIONS_VIEW, actionsView),
+    vscode.window.registerWebviewViewProvider(PROPERTIES_VIEW, inspectorView)
   );
 
   // A completed `resolve` re-pushes `config/full` rather than a message of its own:

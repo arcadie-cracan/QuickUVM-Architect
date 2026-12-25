@@ -275,8 +275,8 @@ const add = (name, built, shot) => {
       about: "Step 4 — inside the agent: sequencer, driver, monitor",
     });
     add("rt-props", Rt({ name: "pb", mode: "tb", focus: "" }, final), {
-      file: "1-properties-panel.png", w: PANEL_W, h: 2400, query: "only=inspector", trim: true,
-      about: "Step 5 — Properties at bench scope: Add component, Generate",
+      file: "1-properties-panel.png", w: PANEL_W, h: 2400, query: "only=side", trim: true,
+      about: "Step 5 — nothing selected: Actions (the components to add, Generate) and the bench's Properties",
     });
     add("rt-top", Rt({ name: "top", mode: "tb", focus: "" }, final), {
       file: "2-schematic-top.png", w: 640, h: 330, query: "only=canvas", arrange: true,

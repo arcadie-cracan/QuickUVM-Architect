@@ -1,21 +1,25 @@
-// The sidebar "Properties" view (docs/07 UX slice 2): the config-editing half of the
-// inspector, sitting under the Hierarchy and Verification trees instead of inside the
-// diagram panel. It renders `dist/properties.js` — the inspector WITHOUT the diagram
-// (83 KB against the panel's 3.6 MB), which is why the inspector was extracted first.
+// The side bar's two webview sections (docs/07 UX slice 2), under the Hierarchy and
+// Verification trees instead of inside the diagram panel: "Actions" — what can be done
+// now with what is selected — and "Properties", the ONE inspector. Both render
+// `dist/properties.js` (the inspector WITHOUT the diagram, a fraction of the panel's
+// 3.6 MB); the element in the page says which of the two is drawn.
 //
-// The view is stateless: the host pushes the same config/overlay/selection messages
-// the panel gets, and the view's edits come back as ordinary `action/request`
+// They are stateless: the host pushes the same config/overlay/selection messages
+// the panel gets, and their gestures come back as ordinary `action/request`
 // messages, so every editor works exactly as it did in the aside.
 
 import * as vscode from "vscode";
 import type { HostMessage, WebviewMessage } from "./protocol";
 
-export class PropertiesViewProvider implements vscode.WebviewViewProvider {
-  public static readonly viewType = "quickuvm.properties";
+export const ACTIONS_VIEW = "quickuvm.actions";
+export const PROPERTIES_VIEW = "quickuvm.properties";
 
+export class SidebarViewProvider implements vscode.WebviewViewProvider {
   private view: vscode.WebviewView | undefined;
 
   constructor(
+    /** the id of the element `properties.ts` renders into: `actions` or `inspector` */
+    private readonly rootId: "actions" | "inspector",
     private readonly extensionUri: vscode.Uri,
     /** the current state to push at (re)open — the view can be created long after
      *  the config was loaded, so it must be able to catch up on its own */
@@ -76,7 +80,7 @@ export class PropertiesViewProvider implements vscode.WebviewViewProvider {
 <title>QuickUVM Architect</title>
 </head>
 <body class="sidebar">
-<aside id="inspector"></aside>
+<aside id="${this.rootId}"></aside>
 <script nonce="${nonce}" src="${script}"></script>
 </body>
 </html>`;
