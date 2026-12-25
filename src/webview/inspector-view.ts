@@ -58,6 +58,7 @@ import {
   netDrawing,
   selectedNet,
   subjectOf,
+  tbTargets,
   type ActionInput,
   type Subject,
 } from "./actionlist";
@@ -2641,9 +2642,7 @@ export function renderInspector(c: InspectorCtx): void {
   if (ctx.state.mode === "tb") {
     // docs/08 R9 — two or more components selected: the multi-selection editor
     // (the properties they share), not the first component's own editor
-    const selNodes = (ctx.tbScene?.nodes ?? []).filter((n) =>
-      ctx.state.selection.has(n.id)
-    );
+    const selNodes = tbTargets(ctx).nodes;
     const multi = selNodes.length >= 2;
     const selNode = multi ? undefined : selNodes[0];
     if (multi) {
@@ -2691,7 +2690,8 @@ export function renderInspector(c: InspectorCtx): void {
       // checkConfig); a Fix button sends the host action a palette button would
       const st = statusIdsTb(
         ctx.state.statusDecos ?? [],
-        new Set((ctx.tbScene?.nodes ?? []).map((n) => n.id))
+        // `selNode` too: the agent whose inside is shown has no box on this level
+        new Set([...(ctx.tbScene?.nodes ?? []).map((n) => n.id), selNode.id])
       ).get(selNode.id);
       if (st) {
         ctx.root.append(h("h3", "", "Problems"));
@@ -2728,7 +2728,7 @@ export function renderInspector(c: InspectorCtx): void {
     }
     }
     // The bench-level sections belong to the BENCH, not to a component, so they show
-    // only in bench scope — no component selected, which is exactly what selecting the
+    // only in bench scope — no component selected (nor the inside of one shown), which is exactly what selecting the
     // verification tree's root node produces (its selectId is null). Previously they
     // rendered under every selection, which is what made the inspector a wall.
     if (ctx.state.config && isBenchScope(multi ? "multi" : selNode?.kind)) {

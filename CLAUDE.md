@@ -2738,7 +2738,10 @@ designs — do not reintroduce the name collision.
   of it: drive the real `dist/properties.js` with real mouse events.
 - **Which object the side bar is about is ONE rule** (`subjectOf`,
   `src/webview/actionlist.ts`, `test:actionlist`): Properties' sticky header and
-  the line above the actions. A new kind of selectable thing gets its case there,
+  the line above the actions. In the testbench WHICH components it is about is
+  `tbTargets`: the selected ones, or the agent whose INSIDE is shown with nothing
+  selected — a click on an agent in Verification Hierarchy does exactly that, and
+  the panel described the testbench. Do not filter the scene by the selection anew. A new kind of selectable thing gets its case there,
   not an `h3` in the panel. Two mix-ups it brought out: a net is selected by its
   bare name and an own pin by `<port>.x` — stripping the prefix took a wire for the
   port it is named after — and `netOfPin` answered for a BLOCK with the first of

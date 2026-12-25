@@ -339,10 +339,39 @@ const FLAG_DIR = {
   inout: "bidirectional interface",
 };
 
+/**
+ * The components of the testbench the side bar is about: the selected ones, or —
+ * INSIDE an agent, with nothing selected — that agent. A click on it in the
+ * Verification Hierarchy opens its inside and selects nothing (there is no box of
+ * it on that level), and the panel then described the testbench. `inside` says it
+ * has no box here: nothing to flip or collapse.
+ */
+export function tbTargets(
+  i: Pick<ActionInput, "state" | "tbScene">
+): { nodes: TbScene["nodes"]; inside: boolean } {
+  const { selection, config } = i.state;
+  const nodes = (i.tbScene?.nodes ?? []).filter((n) => selection.has(n.id));
+  const focus = i.tbScene?.breadcrumb.at(-1)?.focus ?? "";
+  if (nodes.length || !focus.startsWith("agent:") || i.tbScene?.boundary.some((b) => selection.has(b.id))) {
+    return { nodes, inside: false };
+  }
+  const name = focus.slice("agent:".length);
+  const agent = config?.agents?.find((a) => a?.name === name);
+  if (!agent) {
+    return { nodes, inside: false };
+  }
+  const stereotype = agent.active === false ? "«passive agent»" : "«active agent»";
+  return {
+    nodes: [{ id: focus, kind: "tbagent", label: name, stereotype, compartments: [], ports: [], drill: null, tooltip: "" }],
+    inside: true,
+  };
+}
+
 function tbSubject(i: ActionInput & { state: { configPath?: string | null } }): Subject {
   const { config, selection, configPath } = i.state;
-  const level = i.tbScene?.breadcrumb.map((c) => c.label).join(" › ");
-  const nodes = (i.tbScene?.nodes ?? []).filter((n) => selection.has(n.id));
+  const { nodes, inside } = tbTargets(i);
+  // an agent seen from inside is still a component of the level above
+  const level = i.tbScene?.breadcrumb.slice(0, inside ? -1 : undefined).map((c) => c.label).join(" › ");
   if (nodes.length > 1) {
     const name = plural(nodes.length, "component");
     return {
@@ -555,8 +584,8 @@ function rtlActions(i: ActionInput): { rows: ActionRow[]; primary: string | null
 }
 
 function tbActions(i: ActionInput): { rows: ActionRow[]; primary: string | null } {
-  const { config, selection } = i.state;
-  const nodes = (i.tbScene?.nodes ?? []).filter((n) => selection.has(n.id));
+  const { config } = i.state;
+  const { nodes } = tbTargets(i);
   const one = nodes.length === 1 ? nodes[0] : undefined;
   // the selected agent preloads the source of the add gestures (docs/05)
   const agent = one?.kind === "tbagent" ? one.label : undefined;
@@ -609,7 +638,7 @@ function tbActions(i: ActionInput): { rows: ActionRow[]; primary: string | null 
 export function actionList(i: ActionInput): ActionList {
   const tb = i.state.mode === "tb";
   const { rows, primary } = tb ? tbActions(i) : rtlActions(i);
-  const picked = tb ? (i.tbScene?.nodes ?? []).filter((n) => i.state.selection.has(n.id)) : [];
+  const picked = tb ? tbTargets(i).nodes : [];
   const gone = picked.length === 1 ? deleteTarget(i.state.config, picked[0]) : null;
   const free = rows.filter((r) => !r.blocked);
   return {

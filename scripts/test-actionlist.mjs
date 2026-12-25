@@ -221,6 +221,10 @@ test("subject: a component of the bench, with the level it is on", () => {
   };
   assert.deepEqual(at("agent:cmd"), ["Agent", "cmd", "active agent", "demo (tb) › Env"]);
   assert.deepEqual(at(null), ["Testbench", "demo", undefined, "tb/demo.quickuvm.yaml"], "a level is not a component");
+  // inside an agent the panel is about that agent (the tree's click selects nothing)
+  assert.deepEqual(at(null, { focus: "agent:cmd" }), at("agent:cmd"));
+  assert.deepEqual(at("u.driver", { focus: "agent:cmd" }), ["Agent component", "driver", undefined, "demo (tb) › Env › cmd"]);
+  assert.equal(at("<ap>", { focus: "agent:cmd" })[0], "Boundary port");
   assert.deepEqual(at("env", { focus: "" }).slice(0, 2), ["Environment", "Env"]);
 });
 
@@ -275,6 +279,11 @@ test("the selected object's gestures and its removal: one object, never a group"
   assert.deepEqual(g(at([])), { moves: [], gone: null });
   const flag = at([]).tbScene.boundary[0].id;
   assert.deepEqual(g(at([flag])), { moves: ["flip-h"], gone: null }, "one connection: no order to reverse");
+  // inside the agent: its actions, and no box on this level to move
+  const inside = tb({ config: cfg, focus: "agent:cmd" });
+  assert.deepEqual(g(inside), { moves: [], gone: { kind: "agent", name: "cmd" } });
+  assert.deepEqual(find(actionList(inside), "addCoverage").args, { agent: "cmd" });
+  assert.deepEqual(find(actionList(inside), "addScoreboard").args, { source: "cmd" });
   // a component quick-uvm infers is in no file: it can be moved, not deleted
   const ghost = { ...at(["sb:sbd"]) };
   ghost.tbScene = { ...ghost.tbScene, nodes: ghost.tbScene.nodes.map((n) => ({ ...n, inferred: true })) };

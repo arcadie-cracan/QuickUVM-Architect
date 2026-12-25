@@ -103,7 +103,8 @@ confirmation) adds its messages here as well, at implementation time.
 - **The header of Properties** (Dec 2026): the panel starts with WHOSE properties
   it shows — its name with what it is as a label beside it, what tells it apart and where it is ("Agent
   jb, active agent, jelly_bean_taster (tb) › Env"; "Testbench jelly_bean_taster"
-  with the configuration's path when nothing is selected; a module, an instance,
+  with the configuration's path when nothing is selected, except INSIDE an agent,
+  where the panel is about that agent; a module, an instance,
   a net, the pins by name) — and the header stays in view while the rest scrolls,
   because the trees that show the selection may be folded. `subjectOf` in the pure
   `src/webview/actionlist.ts` (`test:actionlist`) is the one rule: the line above
