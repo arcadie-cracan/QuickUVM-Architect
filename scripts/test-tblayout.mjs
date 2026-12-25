@@ -35,7 +35,7 @@ await esbuild.build({
   },
 });
 const { buildTbScene } = await import(pathToFileURL(join(dir, "scene.mjs")));
-const { layoutTb, anchor } = await import(pathToFileURL(join(dir, "tb.mjs")));
+const { layoutTb, anchor, placeNew } = await import(pathToFileURL(join(dir, "tb.mjs")));
 const require = createRequire(import.meta.url);
 const ELK = require("elkjs/lib/elk.bundled.js");
 const elk = new ELK();
@@ -166,6 +166,100 @@ await test("flip on a boundary flag = a LOCAL flip (flipH), without moving the E
   assert.equal(r1.x, ap1.b.side === "WEST" ? 0 : r1.w);
   assert.equal(r0.y, 8); // BPORT_H / 2: the row centre
   assert.equal(r1.y, 8);
+});
+
+// ---- a new element on an ARRANGED level ----------------------------------------
+// Found by driving part 2 of the tutorial in a real window (Dec 2026): two
+// scoreboards and a collector added one after the other were all pinned at one
+// position. ELK gives every element without a seed the same row, in its own frame.
+const BENCH = (analysis) => ({
+  project: { name: "d" },
+  dut: { name: "sub", clock: "clk", reset: "rst_n" },
+  agents: [
+    { name: "jb1", interface: "jb1_if", sequence_item: "jb1_seq_item" },
+    { name: "jb2", interface: "jb2_if", sequence_item: "jb2_seq_item" },
+  ],
+  analysis,
+});
+// the positions of that window: the level had been arranged by hand
+const ARRANGED = {
+  "<if>.jb1": [256, 48], "<if>.jb2": [256, 352], "agent:jb1": [24, 16],
+  "agent:jb2": [24, 320], "cov:jb1": [256, 200], vsqr: [-232, 152],
+};
+const boxesOf = (l) => [
+  ...[...l.nodes].map(([id, n]) => ({ id, x: n.x, y: n.y, w: n.w, h: n.h })),
+  ...[...l.boundary].map(([id, b]) => ({ id, x: b.x, y: b.y, w: b.w, h: 16 })),
+];
+const clashes = (l) => {
+  const b = boxesOf(l);
+  return b.flatMap((p, i) =>
+    b.slice(i + 1)
+      .filter((q) => p.x < q.x + q.w && q.x < p.x + p.w && p.y < q.y + q.h && q.y < p.y + p.h)
+      .map((q) => `${p.id} over ${q.id}`)
+  );
+};
+/** one render of the level, as renderTb does it: layout, seeds forced, placed, pinned */
+async function render(cfg, pos, place = true) {
+  const scene = buildTbScene(cfg, "env", "d.yaml");
+  const seeds = new Map(Object.entries(pos).map(([id, [x, y]]) => [id, { x, y }]));
+  const l = await layoutTb(elk, scene, measure, seeds);
+  const elkX = new Map([...l.nodes, ...l.boundary].map(([id, p]) => [id, p.x]));
+  for (const [id, s] of seeds) {
+    Object.assign(l.nodes.get(id) ?? l.boundary.get(id) ?? {}, s);
+  }
+  if (place) placeNew(l, scene.edges, new Set(seeds.keys()), elkX);
+  const next = { ...pos };
+  for (const b of boxesOf(l)) next[b.id] = [b.x, b.y];
+  return { l, pos: next };
+}
+const SB = (n) => ({ name: `taste${n}_sb`, source: `jb${n}` });
+const STEPS = [
+  { scoreboards: [SB(1)], coverage: ["jb1"] },
+  { scoreboards: [SB(1), SB(2)], coverage: ["jb1"] },
+  { scoreboards: [SB(1), SB(2)], coverage: ["jb1", "jb2"] },
+];
+
+await test("components added one by one to an arranged level never cover each other", async () => {
+  let pos = ARRANGED;
+  for (const a of STEPS) {
+    const before = pos;
+    const r = await render(BENCH(a), pos);
+    assert.deepEqual(clashes(r.l), []);
+    for (const id of Object.keys(before)) {
+      assert.deepEqual(r.pos[id], before[id], `${id} was moved`);
+    }
+    pos = r.pos;
+  }
+  // the column of the known collector, not a frame of ELK's own; jb2's next to jb2
+  for (const id of ["sb:taste1_sb", "sb:taste2_sb", "cov:jb2"]) {
+    assert.equal(pos[id][0], 256, id);
+    assert.ok(pos[id][0] % 8 === 0 && pos[id][1] % 8 === 0, `${id} is off the grid`);
+  }
+  assert.ok(pos["sb:taste2_sb"][1] > pos["<if>.jb2"][1], "taste2_sb is by its agent");
+});
+
+await test("the control: without the placement the same steps stack three boxes", async () => {
+  let pos = ARRANGED;
+  let r;
+  for (const a of STEPS) {
+    r = await render(BENCH(a), pos, false);
+    pos = r.pos;
+  }
+  assert.ok(clashes(r.l).length >= 3, clashes(r.l).join());
+});
+
+await test("several new elements at once, and an agent with its flag, find free places", async () => {
+  const all = await render(BENCH(STEPS[2]), ARRANGED);
+  assert.deepEqual(clashes(all.l), []);
+  const cfg = BENCH(STEPS[2]);
+  cfg.agents.push({ name: "jb3", interface: "jb3_if", sequence_item: "jb3_seq_item" });
+  const more = await render(cfg, all.pos);
+  assert.deepEqual(clashes(more.l), []);
+  assert.equal(more.pos["agent:jb3"][0], ARRANGED["agent:jb1"][0], "in the agents' column");
+  assert.ok(more.pos["agent:jb3"][1] > ARRANGED["agent:jb2"][1], "below, not above");
+  // seeds of elements that are gone say nothing about where the others are
+  const gone = await render(BENCH(STEPS[2]), { "sb:old": [5000, 5000] });
+  assert.deepEqual(clashes(gone.l), []);
 });
 
 console.log(`\ntest-tblayout: ${passed} tests passed.`);

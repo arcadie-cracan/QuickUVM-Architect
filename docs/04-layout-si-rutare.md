@@ -705,6 +705,11 @@ on growing circles, prefers below), without touching the user's blocks; a
 fresh view (without seeds) goes through full ELK, so it needs no
 nudge. `⟲` stays the way to a clean arrangement.
 
+The verification view places its new elements by a rule of its own (`placeNew` in
+`src/webview/tbschematic.ts`, Dec 2026): the column ELK chose, in the user's frame,
+and in it the closest free row to the element the new one is wired to, below rather
+than above. No element the user has placed is moved.
+
 **The routes always come from our own router** — ELK gives only the
 positions; a single routing behaviour (halo, protected labels, occupancy) in
 all the views, with or without overrides.

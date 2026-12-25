@@ -32,7 +32,7 @@ import { SV_KEYWORDS } from "../heuristics";
 import type { State } from "./state";
 import type { TbNode, TbScene } from "./tbscene";
 import { buildTbScene, canCollapse } from "./tbscene";
-import { anchor, drawTb, drawTbEdges, layoutTb, TbLayout } from "./tbschematic";
+import { anchor, drawTb, drawTbEdges, layoutTb, placeNew, TbLayout } from "./tbschematic";
 import {
   dragWire,
   formatRoute,
@@ -8587,6 +8587,9 @@ async function renderTb(refit: boolean): Promise<void> {
   if (gen !== renderGen) {
     return; // a newer render has started in the meantime
   }
+  const elkX = new Map(
+    [...layout.nodes, ...layout.boundary].map(([id, p]) => [id, p.x] as const)
+  );
   // the seeds are forced exactly (interactive ELK can move them slightly);
   // the ports are relative, so the anchors follow the forced position
   for (const [id, s] of seeds) {
@@ -8616,6 +8619,7 @@ async function renderTb(refit: boolean): Promise<void> {
   // its input port on the wire's end, the box to the right of it. Consumed
   // once; another level or a stale point (a question cancelled) expires it
   let dropped = false;
+  let droppedId: string | undefined;
   if (
     pendingDrop &&
     (pendingDrop.key !== key || Date.now() - pendingDrop.at > DROP_TTL)
@@ -8637,7 +8641,18 @@ async function renderTb(refit: boolean): Promise<void> {
       seeds.delete(fresh.node.id);
       pendingDrop = undefined;
       dropped = true;
+      droppedId = fresh.node.id;
     }
+  }
+  // on an arranged level ELK cannot make room for a new element: every other one
+  // is pinned, so it is placed among them here, never over one
+  if (seeds.size) {
+    placeNew(
+      layout,
+      scene.edges,
+      new Set([...seeds.keys(), ...(droppedId ? [droppedId] : [])]),
+      elkX
+    );
   }
   // D21: in an arranged view (has seeds), the elements WITHOUT a seed —
   // new from editing the config, left over from a partial sidecar — are

@@ -2812,6 +2812,14 @@ designs — do not reintroduce the name collision.
   name to edit: its "DUT port" row (`setDutClock`, `editClock` `op: port`) chooses among the
   DUT's pins; under a list the domain's Name is that port. A gesture that carries a name
   into a key that means an RTL port asks the model whether the port exists.
+- **A new element on an ARRANGED testbench level is placed by `placeNew`**
+  (`src/webview/tbschematic.ts`, `test:tblayout`), never where ELK says: ELK draws in
+  its own frame and gives every element without a seed the top row, so the tutorial's
+  two scoreboards and its second collector were all pinned at ONE position, each hiding
+  the one before (Dec 2026). The YAML, the tree and every suite were right; only a
+  screenshot, and a click that selected another block, showed it. The column is ELK's,
+  moved as its nearest known neighbour was; the row starts at the element it is wired
+  to; nothing known is moved. The design views have their own guard (`freeSpot`).
 - **A wire carries the `data-id` of the component it leaves from** (its net:
   `agent:jb` on the `ap` wire). A pass over `[data-id]` that decorates BLOCKS
   must leave out `[data-edge]` — the "U" badge of `jb` was drawn a second time at

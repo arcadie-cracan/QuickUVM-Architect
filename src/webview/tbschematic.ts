@@ -351,6 +351,88 @@ const CLASS: Record<string, string> = {
   tbprobe: "tb-probe",
 };
 
+/** the air kept around an element placed automatically on an arranged level */
+const PLACE_PAD = 24;
+
+/**
+ * Places the elements an ARRANGED level does not know yet: new from an edit, or
+ * left out of a partial sidecar. The others stay exactly where the user has them.
+ *
+ * Interactive ELK decides the LAYER of a new element, but its coordinates are of
+ * no use as they are, for two reasons. ELK starts its own drawing at the padding,
+ * while the user's blocks are where they were dragged (the frames differ); and it
+ * gives every element without a seed the same row, the top one. Taken as they
+ * were, two scoreboards and a collector added one after the other had ONE
+ * position, each hiding the one before (found by driving the tutorial, Dec 2026).
+ *
+ * So: the column is ELK's, moved as the known element nearest to it was moved; the
+ * row starts at the element it is wired to; and from there the closest free place
+ * in the column is taken — below rather than above. There always is one: under
+ * the lowest element.
+ */
+export function placeNew(
+  layout: TbLayout,
+  edges: readonly { source: string; target: string }[],
+  known: ReadonlySet<string>,
+  /** where ELK put the known elements, before the user's positions were forced */
+  elkX: ReadonlyMap<string, number>
+): void {
+  type Item = { x: number; y: number };
+  const all = new Map<string, { at: Item; w: number; h: number }>();
+  for (const [id, n] of layout.nodes) {
+    all.set(id, { at: n, w: n.w, h: n.h });
+  }
+  for (const [id, b] of layout.boundary) {
+    all.set(id, { at: b, w: b.w, h: BPORT_H });
+  }
+  const placed = new Set([...all.keys()].filter((id) => known.has(id)));
+  const anchors = [...placed].filter((id) => elkX.has(id));
+  // the blocks first, then the flags: a new agent's flag is placed next to it
+  for (const [id, it] of all) {
+    if (placed.has(id)) {
+      continue;
+    }
+    const x0 = it.at.x;
+    let near: string | undefined;
+    for (const a of anchors) {
+      if (
+        near === undefined ||
+        Math.abs((elkX.get(a) ?? 0) - x0) < Math.abs((elkX.get(near) ?? 0) - x0)
+      ) {
+        near = a;
+      }
+    }
+    if (near !== undefined) {
+      it.at.x = snap(x0 + (all.get(near)?.at.x ?? 0) - (elkX.get(near) ?? 0));
+    }
+    const wired = edges
+      .map((e) => (e.source === id ? e.target : e.target === id ? e.source : ""))
+      .find((o) => placed.has(o));
+    const y0 = snap(wired === undefined ? it.at.y : (all.get(wired)?.at.y ?? it.at.y));
+    const inColumn = [...placed]
+      .map((o) => all.get(o))
+      .filter((o): o is NonNullable<typeof o> => o !== undefined)
+      .filter(
+        (o) => it.at.x < o.at.x + o.w + PLACE_PAD && it.at.x + it.w + PLACE_PAD > o.at.x
+      );
+    const free = (y: number): boolean =>
+      !inColumn.some(
+        (o) => y < o.at.y + o.h + PLACE_PAD && y + it.h + PLACE_PAD > o.at.y
+      );
+    const rows = [
+      y0,
+      ...inColumn.map((o) => ceilGrid(o.at.y + o.h + PLACE_PAD)),
+      ...inColumn.map((o) => Math.floor((o.at.y - PLACE_PAD - it.h) / 8) * 8),
+    ];
+    // a place above costs three times the distance of one below
+    const cost = (y: number): number => (y >= y0 ? y - y0 : 3 * (y0 - y));
+    it.at.y = rows.filter(free).sort((a, b) => cost(a) - cost(b))[0] ?? y0;
+    placed.add(id);
+  }
+}
+
+const snap = (v: number): number => Math.round(v / 8) * 8;
+
 export function drawTb(
   scene: TbScene,
   layout: TbLayout,
