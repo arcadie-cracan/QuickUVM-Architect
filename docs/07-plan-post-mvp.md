@@ -322,7 +322,7 @@ against the committed examples (flat/packaged/subenv).
 > without `manifest` (the card says "not resolved" instead), and the bubble-up of a badge
 > to `env` / the root in the TREE. On the DIAGRAM every level shows the state since
 > Dec 2026 (`boxGenState`): the Env box the most urgent one inside it, the parts of an
-> agent that agent's — and the per-file editor of the active configuration, which had none. The "open decisions for the user" at the end of this section were
+> agent each by its own files — and the per-file editor of the active configuration, which had none. The "open decisions for the user" at the end of this section were
 > settled by the implementation and never written down: the DUT, subenv, coverage, test
 > and RAL nodes carry no generation badge (`ownerToNodeId`).
 

@@ -29,6 +29,7 @@ await esbuild.build({
 const {
   boxGenState,
   changedFiles,
+  librarySequenceKeys,
   ownerToNodeId,
   classify,
   declaredElements,
@@ -260,7 +261,27 @@ test("classify: a coverage collector has the state of its own file", () => {
   assert.ok(!of(new Set(["jb_cov.svh"])).missing.has("cov:jb"), "its file is there");
   assert.deepEqual([...of(all, ["jb_cov.svh"]).stale].sort(), ["agent:jb", "cov:jb"]);
   assert.deepEqual([...of(all, ["jb_agent.svh"]).stale], ["agent:jb"], "another file of its agent");
-  assert.deepEqual([...of(all, [], ["agent:fresh"]).unsaved].sort(), ["agent:fresh", "cov:fresh"]);
+  assert.deepEqual([...of(all, [], ["agent:fresh"]).unsaved].sort(), [
+    "agent:fresh", "agent:fresh:u.driver", "agent:fresh:u.monitor", "agent:fresh:u.sequencer", "cov:fresh",
+  ]);
+});
+
+test("classify: a block inside an agent has the state of its own files", () => {
+  const files = ["jb_if.sv", "bean.svh", "jb_agent.svh", "jb_sequencer.svh", "jb_seq.svh", "jb_driver.svh", "jb_monitor.svh", "run.svh"];
+  const m = manifest([el("agent:jb", files)]);
+  const cfg = { agents: [{ name: "jb", sequence_item: "bean", sequences: [{ name: "run" }] }, null] };
+  const lib = librarySequenceKeys(cfg);
+  const stale = (...changed) => [...classify(m, new Set(files), new Set(changed), [], lib).stale].sort();
+  // the validation's question: a sequence's count changed, and the driver was marked
+  assert.deepEqual(stale("run.svh"), ["agent:jb", "agent:jb:u.sequencer"]);
+  assert.deepEqual(stale("jb_seq.svh"), ["agent:jb", "agent:jb:u.sequencer"]);
+  assert.deepEqual(stale("jb_driver.svh"), ["agent:jb", "agent:jb:u.driver"]);
+  assert.deepEqual(stale("jb_monitor.svh"), ["agent:jb", "agent:jb:u.monitor"]);
+  assert.deepEqual(stale("bean.svh", "jb_if.sv", "jb_agent.svh"), ["agent:jb"], "the item is no sequence");
+  // a sequence just added and saved: its file is not there yet, the driver's is
+  const { missing } = classify(m, new Set(files.filter((f) => f !== "run.svh")), new Set(), [], lib);
+  assert.deepEqual([...missing].sort(), ["agent:jb", "agent:jb:u.sequencer"]);
+  assert.equal(librarySequenceKeys({ agents: 5 }).size, 0);
 });
 
 test("classify: precedence is unsaved > missing > stale on a shared node", () => {
@@ -348,7 +369,7 @@ test("docs/08 R15: ownedFilesFor lists an element's own files with their flags, 
 
 test("boxGenState: every level of the diagram shows the state, not only the one that draws the element", () => {
   const states = (o) => ({ unsaved: new Set(o.unsaved), missing: new Set(o.missing), stale: new Set(o.stale) });
-  const m = states({ stale: ["agent:jb", "cov:jb", "sb:s"] });
+  const m = states({ stale: ["agent:jb", "agent:jb:u.driver", "cov:jb", "sb:s"] });
   // the element's own box
   assert.deepEqual(boxGenState("agent:jb", "env", m), { kind: "stale", subject: "agent:jb" });
   // the level above: one box for all of them, the most urgent state
@@ -357,7 +378,8 @@ test("boxGenState: every level of the diagram shows the state, not only the one 
   assert.equal(boxGenState("env", "", states({})), null);
   assert.equal(boxGenState("dut", "", m), null);
   // the level below: the parts of the agent whose inside is shown, and of no other
-  assert.deepEqual(boxGenState("u.driver", "agent:jb", m), { kind: "stale", subject: "agent:jb" });
+  assert.deepEqual(boxGenState("u.driver", "agent:jb", m), { kind: "stale", subject: "agent:jb:u.driver" });
+  assert.equal(boxGenState("u.monitor", "agent:jb", m), null, "its own files are up to date");
   assert.equal(boxGenState("u.driver", "agent:other", m), null);
   // a cross-block scoreboard is drawn at the root under its own id
   assert.deepEqual(boxGenState("xsb:s", "", m), { kind: "stale", subject: "sb:s" });

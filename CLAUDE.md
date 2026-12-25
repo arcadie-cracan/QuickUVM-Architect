@@ -2784,7 +2784,8 @@ designs — do not reintroduce the name collision.
   record back. The fourth was WHERE the user looks: a click on an agent in
   Verification Hierarchy opens its INSIDE, where no block had a badge; the root and
   the per-file editor (the file's default one) had none either. `boxGenState` answers
-  for every level, `pushStatus` (`src/extension.ts`) reaches both surfaces, and the
+  for every level (a block inside an agent by ITS files, `agentPart`: marking all of
+  them with the agent's state put an M on the driver for an edited sequence), `pushStatus` (`src/extension.ts`) reaches both surfaces, and the
   header's chip says `M generate` everywhere. Rules: a state that depends on something
   the user cannot see must say so or not depend on it; "it does not appear" is walked
   in a real window, by the user's own steps, before the first fix, not after the

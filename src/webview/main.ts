@@ -2302,11 +2302,7 @@ function applyGenBadges(): void {
       el(
         "title",
         {},
-        (subject === "env"
-          ? "In the environment: "
-          : subject !== id && subject.startsWith("agent:")
-            ? `Agent ${subject.slice("agent:".length)}: `
-            : "") +
+        (subject === "env" ? "In the environment: " : "") +
           (kind === "unsaved"
             ? "New — not saved to the configuration yet"
             : kind === "missing"
@@ -2328,10 +2324,15 @@ function updateGenChip(): void {
   const behind = genMissing.size ? "U" : genStale.size ? "M" : null;
   if (tgl && behind && genStatus?.ok !== false) {
     const chip = h("span", `gen-chip gen-behind-${behind}`, `${behind} generate`);
+    // named: a file no block of this level owns (an agent's interface) has only this
+    const what = [...(behind === "U" ? genMissing : genStale)]
+      .filter((id) => !id.includes(":u."))
+      .map((id) => id.replace(/^(\w+):/, "$1 "));
     chip.title =
-      behind === "U"
-        ? "Some of the testbench is not generated yet — run Generate Testbench"
-        : "The generated testbench is behind the saved configuration — run Generate Testbench";
+      (behind === "U"
+        ? "Some of the testbench is not generated yet"
+        : "The generated testbench is behind the saved configuration") +
+      ` — run Generate Testbench\n${what.join(", ")}`;
     tgl.prepend(chip);
     return;
   }
@@ -3162,7 +3163,8 @@ function renderCard(
   if (subject.note) {
     card.append(h("div", "gencard-note", subject.note));
   }
-  const st = genStateOf(subject.stateId);
+  // a block inside an agent has the state of its own files, not its agent's
+  const st = genStateOf(node.id.startsWith("u.") ? subject.request : subject.stateId);
   if (st) {
     card.append(h("div", `gencard-state ${st.cls}`, st.text));
   }

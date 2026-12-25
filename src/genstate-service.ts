@@ -20,6 +20,7 @@ import {
   classify,
   declaredElements,
   ElementStates,
+  librarySequenceKeys,
   Manifest,
   primaryFile,
   scopedFilesFor,
@@ -41,6 +42,8 @@ export class GenStateService implements vscode.Disposable {
   private changed: ReadonlySet<string> = new Set();
   /** what that answer (or the one on its way) was about; "" = ask again */
   private asked = "";
+  /** the agents' library sequences (`classify`) */
+  private sequences: ReadonlySet<string> = new Set();
   /** the composed blocks' configurations, which `status` reads too */
   private blocks: vscode.Uri[] = [];
   /** the elements the IN-MEMORY config declares. The manifest is produced from the
@@ -125,6 +128,7 @@ export class GenStateService implements vscode.Disposable {
     }
     this.config = configUri;
     this.declared = config ? declaredElements(config) : [];
+    this.sequences = config ? librarySequenceKeys(config) : new Set();
     this.blocks = configUri ? blockUris(configUri, config) : [];
     if (!configUri) {
       this.manifest = undefined;
@@ -226,7 +230,9 @@ export class GenStateService implements vscode.Disposable {
 
   private classifyNow(): void {
     if (this.manifest && this.present) {
-      this.set(classify(this.manifest, this.present, this.changed, this.declared));
+      this.set(
+        classify(this.manifest, this.present, this.changed, this.declared, this.sequences)
+      );
     }
   }
 

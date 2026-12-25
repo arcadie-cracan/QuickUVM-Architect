@@ -10,6 +10,7 @@
 // `<dut>_scoreboard.svh`). We never re-derive the element->file map from filenames.
 
 import type { QuvmConfig } from "./quickuvm";
+import { sequencesOf } from "./sequences";
 
 export interface ManifestFile {
   file: string;
@@ -85,12 +86,19 @@ export interface ElementStates {
  *
  * The files no box owns (packages, filelists, tests, tb_top) are the ENVIRONMENT's:
  * the id `env`, so an edit of a test alone is not without a trace.
+ *
+ * The blocks INSIDE an agent (`agent:x:u.driver`) and its collector have the state of
+ * their own files: an edited sequence marks the sequencer it runs on, not the driver
+ * and the monitor (the validation asked why). `sequences` are the library sequences'
+ * `<agent>/<name>` (`librarySequenceKeys`). What belongs to no block — the interface,
+ * the item, the agent class — marks the agent alone.
  */
 export function classify(
   manifest: Manifest,
   present: ReadonlySet<string>,
   changed: ReadonlySet<string>,
-  declared: readonly string[] = []
+  declared: readonly string[] = [],
+  sequences: ReadonlySet<string> = new Set()
 ): ElementStates {
   const unsaved = new Set<string>();
   const missing = new Set<string>();
@@ -130,22 +138,24 @@ export function classify(
       unsaved.add(nodeId);
     }
   }
-  // A coverage collector is a block of its own on the diagram and a file of its
-  // agent's in the manifest: bare next to a "U" agent, it read as generated.
   for (const el of manifest.elements) {
     if (!el.owner.startsWith("agent:")) continue;
     const name = el.owner.slice("agent:".length);
-    const file = el.files.find((f) => f.file === `${name}_cov.svh`)?.file;
-    if (file === undefined) continue; // an agent by reference: no file here
-    if (!present.has(file)) {
-      missing.add(`cov:${name}`);
-    } else if (changed.has(file)) {
-      stale.add(`cov:${name}`);
+    for (const { file } of el.files) {
+      const part = agentPart(name, file, sequences);
+      if (part && !present.has(file)) {
+        missing.add(part);
+      } else if (part && changed.has(file)) {
+        stale.add(part);
+      }
     }
   }
   for (const id of [...unsaved]) {
     if (id.startsWith("agent:")) {
       unsaved.add(`cov:${id.slice("agent:".length)}`);
+      for (const unit of ["sequencer", "driver", "monitor"]) {
+        unsaved.add(`${id}:u.${unit}`);
+      }
     }
   }
   // precedence, most urgent first: unsaved > missing > stale. They collapse onto one
@@ -158,6 +168,30 @@ export function classify(
     stale.delete(id);
   }
   return { unsaved, missing, stale };
+}
+
+/** the diagram's block that one of an agent's files is about; null = the whole agent */
+function agentPart(agent: string, file: string, sequences: ReadonlySet<string>): string | null {
+  const stem = file.replace(/^.*[\\/]/, "").replace(/\.svh$/, "");
+  if (stem === `${agent}_cov`) {
+    return `cov:${agent}`;
+  }
+  if (stem === `${agent}_driver` || stem === `${agent}_monitor`) {
+    return `agent:${agent}:u.${stem.slice(agent.length + 1)}`;
+  }
+  return stem === `${agent}_sequencer` || stem === `${agent}_seq` || sequences.has(`${agent}/${stem}`)
+    ? `agent:${agent}:u.sequencer`
+    : null;
+}
+
+/** `<agent>/<sequence>` for every library sequence (for `classify`) */
+export function librarySequenceKeys(cfg: QuvmConfig): Set<string> {
+  const agents: unknown = cfg.agents;
+  return new Set(
+    (Array.isArray(agents) ? agents : []).flatMap((a: { name?: unknown } | null) =>
+      sequencesOf(a).map((s) => `${String(a?.name)}/${String(s.name)}`)
+    )
+  );
 }
 
 /**
@@ -207,7 +241,7 @@ export function boxGenState(
   }
   const subject =
     boxId.startsWith("u.") && focus.startsWith("agent:")
-      ? focus
+      ? `${focus}:${boxId}`
       : boxId.startsWith("xsb:")
         ? `sb:${boxId.slice("xsb:".length)}`
         : boxId;
