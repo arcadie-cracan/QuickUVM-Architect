@@ -390,7 +390,8 @@ generation (`generator.onStatus`), on changes in the output dir (a debounced
   recursive check, or undecorated in v1?
 - The coverage node: `<agent>_cov.svh` exists regardless of `analysis.coverage`, so
   the file's existence does not distinguish "coverage generated" — a coarse proxy
-  until the manifest.
+  until the manifest. (Since Dec 2026 the collector's box shows the state of that
+  file: bare next to a "U" agent, it read as generated.)
 - Bubble-up: do `env`/the root show the star when any descendant is ungenerated?
 
 ---

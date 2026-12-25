@@ -38,8 +38,8 @@ export interface Manifest {
  *   - `vseq:<name>`       -> `vsqr`           (all vseqs share the one vsqr node)
  *   - `aggregate` / `test:` / `register_model` / `vip` -> null
  *     (whole-config files, or elements with no dedicated TB node yet)
- * `cov:<agent>` is deliberately not mapped: `<agent>_cov.svh` is emitted
- * unconditionally and lives under `agent:<name>`, so it is a weak proxy (docs/07).
+ * No owner maps to `cov:<agent>`: `<agent>_cov.svh` is emitted with the agent and
+ * listed under it. `classify` reads the collector's own state off that one file.
  */
 export function ownerToNodeId(owner: string): string | null {
   if (owner.startsWith("agent:")) return owner;
@@ -120,6 +120,27 @@ export function classify(
     const nodeId = ownerToNodeId(owner);
     if (nodeId !== null && !knownOwners.has(owner)) {
       unsaved.add(nodeId);
+    }
+  }
+  // A coverage collector is a block of its own on the diagram and a file of its
+  // agent's in the manifest: bare next to a "U" agent, it read as generated.
+  for (const el of manifest.elements) {
+    if (!el.owner.startsWith("agent:")) continue;
+    const name = el.owner.slice("agent:".length);
+    const file = el.files.find((f) => f.file === `${name}_cov.svh`)?.file;
+    if (file === undefined) continue; // an agent by reference: no file here
+    if (!present.has(file)) {
+      missing.add(`cov:${name}`);
+    } else {
+      const was = generatedHash.get(el.owner);
+      if (was !== undefined && was !== configHash) {
+        stale.add(`cov:${name}`);
+      }
+    }
+  }
+  for (const id of [...unsaved]) {
+    if (id.startsWith("agent:")) {
+      unsaved.add(`cov:${id.slice("agent:".length)}`);
     }
   }
   // precedence, most urgent first: unsaved > missing > stale. They collapse onto one

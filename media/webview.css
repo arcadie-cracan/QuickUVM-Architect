@@ -146,8 +146,38 @@ body.sidebar #actions {
   margin: 12px 0 4px;
 }
 
-#inspector h3:first-child {
-  margin-top: 0;
+/* whose properties these are: in view while the rest scrolls under it */
+#inspector .subject {
+  position: sticky;
+  top: -8px; /* the panel's own padding: a sticky box stops inside it */
+  z-index: 1;
+  margin: -8px -10px 8px;
+  padding: 8px 10px 7px;
+  background: var(--vscode-editor-background);
+  border-bottom: 1px solid var(--vscode-panel-border);
+  border-left: 3px solid var(--vscode-focusBorder);
+}
+
+body.sidebar #inspector .subject {
+  background: var(--vscode-sideBar-background, var(--vscode-editor-background));
+}
+
+#inspector .subject-kind {
+  font-size: 11px;
+  opacity: 0.8;
+}
+
+#inspector .subject-name {
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+#inspector .subject-more {
+  opacity: 0.75;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 #inspector .cfgpath,

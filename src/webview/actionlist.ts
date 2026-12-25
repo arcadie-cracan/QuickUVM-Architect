@@ -82,7 +82,8 @@ function ownPins(i: ActionInput): Pin[] {
     }
   }
   return [...i.state.selection].flatMap((id) => {
-    const p = byName.get(id.replace(/^<port>\./, ""));
+    // a bare name is a NET's id, also where the net is named like the port
+    const p = id.startsWith("<port>.") ? byName.get(id.slice("<port>.".length)) : undefined;
     return p ? [{ port: p.name, iface: p.iface }] : [];
   });
 }
@@ -112,7 +113,137 @@ function childPins(i: ActionInput): { viewId: string; pins: Pin[] } | null {
 
 const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? "" : "s"}`;
 
-function rtlActions(i: ActionInput): Omit<ActionList, "generate" | "available" | "unavailable"> & { rows: ActionRow[] } {
+/** WHICH object the side bar is about: the header of Properties and the line above
+ *  the actions, from one place, so the two sections cannot name two things. */
+export interface Subject {
+  /** what it is: "Agent", "Module", "Testbench" */
+  kind: string;
+  name: string;
+  /** what tells it apart, or what a group is made of ("active agent", the pins) */
+  detail?: string;
+  /** where it is: the level, the instance path, the configuration file */
+  where?: string;
+  /** the same in one line, for the actions */
+  about: string;
+  /** a bench or a module: what is on screen, with nothing in it selected */
+  whole: boolean;
+}
+
+const TB_KIND: Partial<Record<TbScene["nodes"][number]["kind"], string>> = {
+  tbdut: "DUT",
+  tbagent: "Agent",
+  tbsb: "Scoreboard",
+  tbcov: "Coverage collector",
+  tbvsqr: "Virtual sequencer",
+  tbprobe: "Whitebox probes",
+  tbsubenv: "Composed block",
+  tbenv: "Environment",
+  tbunit: "Agent component",
+};
+const FLAG_DIR = {
+  in: "input, from the level above",
+  out: "output, to the level above",
+  inout: "bidirectional interface",
+};
+
+function tbSubject(i: ActionInput & { state: { configPath?: string | null } }): Subject {
+  const { config, selection, configPath } = i.state;
+  const level = i.tbScene?.breadcrumb.map((c) => c.label).join(" › ");
+  const nodes = (i.tbScene?.nodes ?? []).filter((n) => selection.has(n.id));
+  if (nodes.length > 1) {
+    const name = plural(nodes.length, "component");
+    return {
+      kind: "Selection", name, detail: nodes.map((n) => n.label).join(", "), where: level,
+      about: name, whole: false,
+    };
+  }
+  if (nodes.length) {
+    const n = nodes[0];
+    const kind = TB_KIND[n.kind] ?? "Component";
+    // the stereotype where it says more than the kind ("active agent")
+    const more = n.kind === "tbagent" ? n.stereotype?.replace(/[«»]/g, "") : undefined;
+    const same = n.label.toLowerCase() === kind.toLowerCase();
+    return {
+      kind, name: n.label, detail: n.inferred ? "inferred — not in the configuration" : more,
+      where: level, about: same ? n.label : `${kind === "DUT" ? kind : kind.toLowerCase()} ${n.label}`,
+      whole: false,
+    };
+  }
+  const flag = i.tbScene?.boundary.find((b) => selection.has(b.id));
+  if (flag) {
+    return {
+      kind: flag.iface ? "Interface" : "Boundary port", name: flag.label,
+      detail: FLAG_DIR[flag.dir ?? "in"], where: level, about: flag.label, whole: false,
+    };
+  }
+  const bench = config?.project?.name;
+  return {
+    kind: "Testbench", name: config ? (bench ?? "unnamed") : "not configured yet",
+    where: configPath ?? undefined, whole: true,
+    about: !config
+      ? "click a module in Design Hierarchy to start"
+      : bench ? `testbench ${bench}` : "testbench",
+  };
+}
+
+function rtlSubject(i: ActionInput): Subject {
+  const { state } = i;
+  const instance = (path: string | undefined) =>
+    state.model?.instances.find((x) => x.path === path);
+  const module = instance(state.viewId)?.module;
+  const inView = state.viewId ? `in ${state.viewId}` : undefined;
+  const schematic = state.mode === "schematic" ? i.scene : null;
+  const own = ownPins(i);
+  const child = own.length === 0 && schematic ? childPins(i) : null;
+  const pins = own.length ? own : (child?.pins ?? []);
+  if (pins.length) {
+    const path = own.length ? state.viewId : child?.viewId;
+    const owner = instance(path)?.module ?? "?";
+    const names = pins.map((p) => p.port).join(", ");
+    return {
+      kind: pins.length === 1 ? (pins[0].iface ? "Interface pin" : "Pin") : "Pins",
+      name: pins.length === 1 ? names : plural(pins.length, "pin"),
+      detail: pins.length === 1 ? undefined : names,
+      where: `of ${owner}${path && path !== owner ? ` (${path})` : ""}`,
+      about: `${plural(pins.length, "pin")} of ${owner}`, whole: false,
+    };
+  }
+  const nodes = (schematic?.nodes ?? []).filter((n) => state.selection.has(n.id));
+  if (nodes.length > 1) {
+    const name = plural(nodes.length, "block");
+    return {
+      kind: "Selection", name, detail: nodes.map((n) => n.name).join(", "), where: inView,
+      about: name, whole: false,
+    };
+  }
+  if (nodes.length) {
+    const n = nodes[0];
+    return {
+      kind: n.kind === "iface" ? "Interface instance" : n.kind === "fold" ? "Instance group" : "Instance",
+      name: n.name, detail: n.sub, where: inView, about: `block ${n.name}`, whole: false,
+    };
+  }
+  const net = selectedNet(i);
+  if (net) {
+    return { kind: "Net", name: net.name, where: inView, about: `net ${net.name}`, whole: false };
+  }
+  return module
+    ? {
+        kind: "Module", name: module,
+        detail: state.overlay?.dut === module ? "the DUT of the testbench" : undefined,
+        where: state.viewId !== module ? state.viewId : undefined,
+        about: `module ${module}`, whole: true,
+      }
+    : { kind: "Design", name: "no module open", about: "", whole: true };
+}
+
+export function subjectOf(
+  i: ActionInput & { state: { configPath?: string | null } }
+): Subject {
+  return i.state.mode === "tb" ? tbSubject(i) : rtlSubject(i);
+}
+
+function rtlActions(i: ActionInput): { rows: ActionRow[]; primary: string | null } {
   const { state } = i;
   const schematic = state.mode === "schematic" ? i.scene : null;
   const instance = (path: string | undefined) =>
@@ -221,28 +352,16 @@ function rtlActions(i: ActionInput): Omit<ActionList, "generate" | "available" |
     ),
   ];
 
-  const ownerName = own.length ? module : instance(child?.viewId)?.module;
-  const about = pins.length
-    ? `${plural(pins.length, "pin")} of ${ownerName ?? "?"}`
-    : blocks.length === 1
-      ? `block ${blocks[0].name}`
-      : blocks.length > 1
-        ? plural(blocks.length, "block")
-        : net
-          ? `net ${net.name}`
-          : module
-            ? `module ${module}`
-            : "";
   // the obvious next step: what was just selected, else the DUT while there is none
   const next = rows.find(
     (r) =>
       !r.blocked &&
       ["createAgentFromPins", "createAgentFromIface", "createSubenv"].includes(r.id)
   );
-  return { about, rows, primary: next?.id ?? (!dut && targetOk ? "setDut" : null) };
+  return { rows, primary: next?.id ?? (!dut && targetOk ? "setDut" : null) };
 }
 
-function tbActions(i: ActionInput): Omit<ActionList, "generate" | "available" | "unavailable"> & { rows: ActionRow[] } {
+function tbActions(i: ActionInput): { rows: ActionRow[]; primary: string | null } {
   const { config, selection } = i.state;
   const nodes = (i.tbScene?.nodes ?? []).filter((n) => selection.has(n.id));
   const one = nodes.length === 1 ? nodes[0] : undefined;
@@ -291,26 +410,14 @@ function tbActions(i: ActionInput): Omit<ActionList, "generate" | "available" | 
       args: {},
     },
   ];
-  const bench = config?.project?.name;
-  const about = one
-    ? agent
-      ? `agent ${agent}`
-      : one.label
-    : nodes.length > 1
-      ? plural(nodes.length, "component")
-      : !config
-        ? "click a module in Design Hierarchy to start"
-        : bench
-          ? `testbench ${bench}`
-          : "testbench";
-  return { about, rows, primary: null };
+  return { rows, primary: null };
 }
 
 export function actionList(i: ActionInput): ActionList {
-  const { about, rows, primary } = i.state.mode === "tb" ? tbActions(i) : rtlActions(i);
+  const { rows, primary } = i.state.mode === "tb" ? tbActions(i) : rtlActions(i);
   const free = rows.filter((r) => !r.blocked);
   return {
-    about,
+    about: subjectOf(i).about,
     available: [...free.filter((r) => r.onSelection), ...free.filter((r) => !r.onSelection)],
     unavailable: rows.filter((r) => r.blocked),
     primary,

@@ -803,12 +803,17 @@ function coneWalk(seed: ConeSeed, dir: "up" | "down", m: ConeMaps): Set<string> 
  * validation, B1). Pure so both inspector surfaces resolve it identically.
  */
 export function netOfPin(scene: SchematicScene, id: string): string | null {
+  // a wire's end NODE names its net only when it is a boundary flag: a block is the
+  // end of many wires, and a selected block answered with the first of them
+  const flag = id.startsWith("<port>.");
   for (const e of scene.edges) {
     if (!e.net) {
       continue;
     }
-    // child pin (sourcePort/targetPort) or boundary flag (source/target node)
-    if (e.sourcePort === id || e.targetPort === id || e.source === id || e.target === id) {
+    if (
+      e.sourcePort === id || e.targetPort === id ||
+      (flag && (e.source === id || e.target === id))
+    ) {
       return e.net;
     }
   }

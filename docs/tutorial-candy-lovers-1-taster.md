@@ -379,8 +379,8 @@ scoreboard and to the collector, and nothing else is.
 
 *Original: post 6 — `jelly_bean_test`.*
 
-Click an empty spot of the canvas, so that nothing is selected: Properties shows
-**Bench: jelly_bean_taster**. Open **Tests**.
+Click an empty spot of the canvas, so that nothing is selected: Properties is
+headed **Testbench jelly_bean_taster**. Open **Tests**.
 
 1. **"Add test…"** → name **`gift_box_test`**.
 2. In the new test's **Sequence** row pick **`jb.gift_box`**.

@@ -2730,6 +2730,16 @@ designs — do not reintroduce the name collision.
   through `tbPropRow` (`.prop-row` / `.prop-label`) and a new per-item heading is
   a `.prop-group`, or its fields cannot be told apart. Only a browser shows any
   of it: drive the real `dist/properties.js` with real mouse events.
+- **Which object the side bar is about is ONE rule** (`subjectOf`,
+  `src/webview/actionlist.ts`, `test:actionlist`): Properties' sticky header and
+  the line above the actions. A new kind of selectable thing gets its case there,
+  not an `h3` in the panel. Two mix-ups it brought out: a net is selected by its
+  bare name and an own pin by `<port>.x` — stripping the prefix took a wire for the
+  port it is named after — and `netOfPin` answered for a BLOCK with the first of
+  its wires (a "Net" section and "Create probe" on that net).
+- **A coverage collector's badge is its own file's** (`classify`,
+  `src/genstate.ts`): the manifest lists `<agent>_cov.svh` under the agent, so
+  the collector's box stayed bare next to a "U" agent and read as generated.
 - **A wire carries the `data-id` of the component it leaves from** (its net:
   `agent:jb` on the `ap` wire). A pass over `[data-id]` that decorates BLOCKS
   must leave out `[data-edge]` — the "U" badge of `jb` was drawn a second time at

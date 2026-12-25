@@ -55,7 +55,7 @@ import {
   scoreboardNodeIds,
 } from "../quickuvm";
 import type { Instance } from "../model";
-import { selectedNet } from "./actionlist";
+import { selectedNet, subjectOf, type Subject } from "./actionlist";
 import { clearPanel, holdFocus, restoreFocus } from "./panelfocus";
 import type { SchematicScene } from "./scene";
 import { canCollapse, type TbScene } from "./tbscene";
@@ -408,7 +408,7 @@ function tbCoverageEditor(agentName: string): void {
  * Shown regardless of selection: these belong to the bench, not to a component.
  */
 function tbBenchSettings(cfg: QuvmConfig): void {
-  ctx.root.append(h("h3", "", `Bench: ${cfg.project?.name ?? "unnamed"}`));
+  ctx.root.append(h("h3", "", "Testbench settings"));
   tbSection("bench.ral", "Register model", () => tbRegisterModel(cfg), true);
   tbSection("bench.regress", "Regression", () => tbRegress(cfg), true);
   tbSection("bench.clocks", "Clocks", () => tbClockDomains(cfg));
@@ -2471,11 +2471,6 @@ function tbMultiEditor(
   nodes: TbScene["nodes"],
   groups: ReturnType<typeof multiGroups>
 ): void {
-  ctx.root.append(
-    h("h3", "", "Selection"),
-    h("div", "", `${nodes.length} components`),
-    h("div", "dim", nodes.map((n) => n.label).join(", "))
-  );
   if (!groups.length) {
     ctx.root.append(
       h(
@@ -2615,48 +2610,35 @@ function tbMultiEditor(
   }
 }
 
-/** The side inspector: configuration, DUT, agents, coverage, the selection's own
- *  editors. What can be DONE with it is the Actions view's (`actionlist.ts`).
- *  Without own state: everything is derived from the model + overlay (invariant 2). */
-export function renderInspector(c: InspectorCtx): void {
-  ctx = c;
-  loadSections();
-  if (!ctx.root) {
-    return;
+/** The panel's header: WHOSE properties these are. It stays in view while the rest
+ *  scrolls — the trees that show the selection may be folded or out of sight. */
+function renderSubject(s: Subject): void {
+  const head = h("div", "subject");
+  head.append(h("div", "subject-kind", s.kind), h("div", "subject-name", s.name));
+  for (const line of [s.detail, s.where]) {
+    if (line) {
+      head.append(h("div", "subject-more", line));
+    }
   }
-  // Every render REBUILDS the panel, and `replaceChildren` resets the container's
-  // scroll to the top. Editing a field re-renders — the edit round-trips through the
-  // YAML and comes back as config/full — so the panel jumped away from whatever the
-  // user was working on, at exactly the moment they were working on it. Same for
-  // opening a disclosure, which re-renders too.
-  //
-  // Restored only when the panel is still showing the SAME thing. On a different
-  // selection the content is different and starting at the top is right; carrying a
-  // scroll offset across would land the user at an arbitrary place in new content.
-  //
-  // Via queueMicrotask because this function has several early returns: the restore
-  // has to happen whichever one is taken, after the synchronous build. A newer render
-  // simply queues a later microtask, so the last one wins.
-  const key = panelIdentity();
-  const keep = key === lastPanelIdentity;
-  const scrollTop = keep ? ctx.root.scrollTop : 0;
-  const held = keep ? holdFocus(ctx.root) : null;
-  lastPanelIdentity = key;
-  const root = ctx.root;
-  queueMicrotask(() => {
-    root.scrollTop = scrollTop; // the browser clamps if the content got shorter
-    restoreFocus(root, held);
-  });
-  clearPanel(root);
+  head.title = [`${s.kind} ${s.name}`, s.detail, s.where].filter(Boolean).join("\n");
+  ctx.root.append(head);
+}
+
+/** The configuration, the DUT, the agents and the port coverage: about the bench or
+ *  the module on screen (and the pins that map to them), not about one component. */
+function renderBenchContext(): void {
   const inst = ctx.state.viewId ? ctx.findInstance(ctx.state.viewId) : undefined;
   const ov = ctx.state.overlay;
   const matches = Boolean(ov && inst && ov.dut === inst.module);
 
-  ctx.root.append(
-    h("h3", "", "QuickUVM configuration"),
-    h("div", "cfgpath",
-      ov?.configPath ?? 'no configuration yet — "Set as DUT" creates one')
-  );
+  // in the verification view the header names the file already
+  if (ctx.state.mode !== "tb" || !ctx.state.config) {
+    ctx.root.append(
+      h("h3", "", "QuickUVM configuration"),
+      h("div", "cfgpath",
+        ov?.configPath ?? 'no configuration yet — "Set as DUT" creates one')
+    );
+  }
   if (ctx.state.mode !== "tb" && ctx.tbAvailable()) {
     ctx.root.append(
       button("Open verification view", true, () => ctx.openTbView(), true)
@@ -2713,6 +2695,46 @@ export function renderInspector(c: InspectorCtx): void {
       );
     }
   }
+}
+
+/** The side inspector: configuration, DUT, agents, coverage, the selection's own
+ *  editors. What can be DONE with it is the Actions view's (`actionlist.ts`).
+ *  Without own state: everything is derived from the model + overlay (invariant 2). */
+export function renderInspector(c: InspectorCtx): void {
+  ctx = c;
+  loadSections();
+  if (!ctx.root) {
+    return;
+  }
+  // Every render REBUILDS the panel, and `replaceChildren` resets the container's
+  // scroll to the top. Editing a field re-renders — the edit round-trips through the
+  // YAML and comes back as config/full — so the panel jumped away from whatever the
+  // user was working on, at exactly the moment they were working on it. Same for
+  // opening a disclosure, which re-renders too.
+  //
+  // Restored only when the panel is still showing the SAME thing. On a different
+  // selection the content is different and starting at the top is right; carrying a
+  // scroll offset across would land the user at an arbitrary place in new content.
+  //
+  // Via queueMicrotask because this function has several early returns: the restore
+  // has to happen whichever one is taken, after the synchronous build. A newer render
+  // simply queues a later microtask, so the last one wins.
+  const key = panelIdentity();
+  const keep = key === lastPanelIdentity;
+  const scrollTop = keep ? ctx.root.scrollTop : 0;
+  const held = keep ? holdFocus(ctx.root) : null;
+  lastPanelIdentity = key;
+  const root = ctx.root;
+  queueMicrotask(() => {
+    root.scrollTop = scrollTop; // the browser clamps if the content got shorter
+    restoreFocus(root, held);
+  });
+  clearPanel(root);
+  const subject = subjectOf(ctx);
+  renderSubject(subject);
+  if (subject.whole || /^(Pins?|Interface pin)$/.test(subject.kind)) {
+    renderBenchContext();
+  }
 
   if (ctx.state.mode === "tb") {
     // docs/08 R9 — two or more components selected: the multi-selection editor
@@ -2726,13 +2748,6 @@ export function renderInspector(c: InspectorCtx): void {
       tbMultiEditor(selNodes, multiGroups(ctx.state.config, selNodes));
     }
     if (selNode) {
-      ctx.root.append(
-        h("h3", "", "Component"),
-        h("div", "", selNode.label)
-      );
-      if (selNode.stereotype) {
-        ctx.root.append(h("div", "dim", selNode.stereotype));
-      }
       if (selNode.drill) {
         const target = selNode.drill;
         ctx.root.append(
@@ -2848,14 +2863,6 @@ export function renderInspector(c: InspectorCtx): void {
         : undefined;
     if (selB) {
       ctx.root.append(
-        h("h3", "", "Boundary"),
-        h("div", "", selB.label),
-        h("div", "dim",
-          selB.dir === "inout"
-            ? "bidirectional interface"
-            : selB.dir === "out"
-              ? "output (to level above)"
-              : "input (from level above)"),
         button("Flip horizontal (H)", true, () => ctx.onFlip(selB.id, "h"), true)
       );
     }
@@ -2875,9 +2882,10 @@ export function renderInspector(c: InspectorCtx): void {
     if (selNet) {
       const ov = ctx.sidecar?.views?.[ctx.state.viewId ?? ""]?.nets?.[selNet.name];
       const effective = ov?.render ?? selNet.render;
+      if (subject.kind !== "Net") {
+        ctx.root.append(h("h3", "", `Net ${selNet.name}`)); // the net of the one pin
+      }
       ctx.root.append(
-        h("h3", "", "Net"),
-        h("div", "", selNet.name),
         h("div", "dim",
           `fan-out ${selNet.fanout} — shown as ${effective}` +
             (ov ? " (override)" : ""))
@@ -2907,13 +2915,9 @@ export function renderInspector(c: InspectorCtx): void {
   }
 
   if (ctx.state.mode === "schematic" && ctx.scene) {
-    const selNode = ctx.scene.nodes.find((n) => ctx.state.selection.has(n.id));
-    if (selNode) {
-      ctx.root.append(
-        h("h3", "", "Selection"),
-        h("div", "", selNode.name),
-        h("div", "dim", selNode.sub)
-      );
+    const picked = ctx.scene.nodes.filter((n) => ctx.state.selection.has(n.id));
+    const selNode = picked[0];
+    if (picked.length === 1) {
       ctx.root.append(
         button("Flip horizontal (H)", true,
           () => ctx.onFlip(selNode.id, "h"), true),

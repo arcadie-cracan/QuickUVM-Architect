@@ -27,7 +27,7 @@ await esbuild.build({
   platform: "node",
   logLevel: "silent",
 });
-const { actionList, selectedNet, buildSchematicScene, netOfPin, buildTbScene, pinIdentities } =
+const { actionList, subjectOf, selectedNet, buildSchematicScene, netOfPin, buildTbScene, pinIdentities } =
   await import(pathToFileURL(outFile));
 const model = JSON.parse(readFileSync("examples/model.json", "utf8"));
 
@@ -205,6 +205,51 @@ test("the testbench: no agent, only passive agents, a composition — each with 
   );
   assert.ok(find(composed, "addCoverage").blocked);
   assert.equal(find(composed, "addVirtualSequence").blocked, null);
+});
+
+// the header of Properties: the trees that show the selection may be folded away
+const says = (i) => {
+  const s = subjectOf(i);
+  return [s.kind, s.name, s.detail, s.where];
+};
+
+test("subject: a component of the bench, with the level it is on", () => {
+  const at = (id, more = {}) => {
+    const i = tb({ config: BENCH, select: id ? [id] : [], ...more });
+    i.state.configPath = "tb/demo.quickuvm.yaml";
+    return says(i);
+  };
+  assert.deepEqual(at("agent:cmd"), ["Agent", "cmd", "active agent", "demo (tb) › Env"]);
+  assert.deepEqual(at(null), ["Testbench", "demo", undefined, "tb/demo.quickuvm.yaml"], "a level is not a component");
+  assert.deepEqual(at("env", { focus: "" }).slice(0, 2), ["Environment", "Env"]);
+});
+
+test("subject: a module, its pins, a block's pins, a block, a net", () => {
+  assert.deepEqual(says(rtl({ mode: "symbol", ov: overlay("soc_top") })), ["Module", "soc_top", "the DUT of the testbench", SOC]);
+  assert.deepEqual(says(rtl({ mode: "symbol", select: ["<port>.din"] })), ["Pin", "din", undefined, `of soc_top (${SOC})`]);
+  const two = says(rtl({ mode: "symbol", select: ["<port>.din", "<port>.ch_out"] }));
+  assert.deepEqual(two.slice(0, 3), ["Pins", "2 pins", "din, ch_out"]);
+  const s = rtl({}).scene;
+  const block = s.nodes.find((n) => n.kind === "instance");
+  assert.deepEqual(says(rtl({ select: [block.id] })), ["Instance", block.name, block.sub, `in ${SOC}`]);
+  assert.match(says(rtl({ select: [block.pins[0].id] }))[3], new RegExp(`^of \\w+ \\(${SOC.replace(".", "\\.")}\\.`));
+  const u = rtl({ viewId: "demo_top", select: ["u_soc"] });
+  assert.equal(subjectOf(u).kind, "Instance");
+  assert.equal(selectedNet(u), undefined, "a block is the end of many wires: it names none of them");
+  // a wire named like the port it comes from is the wire
+  assert.deepEqual(says(rtl({ select: ["din"] })).slice(0, 2), ["Net", "din"]);
+  assert.match(find(actionList(rtl({ select: ["din"] })), "createAgentFromPins").blocked, /select the pins/);
+  assert.deepEqual(says(rtl({ viewId: null, mode: "symbol" })).slice(0, 2), ["Design", "no module open"]);
+});
+
+test("subject: several components are named one by one; the actions' line says the same object", () => {
+  const i = tb({ config: BENCH, select: ["agent:cmd"] });
+  i.state.selection = new Set(i.tbScene.nodes.map((n) => n.id));
+  const s = subjectOf(i);
+  assert.equal(s.kind, "Selection");
+  assert.equal(s.name, `${i.tbScene.nodes.length} components`);
+  assert.equal(actionList(i).about, s.about);
+  assert.ok(i.tbScene.nodes.every((n) => s.detail.includes(n.label)));
 });
 
 test("nothing open and no configuration: where to start, and nothing to press", () => {

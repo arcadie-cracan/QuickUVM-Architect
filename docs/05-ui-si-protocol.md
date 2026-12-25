@@ -100,6 +100,16 @@ confirmation) adds its messages here as well, at implementation time.
   for its own uri). Absent (or `null`) on an older quick-uvm or for a
   configuration that does not resolve: then no ghost is drawn, never a broken
   diagram.
+- **The header of Properties** (Dec 2026): the panel starts with WHOSE properties
+  it shows — what it is, its name, what tells it apart and where it is ("Agent
+  jb, active agent, jelly_bean_taster (tb) › Env"; "Testbench jelly_bean_taster"
+  with the configuration's path when nothing is selected; a module, an instance,
+  a net, the pins by name) — and the header stays in view while the rest scrolls,
+  because the trees that show the selection may be folded. `subjectOf` in the pure
+  `src/webview/actionlist.ts` (`test:actionlist`) is the one rule: the line above
+  the actions comes from it too. The rows about the bench (configuration file, DUT,
+  agents, port coverage) appear with a module, its pins or the bench, no longer
+  above every component's own.
 - **The Actions section of the side bar** (Dec 2026, decision D35): what can be
   DONE is a section of its own, between Signals and Properties; Properties says
   what the selection IS and edits it. `actionList` (`src/webview/actionlist.ts`,

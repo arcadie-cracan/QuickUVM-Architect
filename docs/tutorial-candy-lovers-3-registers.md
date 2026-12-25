@@ -134,8 +134,8 @@ see an "access" on idle clocks too. With it, `bus_monitor.svh` publishes
 *Original: post 9.*
 
 Click an empty spot of the canvas: with nothing selected, Properties shows the
-bench, at any level of the verification view. Under **Bench:
-jelly_bean_reg_taster**, the section
+bench, at any level of the verification view (its header says **Testbench
+jelly_bean_reg_taster**). The section
 **Register model** says "no register model (RAL)" (RAL: UVM's register
 abstraction layer). Press **"Add register model…"**:
 

@@ -242,6 +242,22 @@ test("classify: a JUST-ADDED element is UNSAVED, its own state (● green)", () 
   assert.equal(dirty.stale.size, 0);
 });
 
+test("classify: a coverage collector has the state of its own file", () => {
+  const m = {
+    elements: [
+      { owner: "agent:jb", files: [{ file: "jb_agent.svh" }, { file: "jb_cov.svh" }] },
+      { owner: "agent:vip", files: [{ file: "vip_agent.svh" }] },
+    ],
+  };
+  const all = new Set(["jb_agent.svh", "jb_cov.svh", "vip_agent.svh"]);
+  const of = (present, hash = new Map(), declared = []) => classify(m, present, hash, "h2", declared);
+  assert.deepEqual([...of(new Set()).missing].sort(), ["agent:jb", "agent:vip", "cov:jb"], "nothing generated yet");
+  assert.ok(!of(new Set(["jb_cov.svh"])).missing.has("cov:jb"), "its file is there");
+  assert.deepEqual([...of(all, new Map([["agent:jb", "h1"]])).stale].sort(), ["agent:jb", "cov:jb"]);
+  assert.deepEqual([...of(all, new Map([["agent:jb", "h2"]])).stale], []);
+  assert.deepEqual([...of(all, new Map(), ["agent:fresh"]).unsaved].sort(), ["agent:fresh", "cov:fresh"]);
+});
+
 test("classify: precedence is unsaved > missing > stale on a shared node", () => {
   // every vseq collapses onto the single `vsqr` node, so one node can qualify for
   // several states at once; the most urgent must win, or the badge understates it.

@@ -3002,7 +3002,7 @@ function cardSubject(nodeId: string): { request: string | null; stateId: string 
     return { request: `${state.tbFocus}:${nodeId}`, stateId: state.tbFocus, note: `part of agent ${state.tbFocus.slice("agent:".length)}` };
   }
   if (nodeId.startsWith("cov:")) {
-    return { request: nodeId, stateId: `agent:${nodeId.slice("cov:".length)}`, note: "the collector is emitted with its agent" };
+    return { request: nodeId, stateId: nodeId, note: "the collector is emitted with its agent" };
   }
   if (nodeId.startsWith("xsb:")) {
     return { request: nodeId, stateId: `sb:${nodeId.slice("xsb:".length)}` };
