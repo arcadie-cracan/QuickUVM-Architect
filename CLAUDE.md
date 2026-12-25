@@ -2825,6 +2825,19 @@ designs — do not reintroduce the name collision.
   must leave out `[data-edge]` — the "U" badge of `jb` was drawn a second time at
   the start of its wire — and a corner badge sits on the block's own rectangle
   (`badgeBox`), not on the group, whose extent includes the port labels.
+- **What a walk of the checklist in a REAL window found** (Dec 2026,
+  `docs/validation-2026-12.md`): six defects no suite could show. (1) "The diagram
+  shows only what could be read" was a promise nobody kept: a section of the wrong
+  shape made `buildTbScene` throw and the canvas went blank — `readableConfig`
+  (`src/quickuvm.ts`, `test:tbscene`) leaves out what cannot be drawn; a new list in
+  the configuration is added there. (2) An instance's `params` are only what an
+  instantiation can set (`isLocalParam`, `svmodel.py`): a localparam in the list went
+  into a subenv's `params:`. (3) What lies UNDER a wire cannot be pressed: the flags are
+  drawn after the wires (`drawTb`), because a flipped flag's wire runs across it. (4)
+  Every view of the side bar's container needs an `initialSize`: one without it gets
+  VS Code's default weight, 20 times the others'. (5) The tree and the diagram state
+  one rule for the DUT (`hasDut`), in two files. (6) A note under a control is asked of
+  the rule that refuses, never written as a constant.
 
 ## Current phase
 

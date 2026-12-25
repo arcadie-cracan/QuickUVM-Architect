@@ -439,9 +439,6 @@ export function drawTb(
   viewport: SVGGElement,
   wires?: WireOpts
 ): SVGGElement {
-  for (const p of layout.boundary.values()) {
-    viewport.append(drawBoundary(p));
-  }
   for (const p of layout.nodes.values()) {
     viewport.append(drawBox(p));
   }
@@ -449,6 +446,12 @@ export function drawTb(
   const edges = el("g", { class: "tb-edges" });
   viewport.append(edges);
   drawTbEdges(scene, layout, edges, wires);
+  // the flags above the wires: the wire of a flipped flag runs across the flag
+  // to its other end, and its wide hit stroke took every press there — the flag
+  // could no longer be dragged, and its name was struck through
+  for (const p of layout.boundary.values()) {
+    viewport.append(drawBoundary(p));
+  }
   return edges;
 }
 
