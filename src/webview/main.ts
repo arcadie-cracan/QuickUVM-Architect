@@ -126,6 +126,7 @@ import {
   findMatches,
   lodFor,
   NavHistory,
+  placeCard,
   pushRecent,
   QuickMarks,
   rankPalette,
@@ -3186,22 +3187,42 @@ function renderCard(
   card.append(actions);
 }
 
-/** beside the box: to its right, or to its left when the window ends; kept on screen */
+/** beside the box, or under / over it: never on it (`placeCard`). A dwell with no
+ *  room at all shows nothing; a card asked for with `I` is shown over the box. */
 function positionCard(g: SVGGraphicsElement): void {
   if (!card) {
     return;
   }
-  const r = g.getBoundingClientRect();
-  const cw = card.offsetWidth || 320;
-  const ch = card.offsetHeight || 200;
-  let left = r.right + 8;
-  if (left + cw > window.innerWidth - 4) {
-    left = r.left - cw - 8; // to the left of the box when the window ends
+  const rect = (el: Element): Rect => {
+    const r = el.getBoundingClientRect();
+    return { x: r.left, y: r.top, w: r.width, h: r.height };
+  };
+  card.style.width = card.style.maxHeight = ""; // measured at its own size
+  const own = card.offsetWidth;
+  const win = { w: window.innerWidth, h: window.innerHeight };
+  const at = (): ReturnType<typeof placeCard> =>
+    placeCard(rect(g), nodeTools && rect(nodeTools), { w: own, h: card?.offsetHeight ?? 0 }, win);
+  let p = at();
+  if (p && p.width < own) {
+    card.style.width = `${p.width}px`; // narrower is taller
+    p = at();
   }
-  left = Math.max(4, Math.min(left, window.innerWidth - cw - 4)); // never off-screen
-  const top = Math.max(4, Math.min(r.top, window.innerHeight - ch - 4));
-  card.style.left = `${left}px`;
-  card.style.top = `${top}px`;
+  if (!p) {
+    if (!cardPinned) {
+      closeCard();
+      return;
+    }
+    const h0 = Math.min(card.offsetHeight, win.h - 8);
+    const b = rect(g);
+    p = {
+      left: Math.max(4, Math.min(b.x, win.w - own - 4)), width: own,
+      top: Math.max(4, Math.min(b.y, win.h - h0 - 4)), maxHeight: win.h - 8,
+    };
+  }
+  card.style.left = `${p.left}px`;
+  card.style.top = `${p.top}px`;
+  card.style.width = `${p.width}px`;
+  card.style.maxHeight = `${p.maxHeight}px`;
 }
 
 function scheduleCardHide(): void {
@@ -5086,7 +5107,8 @@ function renderNodeTools(): void {
   positionNodeTools();
 }
 
-/** above the node's top-right corner; below it when there is no room above */
+/** above the node's top-right corner, below it when there is no room above; whole
+ *  inside the canvas (a box near the left edge is narrower than the strip) */
 function positionNodeTools(): void {
   if (!nodeTools) {
     return;
@@ -5101,7 +5123,8 @@ function positionNodeTools(): void {
   const r = g.getBoundingClientRect();
   const cb = canvas.getBoundingClientRect();
   const top = r.top - 26 >= cb.top ? r.top - 26 : r.bottom + 4;
-  nodeTools.style.left = `${r.right}px`;
+  const w = nodeTools.offsetWidth;
+  nodeTools.style.left = `${Math.max(cb.left + 4, Math.min(r.right, cb.right - 4) - w)}px`;
   nodeTools.style.top = `${top}px`;
 }
 

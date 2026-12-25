@@ -311,7 +311,8 @@ analysis:
   coverage: [ jb ]
 ```
 
-The gesture wrote two entries, and a message says why: declaring `analysis:`
+The gesture wrote two entries, and `jb_cov` is no longer dashed. The name box
+announces it and a message says why: declaring `analysis:`
 ends the inference, so the collector QuickUVM had inferred on `jb` is declared
 with the new scoreboard, which takes the place of the inferred `sbd`.
 

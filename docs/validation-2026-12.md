@@ -942,15 +942,17 @@ Launch **"Run the extension (tutorial: yapp_buffer) -> docs/tutorial-yapp-buffer
       - { name: sbd, source: cmd }
   ```
 
-  and an information message says: "QuickUVM Architect: \`analysis:\` is now
-  declared — kept from what quick-uvm inferred: scoreboard sbd, coverage on
-  cmd." In the Env, `sbd` and `cmd_cov` are now **solid** boxes and `rsp_cov`
+  and an information message says: "QuickUVM Architect: Also written to
+  the configuration: scoreboard sbd, coverage on cmd. Until now quick-uvm added
+  this on its own; from the first entry under \`analysis:\` on, it generates only
+  what is listed there. Delete what you do not want." In the Env, `sbd` and `cmd_cov` are now **solid** boxes and `rsp_cov`
   is new. **Undo** (Ctrl+Z in the YAML: one undo step removes all four lines).
 
 - [ ] **C1.4 (optional) A scoreboard on another source keeps the inferred one
   beside it.** Press **"Add scoreboard"**: Source → `rsp`; Monitor → **"None —
   single-stream"**. The name box ("Scoreboard name") proposes **`sbd2`** (the
-  kept `sbd` has the name). Accept it. The YAML gains:
+  kept `sbd` has the name), and says under it what "Will also be written to the
+  configuration": scoreboard sbd, coverage on cmd. Accept it. The YAML gains:
 
   ```yaml
   analysis:
@@ -960,8 +962,7 @@ Launch **"Run the extension (tutorial: yapp_buffer) -> docs/tutorial-yapp-buffer
     coverage: [ cmd ]
   ```
 
-  and the message: "QuickUVM Architect: \`analysis:\` is now declared — kept
-  from what quick-uvm inferred: scoreboard sbd, coverage on cmd; with two
+  and the message of C1.3 with one more sentence: "With two
   scoreboards quick-uvm names the generated files after each — code you wrote
   in the single scoreboard's files stays in the old files." (The new entry is
   written FIRST.) **Undo.**
@@ -981,9 +982,8 @@ Launch **"Run the extension (tutorial: yapp_buffer) -> docs/tutorial-yapp-buffer
       coverage: [ cmd ]
     ```
 
-  - The message: "QuickUVM Architect: \`analysis:\` is now declared — kept from
-    what quick-uvm inferred: coverage on cmd; the inferred scoreboard sbd is
-    replaced by scoreboard pkt_sb (the same source agent)."
+  - The message of C1.3, for "coverage on cmd", then: "The inferred scoreboard sbd
+    is replaced by scoreboard pkt_sb (the same source agent)."
   - The Env shows `pkt_sb` and a solid `cmd_cov`; no dashed box is left (even
     before you save). Problems stays empty.
 

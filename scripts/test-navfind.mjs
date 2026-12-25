@@ -26,6 +26,7 @@ const {
   rtlParentPath,
   tbParentFocus,
   unionBounds,
+  placeCard,
 } = await import(pathToFileURL(outFile));
 
 let passed = 0;
@@ -243,6 +244,37 @@ test("designReturn: back to the last design view in the mode it was left in", ()
   assert.equal(designReturn(null, undefined), null);
   // a mode that is not a design mode is never handed back
   assert.equal(designReturn({ viewId: "x", mode: "tb" }, "t").mode, "symbol");
+});
+
+const over = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+test("the hover card: beside its box, narrowed, or under it — never on it", () => {
+  const size = { w: 362, h: 420 };
+  const box = { x: 100, y: 200, w: 120, h: 160 };
+  const at = (b, win, tools = null) => placeCard(b, tools, size, win);
+  assert.deepEqual(at(box, { w: 1200, h: 900 }), { left: 228, top: 200, width: 362, maxHeight: 696 });
+  assert.equal(at({ ...box, x: 900 }, { w: 1200, h: 900 }).left, 900 - 8 - 362, "to the left where the window ends");
+  // the recording of 25 Dec 2026: a 452 px panel, the agent at its left edge
+  const small = at({ x: 18, y: 150, w: 98, h: 156 }, { w: 452, h: 550 });
+  assert.deepEqual(small, { left: 124, top: 126, width: 324, maxHeight: 420 }, "narrowed");
+  const mid = at({ x: 160, y: 60, w: 120, h: 160 }, { w: 452, h: 550 });
+  assert.deepEqual([mid.top, mid.maxHeight, mid.width], [228, 318, 362], "under it, shortened");
+  assert.equal(at({ x: 0, y: 0, w: 452, h: 500 }, { w: 452, h: 550 }), null, "a box that fills the window");
+  // the "+" strip, wider than its box, is not covered either
+  const strip = { x: 4, y: 124, w: 190, h: 24 };
+  assert.equal(at({ x: 18, y: 150, w: 98, h: 156 }, { w: 452, h: 550 }, strip).top, 152);
+  for (let n = 0; n < 4000; n++) {
+    const r = (a, b) => Math.floor(a + ((n * 7919 + a * 31 + b * 17 + (n % 13) * 101) % 1009) / 1009 * (b - a));
+    const win = { w: r(260, 1400), h: r(200, 1000) };
+    const b = { x: r(-60, win.w), y: r(-40, win.h - 1), w: r(40, 400), h: r(30, 420) };
+    const s = { w: 362, h: r(80, 700) };
+    const tools = b.y >= 30 ? { x: Math.max(4, b.x + b.w - 190), y: b.y - 26, w: 190, h: 24 } : null;
+    const p = placeCard(b, tools, s, win);
+    if (!p) continue;
+    const card = { x: p.left, y: p.top, w: p.width, h: Math.min(s.h, p.maxHeight) };
+    assert.ok(!over(card, b), `on the box: ${JSON.stringify({ win, b, s, p })}`);
+    assert.ok(!tools || !over(card, tools), `on the strip: ${JSON.stringify({ win, b, s, p })}`);
+    assert.ok(card.x >= 4 && card.y >= 4 && card.x + card.w <= win.w - 4 && card.y + card.h <= win.h - 4, `off screen: ${JSON.stringify({ win, b, s, p })}`);
+  }
 });
 
 console.log(`\ntest-navfind: ${passed} tests passed.`);

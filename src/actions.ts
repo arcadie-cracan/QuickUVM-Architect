@@ -1396,33 +1396,48 @@ export class Actions {
     return pick === GO;
   }
 
+  private componentNames(ids: string[]): string {
+    return ids
+      .map((id) =>
+        id.startsWith("cov:")
+          ? vscode.l10n.t("coverage on {0}", id.slice(4))
+          : vscode.l10n.t("scoreboard {0}", id.slice(3))
+      )
+      .join(", ");
+  }
+
+  /** the inferred components a first `analysis:` entry writes along with itself */
+  private keptNames(keep: KeepPlan | null): string {
+    return keep?.known
+      ? this.componentNames([
+          ...keep.scoreboards.map((s) => `sb:${s.name}`),
+          ...keep.coverage.map((c) => `cov:${c}`),
+        ])
+      : "";
+  }
+
   /** says what the first `analysis:` entry kept, replaced or could not keep —
-   *  a mode switch is never silent */
+   *  a mode switch is never silent. The user adds ONE thing and another box stops
+   *  being a ghost: the message says which, why, and the way back */
   private reportKept(keep: KeepPlan | null, added: string, addedScoreboard: boolean): void {
     if (!keep || !keep.known) {
       return; // declared already, or asked beforehand (`confirmUnknownInference`)
     }
-    const names = (ids: string[]): string =>
-      ids
-        .map((id) =>
-          id.startsWith("cov:")
-            ? vscode.l10n.t("coverage on {0}", id.slice(4))
-            : vscode.l10n.t("scoreboard {0}", id.slice(3))
-        )
-        .join(", ");
-    const kept = [
-      ...keep.scoreboards.map((s) => `sb:${s.name}`),
-      ...keep.coverage.map((c) => `cov:${c}`),
-    ];
+    const kept = this.keptNames(keep);
     const parts: string[] = [];
-    if (kept.length) {
-      parts.push(vscode.l10n.t("kept from what quick-uvm inferred: {0}", names(kept)));
+    if (kept) {
+      parts.push(
+        vscode.l10n.t(
+          "Also written to the configuration: {0}. Until now quick-uvm added this on its own; from the first entry under `analysis:` on, it generates only what is listed there. Delete what you do not want.",
+          kept
+        )
+      );
     }
     if (keep.replaced.length) {
       parts.push(
         vscode.l10n.t(
-          "the inferred {0} is replaced by {1} (the same source agent)",
-          names(keep.replaced.map((n) => `sb:${n}`)),
+          "The inferred {0} is replaced by {1} (the same source agent).",
+          this.componentNames(keep.replaced.map((n) => `sb:${n}`)),
           added
         )
       );
@@ -1430,8 +1445,8 @@ export class Actions {
     if (keep.dangling.length) {
       parts.push(
         vscode.l10n.t(
-          "not kept, their agent is no longer in the configuration: {0}",
-          names(keep.dangling)
+          "Not kept, their agent is no longer in the configuration: {0}.",
+          this.componentNames(keep.dangling)
         )
       );
     }
@@ -1442,13 +1457,13 @@ export class Actions {
       // under new file names, and a prediction written in the old file stays there
       parts.push(
         vscode.l10n.t(
-          "with two scoreboards quick-uvm names the generated files after each — code you wrote in the single scoreboard's files stays in the old files"
+          "With two scoreboards quick-uvm names the generated files after each — code you wrote in the single scoreboard's files stays in the old files."
         )
       );
     }
     if (parts.length) {
       void vscode.window.showInformationMessage(
-        vscode.l10n.t("QuickUVM Architect: `analysis:` is now declared — {0}.", parts.join("; "))
+        vscode.l10n.t("QuickUVM Architect: {0}", parts.join(" "))
       );
     }
   }
@@ -1663,11 +1678,18 @@ export class Actions {
         .map((s) => s.name)
         .filter((n): n is string => Boolean(n))
     );
+    const kept = this.keptNames(keep);
     const name = await vscode.window.showInputBox({
       title: vscode.l10n.t("Scoreboard name"),
-      prompt: vscode.l10n.t(
-        "the generated class is <dut>_scoreboard; this names the entry in analysis.scoreboards"
-      ),
+      prompt: kept
+        ? // said BEFORE it happens: another box is about to stop being a ghost
+          vscode.l10n.t(
+            "Will also be written to the configuration: {0} — quick-uvm adds this on its own only while nothing is listed under `analysis:`",
+            kept
+          )
+        : vscode.l10n.t(
+            "the generated class is <dut>_scoreboard; this names the entry in analysis.scoreboards"
+          ),
       value: Actions.uniqueName("sbd", taken),
       validateInput: (v) =>
         !isSvName(v)

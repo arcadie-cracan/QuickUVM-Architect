@@ -1465,8 +1465,7 @@ text.split-sign {
    the context menu, re-positioned on every camera change. */
 .nodetools {
   position: fixed;
-  z-index: 90;
-  transform: translateX(-100%);
+  z-index: 96; /* over the hover card: the "+" buttons stay reachable */
   display: flex;
   gap: 2px;
   padding: 2px;
@@ -1695,8 +1694,10 @@ text.split-sign {
 .gencard {
   position: fixed;
   z-index: 95;
-  width: 340px;
-  max-width: calc(100vw - 16px);
+  box-sizing: border-box;
+  width: 362px; /* placeCard may narrow it */
+  max-width: calc(100vw - 8px);
+  overflow-y: auto;
   padding: 8px 10px;
   font-size: 12px;
   border: 1px solid var(--vscode-editorWidget-border, var(--vscode-panel-border));

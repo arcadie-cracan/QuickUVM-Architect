@@ -1171,7 +1171,11 @@ designs — do not reintroduce the name collision.
   per id and clears the cache on `config/full` and `status/decorations`, so a
   card never shows a stale entry or a stale ●/U/M state. The card is a DOM
   overlay (`.gencard`), not a `<foreignObject>`: the SVG export must stay
-  untouched and the card must sit above the R1 node-tools strip. It closes on
+  untouched. It NEVER covers its own box (`placeCard`, `test:navfind`): in a small
+  window it did, the pointer was then on the card, the box read as left and the R1
+  "+" strip hid itself (the user's recording, Dec 2026) — beside the box, narrowed,
+  else under or over it, else no card; the strip is clamped whole into the canvas
+  and drawn over the card. It closes on
   every `render()` (its box is redrawn), on a press (a drag/wire/selection is
   not a dwell), on a wheel (a fixed overlay would detach), and leaves with the
   pointer unless the pointer moved ONTO the card (its buttons) or `I` pinned
@@ -1992,7 +1996,8 @@ designs — do not reintroduce the name collision.
   WHY (`LiveResolve.why`: no `resolve` command, the configuration refused with
   its first error line, the text changed meanwhile, the process failed) — one
   text for all sent a user with an old quick-uvm to "save and try again"; what
-  was kept or replaced is said afterwards. (6) `analysis:` with no value is a
+  was kept or replaced is said afterwards — and BEFORE, under the scoreboard's name
+  box: the user adds one thing and another box stops being a ghost (they asked why). (6) `analysis:` with no value is a
   null scalar and `setIn` cannot descend into it: the two add mutations THREW
   on a file the scene draws as an implicit bench; `openAnalysis` gives it an
   empty mapping in place (position and comment kept). From the adversarial
