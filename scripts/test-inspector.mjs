@@ -23,7 +23,7 @@ await esbuild.build({
   logLevel: "silent",
 });
 const {
-  agentRows, scoreboardRows, portRows, isBenchScope, rtlActionTarget,
+  agentRows, portSummary, scoreboardRows, sequenceSummary, portRows, isBenchScope, rtlActionTarget,
   fieldGroups, summarizeValue, AGENT_SPEC, SCOREBOARD_SPEC, PORT_SPEC,
 } = await import(pathToFileURL(outFile));
 
@@ -453,6 +453,28 @@ test("controlKeys: the same label on two ports, and twice in one place, stays ap
 test("controlKeys: a new section forgets the port before it", () => {
   const rows = [{ kind: "section", text: "Scoreboard" }, field("Match")];
   assert.equal(controlKeys([{ kind: "group", text: "flavor (in)" }, ...rows])[2], controlKeys(rows)[1]);
+});
+
+test("controlKeys: in the property tree the entry decides, not the headings above", () => {
+  const at = (path, text, slot = 0) => ({ kind: "control", text, slot, path });
+  const [a, b, c] = controlKeys([at("port:jb.flavor", "Constraint"), at("port:jb.color", "Constraint"), at("port:jb.color", "", -1)]);
+  assert.equal(new Set([a, b, c]).size, 3);
+  // another heading above, the entry moved in its list: the same key
+  assert.equal(controlKeys([{ kind: "section", text: "Problems" }, at("port:jb.color", "Constraint")])[1], b);
+});
+
+test("summaries: what the entry is, then only what is not ordinary", () => {
+  assert.equal(portSummary("in", { name: "a" }), "in · 1 bit");
+  assert.equal(
+    portSummary("in", { name: "a", width: 3, enum: { A: 1 }, constraint: "a != 0", randomize: false }),
+    "in · 3 bits · enum · constraint · not random"
+  );
+  assert.equal(portSummary("out", { name: "a", randomize: false, type: "pkg::t" }), "out · pkg::t", "an output is never random");
+  assert.equal(portSummary("inout", { name: "sda", open_drain: true }), "inout · 1 bit · open drain");
+  assert.equal(sequenceSummary({ name: "s" }), "random · 100 items");
+  assert.equal(sequenceSummary({ name: "s", kind: "incrementing", field: "step", count: 1 }), "incrementing · step · 1 item");
+  assert.equal(sequenceSummary({ name: "s", kind: "nested", steps: ["a", "b"] }), "nested · 2 steps");
+  assert.equal(sequenceSummary({ name: "s", kind: "nested", steps: 5 }), "nested · 0 steps", "junk while typing");
 });
 
 console.log(`\ntest-inspector: ${passed} tests passed.`);

@@ -357,8 +357,8 @@ compiling it by hand (Xcelium 25.09, Nov 2026):
 
 To see the results **on the diagram**:
 
-1. In the inspector, with nothing selected at the testbench level, open
-   **Regression** and press **"Add regression"** (it writes `regress: {}`),
+1. In the inspector, with nothing selected at the testbench level, press
+   the **+** of **Regression** (it writes `regress: {}`),
    then **"Generate testbench"** again — `tb/Makefile` appears.
 2. On a machine with the simulator, run `make regress` in `tb/` (a Makefile
    generated on Windows has CRLF line endings — convert it first). It writes

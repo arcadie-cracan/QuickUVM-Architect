@@ -18,6 +18,8 @@ export interface PanelItem {
   text: string;
   /** the place of the control in its row (the field, then ⟲, then ×) */
   slot?: number;
+  /** the entry of the property tree it is in (docs/09): stands for the headings */
+  path?: string;
 }
 
 /** One key per item (`null` for a heading), equal in two renders of the same panel. */
@@ -35,14 +37,16 @@ export function controlKeys(items: readonly PanelItem[]): (string | null)[] {
       group = it.text;
       return null;
     }
-    const key = JSON.stringify([section, group, it.text, it.slot ?? 0]);
+    const at = it.path !== undefined ? ["", it.path] : [section, group];
+    const key = JSON.stringify([...at, it.text, it.slot ?? 0]);
     const n = seen.get(key) ?? 0;
     seen.set(key, n + 1);
     return n ? `${key}#${n}` : key;
   });
 }
 
-const CONTROLS = "input, select, textarea, button";
+// (an entry's own row takes the keyboard too: the arrows open and close it)
+const CONTROLS = "input, select, textarea, button, .tree-head";
 
 function keyed(root: HTMLElement): Map<string, HTMLElement> {
   const els = [...root.querySelectorAll<HTMLElement>(`h3, .prop-group, ${CONTROLS}`)];
@@ -54,12 +58,14 @@ function keyed(root: HTMLElement): Map<string, HTMLElement> {
       if (e.classList.contains("prop-group")) {
         return { kind: "group", text: e.textContent ?? "" };
       }
-      const row = e.closest(".prop-row");
+      const row = e.closest<HTMLElement>(".prop-row, .tree-head");
+      const path = e.closest<HTMLElement>("[data-path]")?.dataset.path;
       return row
         ? {
             kind: "control",
-            text: row.querySelector(".prop-label")?.textContent ?? "",
+            text: row.dataset.key ?? row.querySelector(".prop-label")?.textContent ?? "",
             slot: [...row.querySelectorAll(CONTROLS)].indexOf(e),
+            ...(path !== undefined ? { path } : {}),
           }
         : { kind: "control", text: e.textContent ?? "" };
     })
@@ -74,8 +80,8 @@ function keyed(root: HTMLElement): Map<string, HTMLElement> {
   return out;
 }
 
-const isText = (e: Element): e is HTMLInputElement =>
-  e instanceof HTMLInputElement && e.type !== "checkbox";
+const isText = (e: Element): e is HTMLInputElement | HTMLTextAreaElement =>
+  e instanceof HTMLTextAreaElement || (e instanceof HTMLInputElement && e.type !== "checkbox");
 
 export interface HeldFocus {
   key: string;
@@ -123,7 +129,7 @@ export function clearPanel(root: HTMLElement): void {
 /** After the rebuild: marks what each field shows (what `typed` is judged against)
  *  and gives the focus back. */
 export function restoreFocus(root: HTMLElement, held: HeldFocus | null): void {
-  for (const e of root.querySelectorAll("input")) {
+  for (const e of root.querySelectorAll("input, textarea")) {
     if (isText(e)) {
       e.defaultValue = e.value;
     }
@@ -146,7 +152,7 @@ export function restoreFocus(root: HTMLElement, held: HeldFocus | null): void {
 }
 
 /** A value set by a script raises no `change` when the field is left: raise it. */
-function sendOnLeave(e: HTMLInputElement): void {
+function sendOnLeave(e: HTMLInputElement | HTMLTextAreaElement): void {
   let sent = false;
   e.addEventListener("change", () => (sent = true), { once: true });
   const send = (): void => {
@@ -155,7 +161,7 @@ function sendOnLeave(e: HTMLInputElement): void {
     }
   };
   e.addEventListener("blur", send, { once: true });
-  e.addEventListener("keydown", (k) => {
+  (e as HTMLElement).addEventListener("keydown", (k) => {
     if (k.key === "Enter") {
       send();
     }

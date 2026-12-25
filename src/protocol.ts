@@ -112,6 +112,9 @@ export type ActionKind =
   // docs/08 R10: a wire from a DUT pin dropped on a pin an agent already claims
   // — the dragged pins join that agent (`addAgentPorts`)
   | "addPinsToAgent"
+  // docs/09: "+" on an agent's Ports — the host lists the DUT pins nobody has,
+  // several can be ticked: `{agent}`, then the flow of `addPinsToAgent`
+  | "pickAgentPorts"
   // docs/08 R12: the proposals the user CHECKED in the designer-assistance strip
   // (`{items: ProposalApply[]}`), applied in order through the flows above
   | "applyProposals"

@@ -38,6 +38,7 @@ import {
   constrainsLine,
   LATENCY_NEEDS_MONITOR,
   vipForbids,
+  portUsers,
 } from "./quickuvm";
 // the rule is quickuvm.ts's (the panel uses it too); re-exported for the host and the tests
 export {
@@ -568,6 +569,50 @@ export function createAgent(text: string, spec: AgentSpec): string {
   // a C scoreboard may already name this agent as its source: the bridge
   // carries that agent's fields; a replicated agent must stay the only one
   return packagedReplicasGuarded(text, cGuarded(text, serialize(doc)));
+}
+
+/**
+ * Deletes one port of an agent (docs/09). Refused while anything names it
+ * (`portUsers`), and on a list another key shares; an unknown port is a no-op.
+ */
+export function removeAgentPort(text: string, agent: string, port: string): string {
+  const doc = parse(text);
+  const users = portUsers(doc.toJS() as QuvmConfig, agent, port);
+  const agents = doc.getIn(["agents"]);
+  const a = isSeq(agents)
+    ? agents.items.map((x) => resolvedItem(doc, x)).find((x) => isMap(x) && x.get("name") === agent)
+    : undefined;
+  if (!isMap(a)) {
+    return text;
+  }
+  const raw = a.get("ports", true);
+  const ports = resolvedItem(doc, raw);
+  if (!isMap(ports)) {
+    return text;
+  }
+  for (const side of ["inputs", "outputs", "inouts"] as const) {
+    const node = ports.get(side, true);
+    const list = resolvedItem(doc, node);
+    if (!isSeq(list)) {
+      continue;
+    }
+    const at = list.items.findIndex((x) => {
+      const p = resolvedItem(doc, x);
+      return isMap(p) && p.get("name") === port;
+    });
+    if (at < 0) {
+      continue;
+    }
+    if (users.length) {
+      throw new Error(`"${port}" is used by ${users.join(", ")} — change that first`);
+    }
+    if ([a, raw, node].some((n) => nodeShared(doc, n))) {
+      throw new Error(listShared(["agents", agent, "ports", side]));
+    }
+    list.delete(at);
+    return serialize(doc);
+  }
+  return text;
 }
 
 /**

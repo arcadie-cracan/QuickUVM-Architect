@@ -334,7 +334,8 @@ body.sidebar #inspector .subject {
 
 #inspector .prop-label {
   flex: none;
-  width: 74px;
+  /* the values stand in one column at any depth: the label gives up the indent */
+  width: calc(88px - var(--d, 0) * 11px);
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -357,23 +358,132 @@ body.sidebar #inspector .subject {
   opacity: 0.45;
 }
 
-/* a collapsible inspector section ("simple by default, powerful when needed"):
-   everything advanced starts closed, and a closed section costs exactly one row */
-#inspector .sec-head {
+/* the property tree (docs/09): a list and an entry of a list are one row each, with
+   what can be done to them at its right edge */
+#inspector .tree-head {
   display: flex;
   align-items: center;
   gap: 4px;
-  margin: 8px 0 2px;
+  min-height: 24px;
+  margin: 1px -4px;
+  padding: 0 4px;
+  border-radius: 3px;
   cursor: pointer;
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  opacity: 0.75;
   user-select: none;
 }
 
-#inspector .sec-head:hover {
-  opacity: 1;
+#inspector .tree-head:not([aria-expanded]) {
+  cursor: default;
+}
+
+#inspector .tree-head.list {
+  margin-top: 5px;
+  font-weight: 600;
+}
+
+#inspector .tree-head:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+
+#inspector .tree-head:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+
+#inspector .tree-name {
+  flex: 0 1 auto;
+  min-width: 40px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+#inspector .tree-text {
+  flex: 1 1 0;
+  min-width: 0;
+  margin-left: 4px;
+  overflow: hidden;
+  font-weight: normal;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--vscode-descriptionForeground, inherit);
+}
+
+#inspector .tree-kids {
+  margin-left: 4px;
+  padding-left: 6px;
+  border-left: 1px solid var(--vscode-tree-indentGuidesStroke, var(--vscode-panel-border));
+}
+
+/* "+", "×", "↑": always visible, the same size and place on every row */
+#inspector .act {
+  flex: none;
+  width: 22px;
+  height: 20px;
+  padding: 0;
+  font: inherit;
+  font-size: 15px;
+  font-weight: normal;
+  line-height: 18px;
+  color: var(--vscode-foreground);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+#inspector .act-add {
+  color: var(--vscode-textLink-foreground, var(--vscode-foreground));
+  border-color: var(--vscode-input-border, var(--vscode-editorWidget-border));
+}
+
+#inspector .act:hover:not(:disabled) {
+  background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.2));
+}
+
+#inspector .act:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+/* an action in the text: neither an addition nor the deletion of one entry */
+#inspector .btn.link,
+#inspector .add-prop {
+  width: auto;
+  margin: 2px 0;
+  padding: 2px 0;
+  text-align: left;
+  color: var(--vscode-textLink-foreground, var(--vscode-foreground));
+  background: transparent;
+  border: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+#inspector .btn.link:hover:not(:disabled),
+#inspector .add-prop:hover {
+  background: transparent;
+  text-decoration: underline;
+}
+
+#inspector .add-prop {
+  appearance: none;
+}
+
+/* the open list is the system's: it needs colours that can be read on it */
+#inspector .add-prop option {
+  color: var(--vscode-dropdown-foreground, var(--vscode-foreground));
+  background: var(--vscode-dropdown-background, var(--vscode-editor-background));
+}
+
+#inspector textarea.prop {
+  resize: none;
+  field-sizing: content;
+  overflow-wrap: anywhere;
+}
+
+#inspector .prop-num {
+  flex: 0 0 64px;
 }
 
 #inspector .sec-twisty,
@@ -383,40 +493,9 @@ body.sidebar #inspector .subject {
   opacity: 0.8;
 }
 
-/* the small inline buttons of the nested editors (remove a bin/cross, add a cross) */
-#inspector .prop-del,
-#inspector .prop-add {
-  flex: none;
-  padding: 0 6px;
-  font: inherit;
-  color: var(--vscode-foreground);
-  background: transparent;
-  border: 1px solid var(--vscode-input-border, var(--vscode-editorWidget-border));
-  border-radius: 2px;
-  cursor: pointer;
-}
-
-#inspector .prop-del:hover,
-#inspector .prop-add:hover:not(:disabled) {
-  background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.2));
-}
-
-#inspector .prop-add:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
 /* docs/08 R16 — the provenance of a property: a declared key's label is bold when
    its value differs from the generator's default, an undeclared one shows the
    default dimmed (never written), the ⟲ removes the key */
-#inspector .prop-grouphead {
-  margin: 6px 0 0;
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  opacity: 0.55;
-}
-
 #inspector .prop-row.declared .prop-label {
   opacity: 0.95;
 }
@@ -1475,6 +1554,8 @@ text.split-sign {
   box-shadow: 0 1px 6px rgba(0, 0, 0, 0.3);
   white-space: nowrap;
 }
+
+.nodetools[hidden] { display: none; }
 .ntbtn {
   border: none;
   padding: 2px 8px;

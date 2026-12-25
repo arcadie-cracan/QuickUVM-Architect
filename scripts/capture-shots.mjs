@@ -266,7 +266,9 @@ const add = (name, built, shot) => {
       file: "6-rtl-symbol-selected.png", w: 640, h: 420, query: "only=canvas",
       about: "Step 3 — the nine data ports selected",
     });
-    add("rt-props-agent", Rt({ name: "pa", mode: "tb", focus: "env", select: ["agent:pkt"] }, final), {
+    const pa = Rt({ name: "pa", mode: "tb", focus: "env", select: ["agent:pkt"] }, final);
+    pa.sc.openSections = ["port:pkt.in_valid", "port:pkt.in_addr"];
+    add("rt-props-agent", pa, {
       file: "7-properties-agent.png", w: PANEL_W, h: 2400, query: "only=inspector", trim: true,
       about: "Step 4 — Properties with the agent selected",
     });
@@ -321,7 +323,9 @@ const add = (name, built, shot) => {
       file: `${dir}1-02-agent.png`, w: 1180, h: 520, query: "side=left",
       about: "part 1, step 2 — the five data pins carry the agent's colour",
     });
-    add("candy-item", T({ name: "item", mode: "tb", focus: "env", select: ["agent:jb"] }, st.sequences), {
+    const item = T({ name: "item", mode: "tb", focus: "env", select: ["agent:jb"] }, st.sequences);
+    item.sc.openSections = ["port:jb.flavor", "port:jb.color", "port:jb.taste", "seq:jb.gift_box"];
+    add("candy-item", item, {
       file: `${dir}1-03-agent-properties.png`, w: PANEL_W, h: 3200, query: "only=inspector", trim: true,
       about: "part 1, steps 3–4 — Properties with the agent selected: the enums, the constraints, the sequence library",
     });
@@ -338,7 +342,7 @@ const add = (name, built, shot) => {
       about: "part 1, step 6 — the coverage model: four coverpoints and their cross",
     });
     const tests = T({ name: "tests", mode: "tb", focus: "" }, st.final);
-    tests.sc.openSections = ["bench.tests"];
+    tests.sc.openSections = ["test:gift_box_test"];
     add("candy-tests", tests, {
       file: `${dir}1-07-tests.png`, w: PANEL_W, h: 2400, query: "only=inspector", trim: true,
       about: "part 1, step 7 — the Tests section: the gift-box test runs a library sequence",
@@ -371,7 +375,7 @@ const add = (name, built, shot) => {
       about: "part 2, steps 3–5 — inside the Env: two agents under the virtual sequencer, a scoreboard and a collector each",
     });
     const tests = S({ name: "tests", mode: "tb", focus: "" }, st.final);
-    tests.sc.openSections = ["bench.tests"];
+    tests.sc.openSections = ["test:recipe_test"];
     add("candy2-tests", tests, {
       file: `${dir}2-03-tests.png`, w: PANEL_W, h: 2400, query: "only=inspector", trim: true,
       about: "part 2, step 4 — the Tests section: the recipe test runs the virtual sequence",
@@ -392,7 +396,9 @@ const add = (name, built, shot) => {
       file: `${dir}3-01-bus-agent.png`, w: 1180, h: 560, query: "side=left",
       about: "part 3, step 1 — the register taster's symbol with the bus agent on its seven data pins",
     });
-    add("candy3-ral", G({ name: "ral", mode: "tb", focus: "" }, st.ral), {
+    const ral = G({ name: "ral", mode: "tb", focus: "" }, st.ral);
+    ral.sc.openSections = ["bench.ral"];
+    add("candy3-ral", ral, {
       file: `${dir}3-03-register-model.png`, w: PANEL_W, h: 2400, query: "only=inspector", trim: true,
       about: "part 3, step 3 — the Register model section after \"Add register model…\"",
     });

@@ -5122,6 +5122,7 @@ function positionNodeTools(): void {
   }
   const r = g.getBoundingClientRect();
   const cb = canvas.getBoundingClientRect();
+  nodeTools.hidden = cb.width === 0; // no diagram on screen (a capture of the panel alone)
   const top = r.top - 26 >= cb.top ? r.top - 26 : r.bottom + 4;
   const w = nodeTools.offsetWidth;
   nodeTools.style.left = `${Math.max(cb.left + 4, Math.min(r.right, cb.right - 4) - w)}px`;
@@ -6891,15 +6892,14 @@ function inspectorButtons(): { group: string; label: string; run: () => void }[]
   }
   const out: { group: string; label: string; run: () => void }[] = [];
   let group = "Properties";
-  root.querySelectorAll<HTMLElement>("h3, .sec-head, button.btn").forEach((el) => {
+  root.querySelectorAll<HTMLElement>("h3, button.btn, button.act").forEach((el) => {
     if (el.tagName === "H3") {
       group = el.textContent?.trim() || group;
-    } else if (el.classList.contains("sec-head")) {
-      group = el.lastElementChild?.textContent?.trim() || group;
     } else if (!(el as HTMLButtonElement).disabled) {
-      const label = el.textContent?.trim();
+      // (a "+" or a "×" of the property tree says in words what it does)
+      const label = el.getAttribute("aria-label") ?? el.textContent?.trim();
       if (label) {
-        out.push({ group, label, run: () => el.click() });
+        out.push({ group: el.dataset.group || group, label, run: () => el.click() });
       }
     }
   });

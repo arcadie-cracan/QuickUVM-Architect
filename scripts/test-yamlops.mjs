@@ -4534,4 +4534,50 @@ if (failures) {
   console.error(`\n${failures} tests failed`);
   process.exit(1);
 }
+// docs/09 — × on a port
+const PORTS = `# the taster
+agents:
+  - name: jb
+    interface: jb_if
+    sequence_item: jb_seq_item
+    ports:
+      inputs:
+        - { name: flavor, width: 3 } # kept
+        - { name: color, width: 2, constraint: flavor != 1 || color == 2 }
+        - { name: colored }
+        - { name: step }
+      outputs:
+        - { name: taste, width: 2 }
+        - { name: done }
+    emit_when: done
+    sequences:
+      - { name: walk, kind: incrementing, field: step }
+analysis:
+  scoreboards: [ { name: sb, source: jb, window: { boundary: taste } } ]
+  coverage: [ { agent: jb, coverpoints: [ { field: color, bins: [] } ] } ]
+`;
+test("removeAgentPort: refuses a port something names, and says what", () => {
+  const why = (port) => {
+    try {
+      ops.removeAgentPort(PORTS, "jb", port);
+      return "";
+    } catch (e) {
+      return e.message;
+    }
+  };
+  assert.match(why("flavor"), /"flavor" is used by the constraint of color — change that first/);
+  assert.match(why("color"), /used by a coverpoint of jb_cov —/, "its own constraint is no user");
+  assert.match(why("step"), /used by the sequence walk/);
+  assert.match(why("taste"), /used by the scoreboard sb/);
+  assert.match(why("done"), /used by `emit_when` of the agent/);
+});
+
+test("removeAgentPort: deletes one entry and nothing else; unknown = the same text", () => {
+  assert.equal(ops.removeAgentPort(PORTS, "jb", "colored"), PORTS.replace("        - { name: colored }\n", ""));
+  assert.equal(ops.removeAgentPort(PORTS, "jb", "nope"), PORTS);
+  assert.equal(ops.removeAgentPort(PORTS, "other", "color"), PORTS);
+  const shared = PORTS.replace("inputs:\n", "inputs: &in\n") + "x: *in\n";
+  assert.throws(() => ops.removeAgentPort(shared, "jb", "colored"), /shared with another key/);
+});
+
 console.log("all yamlops tests passed");

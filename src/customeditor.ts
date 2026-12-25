@@ -544,6 +544,12 @@ export class QuvmConfigEditor implements vscode.CustomTextEditorProvider {
           target
         );
         break;
+      case "pickAgentPorts":
+        // the pins are the design's, and this editor has only the file
+        void vscode.window.showInformationMessage(
+          vscode.l10n.t("QuickUVM Architect: open the verification view from the design to add ports — this editor shows the file only.")
+        );
+        break;
       case "addVipAgent":
         void this.actions.addVipAgent(target);
         break;

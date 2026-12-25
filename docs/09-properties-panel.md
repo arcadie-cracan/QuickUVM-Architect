@@ -1,8 +1,14 @@
 # The Properties panel: how things are added, and what it could become
 
-An investigation, 25 December 2026, from the manual validation. Nothing is
-implemented. It answers one question ("why is a coverpoint added differently from
-a sequence?") and proposes a direction for the panel.
+An investigation, 25 December 2026, from the manual validation. It answers one
+question ("why is a coverpoint added differently from a sequence?") and proposes a
+direction for the panel. **Direction A, the tree, was chosen the same day and is
+implemented** (decision D36; how it works: [docs/05](05-ui-si-protocol.md), "The
+property tree"). Three things came out differently from the proposal: the values
+keep one column at any depth, so a long one loses no room and a constraint wraps
+instead of taking the panel's width; a port that something names is not deleted,
+and the panel says what names it; the table of ports (C) was not built.
+"Today" below is the panel before that.
 
 ## Why they differ
 

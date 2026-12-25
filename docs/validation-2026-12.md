@@ -148,12 +148,12 @@ agent `jb`, the enumerations and constraints).
   needed: the generator ends the statement, and the field drops one that adds
   nothing."
 - [ ] **A1.2 …but keeps the `;` a constraint set needs** (#104). Under `sour
-  (in)` → **More options** → Constraint, type `sour -> {sugar_free};`. Expect the field
+  (in)` → **+ add property…** → Constraint, type `sour -> {sugar_free};`. Expect the field
   to keep the text **with** its `;`, and the YAML to read
   `- { name: sour, constraint: "sour -> {sugar_free};" }`. Then press the
   row's ⟲: the key goes and the file is the step-3 text again (the `item`
   listing has no constraint on `sour`).
-- [ ] **A1.3 The name box of "Add sequence…"** (part 1, step 4.1). Expect an
+- [ ] **A1.3 The name box of a new sequence** (part 1, step 4.1). Expect an
   input box titled **"New sequence of agent jb"**, prefilled `jb_burst`. Type
   each name below and read the validation line (nothing is accepted):
   - `jb_driver` → `"jb_driver" is a class QuickUVM generates for agent "jb"`
@@ -187,7 +187,7 @@ agent `jb`, the enumerations and constraints).
   starts, in this order"** with the placeholder "to repeat or
   reorder: edit Steps in Properties afterwards" lists
   `one_bean` and `same_flavor_run`, both ticked. Untick `one_bean`, confirm;
-  then step 4.4 (the Steps field). The `sequences` listing of step 4 matches,
+  then step 4.4 (the Steps list). The `sequences` listing of step 4 matches,
   and the section header reads **Sequences (3)**, with the line
   `jb_seq — the default sequence, always generated` above the entries.
 - [ ] **A1.7 A kind change that is cancelled.** On `one_bean`, set Kind to
@@ -296,7 +296,7 @@ docs/tutorial-candy-lovers-2-subsystem.md"**.
   default ones" (`recipe_vseq` starts `two_beans` and `three_beans`).
   Compare with figure `2-03`.
 - [ ] **A2.5 The Predictor row with two scoreboards** (end of step 5). Select
-  `taste2_sb` → **More options**: Predictor disabled, and the note under it reads "C is
+  `taste2_sb` → **+ add property…** → Predictor: disabled, and the note under it reads "C is
   not available here: a C predictor needs the bench's only scoreboard — with
   several, QuickUVM writes one SystemVerilog predict() per scoreboard".
 - [ ] **A2.6 Step 7.** "Generate testbench" succeeds (the output channel ends
@@ -306,7 +306,7 @@ docs/tutorial-candy-lovers-2-subsystem.md"**.
 The experiments below start from that file each time.
 
 - [ ] **A2.7 The Enum field refuses a shared value name** (#88 item 4). `jb1`
-  → `jb1_flavor (in)` → All → Enum: `NO_FLAVOR=0, APPLE=1, BLUEBERRY=2,
+  → `jb1_flavor` → **+ add property…** → Enum: `NO_FLAVOR=0, APPLE=1, BLUEBERRY=2,
   BUBBLE_GUM=3, CHOCOLATE=4` — written. Then `jb2` → `jb2_flavor (in)` → Enum,
   the same text. Expect the error "QuickUVM Architect: enum value "NO_FLAVOR"
   is already a value of port "jb1_flavor" of agent "jb1" — both enumerations
@@ -447,7 +447,7 @@ docs/tutorial-candy-lovers-3-registers.md"**.
   window: Problems lists slang errors on `ral/taster_reg_pkg.sv`, the first
   "unknown package 'uvm_pkg'", and the output channel says `[backend] exited
   with code 1; model kept`. Revert and reload.
-- [ ] **A3.3 The register-model flow** (part 3, step 3). "Add register model…":
+- [ ] **A3.3 The register-model flow** (part 3, step 3). The **+** of Register model:
   an input box "Register model: RAL package" with the prompt "the external RAL
   package (user-provided input — QuickUVM consumes it, it does not generate
   it)", prefilled `jelly_bean_reg_taster_ral_pkg`; then "Register model:
@@ -581,7 +581,7 @@ This shape is legal. It is the bench's only scoreboard, single-stream, with sour
   The Source select shows `jb1` again.
   3. Then set `jb2_flavor`'s Width back to `3`. The warning goes, and the file is again exactly what the Set-Analysis command above wrote.
 - [ ] **B2.4 Replicas.**
-  1. Select `jb1`, open its **More options** section, set **Replicas** to `2` and press Enter.
+  1. Select `jb1`, choose **Replicas** in **+ add property…**, set it to `2` and press Enter.
 
   An error message says:
   `QuickUVM Architect: scoreboard "taste1_sb" predicts in C: a bench with a replicated or multi-instance agent predicts in SystemVerilog, per instance — set its predictor back to SystemVerilog first`
@@ -599,7 +599,7 @@ Go back to the tutorial bench: run `Write-TutorialBench`.
 
 - [ ] **B3.1 Packaged: the Replicas field says why it is off.**
   1. In the verification view, with nothing selected, open Properties › **Identity** and set **Layout** to "Packaged (per-agent packages)". `layout: packaged` is written, with no message.
-  2. Select `jb1` and open **More options**.
+  2. Select `jb1` and choose **Replicas** in **+ add property…**.
 
   **Replicas** is disabled, and the note under it says:
   `Replicas: not on a packaged bench — the packaged env does not carry the per-replica components: switch the layout to flat first`
@@ -701,11 +701,11 @@ At the Env level of the composed bench:
 The choices are disabled and the value a control already shows is not. Each reason is written under its row.
 
 - [ ] **B6.1 Bench sections** (verification view, nothing selected):
-  - **Register model**: "Add register model…" is disabled.
+  - **Register model**: the **+** is disabled.
     `Register model: not on a composition (a bench with subenvs) — it belongs to a block's configuration`
-  - **Regression**: "Add regression" is disabled.
+  - **Regression**: the **+** is disabled.
     `Regression: not on a composition (a bench with subenvs) — QuickUVM generates no regression for a composition`
-  - **Clocks**: "Add clock domain…" is disabled.
+  - **Clocks**: the **+** is disabled.
     `Clock domains: not on a composition (a bench with subenvs) — each composed block carries its own clock`
   - **Resets**: only `no reset port on the DUT`, with no button.
   - **Identity**: in Layout, "Flat (one tb package)" is disabled.
@@ -715,7 +715,7 @@ The choices are disabled and the value a control already shows is not. Each reas
 - [ ] **B6.2 An agent** (select `jb1`):
   - In the Mode select, "Responder (answers the DUT)" is disabled.
     `Responder: not on a composition (a bench with subenvs) — a responder belongs to a block's configuration`
-  - Under **More options**, Replicas is disabled.
+  - Chosen in **+ add property…**, Replicas is disabled.
     `Replicas: not on a composition (a bench with subenvs) — no replicas on a composition's top`
 - [ ] **B6.3 The canvas.**
   - The selected `jb1` box offers only **"+ scoreboard"**, not "+ coverage".
@@ -734,7 +734,7 @@ The choices are disabled and the value a control already shows is not. Each reas
   `On a composition (a bench with subenvs) a scoreboard compares two streams, in order, and predicts in SystemVerilog — the other choices are not offered.`
   - In Monitor, "None (single-stream)" is disabled, and there is no ⟲ on the row.
   - In Match, "Out of order" is disabled.
-  - Under **More options**, Max latency is disabled. The Predictor's "C" choice is disabled, with the note:
+  - Chosen in **+ add property…**, Max latency is disabled. The Predictor's "C" choice is disabled, with the note:
     `C is not available here: a two-stream scoreboard predicts in SystemVerilog (the C bridge handles one transaction type)`
   - The `sbd` box draws no `match` / `latency` pills.
 - [ ] **B6.6 What is no longer walled** (gone since quick-uvm 1.4.0):

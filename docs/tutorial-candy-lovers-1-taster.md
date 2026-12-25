@@ -181,20 +181,22 @@ enumerations and the constraints are properties of each port.
 
 1. In Actions, press **"Open verification view"**. The testbench root shows
    the **DUT** and the **Env**; double-click **Env**, then click the agent **jb**.
-2. Properties shows **Agent properties** and, below, **Ports (5)**. Under
-   `flavor (in)` open **More options** and fill in:
-   - **Enum**: `NO_FLAVOR=0, APPLE=1, BLUEBERRY=2, BUBBLE_GUM=3, CHOCOLATE=4`
-   - **Constraint**: `flavor != NO_FLAVOR`
-3. Under `color (in)`, **More options**:
+2. Properties lists the agent's **Ports (5)**, one line each. Click **`flavor`**
+   to open it, then choose twice in **"+ add property…"**:
+   - **Enum**, and in the box that opens:
+     `NO_FLAVOR=0, APPLE=1, BLUEBERRY=2, BUBBLE_GUM=3, CHOCOLATE=4`
+   - **Constraint**, and in the field that appears: `flavor != NO_FLAVOR`
+3. The same under **`color`**:
    - **Enum**: `RED=0, GREEN=1, BLUE=2`
    - **Constraint**: `(flavor != APPLE || color != BLUE) && (flavor != BLUEBERRY || color == BLUE)`
-4. Under `taste (out)`, **More options**:
+4. And under **`taste`**:
    - **Enum**: `UNKNOWN=0, YUMMY=1, YUCKY=2`
 
-(A field is written when you leave it or press Enter. Once a key is in the YAML
-its row moves up, out of "More options". Fill in **Enum** before **Constraint**, although
-the panel lists them the other way round: the constraint uses the enumeration's
-names, and the YAML keeps the keys in the order they were entered.)
+(A field is written when you leave it or press Enter. Add **Enum** before
+**Constraint**, although the panel shows them the other way round: the constraint
+uses the enumeration's names, and the YAML keeps the keys in the order they were
+entered. Everywhere in Properties, the **+** of a list adds to it, and the **×** on
+a line deletes that line.)
 
 <!-- listing: item -->
 ```yaml
@@ -237,17 +239,17 @@ switches them for the field macros of post 14.
 *Original: post 3 — a sequence of one transaction, a sequence of transactions, a
 sequence of sequences.*
 
-Still with the agent `jb` selected, open **Sequences (0)** at the bottom of its
-properties.
+Still with the agent `jb` selected, go to **Sequences (0)** at the bottom of its
+properties. Its **+** asks for each of them:
 
-1. **"Add sequence…"** → name `one_bean` → kind **Random** → number of items `1`.
-2. **"Add sequence…"** → name `same_flavor_run` → kind **Directed** → number of
+1. **+** → name `one_bean` → kind **Random** → number of items `1`.
+2. **+** → name `same_flavor_run` → kind **Directed** → number of
    items `4`.
-3. **"Add sequence…"** → name `gift_box` → kind **Nested (starts other
+3. **+** → name `gift_box` → kind **Nested (starts other
    sequences)**. A list of the agent's plain sequences appears, both ticked:
    untick `one_bean`, keep `same_flavor_run`, confirm.
-4. The gift box should hold three runs. In its **Steps** field type
-   `same_flavor_run, same_flavor_run, same_flavor_run`.
+4. The gift box should hold three runs. Under **`gift_box`**, press the **+** of
+   **Steps (1)** twice, each time with `same_flavor_run`.
 
 In the panel, afterwards, a sequence's count is the row **Items**, and each
 kind carries a short gloss — "Directed (you write the body)".
@@ -330,15 +332,15 @@ the original's check function — and is a seam you fill in (step 9).
 
 *Original: post 5 — `jelly_bean_fc_subscriber`: four coverpoints and their cross.*
 
-Click the **`jb_cov`** box. Properties shows **Coverage model** and says
+Click the **`jb_cov`** box. Properties shows **Coverpoints (0)** and says
 "routing only — no covergroup content is generated": the YAML entry is a bare
 agent name, which connects the collector and describes no covergroup. (QuickUVM
 then writes a default one, a coverpoint per field of the transaction — `taste`
 included.)
 
-1. In the **Coverpoint** list pick `flavor`. The entry becomes a model of its own.
-2. In the **Coverpoint** list pick, one at a time, `color`, `sugar_free`, `sour`.
-3. In **New cross** tick all four fields and press **cross**.
+1. Press the **+** of **Coverpoints**, tick `flavor`, `color`, `sugar_free` and
+   `sour`, and confirm. The entry becomes a model of its own.
+2. Press the **+** of **Crosses**, tick all four, and confirm.
 
 <!-- listing: coverage -->
 ```yaml
@@ -381,10 +383,10 @@ scoreboard and to the collector, and nothing else is.
 *Original: post 6 — `jelly_bean_test`.*
 
 Click an empty spot of the canvas, so that nothing is selected: Properties is
-headed **jelly_bean_taster**, labelled **Testbench**. Open **Tests**.
+headed **jelly_bean_taster**, labelled **Testbench**.
 
-1. **"Add test…"** → name **`gift_box_test`**.
-2. In the new test's **Sequence** row pick **`jb.gift_box`**.
+1. The **+** of **Tests** → name **`gift_box_test`**.
+2. The new test is open: in its **Sequence** row pick **`jb.gift_box`**.
 
 <!-- listing: final -->
 ```yaml
@@ -587,8 +589,8 @@ stops at the first transaction with the `UNFILLED_PREDICTOR` fatal.
 
 *Original: post 25 — the check moved into a C function, called through DPI.*
 
-Click the scoreboard **`taste_sb`**. In its properties open **More options** and set
-**Predictor** to **C (DPI bridge)**.
+Click the scoreboard **`taste_sb`**. In its properties choose **Predictor** in
+**"+ add property…"** and set it to **C (DPI bridge)**.
 
 <!-- listing: cmodel -->
 ```yaml

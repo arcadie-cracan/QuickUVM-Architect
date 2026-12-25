@@ -19,7 +19,14 @@ import {
 import { ConfigService, TbEditTarget, docLineEnd } from "./config";
 // the name-based heuristics (including the _ni/_bi pitfall) live in heuristics (pure, tested)
 import { kindBlockers, layoutBlockers } from "./benchid";
-import { coveredAgent, parseBinSpec, scoreboardEndpoints } from "./coverage";
+import {
+  coveredAgent,
+  coverpointCandidates,
+  crossBlockers,
+  isRich,
+  parseBinSpec,
+  scoreboardEndpoints,
+} from "./coverage";
 import { CLOCK_RE, isSvName, resetIsActiveLow } from "./heuristics";
 import { sequencesOf } from "./sequences";
 import { MULTI_FIELDS } from "./inspector";
@@ -37,6 +44,7 @@ import {
   type QuvmAgent,
   type QuvmConfig,
 } from "./quickuvm";
+import type { QuvmPort } from "./quickuvm";
 import type { SignalField } from "./signals";
 import {
   configFileOf,
@@ -60,6 +68,31 @@ import {
 /** the plan of a first `analysis:` entry, with the reason it is not known */
 type FirstKeep = KeepPlan & { why?: LiveResolve["why"] | "changed"; detail?: string };
 import * as ops from "./yamlops";
+
+/** `name = rest`, split at the first `=` */
+function splitNamed(raw: string): [string, string] {
+  const at = raw.indexOf("=");
+  return at < 0 ? [raw.trim(), ""] : [raw.slice(0, at).trim(), raw.slice(at + 1)];
+}
+
+/** `NAME=value, NAME=value`; null = not that (a name no enum can have, no whole number) */
+function parseEnumPairs(raw: string): Record<string, number> | null {
+  const map: Record<string, number> = {};
+  for (const pair of raw.split(",").filter((p) => p.trim())) {
+    const [name, v] = splitNamed(pair);
+    if (!isSvName(name) || !v.trim() || !Number.isInteger(Number(v))) {
+      return null;
+    }
+    map[name] = Number(v);
+  }
+  return map;
+}
+
+/** the enumeration a port declares (a hand-written file may hold anything) */
+function enumOf(port: QuvmPort | undefined): Record<string, unknown> {
+  const e = (port as { enum?: unknown } | undefined)?.enum;
+  return e && typeof e === "object" ? (e as Record<string, unknown>) : {};
+}
 
 export class Actions {
   constructor(
@@ -671,6 +704,51 @@ export class Actions {
       bucket.push({ name: p.name, width });
     }
     return { inputs, outputs, inouts, skipped };
+  }
+
+  /**
+   * docs/09 — "+" on the Ports of an agent: the DUT pins no agent has, that are not
+   * the clock or the reset and are not waived. Several can be ticked at once.
+   */
+  async pickAgentPorts(viewId: string | undefined, agent: string): Promise<void> {
+    const model = this.getModel();
+    const dut = this.config.current.dut?.name;
+    const inst =
+      model?.instances.find((i) => i.path === viewId && i.module === dut) ??
+      model?.instances.find((i) => i.module === dut);
+    const def = inst ? model?.modules[inst.module] : undefined;
+    if (!inst || !def) {
+      void vscode.window.showWarningMessage(
+        vscode.l10n.t(
+          "QuickUVM Architect: the ports are chosen from the pins of the DUT, and the design with {0} is not loaded.",
+          dut ?? "dut.name"
+        )
+      );
+      return;
+    }
+    const roles = this.config.lastOverlay?.roles ?? {};
+    const claimed = new Set(
+      (this.config.current.agents ?? []).flatMap((a) =>
+        (["inputs", "outputs", "inouts"] as const).flatMap((s) => (a?.ports?.[s] ?? []).map((p) => p?.name))
+      )
+    );
+    const free = def.ports.filter((p) => p.width !== null && !roles[p.name] && !claimed.has(p.name));
+    if (!free.length) {
+      void vscode.window.showInformationMessage(
+        vscode.l10n.t(
+          "QuickUVM Architect: every pin of {0} already belongs to an agent, is the clock or the reset, or is waived.",
+          inst.module
+        )
+      );
+      return;
+    }
+    const picked = await vscode.window.showQuickPick(
+      free.map((p) => ({ label: p.name, description: `${p.dir} ${p.type}` })),
+      { canPickMany: true, title: vscode.l10n.t("Ports of agent {0}: the DUT pins to add", agent) }
+    );
+    if (picked?.length) {
+      await this.addPinsToAgent(inst.path, agent, picked.map((p) => p.label));
+    }
   }
 
   /**
@@ -2261,6 +2339,13 @@ export class Actions {
     }
   }
 
+  private portOf(cfg: TbEditTarget, agent: string, port: string): QuvmPort | undefined {
+    const ports = (cfg.current.agents ?? []).find((a) => a?.name === agent)?.ports;
+    return [...(ports?.inputs ?? []), ...(ports?.outputs ?? []), ...(ports?.inouts ?? [])].find(
+      (p) => p?.name === port
+    );
+  }
+
   /**
    * Per-port depth on an agent (docs/07 P4c). `width` routes to the existing
    * `setAgentPortWidth` (the diagram's pin gesture uses it too, so there is one
@@ -2276,8 +2361,40 @@ export class Actions {
     if (!cfg.configUri || !agent || !port) {
       return;
     }
-    const raw = args.value ?? "";
+    let raw = args.value ?? "";
     try {
+      if (args.field === "remove") {
+        // docs/09 — × on a port; refused while something names it (`portUsers`)
+        const mutate = (t: string): string => ops.removeAgentPort(t, agent, port);
+        const go = await this.confirmMutation(cfg, mutate, {
+          message: vscode.l10n.t("Remove the port {0} from agent {1}?", port, agent),
+          detail: (await this.isComposedChild(cfg.configUri))
+            ? vscode.l10n.t("Another bench composes this block: a connection there may name the port.")
+            : undefined,
+          verb: vscode.l10n.t("Remove"),
+          title: vscode.l10n.t("Remove the port {0}", port),
+        });
+        if (go && (await cfg.apply(mutate))) {
+          this.log.appendLine(`[actions] editAgentPort ${agent}.${port} removed`);
+        }
+        return;
+      }
+      if (args.field === "enum.add") {
+        // docs/09 — "+" on Enum: one name or the whole list, added to what is there
+        const typed = await vscode.window.showInputBox({
+          title: vscode.l10n.t("Enumeration of {0}: names to add", port),
+          prompt: vscode.l10n.t("NAME=value; several, separated by commas"),
+          placeHolder: "IDLE=0, BUSY=1",
+          validateInput: (v) =>
+            v.trim() && !parseEnumPairs(v) ? vscode.l10n.t("NAME=value; several, separated by commas") : undefined,
+        });
+        if (!typed?.trim()) {
+          return;
+        }
+        const have = enumOf(this.portOf(cfg, agent, port));
+        args = { ...args, field: "enum" };
+        raw = [...Object.entries(have).map(([k, v]) => `${k}=${v}`), typed].join(", ");
+      }
       if (args.field === "width") {
         const n = Number(raw);
         if (!Number.isInteger(n) || n < 1) {
@@ -2306,22 +2423,14 @@ export class Actions {
         value = raw === "" ? undefined : raw === "true";
       } else if (f === "enum") {
         // `NAME=value, NAME=value` — the editor's one-line form for a symbolic field
-        const map: Record<string, number> = {};
-        for (const pair of raw.split(",")) {
-          const [k, v] = pair.split("=");
-          if (!k?.trim()) {
-            continue;
-          }
-          const n = Number(v?.trim());
-          if (!isSvName(k.trim()) || !Number.isInteger(n)) {
-            void vscode.window.showWarningMessage(
-              vscode.l10n.t(
-                "QuickUVM Architect: an enum is `NAME=value` pairs, e.g. IDLE=0, BUSY=1."
-              )
-            );
-            return;
-          }
-          map[k.trim()] = n;
+        const map = parseEnumPairs(raw);
+        if (!map) {
+          void vscode.window.showWarningMessage(
+            vscode.l10n.t(
+              "QuickUVM Architect: an enum is `NAME=value` pairs, e.g. IDLE=0, BUSY=1."
+            )
+          );
+          return;
         }
         value = map;
       } else {
@@ -2463,6 +2572,74 @@ export class Actions {
             return;
           }
           done = await cfg.apply(mutate);
+          break;
+        }
+        case "pickCoverpoints": {
+          // docs/09 — "+" on Coverpoints: several fields at once; the first one of a
+          // bare entry makes it a model (`upgradeCoverage`)
+          const entry = (cfg.current.analysis?.coverage ?? []).find((c) => coveredAgent(c) === agent);
+          const free = coverpointCandidates(
+            (cfg.current.agents ?? []).find((a) => a?.name === agent),
+            isRich(entry) ? entry : {}
+          );
+          const picked = await vscode.window.showQuickPick(free, {
+            canPickMany: true,
+            title: vscode.l10n.t("Coverpoints of {0}: the fields to cover", `${agent}_cov`),
+          });
+          if (!picked?.length) {
+            return;
+          }
+          done = await cfg.apply((t) => {
+            const [first, ...rest] = picked;
+            const start = isRich(entry)
+              ? ops.addCoverpoint(t, agent, first)
+              : ops.upgradeCoverage(t, agent, first);
+            return rest.reduce((text, f) => ops.addCoverpoint(text, agent, f), start);
+          });
+          break;
+        }
+        case "pickCross": {
+          const model = (cfg.current.analysis?.coverage ?? []).find((c) => coveredAgent(c) === agent);
+          if (!isRich(model)) {
+            return;
+          }
+          const declared = (model.coverpoints ?? [])
+            .map((c) => c.field)
+            .filter((f): f is string => Boolean(f));
+          const picked = await vscode.window.showQuickPick(declared, {
+            canPickMany: true,
+            title: vscode.l10n.t("New cross of {0}: two or more coverpoints", `${agent}_cov`),
+          });
+          if (!picked?.length) {
+            return;
+          }
+          const why = crossBlockers(model, picked);
+          if (why.length) {
+            throw new Error(why.join(" · "));
+          }
+          done = await cfg.apply((t) => ops.addCross(t, agent, picked));
+          break;
+        }
+        case "askBin": {
+          const typed = await vscode.window.showInputBox({
+            title: vscode.l10n.t("New bin of {0}", field),
+            prompt: vscode.l10n.t("name = one value (5), an inclusive range (0..7) or a list (1, 2, 3)"),
+            placeHolder: "low = 0..7",
+            validateInput: (v) => {
+              const [bin, spec] = splitNamed(v);
+              return !isSvName(bin)
+                ? vscode.l10n.t("not a SystemVerilog identifier, or a reserved word")
+                : parseBinSpec(spec)
+                  ? undefined
+                  : vscode.l10n.t("name = one value (5), an inclusive range (0..7) or a list (1, 2, 3)");
+            },
+          });
+          const [bin, raw] = splitNamed(typed ?? "");
+          const spec = parseBinSpec(raw);
+          if (!spec) {
+            return;
+          }
+          done = await cfg.apply((t) => ops.setCoverageBin(t, agent, field, bin, spec));
           break;
         }
         case "addCoverpoint":
@@ -2707,7 +2884,7 @@ export class Actions {
           canPickMany: true,
           title: vscode.l10n.t("Sequence {0}: the sequences it starts, in this order", name),
           placeHolder: vscode.l10n.t(
-            "to repeat or reorder: edit Steps in Properties afterwards"
+            "to repeat or reorder: use the Steps list in Properties afterwards"
           ),
         }
       );
@@ -2778,6 +2955,21 @@ export class Actions {
           const spec: ops.SequenceSpec = { name: newName, kind: kindPick.seqKind, count, ...extra };
           if (await cfg.apply((t) => ops.addAgentSequence(t, agentName, spec))) {
             this.log.appendLine(`[actions] editSequence add ${agentName}.${newName} (${spec.kind})`);
+          }
+          return;
+        }
+        case "addStep": {
+          // docs/09 — one more step at the end; the same sequence may be started again
+          const current = sequencesOf(agent).find((s) => s.name === name);
+          const picked = await vscode.window.showQuickPick(ops.nestableSteps(agent, name), {
+            title: vscode.l10n.t("Sequence {0}: the next one it starts", name),
+          });
+          if (!current || !picked) {
+            return;
+          }
+          const steps = [...(Array.isArray(current.steps) ? current.steps : []), picked];
+          if (await cfg.apply((t) => ops.setAgentSequenceField(t, agentName, name, "steps", steps))) {
+            this.log.appendLine(`[actions] editSequence ${agentName}.${name}.steps + ${picked}`);
           }
           return;
         }

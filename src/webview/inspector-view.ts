@@ -11,7 +11,6 @@ import { kindBlockers, layoutBlockers, vipFieldBlocker } from "../benchid";
 import {
   coveredAgent,
   coverpointCandidates,
-  crossBlockers,
   crossFields,
   crossName,
   formatBinSpec,
@@ -21,13 +20,16 @@ import {
 import {
   AGENT_SPEC,
   PORT_SPEC,
+  REGISTER_MODEL_SPEC,
   SCOREBOARD_SPEC,
   agentRows,
   fieldGroups,
   isBenchScope,
   multiGroups,
   portRows,
+  portSummary,
   scoreboardRows,
+  sequenceSummary,
   type FieldInfo,
   type OtherField,
 } from "../inspector";
@@ -51,6 +53,8 @@ import {
   constraintBody,
   clockDomainUsers,
   vipForbids,
+  vseqForbids,
+  portUsers,
   LATENCY_NEEDS_MONITOR,
 } from "../quickuvm";
 import type { Instance } from "../model";
@@ -100,6 +104,312 @@ export interface InspectorCtx {
 // from it), so the non-null assertion is the honest shape here
 let ctx!: InspectorCtx;
 
+// --- the property tree (docs/09) --------------------------------------------
+//
+// Everything in the panel is a row: name, value, action. A list, and an entry of
+// a list, is a row that opens to its own rows. ONE way to add ("+" on the list's
+// row: the host asks, in a pick list or a name box) and ONE way to delete ("×" on
+// the entry's row). The value column stays aligned at any depth: the label column
+// gives up what the indent takes.
+
+/** where rows go: the panel, or the entry being drawn */
+let out!: HTMLElement;
+/** the ids of the entries around the row being drawn */
+let path: string[] = [];
+/** the list whose entries are being drawn, as the action palette groups by it */
+let listName = "";
+
+function put(...els: (Node | string)[]): void {
+  out.append(...els);
+}
+
+interface RowAction {
+  /** the whole action in words: the tooltip, and the palette's row */
+  label: string;
+  run: () => void;
+  /** why it cannot be done now */
+  why?: string | null;
+}
+
+interface NodeOpts {
+  /** stable across renders: the open state and the keyboard focus are kept by it */
+  id: string;
+  name: string;
+  /** what the entry says about itself while folded */
+  text?: string;
+  /** a list, not an entry of one; its count is part of the name */
+  count?: number;
+  open?: boolean;
+  add?: RowAction;
+  del?: RowAction;
+}
+
+/** the entries each list drew last, by the id of the list */
+const entries = new Map<string, Set<string>>();
+/** a "+" was pressed: the entry that appears in this list is opened */
+let added: { list: string; known: Set<string> } | null = null;
+
+function addTo(o: NodeOpts, open: boolean): void {
+  added = open ? { list: o.id, known: new Set(entries.get(o.id)) } : null;
+  if (!open) {
+    openSections.delete(`!${o.id}`); // the next redraw shows what was added
+    openSections.add(o.id);
+    persistSections();
+  }
+  o.add?.run();
+}
+
+function actButton(glyph: string, cls: string, a: RowAction): HTMLButtonElement {
+  const b = h("button", `act ${cls}`, glyph);
+  b.type = "button";
+  b.disabled = Boolean(a.why);
+  b.title = a.why ? `${a.label} — ${a.why}` : a.label;
+  b.setAttribute("aria-label", a.label);
+  b.dataset.group = listName;
+  b.addEventListener("click", (e) => {
+    e.stopPropagation(); // the row under it opens and closes
+    a.run();
+  });
+  return b;
+}
+
+/** One entry of the tree; `body` draws its rows and is only called while it is open. */
+function node(o: NodeOpts, body?: () => void): void {
+  const isList = o.count !== undefined;
+  const inside = path[path.length - 1] ?? "";
+  if (!ctx.allOpen) {
+    if (added?.list === inside && !added.known.has(o.id)) {
+      openSections.delete(`!${o.id}`); // just added: open, to be filled in
+      openSections.add(o.id);
+      added = null;
+      persistSections();
+    }
+    (entries.get(inside) ?? entries.set(inside, new Set()).get(inside))?.add(o.id);
+    entries.set(o.id, new Set());
+  }
+  const open =
+    body !== undefined &&
+    (Boolean(ctx.allOpen) || openSections.has(o.id) || (Boolean(o.open) && !openSections.has(`!${o.id}`)));
+  const around = listName;
+  if (isList || o.add) {
+    listName = o.name; // the "+" belongs to this list, not to the one around it
+  }
+  const head = h("div", `tree-head${isList ? " list" : ""}`);
+  head.dataset.path = o.id;
+  head.dataset.name = o.name;
+  head.tabIndex = 0;
+  head.setAttribute("role", "treeitem");
+  head.setAttribute("aria-level", String(path.length + 1));
+  if (body) {
+    head.setAttribute("aria-expanded", String(open));
+  }
+  const name = h("span", "tree-name", isList ? `${o.name} (${o.count})` : o.name);
+  name.title = [o.name, o.text].filter(Boolean).join(" — ");
+  const text = h("span", "tree-text", isList && open ? "" : (o.text ?? ""));
+  text.title = o.text ?? "";
+  head.append(h("span", "sec-twisty", body ? (open ? "▾" : "▸") : ""), name, text);
+  const add = o.add && { ...o.add, run: () => addTo(o, open) };
+  if (add) {
+    head.append(actButton("+", "act-add", add));
+  }
+  listName = isList ? listName : around;
+  if (o.del) {
+    head.append(actButton("×", "act-del", o.del));
+  }
+  // the context of THIS render: a later detached render (the R17 palette)
+  // reassigns the module's `ctx`, and a click must still redraw the visible panel
+  const mine = ctx;
+  const toggle = (): void => {
+    if (!body) {
+      return;
+    }
+    // both states are recorded, so a closed default-open entry stays closed
+    openSections.delete(open ? o.id : `!${o.id}`);
+    openSections.add(open ? `!${o.id}` : o.id);
+    persistSections();
+    renderInspector(mine);
+  };
+  head.addEventListener("click", toggle);
+  head.addEventListener("keydown", (e) => {
+    if (e.target !== head || e.ctrlKey || e.altKey || e.metaKey) {
+      return; // a key on one of its buttons is the button's
+    }
+    if (treeKey(e.key, head, open, body !== undefined, toggle, { add, del: o.del })) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  });
+  put(head);
+  if (open && body) {
+    const kids = h("div", "tree-kids");
+    kids.dataset.path = o.id;
+    kids.setAttribute("role", "group");
+    const outer = out;
+    put(kids);
+    out = kids;
+    path.push(o.id);
+    kids.style.setProperty("--d", String(path.length));
+    try {
+      body();
+    } finally {
+      path.pop();
+      out = outer;
+    }
+  }
+  listName = around;
+}
+
+/** the keys of a tree: ↑ ↓ move, → opens, ← closes or goes to the entry around it,
+ *  Insert adds, Delete deletes. True = the key was used. */
+function treeKey(
+  key: string,
+  head: HTMLElement,
+  open: boolean,
+  opens: boolean,
+  toggle: () => void,
+  o: { add?: RowAction; del?: RowAction }
+): boolean {
+  const heads = [...ctx.root.querySelectorAll<HTMLElement>(".tree-head")];
+  switch (key) {
+    case "Enter":
+    case " ":
+      toggle();
+      return true;
+    case "ArrowRight":
+      if (opens && !open) {
+        toggle();
+      }
+      return true;
+    case "ArrowLeft":
+      if (open) {
+        toggle();
+      } else {
+        const kids = head.parentElement;
+        (kids?.classList.contains("tree-kids") ? (kids.previousElementSibling as HTMLElement) : null)?.focus();
+      }
+      return true;
+    case "ArrowUp":
+    case "ArrowDown":
+      heads[heads.indexOf(head) + (key === "ArrowUp" ? -1 : 1)]?.focus();
+      return true;
+    case "Insert":
+      if (o.add && !o.add.why) {
+        o.add.run();
+      }
+      return true;
+    case "Delete":
+    case "Backspace":
+      if (o.del && !o.del.why) {
+        o.del.run();
+      }
+      return true; // never the diagram's Delete: the row has the keyboard
+    default:
+      return false;
+  }
+}
+
+/** a row of a list whose entries are one value each: the control, then its buttons */
+function entryRow(key: string, label: string, controls: HTMLElement[]): void {
+  const r = h("div", "prop-row entry");
+  r.dataset.key = key;
+  if (label) {
+    r.append(h("label", "prop-label", label));
+  }
+  r.append(...controls);
+  put(r);
+}
+
+/** a text that does something and is neither an addition nor a deletion of one entry */
+function link(label: string, onClick: () => void): void {
+  const b = h("button", "btn link", label);
+  b.type = "button";
+  b.addEventListener("click", onClick);
+  put(b);
+}
+
+/** the properties asked for with "+ add property…" and not written yet; they go when
+ *  the panel turns to something else */
+const asked = new Set<string>();
+let focusNext: string | null = null;
+
+/** what each choice of "+ add property…" does when it is not a row to fill in */
+type Direct = Record<string, () => void>;
+
+/**
+ * The single properties of one component. In fixed places, so that a row never moves
+ * when it is set or reset: the ones that always matter (dimmed while the generator's
+ * default applies), the rare ones the YAML sets, the keys without an editor. The rare
+ * ones it does not set are behind "+ add property…".
+ */
+function fields(
+  scope: string,
+  rows: { basic: string[]; advanced: string[] },
+  groups: ReturnType<typeof fieldGroups>,
+  row: (f: FieldInfo) => void,
+  direct: Direct = {}
+): void {
+  const all = new Map([...groups.declared, ...groups.common, ...groups.all].map((f) => [f.id, f]));
+  const rest: { f: FieldInfo; label: string }[] = [];
+  const hidden = groups.declared.map((f) => f.id).filter((id) => !rows.basic.includes(id) && !rows.advanced.includes(id));
+  for (const id of [...rows.basic, ...rows.advanced, ...hidden]) {
+    const f = all.get(id);
+    if (!f) {
+      continue;
+    }
+    const key = `${scope}/${id}`;
+    if (f.declared) {
+      asked.delete(key);
+    }
+    // drawn aside first: the row itself knows its name, and whether it is one
+    const outer = out;
+    const drawn = (out = h("div", ""));
+    try {
+      row(f);
+    } finally {
+      out = outer;
+    }
+    const first = drawn.querySelector<HTMLElement>(".prop-row, .tree-head");
+    const label = first?.dataset.name ?? first?.querySelector(".prop-label")?.textContent;
+    if (label && !f.declared && !rows.basic.includes(id) && !asked.has(key)) {
+      rest.push({ f, label });
+      continue;
+    }
+    if (first) {
+      first.dataset.field = key;
+    }
+    put(...drawn.childNodes);
+  }
+  for (const o of groups.other) {
+    tbOtherRow(o);
+  }
+  if (!rest.length || ctx.allOpen) {
+    return;
+  }
+  const mine = ctx;
+  const sel = tbSelect(
+    [["", "+ add property…"], ...rest.map(({ f, label }) => [f.id, label] as const)],
+    "",
+    (id) => {
+      sel.value = "";
+      if (direct[id]) {
+        direct[id]();
+        return;
+      }
+      asked.add(`${scope}/${id}`);
+      focusNext = `${scope}/${id}`;
+      renderInspector(mine);
+    }
+  );
+  sel.className = "add-prop";
+  sel.setAttribute("aria-label", "Add property");
+  sel.title =
+    "Optional settings that are not in the YAML: the generator's default applies. Choose one to set it.";
+  const r = h("div", "prop-row");
+  r.dataset.key = "+";
+  r.append(sel);
+  put(r);
+}
+
 export function h<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   cls: string,
@@ -147,6 +457,7 @@ function tbPropRow(
 ): HTMLElement {
   const row = h("div", "prop-row");
   const lab = h("label", "prop-label", label);
+  lab.title = label; // (a deep row has a narrow label)
   if (info) {
     if (info.declared) {
       row.classList.add("declared");
@@ -187,19 +498,6 @@ function tbPropRow(
   return row;
 }
 
-/** the rare fields the YAML does not set (docs/08 R16), closed at first */
-const MORE_OPTIONS = "More options";
-const MORE_OPTIONS_HINT =
-  "Optional settings that are not in the YAML: the generator's default applies. " +
-  "One you fill in moves up, among the settings the YAML has.";
-
-/** the heading of a provenance group (docs/08 R16): Declared / Common */
-function tbGroupHead(title: string, count?: number): void {
-  ctx.root.append(
-    h("div", "prop-grouphead", count !== undefined ? `${title} (${count})` : title)
-  );
-}
-
 /** a declared key the editor has no control for: read-only, the value summarised */
 function tbOtherRow(o: OtherField): void {
   const row = tbPropRow(o.key, h("div", "prop-ro", o.summary), {
@@ -212,7 +510,7 @@ function tbOtherRow(o: OtherField): void {
   });
   // the key may be wider than the label column (`sequence_item`): the row says it whole
   row.title = `${o.key}: ${o.summary} — ${o.required ? "required by the generator" : "edit it in the YAML"}`;
-  ctx.root.append(row);
+  put(row);
 }
 
 /**
@@ -237,148 +535,113 @@ function tbCoverageEditor(agentName: string): void {
   const send = (op: string, args: Record<string, unknown> = {}): void =>
     ctx.postAction("editCoverage", { op, agent: agentName, ...args });
 
-  ctx.root.append(h("h3", "", "Coverage model"));
+  const model = isRich(entry) ? entry : null;
+  const cps = (model?.coverpoints ?? []).filter((c) => c?.field);
+  const free = coverpointCandidates(agent, model ?? {});
 
-  if (!isRich(entry)) {
-    // bare entry: routing only. The upgrade needs a first coverpoint, so it is
-    // offered per candidate field rather than as a bare "make it rich" button.
-    const candidates = coverpointCandidates(agent, {});
-    ctx.root.append(
-      h("div", "dim", "routing only — no covergroup content is generated"),
-      h("div", "note", "add a first coverpoint to author bins and crosses")
-    );
-    if (candidates.length) {
-      const sel = tbSelect(
-        [["", "— add a coverpoint —"], ...candidates.map((c) => [c, c] as const)],
-        "",
-        (v) => {
-          if (v) {
-            send("upgrade", { field: v });
-          }
-        }
-      );
-      ctx.root.append(tbPropRow("Coverpoint", sel));
-    } else {
-      ctx.root.append(h("div", "note", "this agent has no ports to cover"));
+  if (model) {
+    const goalIn = h("input", "prop");
+    goalIn.type = "number";
+    goalIn.min = "1";
+    goalIn.max = "100";
+    goalIn.value = model.goal != null ? String(model.goal) : "";
+    goalIn.placeholder = "closure %";
+    goalIn.addEventListener("change", () => send("goal", { value: goalIn.value }));
+    put(tbPropRow("Goal", goalIn));
+  }
+
+  node(
+    {
+      id: "cov.points",
+      name: "Coverpoints",
+      count: cps.length,
+      text: cps.map((c) => c.field).join(", "),
+      open: true,
+      add: {
+        label: "Add coverpoints…",
+        run: () => send("pickCoverpoints"),
+        why: free.length ? null : model ? "every port of the agent has one" : "this agent has no ports to cover",
+      },
+    },
+    () => {
+      if (!model) {
+        put(
+          h("div", "dim", "routing only — no covergroup content is generated"),
+          h("div", "note", free.length ? "add a coverpoint to author bins and crosses" : "this agent has no ports to cover")
+        );
+        return;
+      }
+      for (const cp of cps) {
+        const field = cp.field as string;
+        const bins = (cp.bins ?? []).filter((b) => b?.name);
+        node(
+          {
+            id: `cov:${agentName}.${field}`,
+            name: field,
+            text: bins.length ? `${bins.length} bin${bins.length === 1 ? "" : "s"}` : "automatic bins",
+            add: { label: `Add bin to ${field}…`, run: () => send("askBin", { field }) },
+            del: {
+              label: `Remove coverpoint ${field}`,
+              // a model has at least one: without the last, the collector only routes
+              // (the host asks first)
+              run: () => (cps.length === 1 ? send("downgrade") : send("removeCoverpoint", { field })),
+            },
+          },
+          bins.length
+            ? () => {
+                for (const bin of bins) {
+                  const name = bin.name as string;
+                  const inp = h("input", "prop");
+                  inp.value = formatBinSpec(bin);
+                  inp.title = "one value (5), an inclusive range (0..7) or a list (1, 2, 3)";
+                  inp.addEventListener("change", () => send("setBin", { field, bin: name, spec: inp.value }));
+                  const r = tbPropRow(name, inp);
+                  r.append(
+                    actButton("×", "act-del", {
+                      label: `Remove bin ${name}`,
+                      run: () => send("removeBin", { field, bin: name }),
+                    })
+                  );
+                  put(r);
+                }
+              }
+            : undefined
+        );
+      }
+      link("back to routing only", () => send("downgrade"));
     }
+  );
+  if (!model) {
     return;
   }
 
-  const model = entry;
-  for (const cp of model.coverpoints ?? []) {
-    const field = cp.field;
-    if (!field) {
-      continue;
-    }
-    ctx.root.append(h("div", "prop-group", field));
-    for (const bin of cp.bins ?? []) {
-      const binName = bin.name;
-      if (!binName) {
-        continue;
+  const crosses = model.crosses ?? [];
+  node(
+    {
+      id: "cov.crosses",
+      name: "Crosses",
+      count: crosses.length,
+      text: crosses.map((c) => crossFields(c).join(" × ")).join(", "),
+      open: true,
+      add: {
+        label: "Add cross…",
+        run: () => send("pickCross"),
+        why: cps.length < 2 ? "a cross needs two coverpoints" : null,
+      },
+    },
+    () => {
+      for (const cross of crosses) {
+        const name = crossName(cross);
+        const over = crossFields(cross).join(" × ");
+        const plain = name === crossFields(cross).join("_x_");
+        node({
+          id: `cross:${agentName}.${name}`,
+          name: plain ? over : name,
+          text: plain ? "" : over,
+          del: { label: `Remove cross ${name}`, run: () => send("removeCross", { value: name }) },
+        });
       }
-      const inp = h("input", "prop");
-      inp.value = formatBinSpec(bin);
-      inp.title = "one value (5), an inclusive range (0..7) or a list (1, 2, 3)";
-      inp.addEventListener("change", () =>
-        send("setBin", { field, bin: binName, spec: inp.value })
-      );
-      const row = tbPropRow(binName, inp);
-      const del = h("button", "prop-del", "×");
-      del.title = `remove bin ${binName}`;
-      del.addEventListener("click", () => send("removeBin", { field, bin: binName }));
-      row.append(del);
-      ctx.root.append(row);
     }
-    const addBin = h("input", "prop");
-    addBin.placeholder = "new bin: name = 0..7";
-    addBin.addEventListener("change", () => {
-      // `name = spec` on one line, so adding a bin is a single gesture
-      const [rawName, ...rest] = addBin.value.split("=");
-      const spec = rest.join("=");
-      if (rawName.trim() && spec.trim()) {
-        send("setBin", { field, bin: rawName.trim(), spec });
-        addBin.value = "";
-      }
-    });
-    ctx.root.append(tbPropRow("Add bin", addBin));
-    ctx.root.append(
-      button(`Remove coverpoint ${field}`, true, () => send("removeCoverpoint", { field }), true)
-    );
-  }
-
-  const candidates = coverpointCandidates(agent, model);
-  if (candidates.length) {
-    ctx.root.append(
-      tbPropRow(
-        "Coverpoint",
-        tbSelect(
-          [["", "— add —"], ...candidates.map((c) => [c, c] as const)],
-          "",
-          (v) => {
-            if (v) {
-              send("addCoverpoint", { field: v });
-            }
-          }
-        )
-      )
-    );
-  }
-
-  // crosses: a checkbox per declared coverpoint, added when >= 2 are ticked
-  const declared = (model.coverpoints ?? [])
-    .map((c) => c.field)
-    .filter((f): f is string => Boolean(f));
-  for (const cross of model.crosses ?? []) {
-    const name = crossName(cross);
-    const row = tbPropRow(name, h("div", "dim", crossFields(cross).join(" × ")));
-    const del = h("button", "prop-del", "×");
-    del.title = `remove cross ${name}`;
-    del.addEventListener("click", () => send("removeCross", { value: name }));
-    row.append(del);
-    ctx.root.append(row);
-  }
-  if (declared.length >= 2) {
-    const picked = new Set<string>();
-    const box = h("div", "prop-checks");
-    const add = h("button", "prop-add", "cross");
-    add.disabled = true;
-    for (const f of declared) {
-      const lbl = h("label", "prop-check");
-      const cb = h("input", "");
-      cb.type = "checkbox";
-      cb.addEventListener("change", () => {
-        if (cb.checked) {
-          picked.add(f);
-        } else {
-          picked.delete(f);
-        }
-        const why = crossBlockers(model, [...picked]);
-        add.disabled = why.length > 0;
-        add.title = why.join(" · ");
-      });
-      lbl.append(cb, document.createTextNode(` ${f}`));
-      box.append(lbl);
-    }
-    add.addEventListener("click", () => {
-      if (picked.size >= 2) {
-        send("addCross", { fields: declared.filter((f) => picked.has(f)) });
-      }
-    });
-    box.append(add);
-    ctx.root.append(tbPropRow("New cross", box));
-  }
-
-  const goalIn = h("input", "prop");
-  goalIn.type = "number";
-  goalIn.min = "1";
-  goalIn.max = "100";
-  goalIn.value = model.goal != null ? String(model.goal) : "";
-  goalIn.placeholder = "closure %";
-  goalIn.addEventListener("change", () => send("goal", { value: goalIn.value }));
-  ctx.root.append(tbPropRow("Goal", goalIn));
-
-  ctx.root.append(
-    button("Back to routing only", true, () => send("downgrade"), true)
   );
 }
 
@@ -390,33 +653,88 @@ function tbCoverageEditor(agentName: string): void {
  * Shown regardless of selection: these belong to the bench, not to a component.
  */
 function tbBenchSettings(cfg: QuvmConfig): void {
-  ctx.root.append(h("h3", "", "Testbench settings"));
-  tbSection("bench.ral", "Register model", () => tbRegisterModel(cfg), true);
-  tbSection("bench.regress", "Regression", () => tbRegress(cfg), true);
-  tbSection("bench.clocks", "Clocks", () => tbClockDomains(cfg));
-  tbSection("bench.resets", "Resets", () => tbResetDomains(cfg));
-  tbSection("bench.tests", "Tests", () => tbTestsEditor(cfg));
-  tbSection("bench.identity", "Identity", () => tbBenchIdentity(cfg));
+  const tests = (cfg.tests ?? []).filter((t) => t?.name);
+  const noTest = vipForbids(cfg, "tests");
+  node(
+    {
+      id: "bench.tests",
+      name: "Tests",
+      count: tests.length,
+      text: tests.length ? tests.map((t) => t.name).join(", ") : "the default test1",
+      open: true,
+      add: { label: "Add test…", run: () => ctx.postAction("addTest", {}), why: noTest },
+    },
+    () => tbTestsEditor(cfg)
+  );
+
+  const clocks = Array.isArray(cfg.clock) ? cfg.clock : null;
+  // (a list that is already there takes one more domain: nothing new is introduced)
+  const noClocks = clocks ? null : compositionForbids(cfg, "clock-list");
+  node(
+    {
+      id: "bench.clocks",
+      name: "Clocks",
+      count: clocks?.length ?? 1,
+      text: (clocks as { name?: string }[] | null)?.map((c) => c?.name).join(", ") ?? (cfg.dut?.clock || "clk"),
+      add: { label: "Add clock domain…", run: () => ctx.postAction("editClock", { op: "add" }), why: noClocks },
+    },
+    () => {
+      tbClockDomains(cfg);
+      compositionNote("Clock domains", noClocks);
+    }
+  );
+
+  const resets = Array.isArray(cfg.reset) ? cfg.reset : null;
+  const noReset = !cfg.dut || (cfg.dut.reset === "" && !resets) || Boolean(cfg.dut.combinational && !resets);
+  const noResets = resets ? null : compositionForbids(cfg, "reset-list");
+  node(
+    {
+      id: "bench.resets",
+      name: "Resets",
+      count: resets?.length ?? (noReset ? 0 : 1),
+      text: (resets as { name?: string }[] | null)?.map((r) => r?.name).join(", ") ?? (noReset ? "none" : (cfg.dut?.reset ?? "rst_n")),
+      add: noReset
+        ? undefined
+        : { label: "Add reset domain…", run: () => ctx.postAction("editReset", { op: "add" }), why: noResets },
+    },
+    () => {
+      tbResetDomains(cfg);
+      if (!noReset) {
+        compositionNote("Reset domains", noResets);
+      }
+    }
+  );
+
+  tbRegisterModel(cfg);
+  tbRegress(cfg);
+  node(
+    { id: "bench.identity", name: "Identity", text: `${cfg.layout ?? "flat"} · ${cfg.kind ?? "bench"}` },
+    () => tbBenchIdentity(cfg)
+  );
 }
 
 /** The `register_model:` block (docs/07 P2a). */
 function tbRegisterModel(cfg: QuvmConfig): void {
-
   const rm = cfg.register_model;
-  if (!rm) {
-    const why = compositionForbids(cfg, "register-model");
-    ctx.root.append(
-      h("div", "dim", "no register model (RAL)"),
-      button(
-        "Add register model…",
-        !why,
-        () => ctx.postAction("addRegisterModel", {}),
-        true,
-        why ?? undefined
-      )
-    );
-    compositionNote("Register model", why);
-  } else {
+  const why = rm ? null : compositionForbids(cfg, "register-model");
+  node(
+    {
+      id: "bench.ral",
+      name: "Register model",
+      text: rm ? `${rm.package ?? "?"}::${rm.block ?? "?"}` : (why ?? "none"),
+      add: rm
+        ? undefined
+        : { label: "Add register model…", run: () => ctx.postAction("addRegisterModel", {}), why },
+      del: rm
+        ? { label: "Remove register model", run: () => ctx.postAction("removeRegisterModel", {}) }
+        : undefined,
+    },
+    rm ? body : why ? () => compositionNote("Register model", why) : undefined
+  );
+  function body(): void {
+    if (!rm) {
+      return;
+    }
     const send = (field: string, value: string): void =>
       ctx.postAction("editRegisterModel", { field, value });
     const textRow = (
@@ -429,7 +747,7 @@ function tbRegisterModel(cfg: QuvmConfig): void {
       inp.value = cur;
       inp.placeholder = placeholder;
       inp.addEventListener("change", () => send(field, inp.value));
-      ctx.root.append(tbPropRow(label, inp));
+      put(tbPropRow(label, inp));
     };
     textRow("RAL package", "package", rm.package ?? "", "required");
     textRow("Reg block", "block", rm.block ?? "", "required");
@@ -437,7 +755,7 @@ function tbRegisterModel(cfg: QuvmConfig): void {
     const initiators = (cfg.agents ?? [])
       .filter((a) => a.mode !== "responder" && a.name)
       .map((a) => a.name as string);
-    ctx.root.append(
+    put(
       tbPropRow(
         "Bus agent",
         tbSelect(
@@ -448,7 +766,7 @@ function tbRegisterModel(cfg: QuvmConfig): void {
       )
     );
     if (rm.bus_agent && !initiators.includes(rm.bus_agent)) {
-      ctx.root.append(
+      put(
         h("div", "note", `bus_agent “${rm.bus_agent}” is not an initiator agent — QuickUVM refuses it`)
       );
     }
@@ -475,12 +793,12 @@ function tbRegisterModel(cfg: QuvmConfig): void {
       lbl.append(cb, document.createTextNode(` ${s}`));
       box.append(lbl);
     }
-    ctx.root.append(tbPropRow("CSR tests", box));
+    put(tbPropRow("CSR tests", box));
 
     for (const [label, field, cur] of [
       ["Reg coverage", "coverage", rm.coverage === true],
     ] as const) {
-      ctx.root.append(
+      put(
         tbPropRow(
           label,
           tbSelect(
@@ -494,7 +812,7 @@ function tbRegisterModel(cfg: QuvmConfig): void {
         )
       );
     }
-    ctx.root.append(
+    put(
       tbPropRow(
         "Reg test door",
         tbSelect(
@@ -508,74 +826,84 @@ function tbRegisterModel(cfg: QuvmConfig): void {
       )
     );
     if (rm.reg_test_door === "backdoor" && !rm.backdoor_root) {
-      ctx.root.append(
+      put(
         h("div", "note", "a backdoor reg test needs a backdoor_root (the HDL path to the DUT)")
       );
     }
-    tbSection("bench.ral.advanced", "Advanced", () => {
-      textRow("Adapter", "adapter", rm.adapter ?? "", "reg_adapter");
-      textRow("Map", "map", rm.map ?? "", "default_map");
-      for (const [label, field, cur] of [
-        ["Use predictor", "use_predictor", rm.use_predictor !== false],
-        ["Reg test", "reg_test", rm.reg_test !== false],
-      ] as const) {
-        ctx.root.append(
-          tbPropRow(
-            label,
-            tbSelect(
-              [
-                ["true", "Yes"],
-                ["false", "No"],
-              ],
-              cur ? "true" : "false",
-              (v) => send(field, v)
-            )
-          )
+    const map = rm as unknown as Record<string, unknown>;
+    const rows = { basic: [], advanced: ["adapter", "map", "use_predictor", "reg_test"] };
+    fields("bench.ral", rows, fieldGroups(rows, map, REGISTER_MODEL_SPEC), (info) => {
+      const yesNo = info.id === "use_predictor" || info.id === "reg_test";
+      const label = { adapter: "Adapter", map: "Map", use_predictor: "Use predictor", reg_test: "Reg test" }[info.id];
+      let control: HTMLElement;
+      if (yesNo) {
+        control = tbSelect(
+          [
+            ["true", "Yes"],
+            ["false", "No"],
+          ],
+          map[info.id] === false ? "false" : "true",
+          (v) => send(info.id, v)
         );
+      } else {
+        const inp = h("input", "prop");
+        inp.value = String(map[info.id] ?? "");
+        inp.addEventListener("change", () => send(info.id, inp.value));
+        control = inp;
       }
+      put(tbPropRow(label ?? info.id, control, info, () => send(info.id, yesNo ? "true" : "")));
     });
-    ctx.root.append(
-      button("Remove register model", true, () => ctx.postAction("removeRegisterModel", {}), true)
-    );
   }
-
 }
 
 /** The `regress:` block (docs/07 P2a). */
 function tbRegress(cfg: QuvmConfig): void {
   const rg = cfg.regress;
   const seeded = (cfg.tests ?? []).filter((t) => t.seeds !== undefined).length;
-  if (!rg) {
-    const why = compositionForbids(cfg, "regress");
-    ctx.root.append(
-      h("div", "dim", "no regression (Makefile)"),
-      button("Add regression", !why,
-        () => ctx.postAction("toggleRegress", { value: "true" }), true, why ?? undefined)
-    );
-    compositionNote("Regression", why);
-  } else {
+  const why = rg ? null : compositionForbids(cfg, "regress");
+  node(
+    {
+      id: "bench.regress",
+      name: "Regression",
+      text: rg ? `${rg.simulator ?? "xcelium"} · ${rg.seeds ?? 1} seed${(rg.seeds ?? 1) === 1 ? "" : "s"}` : (why ?? "none"),
+      add: rg
+        ? undefined
+        : { label: "Add regression", run: () => ctx.postAction("toggleRegress", { value: "true" }), why },
+      del: rg
+        ? {
+            label: seeded ? `Remove regression (${seeded} test seed count(s) go too)` : "Remove regression",
+            run: () => ctx.postAction("toggleRegress", { value: "false" }),
+          }
+        : undefined,
+    },
+    rg ? body : why ? () => compositionNote("Regression", why) : undefined
+  );
+  function body(): void {
+    if (!rg) {
+      return;
+    }
     const send = (field: string, value: string): void =>
       ctx.postAction("editRegress", { field, value });
     const simIn = h("input", "prop");
     simIn.value = rg.simulator ?? "";
     simIn.placeholder = "xcelium";
     simIn.addEventListener("change", () => send("simulator", simIn.value));
-    ctx.root.append(tbPropRow("Simulator", simIn));
+    put(tbPropRow("Simulator", simIn));
 
     const flIn = h("input", "prop");
     flIn.value = rg.filelist ?? "";
     flIn.placeholder = "../sim/xrun.f";
     flIn.addEventListener("change", () => send("filelist", flIn.value));
-    ctx.root.append(tbPropRow("Filelist", flIn));
+    put(tbPropRow("Filelist", flIn));
 
     const sdIn = h("input", "prop");
     sdIn.type = "number";
     sdIn.min = "1";
     sdIn.value = String(rg.seeds ?? 1);
     sdIn.addEventListener("change", () => send("seeds", sdIn.value));
-    ctx.root.append(tbPropRow("Seeds", sdIn));
+    put(tbPropRow("Seeds", sdIn));
 
-    ctx.root.append(
+    put(
       tbPropRow(
         "Merge coverage",
         tbSelect(
@@ -588,18 +916,7 @@ function tbRegress(cfg: QuvmConfig): void {
         )
       )
     );
-    ctx.root.append(
-      button(
-        seeded
-          ? `Remove regression (${seeded} test seed count(s) go too)`
-          : "Remove regression",
-        true,
-        () => ctx.postAction("toggleRegress", { value: "false" }),
-        true
-      )
-    );
   }
-
 }
 
 /**
@@ -635,11 +952,11 @@ function tbResetDomains(cfg: QuvmConfig): void {
   // (`reset: ''`) a hand-written list is refused, and its rows, "Remove" and
   // "Back to a single reset" are the way out of it
   if (!cfg.dut || (cfg.dut.reset === "" && !isList)) {
-    ctx.root.append(h("div", "dim", "no reset port on the DUT"));
+    put(h("div", "dim", "no reset port on the DUT"));
     if (cfg.dut && single?.active_low === false) {
       // written by hand, or left over: quick-uvm 1.9.0 refuses the polarity of a
       // reset that is not there, and this is the way to take it away
-      ctx.root.append(
+      put(
         h("div", "note", "`reset: {active_low: false}` is the polarity of a reset the DUT does not have — quick-uvm refuses it"),
         button("Remove the polarity", true, () =>
           ctx.postAction("editReset", { op: "set", name: "rst_n", field: "active_low", value: "true" }), true)
@@ -650,7 +967,7 @@ function tbResetDomains(cfg: QuvmConfig): void {
   if (cfg.dut.combinational && !isList) {
     // quick-uvm connects no reset on a combinational DUT and refuses
     // `external: true` on it — neither "Driven by" answer applies
-    ctx.root.append(
+    put(
       h(
         "div",
         "note",
@@ -662,11 +979,41 @@ function tbResetDomains(cfg: QuvmConfig): void {
 
   for (const d of domains) {
     const name = d.name || "rst_n";
-    ctx.root.append(h("div", "prop-group", name));
     const send = (field: string, value: string): void =>
       ctx.postAction("editReset", { op: "set", name, field, value });
+    const users = (cfg.agents ?? []).filter((a) => a.reset === name).map((a) => a.name);
+    const used =
+      cfg.dut?.reset === name
+        ? "bound to dut.reset"
+        : users.length
+          ? `in use by ${users.join(", ")}`
+          : domains.length === 1
+            ? "the only domain"
+            : null;
+    node(
+      {
+        id: `reset:${name}`,
+        name,
+        text: `active ${d.active_low === false ? "high" : "low"}`,
+        open: domains.length === 1,
+        del: isList
+          ? { label: `Remove ${name}`, run: () => ctx.postAction("editReset", { op: "remove", name }), why: used }
+          : undefined,
+      },
+      () => domain(d, name, send, used)
+    );
+  }
+  if (isList && domains.length === 1) {
+    link("back to a single reset", () => ctx.postAction("editReset", { op: "collapse" }));
+  }
 
-    ctx.root.append(
+  function domain(
+    d: { active_low?: boolean; clock?: string },
+    name: string,
+    send: (field: string, value: string) => void,
+    used: string | null
+  ): void {
+    put(
       tbPropRow(
         "Polarity",
         tbSelect(
@@ -684,10 +1031,10 @@ function tbResetDomains(cfg: QuvmConfig): void {
       nameIn.value = name;
       nameIn.title = "renaming follows through to dut.reset and any agent gated by it";
       nameIn.addEventListener("change", () => sendName(nameIn, name, send));
-      ctx.root.append(tbPropRow("Name", nameIn));
+      put(tbPropRow("Name", nameIn));
       if (clocks.length) {
         // the gate must name a DECLARED clock domain, so only those are offered
-        ctx.root.append(
+        put(
           tbPropRow(
             "Clock gate",
             tbSelect(
@@ -698,20 +1045,9 @@ function tbResetDomains(cfg: QuvmConfig): void {
           )
         );
       }
-      const users = (cfg.agents ?? []).filter((a) => a.reset === name).map((a) => a.name);
-      const boundToDut = cfg.dut?.reset === name;
-      ctx.root.append(
-        button(
-          boundToDut
-            ? `Bound to dut.reset`
-            : users.length
-              ? `In use by ${users.join(", ")}`
-              : `Remove ${name}`,
-          domains.length > 1 && !boundToDut && users.length === 0,
-          () => ctx.postAction("editReset", { op: "remove", name }),
-          true
-        )
-      );
+      if (used) {
+        put(h("div", "note", `cannot be removed: ${used}`));
+      }
     } else {
       // the agent-driven choice is only real when an agent declares the port;
       // an explicit `external: false` without one is the state the
@@ -727,7 +1063,7 @@ function tbResetDomains(cfg: QuvmConfig): void {
       const driver = resetDriver(cfg);
       const topDriven = driver === "top";
       const viaPort = (cfg.agents ?? []).find((a) => typeof a.reset_port === "string" && a.reset_port);
-      ctx.root.append(
+      put(
         tbPropRow(
           "Driven by",
           tbSelect(
@@ -752,7 +1088,7 @@ function tbResetDomains(cfg: QuvmConfig): void {
       );
       const benchKind = cfg.kind === undefined || cfg.kind === null || cfg.kind === "bench";
       if (!topDriven && (owner || benchKind)) {
-        ctx.root.append(
+        put(
           h(
             "div",
             "note",
@@ -765,24 +1101,6 @@ function tbResetDomains(cfg: QuvmConfig): void {
         );
       }
     }
-  }
-
-  // (a list that is already there takes one more domain: nothing new is introduced)
-  const noDomains = isList ? null : compositionForbids(cfg, "reset-list");
-  ctx.root.append(
-    button(
-      "Add reset domain…",
-      !noDomains,
-      () => ctx.postAction("editReset", { op: "add" }),
-      true,
-      noDomains ?? undefined
-    )
-  );
-  compositionNote("Reset domains", noDomains);
-  if (isList && domains.length === 1) {
-    ctx.root.append(
-      button("Back to a single reset", true, () => ctx.postAction("editReset", { op: "collapse" }), true)
-    );
   }
 }
 
@@ -819,20 +1137,45 @@ function tbClockDomains(cfg: QuvmConfig): void {
 
   for (const d of domains) {
     const name = d.name || "clk";
-    ctx.root.append(h("div", "prop-group", name));
     const send = (field: string, value: string): void =>
       // a single mapping is addressed by any name; a list domain by its own
       ctx.postAction("editClock", { op: "set", name, field, value });
 
+    // (a domain in use cannot be removed: the agent's own properties reassign it)
+    const users = clockDomainUsers(cfg, name);
+    const used = users.length ? `in use by ${users.join(", ")}` : domains.length === 1 ? "the only domain" : null;
+    node(
+      {
+        id: `clock:${name}`,
+        name,
+        text: `${d.period ?? 10} ${d.unit ?? "ns"}${d.source === "dut" ? " · from the DUT" : ""}`,
+        open: domains.length === 1,
+        del: isList
+          ? { label: `Remove ${name}`, run: () => ctx.postAction("editClock", { op: "remove", name }), why: used }
+          : undefined,
+      },
+      () => domain(d, name, send, used)
+    );
+  }
+  if (isList && domains.length === 1) {
+    link("back to a single clock", () => ctx.postAction("editClock", { op: "collapse" }));
+  }
+
+  function domain(
+    d: { period?: number; unit?: string; source?: string },
+    name: string,
+    send: (field: string, value: string) => void,
+    used: string | null
+  ): void {
     const perIn = h("input", "prop");
     perIn.type = "number";
     perIn.min = "1";
     perIn.value = d.period != null ? String(d.period) : "";
     perIn.placeholder = "10";
     perIn.addEventListener("change", () => send("period", perIn.value));
-    ctx.root.append(tbPropRow("Period", perIn));
+    put(tbPropRow("Period", perIn));
 
-    ctx.root.append(
+    put(
       tbPropRow(
         "Unit",
         tbSelect(
@@ -842,7 +1185,7 @@ function tbClockDomains(cfg: QuvmConfig): void {
         )
       )
     );
-    ctx.root.append(
+    put(
       tbPropRow(
         "Source",
         tbSelect(
@@ -859,36 +1202,11 @@ function tbClockDomains(cfg: QuvmConfig): void {
       const nameIn = h("input", "prop");
       nameIn.value = name;
       nameIn.addEventListener("change", () => sendName(nameIn, name, send));
-      ctx.root.append(tbPropRow("Name", nameIn));
-      // a domain in use by an agent cannot be removed (the agent inspector reassigns)
-      // — nor by a reset domain or a probe (the mutation's rule)
-      const users = clockDomainUsers(cfg, name);
-      const del = button(
-        users.length ? `In use by ${users.join(", ")}` : `Remove ${name}`,
-        domains.length > 1 && users.length === 0,
-        () => ctx.postAction("editClock", { op: "remove", name }),
-        true
-      );
-      ctx.root.append(del);
+      put(tbPropRow("Name", nameIn));
+      if (used) {
+        put(h("div", "note", `cannot be removed: ${used}`));
+      }
     }
-  }
-
-  // (a list that is already there takes one more domain: nothing new is introduced)
-  const noDomains = isList ? null : compositionForbids(cfg, "clock-list");
-  ctx.root.append(
-    button(
-      "Add clock domain…",
-      !noDomains,
-      () => ctx.postAction("editClock", { op: "add" }),
-      true,
-      noDomains ?? undefined
-    )
-  );
-  compositionNote("Clock domains", noDomains);
-  if (isList && domains.length === 1) {
-    ctx.root.append(
-      button("Back to a single clock", true, () => ctx.postAction("editClock", { op: "collapse" }), true)
-    );
   }
 }
 
@@ -902,7 +1220,7 @@ function tbClockDomains(cfg: QuvmConfig): void {
 function tbTestsEditor(cfg: QuvmConfig): void {
   const tests = cfg.tests ?? [];
   if (!tests.length) {
-    ctx.root.append(h("div", "dim", "no tests declared — QuickUVM generates the default test1"));
+    put(h("div", "dim", "no tests declared — QuickUVM generates the default test1"));
   }
   const vseqs = (cfg.virtual_sequences ?? [])
     .map((v) => v.name)
@@ -937,7 +1255,25 @@ function tbTestsEditor(cfg: QuvmConfig): void {
     }
     const send = (field: string, value: string): void =>
       ctx.postAction("editTest", { name, field, value });
-    ctx.root.append(h("div", "prop-group", name));
+    const runs = t.sequence?.name ? `${t.sequence.agent ?? "?"}.${t.sequence.name}` : t.vseq;
+    node(
+      {
+        id: `test:${name}`,
+        name,
+        text: [runs, t.num_items != null && `${t.num_items} items`].filter(Boolean).join(" · "),
+        del: { label: `Delete ${name}`, run: () => ctx.postAction("removeTest", { name }) },
+      },
+      () => test(t, index, name, send)
+    );
+  });
+  compositionNote("Tests", vipForbids(cfg, "tests"));
+
+  function test(
+    t: (typeof tests)[number],
+    index: number,
+    name: string,
+    send: (field: string, value: string) => void
+  ): void {
 
     // what the count does HERE, where it is not this test's number of items
     // (`testItemsNote`: a responder-only bench, a test with a library sequence)
@@ -963,16 +1299,16 @@ function tbTestsEditor(cfg: QuvmConfig): void {
         send("num_items", typed);
       }
     });
-    ctx.root.append(tbPropRow("Items", itemsIn));
+    put(tbPropRow("Items", itemsIn));
     if (items) {
-      ctx.root.append(h("div", "note", items.text));
+      put(h("div", "note", items.text));
     }
 
     // on an idle composition a test must keep its own choice: "none" would
     // leave it nothing to start (the mutation refuses it)
     const keepVseq = t.vseq ? testChoiceRemovalBlocker(cfg, name, "vseq") : null;
     if (vseqs.length) {
-      ctx.root.append(
+      put(
         tbPropRow(
           "Vseq",
           tbSelect(
@@ -984,7 +1320,7 @@ function tbTestsEditor(cfg: QuvmConfig): void {
         )
       );
       if (keepVseq) {
-        ctx.root.append(h("div", "note", `— none —: ${keepVseq}`));
+        put(h("div", "note", `— none —: ${keepVseq}`));
       }
     }
 
@@ -1012,9 +1348,9 @@ function tbTestsEditor(cfg: QuvmConfig): void {
       );
       seqRow.title =
         "one sequence of an agent's library, run instead of the default — a test runs this OR a virtual sequence, and its Items (the default sequences' count) go";
-      ctx.root.append(seqRow);
+      put(seqRow);
       if (keepSeq) {
-        ctx.root.append(h("div", "note", `— the default sequence —: ${keepSeq}`));
+        put(h("div", "note", `— the default sequence —: ${keepSeq}`));
       }
       if (selected && known && !known.nested) {
         const cntIn = h("input", "prop");
@@ -1031,7 +1367,7 @@ function tbTestsEditor(cfg: QuvmConfig): void {
           }
           send("sequence.count", cntIn.value);
         });
-        ctx.root.append(tbPropRow("Seq items", cntIn));
+        put(tbPropRow("Seq items", cntIn));
       }
     }
 
@@ -1044,15 +1380,8 @@ function tbTestsEditor(cfg: QuvmConfig): void {
     seedsIn.disabled = !cfg.regress;
     seedsIn.placeholder = cfg.regress ? "regress.seeds" : "needs a regression block";
     seedsIn.addEventListener("change", () => send("seeds", seedsIn.value));
-    ctx.root.append(tbPropRow("Seeds", seedsIn));
-
-    ctx.root.append(
-      button(`Delete ${name}`, true, () => ctx.postAction("removeTest", { name }), true)
-    );
-  });
-  const noTest = vipForbids(cfg, "tests");
-  ctx.root.append(button("Add test…", !noTest, () => ctx.postAction("addTest", {}), true, noTest ?? undefined));
-  compositionNote("Tests", noTest);
+    put(tbPropRow("Seeds", seedsIn));
+  }
 }
 
 /**
@@ -1085,9 +1414,9 @@ function tbBenchIdentity(cfg: QuvmConfig): void {
       reasons.push(...why);
     }
     sel.addEventListener("change", () => send(field, sel.value));
-    ctx.root.append(tbPropRow(label, sel));
+    put(tbPropRow(label, sel));
     for (const r of [...new Set(reasons)]) {
-      ctx.root.append(h("div", "note", r));
+      put(h("div", "note", r));
     }
   };
 
@@ -1123,16 +1452,16 @@ function tbBenchIdentity(cfg: QuvmConfig): void {
     }
     send("top_name", typed);
   });
-  ctx.root.append(tbPropRow("Top name", topIn));
+  put(tbPropRow("Top name", topIn));
   // a VIP has no bench layer: a value that is there keeps its field (to clear it)
   const noTop = cfg.top_name ? null : vipFieldBlocker(cfg, "top_name", "x");
   if (noTop) {
     topIn.disabled = true;
-    ctx.root.append(h("div", "note", noTop));
+    put(h("div", "note", noTop));
   }
   const noAutoOff = autoVseqOffBlocker(cfg) ?? vipFieldBlocker(cfg, "auto_virtual_sequences", false);
 
-  ctx.root.append(
+  put(
     tbPropRow(
       "Auto vseq",
       tbSelect(
@@ -1147,7 +1476,7 @@ function tbBenchIdentity(cfg: QuvmConfig): void {
     )
   );
   if (cfg.auto_virtual_sequences !== false) {
-    ctx.root.append(
+    put(
       tbPropRow(
         "Auto mode",
         tbSelect(
@@ -1175,9 +1504,9 @@ function tbBenchIdentity(cfg: QuvmConfig): void {
     inp.value = cur;
     inp.placeholder = placeholder;
     inp.addEventListener("change", () => send(field, inp.value));
-    ctx.root.append(tbPropRow(label, inp));
+    put(tbPropRow(label, inp));
   }
-  ctx.root.append(
+  put(
     tbPropRow(
       "UVM",
       tbSelect(
@@ -1244,49 +1573,6 @@ function persistSections(): void {
   });
 }
 
-/**
- * A collapsible inspector section. `id` is the persistence key; `defaultOpen` decides
- * the first-run state — the "simple by default" half of the UX rule, so everything
- * advanced starts closed. The body is rendered lazily on open, so a closed section
- * costs one row.
- */
-function tbSection(
-  id: string,
-  title: string,
-  render: () => void,
-  defaultOpen = false
-): void {
-  const open =
-    Boolean(ctx.allOpen) ||
-    openSections.has(id) ||
-    (defaultOpen && !openSections.has(`!${id}`));
-  const head = h("div", "sec-head");
-  if (title === MORE_OPTIONS) {
-    head.title = MORE_OPTIONS_HINT;
-  }
-  head.append(h("span", "sec-twisty", open ? "▾" : "▸"), h("span", "", title));
-  // the context of THIS render: a later detached render (the R17 palette)
-  // reassigns the module's `ctx`, and a click on a visible head must still
-  // re-render the visible panel
-  const mine = ctx;
-  head.addEventListener("click", () => {
-    // both states are recorded, so a closed default-open section stays closed
-    if (open) {
-      openSections.delete(id);
-      openSections.add(`!${id}`);
-    } else {
-      openSections.add(id);
-      openSections.delete(`!${id}`);
-    }
-    persistSections();
-    renderInspector(mine);
-  });
-  ctx.root.append(head);
-  if (open) {
-    render();
-  }
-}
-
 /** the option lists the single agent editor and the multi-selection editor
  *  (docs/08 R9) share — one list, so the two cannot name a value differently */
 const ROLE_OPTIONS = [
@@ -1332,7 +1618,7 @@ function tbSelect(
  */
 function compositionNote(what: string, why: string | null): void {
   if (why) {
-    ctx.root.append(h("div", "note", `${what}: ${why}`));
+    put(h("div", "note", `${what}: ${why}`));
   }
 }
 
@@ -1389,8 +1675,7 @@ function tbSubenvEditor(name: string): void {
   const ns = sub.namespace;
   const cur =
     ns === undefined ? "auto" : ns === true ? "on" : ns === false ? "off" : "custom";
-  ctx.root.append(h("h3", "", "Subenv properties"));
-  ctx.root.append(
+  put(
     tbPropRow(
       "Namespace",
       tbSelect(
@@ -1406,7 +1691,7 @@ function tbSubenvEditor(name: string): void {
     )
   );
   if (ns === false) {
-    ctx.root.append(
+    put(
       h("div", "note", "namespacing is off — a genuine class-name collision will fail the generate")
     );
   }
@@ -1432,13 +1717,15 @@ function tbAgentPorts(agent: QuvmAgent): void {
     ["out", agent.ports?.outputs ?? []],
     ["inout", (agent.ports as { inouts?: QuvmPort[] })?.inouts ?? []],
   ];
-  if (!groups.some(([, ps]) => ps.length)) {
-    return;
+  if (agent.from_vip !== undefined) {
+    return; // a VIP reference carries no ports: they are the VIP's
   }
-  const count = groups.reduce((n, [, ps]) => n + ps.length, 0);
+  const listed = groups.flatMap(([kind, ps]) =>
+    (Array.isArray(ps) ? ps : []).filter((p) => p?.name).map((p) => [kind, p] as const)
+  );
 
-  /** one port's rows, by id — `advancedOnly` renders the second half */
-  const renderPort = (p: QuvmPort, infos: FieldInfo[]): void => {
+  /** one property of one port */
+  const renderPort = (p: QuvmPort, info: FieldInfo): void => {
     const port = p.name as string;
     const send = (field: string, value: string): void =>
       ctx.postAction("editAgentPort", { agent: name, port, field, value });
@@ -1457,7 +1744,7 @@ function tbAgentPorts(agent: QuvmAgent): void {
       open_drain?: boolean;
       pullup?: boolean;
     };
-    for (const info of infos) {
+    {
       const id = info.id;
       cur = info;
       switch (id) {
@@ -1468,11 +1755,11 @@ function tbAgentPorts(agent: QuvmAgent): void {
             (v) => send("width", v),
             false
           );
-          ctx.root.append(prow("Width", wIn));
+          put(prow("Width", wIn));
           break;
         }
         case "randomize":
-          ctx.root.append(
+          put(
             prow(
               "Randomize",
               tbSelect(
@@ -1491,7 +1778,9 @@ function tbAgentPorts(agent: QuvmAgent): void {
           );
           break;
         case "constraint": {
-          const cIn = h("input", "prop");
+          // it may be long: the field grows with it, and Enter ends it
+          const cIn = h("textarea", "prop");
+          cIn.rows = Math.min(6, 1 + Math.floor((rich.constraint ?? "").length / 28));
           cIn.value = rich.constraint ?? "";
           // the random fields of an inout are what the bench drives, not the line
           const inout = groups.some(([k, ps]) => k === "inout" && ps.includes(p));
@@ -1501,41 +1790,83 @@ function tbAgentPorts(agent: QuvmAgent): void {
           cIn.addEventListener("change", () => {
             // the field shows what is written: one form, without the closing `;`
             // the generator adds itself (`constraintBody`)
-            const typed = constraintBody(cIn.value);
+            const typed = constraintBody(cIn.value.replace(/\s*\n\s*/g, " "));
             // (one that names an inout's line, or on a field that is not random, is
             // refused by the host: the YAML's value until the re-render)
             cIn.value = rich.constraint ?? "";
             send("constraint", typed);
           });
-          ctx.root.append(prow("Constraint", cIn));
+          cIn.addEventListener("keydown", (e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              if (cIn.value !== cIn.defaultValue) {
+                cIn.dispatchEvent(new Event("change", { bubbles: true }));
+              }
+            }
+          });
+          put(prow("Constraint", cIn));
           break;
         }
         case "enum": {
           // black box by design: QuickUVM generates the TESTBENCH's own enum
-          const eIn = h("input", "prop");
-          eIn.value = Object.entries(rich.enum ?? {})
-            .map(([k, v]) => `${k}=${v}`)
-            .join(", ");
-          eIn.placeholder = "IDLE=0, BUSY=1";
-          eIn.addEventListener("change", () => {
-            const typed = eIn.value;
-            // the host may refuse it (a shared value name, an inout): the field
-            // shows the YAML's value until the re-render brings the new one
-            eIn.value = Object.entries(rich.enum ?? {})
-              .map(([k, v]) => `${k}=${v}`)
-              .join(", ");
-            send("enum", typed);
-          });
-          ctx.root.append(prow("Enum", eIn));
+          const values = Object.entries(rich.enum ?? {});
+          // the host may refuse it (a shared value name, an inout): the fields show
+          // the YAML's values until the re-render brings the new ones
+          const write = (next: [string, unknown][]): void =>
+            send("enum", next.map(([k, v]) => `${k}=${v}`).join(", "));
+          node(
+            {
+              id: `enum:${name}.${port}`,
+              name: "Enum",
+              count: values.length,
+              text: values.map(([k]) => k).join(", "),
+              open: true,
+              add: { label: `Add enum names to ${port}…`, run: () => send("enum.add", "") },
+              del: { label: `Remove the enum of ${port}`, run: () => send("enum", "") },
+            },
+            () =>
+              values.forEach(([k, v], at) => {
+                const change = (input: HTMLInputElement, was: string, to: (t: string) => [string, unknown]): void =>
+                  input.addEventListener("change", () => {
+                    const typed = input.value.trim();
+                    const next = to(typed);
+                    const bad =
+                      input.validity.badInput ||
+                      !typed ||
+                      values.some(([o], i) => i !== at && o === next[0]);
+                    input.value = was;
+                    if (!bad && typed !== was) {
+                      write(values.map((e, i) => (i === at ? next : e)));
+                    }
+                  });
+                const kIn = h("input", "prop");
+                kIn.value = k;
+                kIn.setAttribute("aria-label", "Name");
+                change(kIn, k, (t) => [t, v]);
+                const vIn = h("input", "prop prop-num");
+                vIn.type = "number";
+                vIn.value = String(v);
+                vIn.setAttribute("aria-label", `Value of ${k}`);
+                change(vIn, String(v), (t) => [k, t]);
+                entryRow(`#${at}`, "", [
+                  kIn,
+                  vIn,
+                  actButton("×", "act-del", {
+                    label: `Remove ${k}`,
+                    run: () => write(values.filter((_, i) => i !== at)),
+                  }),
+                ]);
+              })
+          );
           break;
         }
         case "type_specifier_hint":
-          ctx.root.append(
+          put(
             h("div", "note", "declares packed_dims/struct — the type specifiers are exclusive")
           );
           break;
         case "open_drain":
-          ctx.root.append(
+          put(
             prow(
               "Drive",
               tbSelect(
@@ -1552,7 +1883,7 @@ function tbAgentPorts(agent: QuvmAgent): void {
         case "pullup":
           // mandatory once open drain is on: it is a statement, not a choice; written
           // by hand elsewhere it is a declared key, removed with its reset
-          ctx.root.append(
+          put(
             prow(
               "Pullup",
               h(
@@ -1575,30 +1906,47 @@ function tbAgentPorts(agent: QuvmAgent): void {
     }
   };
 
-  tbSection(
-    "agent.ports",
-    `Ports (${count})`,
-    () => {
-      for (const [kind, ports] of groups) {
-        for (const p of ports) {
-          if (!p.name) {
-            continue;
-          }
-          const rows = portRows(kind, p);
-          // docs/08 R16: declared + common open (the row's rule: ports stay open), the rest under "More options"
-          const groups = fieldGroups(rows, p as unknown as Record<string, unknown>, PORT_SPEC);
-          ctx.root.append(h("div", "prop-group", `${p.name} (${kind})`));
-          renderPort(p, [...groups.declared, ...groups.common]);
-          for (const o of groups.other) {
-            tbOtherRow(o);
-          }
-          if (groups.all.length) {
-            tbSection(`port.advanced.${name}.${p.name}`, MORE_OPTIONS, () => renderPort(p, groups.all));
-          }
-        }
-      }
+  node(
+    {
+      id: "agent.ports",
+      name: "Ports",
+      count: listed.length,
+      text: listed.map(([, p]) => p.name).join(", "),
+      open: true,
+      add: { label: "Add ports…", run: () => ctx.postAction("pickAgentPorts", { agent: name }) },
     },
-    true
+    () => {
+      for (const [kind, p] of listed) {
+        const port = p.name as string;
+        const users = portUsers(ctx.state.config ?? undefined, name, port);
+        const used = users.length ? `used by ${users.join(", ")}` : null;
+        node(
+          {
+            id: `port:${name}.${port}`,
+            name: port,
+            text: portSummary(kind, p),
+            del: {
+              label: `Delete port ${port}`,
+              run: () => ctx.postAction("editAgentPort", { agent: name, port, field: "remove", value: "" }),
+              why: used,
+            },
+          },
+          () => {
+            const rows = portRows(kind, p);
+            fields(
+              `port:${name}.${port}`,
+              rows,
+              fieldGroups(rows, p as unknown as Record<string, unknown>, PORT_SPEC),
+              (info) => renderPort(p, info),
+              { enum: () => ctx.postAction("editAgentPort", { agent: name, port, field: "enum.add", value: "" }) }
+            );
+            if (used) {
+              put(h("div", "note", `cannot be deleted: ${used}`));
+            }
+          }
+        );
+      }
+    }
   );
 }
 
@@ -1637,15 +1985,19 @@ function tbAgentSequences(agent: QuvmAgent): void {
   const send = (op: string, args: Record<string, unknown> = {}): void =>
     ctx.postAction("editSequence", { op, agent: name, ...args });
 
-  tbSection(
-    "agent.sequences",
-    `Sequences (${seqs.length})`,
+  node(
+    {
+      id: "agent.sequences",
+      name: "Sequences",
+      count: seqs.length,
+      text: seqs.map((s) => s.name).join(", "),
+      open: true,
+      add: { label: "Add sequence…", run: () => send("add") },
+    },
     () => {
-      ctx.root.append(
-        h("div", "dim", `${name}_seq — the default sequence, always generated`)
-      );
+      node({ id: `seq:${name}.`, name: `${name}_seq`, text: "the default one, always generated" });
       if (agent.active === false) {
-        ctx.root.append(
+        put(
           h("div", "note", "a passive agent builds no sequencer — nothing can run these")
         );
       }
@@ -1654,8 +2006,25 @@ function tbAgentSequences(agent: QuvmAgent): void {
         const kind = s.kind ?? "random";
         const set = (field: string, value: string): void =>
           send("set", { name: seq, field, value });
-        ctx.root.append(h("div", "prop-group", seq));
+        node(
+          {
+            id: `seq:${name}.${seq}`,
+            name: seq,
+            text: sequenceSummary(s),
+            del: { label: `Delete sequence ${seq}`, run: () => send("remove", { name: seq }) },
+          },
+          () => sequence(s, seq, kind, set)
+        );
+      }
+    }
+  );
 
+  function sequence(
+    s: (typeof seqs)[number],
+    seq: string,
+    kind: string,
+    set: (field: string, value: string) => void
+  ): void {
         // a kind typed by hand that the generator does not know is shown as it is
         const kindOptions: readonly (readonly [string, string])[] = SEQUENCE_KIND_OPTIONS.some(
           ([v]) => v === kind
@@ -1669,7 +2038,7 @@ function tbAgentSequences(agent: QuvmAgent): void {
           // changes, and the re-render that follows shows the new one
           kindSel.value = kind;
         });
-        ctx.root.append(tbPropRow("Kind", kindSel));
+        put(tbPropRow("Kind", kindSel));
 
         if (kind === "incrementing") {
           const fields = incrementableFields(agent);
@@ -1681,21 +2050,51 @@ function tbAgentSequences(agent: QuvmAgent): void {
             // no field in the YAML: say so, instead of showing the first as chosen
             options.unshift(["", "— pick the field —"] as const);
           }
-          ctx.root.append(tbPropRow("Field", tbSelect(options, cur, (v) => set("field", v))));
+          put(tbPropRow("Field", tbSelect(options, cur, (v) => set("field", v))));
         }
 
         if (kind === "nested") {
-          const stepsIn = h("input", "prop");
-          stepsIn.value = (Array.isArray(s.steps) ? s.steps : []).join(", ");
+          const steps = (Array.isArray(s.steps) ? s.steps : []).map(String);
           const plain = nestableSteps(agent, seq);
-          stepsIn.placeholder = plain.join(", ");
-          stepsIn.title = `the sequences it starts, in order, separated by commas — one may repeat. Plain sequences of this agent: ${
-            plain.join(", ") || "none"
-          }`;
-          stepsIn.addEventListener("change", () => set("steps", stepsIn.value));
-          ctx.root.append(tbPropRow("Steps", stepsIn));
+          const write = (next: string[]): void => set("steps", next.join(", "));
+          node(
+            {
+              id: `steps:${name}.${seq}`,
+              name: "Steps",
+              count: steps.length,
+              text: steps.join(", "),
+              open: true,
+              add: {
+                label: `Add step to ${seq}…`,
+                run: () => send("addStep", { name: seq }),
+                why: plain.length ? null : "the agent has no plain sequence to start",
+              },
+            },
+            () =>
+              steps.forEach((step, at) => {
+                const options = plain.map((p) => [p, p] as const);
+                const sel = tbSelect(
+                  plain.includes(step) ? options : [[step, `${step} (not a plain sequence)`] as const, ...options],
+                  step,
+                  (v) => write(steps.map((x, k) => (k === at ? v : x)))
+                );
+                entryRow(`#${at}`, String(at + 1), [
+                  sel,
+                  actButton("↑", "act-up", {
+                    label: `Move step ${at + 1} up`,
+                    run: () => write(steps.map((x, k) => (k === at - 1 ? step : k === at ? steps[at - 1] : x))),
+                    why: at ? null : "it is the first",
+                  }),
+                  actButton("×", "act-del", {
+                    label: `Remove step ${at + 1}`,
+                    run: () => write(steps.filter((_, k) => k !== at)),
+                    why: steps.length > 1 ? null : "a nested sequence starts at least one",
+                  }),
+                ]);
+              })
+          );
           if (s.count != null) {
-            ctx.root.append(
+            put(
               h("div", "note", "a nested sequence runs its steps once: it has no item count — set it on its steps"),
               button(`Remove the item count (${s.count})`, true, () => set("count", ""), true)
             );
@@ -1718,21 +2117,14 @@ function tbAgentSequences(agent: QuvmAgent): void {
             }
             set("count", countIn.value);
           });
-          ctx.root.append(tbPropRow("Items", countIn));
+          put(tbPropRow("Items", countIn));
         }
         if (kind === "directed" || kind === "reset" || kind === "error") {
-          ctx.root.append(
+          put(
             h("div", "note", `a skeleton — its body is yours to write, in ${seq}.svh (the "body" section)`)
           );
         }
-        ctx.root.append(
-          button(`Delete sequence ${seq}`, true, () => send("remove", { name: seq }), true)
-        );
-      }
-      ctx.root.append(button("Add sequence…", true, () => send("add"), true));
-    },
-    seqs.length > 0
-  );
+  }
 }
 
 /**
@@ -1760,9 +2152,6 @@ function tbAgentEditor(agent: QuvmAgent): void {
   const oneBitSampled = sampled.filter((p: QuvmPort) => (p.width ?? 1) === 1 && p.name);
   // which rows are worth showing at all — the tested rule, not an inline condition
   const rows = agentRows(agent);
-  // docs/08 R16 — the PROVENANCE rule (src/inspector.ts): the declared keys first,
-  // then the common rows with the default dimmed, then "More options"
-  const groups = fieldGroups(rows, agent as unknown as Record<string, unknown>, AGENT_SPEC);
   // clock/reset domains: only meaningful when they were DECLARED AS LISTS (M1) —
   // a 1-element list is still multi-domain, so the gate is "is it a list?"
   const domains = (v: unknown): string[] =>
@@ -1773,6 +2162,13 @@ function tbAgentEditor(agent: QuvmAgent): void {
       : [];
   const clockDomains = domains(ctx.state.config?.clock);
   const resetDomains = domains(ctx.state.config?.reset);
+  for (const [id, list] of [["clock", clockDomains], ["reset", resetDomains]] as const) {
+    if (list.length) {
+      rows.basic.push(id);
+    }
+  }
+  // docs/08 R16 — the PROVENANCE rule (src/inspector.ts)
+  const groups = fieldGroups(rows, agent as unknown as Record<string, unknown>, AGENT_SPEC);
 
   let cur: FieldInfo | undefined;
   /** a property row of the field being rendered, with its provenance and reset */
@@ -1790,7 +2186,7 @@ function tbAgentEditor(agent: QuvmAgent): void {
     cur = info;
     switch (id) {
       case "active":
-        ctx.root.append(
+        put(
           prow(
             "Role",
             tbSelect(
@@ -1803,7 +2199,7 @@ function tbAgentEditor(agent: QuvmAgent): void {
         break;
       case "mode":
         // the discovery point for every responder knob below
-        ctx.root.append(
+        put(
           prow(
             "Mode",
             tbSelect(
@@ -1831,7 +2227,7 @@ function tbAgentEditor(agent: QuvmAgent): void {
         }
         break;
       case "seq_item_style":
-        ctx.root.append(
+        put(
           prow(
             "Seq item style",
             tbSelect(
@@ -1843,7 +2239,7 @@ function tbAgentEditor(agent: QuvmAgent): void {
         );
         break;
       case "respond":
-        ctx.root.append(
+        put(
           prow(
             "Respond",
             tbSelect(
@@ -1861,7 +2257,7 @@ function tbAgentEditor(agent: QuvmAgent): void {
         break;
       case "request_valid": {
         // a SAMPLED 1-bit port: the qualifier the DUT asserts
-        ctx.root.append(
+        put(
           prow(
             "Request valid",
             tbSelect(
@@ -1877,7 +2273,7 @@ function tbAgentEditor(agent: QuvmAgent): void {
           )
         );
         if (!agent.request_valid) {
-          ctx.root.append(
+          put(
             h(
               "div",
               "note",
@@ -1891,7 +2287,7 @@ function tbAgentEditor(agent: QuvmAgent): void {
       }
       case "request_ready":
         // the READY half may be driven (a slave's arready) or sampled
-        ctx.root.append(
+        put(
           prow(
             "Request ready",
             tbSelect(
@@ -1908,7 +2304,7 @@ function tbAgentEditor(agent: QuvmAgent): void {
         );
         break;
       case "reorder_by":
-        ctx.root.append(
+        put(
           prow(
             "Reorder by",
             tbSelect(
@@ -1927,13 +2323,13 @@ function tbAgentEditor(agent: QuvmAgent): void {
           )
         );
         if (!agent.reorder_by) {
-          ctx.root.append(
+          put(
             h("div", "note", "required: the sampled ID field keying the per-ID queues")
           );
         }
         break;
       case "reorder_policy":
-        ctx.root.append(
+        put(
           prow(
             "Reorder policy",
             tbSelect(
@@ -1949,7 +2345,7 @@ function tbAgentEditor(agent: QuvmAgent): void {
         );
         break;
       case "proactive":
-        ctx.root.append(
+        put(
           prow(
             "Proactive",
             tbSelect(
@@ -1973,7 +2369,7 @@ function tbAgentEditor(agent: QuvmAgent): void {
         const oneBit = [...driven, ...sampled].filter(
           (p: QuvmPort) => p.name && (p.width ?? 1) === 1
         );
-        ctx.root.append(
+        put(
           prow(
             "Emit when",
             tbSelect(
@@ -1987,7 +2383,7 @@ function tbAgentEditor(agent: QuvmAgent): void {
           )
         );
         if (!oneBit.length) {
-          ctx.root.append(
+          put(
             h("div", "note", "this agent has no 1-bit port to qualify on")
           );
         }
@@ -2009,10 +2405,10 @@ function tbAgentEditor(agent: QuvmAgent): void {
           repIn.disabled = true;
           repIn.title = noReplicas;
         }
-        ctx.root.append(prow("Replicas", repIn));
+        put(prow("Replicas", repIn));
         compositionNote("Replicas", noReplicas);
         if ((agent.replicas ?? 1) > 1) {
-          ctx.root.append(
+          put(
             h("div", "note", "replicas needs reset: {external: true} — a shared vectored DUT binds the top reset")
           );
         }
@@ -2024,7 +2420,7 @@ function tbAgentEditor(agent: QuvmAgent): void {
         // the declared value read-only (a single-domain bench has nothing to pick)
         const list = id === "clock" ? clockDomains : resetDomains;
         const curVal = (id === "clock" ? agent.clock : agent.reset) ?? "";
-        ctx.root.append(
+        put(
           prow(
             id === "clock" ? "Clock domain" : "Reset domain",
             list.length
@@ -2043,38 +2439,7 @@ function tbAgentEditor(agent: QuvmAgent): void {
     }
   };
 
-  ctx.root.append(h("h3", "", "Agent properties"));
-  if (groups.declared.length || groups.other.length) {
-    tbGroupHead("Declared", groups.declared.length + groups.other.length);
-    for (const f of groups.declared) {
-      row(f.id, f);
-    }
-    for (const o of groups.other) {
-      tbOtherRow(o);
-    }
-  }
-  if (groups.common.length) {
-    tbGroupHead("Common");
-    for (const f of groups.common) {
-      row(f.id, f);
-    }
-  }
-  // the undeclared domain selectors join "More options" (a single-domain bench: noise, skipped)
-  const domainRows = (["clock", "reset"] as const).filter(
-    (f) =>
-      (f === "clock" ? clockDomains : resetDomains).length &&
-      !groups.declared.some((d) => d.id === f)
-  );
-  if (groups.all.length || domainRows.length) {
-    tbSection("agent.advanced", MORE_OPTIONS, () => {
-      for (const f of groups.all) {
-        row(f.id, f);
-      }
-      for (const f of domainRows) {
-        row(f, { id: f, declared: false, required: false, modified: false, resettable: false, placeholder: undefined });
-      }
-    });
-  }
+  fields(`agent:${name}`, rows, groups, (info) => row(info.id, info));
 
   tbAgentPorts(agent);
   tbAgentSequences(agent);
@@ -2097,8 +2462,8 @@ function tbAgentEditor(agent: QuvmAgent): void {
  */
 function tbGhostExplainer(node: TbScene["nodes"][number]): void {
   const cov = node.kind === "tbcov";
-  ctx.root.append(h("div", "prop-group", "Inferred component"));
-  ctx.root.append(
+  put(h("div", "prop-group", "Inferred component"));
+  put(
     h(
       "p",
       "prop-explain",
@@ -2109,7 +2474,7 @@ function tbGhostExplainer(node: TbScene["nodes"][number]): void {
         "YAML to change."
     )
   );
-  ctx.root.append(
+  put(
     h(
       "p",
       "prop-explain",
@@ -2193,7 +2558,7 @@ function tbScoreboardEditor(sb: QuvmScoreboard): void {
           srcSel.value = sb.source ?? "";
           send("source", picked);
         });
-        ctx.root.append(prow("Source", srcSel));
+        put(prow("Source", srcSel));
         break;
       }
       case "monitor": {
@@ -2217,11 +2582,11 @@ function tbScoreboardEditor(sb: QuvmScoreboard): void {
           monSel.append(o);
         }
         monSel.addEventListener("change", () => send("monitor", monSel.value));
-        ctx.root.append(prow("Monitor", monSel));
+        put(prow("Monitor", monSel));
         break;
       }
       case "match":
-        ctx.root.append(
+        put(
           prow(
             "Match",
             tbSelect(
@@ -2241,7 +2606,7 @@ function tbScoreboardEditor(sb: QuvmScoreboard): void {
         keyIn.value = sb.match_key ?? "";
         keyIn.placeholder = "key field";
         keyIn.addEventListener("change", () => send("match_key", keyIn.value));
-        ctx.root.append(prow("Match key", keyIn));
+        put(prow("Match key", keyIn));
         break;
       }
       case "max_latency": {
@@ -2269,16 +2634,16 @@ function tbScoreboardEditor(sb: QuvmScoreboard): void {
             send("max_latency", typed);
           }
         });
-        ctx.root.append(prow("Max latency", latIn));
+        put(prow("Max latency", latIn));
         if (single && !noOption) {
-          ctx.root.append(h("div", "note", single));
+          put(h("div", "note", single));
         }
         break;
       }
       case "window.boundary":
         // the boundary is a SAMPLED port of the source agent: the DUT strobe that
         // closes a window (single-stream only — a two-stream sb is strictly 1:1)
-        ctx.root.append(
+        put(
           prow(
             "Window on",
             tbSelect(
@@ -2300,7 +2665,7 @@ function tbScoreboardEditor(sb: QuvmScoreboard): void {
           lenIn.title = noOption;
         }
         lenIn.addEventListener("change", () => send("window.length", lenIn.value));
-        ctx.root.append(prow("Samples", lenIn));
+        put(prow("Samples", lenIn));
         break;
       }
       case "reference_model.language": {
@@ -2322,9 +2687,9 @@ function tbScoreboardEditor(sb: QuvmScoreboard): void {
           langSel.disabled = true;
           langSel.title = whyNotC;
         }
-        ctx.root.append(prow("Predictor", langSel));
+        put(prow("Predictor", langSel));
         if (whyNotC) {
-          ctx.root.append(h("div", "note", `C is not available here: ${whyNotC}`));
+          put(h("div", "note", `C is not available here: ${whyNotC}`));
         }
         break;
       }
@@ -2333,9 +2698,8 @@ function tbScoreboardEditor(sb: QuvmScoreboard): void {
     }
   };
 
-  ctx.root.append(h("h3", "", "Scoreboard properties"));
   if (noSingle) {
-    ctx.root.append(
+    put(
       h(
         "div",
         "note",
@@ -2343,28 +2707,7 @@ function tbScoreboardEditor(sb: QuvmScoreboard): void {
       )
     );
   }
-  if (groups.declared.length || groups.other.length) {
-    tbGroupHead("Declared", groups.declared.length + groups.other.length);
-    for (const f of groups.declared) {
-      row(f.id, f);
-    }
-    for (const o of groups.other) {
-      tbOtherRow(o);
-    }
-  }
-  if (groups.common.length) {
-    tbGroupHead("Common");
-    for (const f of groups.common) {
-      row(f.id, f);
-    }
-  }
-  if (groups.all.length) {
-    tbSection("sb.advanced", MORE_OPTIONS, () => {
-      for (const f of groups.all) {
-        row(f.id, f);
-      }
-    });
-  }
+  fields(`sb:${name}`, rows, groups, (info) => row(info.id, info));
 }
 
 /**
@@ -2380,7 +2723,7 @@ function tbMultiEditor(
   groups: ReturnType<typeof multiGroups>
 ): void {
   if (!groups.length) {
-    ctx.root.append(
+    put(
       h(
         "div",
         "note",
@@ -2420,15 +2763,15 @@ function tbMultiEditor(
         ? "The selected components differ. Choosing a value sets it on all of them."
         : "The same on every selected component. A change applies to all of them.";
     }
-    ctx.root.append(r);
+    put(r);
   };
   for (const g of groups) {
     const noun = g.kind === "agent" ? "agents" : "scoreboards";
-    ctx.root.append(h("h3", "", `${g.names.length} ${noun}`));
+    put(h("h3", "", `${g.names.length} ${noun}`));
     if (g.names.length !== nodes.length) {
       // part of the selection is not in this group (another kind, a ghost, a
       // VIP reference): say WHICH components the edit reaches
-      ctx.root.append(h("div", "dim", g.names.join(", ")));
+      put(h("div", "dim", g.names.join(", ")));
     }
     const send = (field: string, value: string): void =>
       ctx.postAction(g.kind === "agent" ? "editAgents" : "editScoreboards", {
@@ -2437,7 +2780,7 @@ function tbMultiEditor(
         value,
       });
     if (!g.fields.length) {
-      ctx.root.append(
+      put(
         h("div", "note", "nothing to set on all of them at once — a latency bound needs a monitor on each")
       );
     }
@@ -2529,7 +2872,7 @@ function renderSubject(s: Subject): void {
     }
   }
   head.title = [`${s.kind} ${s.name}`, s.detail, s.where].filter(Boolean).join("\n");
-  ctx.root.append(head);
+  put(head);
 }
 
 /** The configuration, the DUT, the agents and the port coverage: about the bench or
@@ -2541,7 +2884,7 @@ function renderBenchContext(): void {
 
   // in the verification view the header names the file already
   if (ctx.state.mode !== "tb" || !ctx.state.config) {
-    ctx.root.append(
+    put(
       h("h3", "", "QuickUVM configuration"),
       h("div", "cfgpath",
         ov?.configPath ?? 'no configuration yet — "Set as DUT" creates one')
@@ -2549,9 +2892,9 @@ function renderBenchContext(): void {
   }
 
   if (ov?.dut) {
-    ctx.root.append(h("h3", "", "DUT"), h("div", "", ov.dut));
+    put(h("h3", "", "DUT"), h("div", "", ov.dut));
     if (inst && ov.dut !== inst.module) {
-      ctx.root.append(
+      put(
         h("div", "note",
           `current view shows "${inst.module}" — the overlay only applies ` +
             "to the DUT's views")
@@ -2560,7 +2903,7 @@ function renderBenchContext(): void {
   }
 
   if (ov && ov.agents.length) {
-    ctx.root.append(h("h3", "", `Agents (${ov.agents.length})`));
+    put(h("h3", "", `Agents (${ov.agents.length})`));
     const ul = h("ul", "agents");
     for (const a of ov.agents) {
       const li = h("li", "");
@@ -2573,26 +2916,26 @@ function renderBenchContext(): void {
       li.addEventListener("click", () => ctx.onSelectPins(a.pins));
       ul.append(li);
     }
-    ctx.root.append(ul);
+    put(ul);
   }
 
   if (matches && ov) {
-    ctx.root.append(
+    put(
       h("h3", "", "Coverage"),
       h("div", "", `${ov.coverage.mapped}/${ov.coverage.total} ports mapped`)
     );
     if (ov.coverage.unmapped.length) {
-      ctx.root.append(h("div", "dim", "unmapped:"));
+      put(h("div", "dim", "unmapped:"));
       const ul = h("ul", "unmapped");
       for (const n of ov.coverage.unmapped) {
         const li = h("li", "", n);
         li.addEventListener("click", () => ctx.onSelectPins([n]));
         ul.append(li);
       }
-      ctx.root.append(ul);
+      put(ul);
     }
     if (ov.orphans.length) {
-      ctx.root.append(
+      put(
         h("h3", "", "Orphans in YAML"),
         h("div", "note", ov.orphans.join(", "))
       );
@@ -2627,10 +2970,23 @@ export function renderInspector(c: InspectorCtx): void {
   const scrollTop = keep ? ctx.root.scrollTop : 0;
   const held = keep ? holdFocus(ctx.root) : null;
   lastPanelIdentity = key;
+  if (!keep) {
+    asked.clear();
+    added = null;
+  }
   const root = ctx.root;
+  out = root;
+  path = [];
+  listName = "";
   queueMicrotask(() => {
     root.scrollTop = scrollTop; // the browser clamps if the content got shorter
     restoreFocus(root, held);
+    if (focusNext !== null) {
+      // the property just asked for with "+ add property…"
+      const at = [...root.querySelectorAll<HTMLElement>("[data-field]")].find((e) => e.dataset.field === focusNext);
+      focusNext = null;
+      at?.querySelector<HTMLElement>("input, select, textarea")?.focus();
+    }
   });
   clearPanel(root);
   const subject = subjectOf(ctx);
@@ -2694,12 +3050,12 @@ export function renderInspector(c: InspectorCtx): void {
         new Set([...(ctx.tbScene?.nodes ?? []).map((n) => n.id), selNode.id])
       ).get(selNode.id);
       if (st) {
-        ctx.root.append(h("h3", "", "Problems"));
+        put(h("h3", "", "Problems"));
         for (const msg of st.messages) {
-          ctx.root.append(h("div", `problem sev-${st.severity}`, msg));
+          put(h("div", `problem sev-${st.severity}`, msg));
         }
         for (const f of st.fixes) {
-          ctx.root.append(
+          put(
             button(`Fix: ${f.label}`, true, () => ctx.postAction(f.action, f.args), true)
           );
         }
@@ -2707,23 +3063,46 @@ export function renderInspector(c: InspectorCtx): void {
       // vsqr / probes aggregate ALL their entries: deletion is per-entry (the Delete
       // key on them has no single target, so the buttons remain the only way here)
       if (selNode.kind === "tbvsqr") {
-        for (const v of ctx.state.config?.virtual_sequences ?? []) {
-          const vn = v.name;
-          if (vn) {
-            ctx.root.append(
-              button(`Delete ${vn}`, true, () => del("vseq", vn), true)
-            );
+        const vseqs = (ctx.state.config?.virtual_sequences ?? []).filter((v) => v?.name);
+        node(
+          {
+            id: "vseqs",
+            name: "Virtual sequences",
+            count: vseqs.length,
+            open: true,
+            add: {
+              label: "Add virtual sequence…",
+              run: () => ctx.postAction("addVirtualSequence", {}),
+              why: vseqForbids(ctx.state.config),
+            },
+          },
+          () => {
+            for (const v of vseqs) {
+              const vn = v.name as string;
+              const body = (Array.isArray(v.body) ? v.body : []) as { agent?: string; sequence?: string }[];
+              node({
+                id: `vseq:${vn}`,
+                name: vn,
+                text: body.map((b) => [b?.agent, b?.sequence].filter(Boolean).join(".")).join(", "),
+                del: { label: `Delete ${vn}`, run: () => del("vseq", vn) },
+              });
+            }
           }
-        }
+        );
       } else if (selNode.kind === "tbprobe") {
-        for (const p of ctx.state.config?.probes ?? []) {
-          const pn = p.name;
-          if (pn) {
-            ctx.root.append(
-              button(`Delete ${pn}`, true, () => del("probe", pn), true)
-            );
+        const probes = (ctx.state.config?.probes ?? []).filter((p) => p?.name);
+        node({ id: "probes", name: "Probes", count: probes.length, open: true }, () => {
+          for (const p of probes) {
+            const pn = p.name as string;
+            node({
+              id: `probe:${pn}`,
+              name: pn,
+              text: (p as { path?: string }).path,
+              del: { label: `Delete ${pn}`, run: () => del("probe", pn) },
+            });
           }
-        }
+          put(h("div", "note", "a probe is made from a net: select it in the design's schematic"));
+        });
       }
     }
     }
@@ -2743,14 +3122,14 @@ export function renderInspector(c: InspectorCtx): void {
     if (selNet) {
       const { render, override, routed } = netDrawing(ctx, selNet);
       if (subject.kind !== "Net") {
-        ctx.root.append(h("h3", "", `Net ${selNet.name}`)); // the net of the one pin
+        put(h("h3", "", `Net ${selNet.name}`)); // the net of the one pin
       }
-      ctx.root.append(
+      put(
         h("div", "dim", `fan-out ${selNet.fanout} — shown as ${render}` + (override ? " (override)" : ""))
       );
       if (routed) {
         // docs/04 level 3 (D27)
-        ctx.root.append(h("div", "dim", `hand-routed (${routed} ${routed === 1 ? "edge" : "edges"})`));
+        put(h("div", "dim", `hand-routed (${routed} ${routed === 1 ? "edge" : "edges"})`));
       }
     }
   }
@@ -2758,7 +3137,7 @@ export function renderInspector(c: InspectorCtx): void {
   if (ctx.state.mode === "schematic" && ctx.scene) {
     const picked = ctx.scene.nodes.filter((n) => ctx.state.selection.has(n.id));
     if (picked.length === 1 && picked[0].kind === "fold") {
-      ctx.root.append(h("div", "dim", `${picked[0].foldCount} folded instances`));
+      put(h("div", "dim", `${picked[0].foldCount} folded instances`));
     }
   }
 }

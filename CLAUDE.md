@@ -1300,14 +1300,33 @@ designs — do not reintroduce the name collision.
   viewport is rebuilt), on a press and on leaving the box; the cache is per
   child name and cleared on every `config/full`. The children's configs ride
   on `config/full` (the panel only — the per-file editor has no ConfigService).
-- **Declared / Common / More options inspector (docs/08 R16; "More options" was "All")**: the third rule of
+- **The property tree (docs/09, D36, Dec 2026)**: every editor of
+  `src/webview/inspector-view.ts` draws rows through `node` (a list, an entry) and
+  `tbPropRow`; ONE way to add ("+" on the list's row, the host asks) and ONE to
+  delete ("×" on the entry's row) — a new editor gets no full-width button and no
+  field that adds. Rules: `put(…)`, never `ctx.root.append`: the rows go into the
+  entry being drawn. The single properties go through `fields(scope, rows, groups,
+  row)`, which draws each row ASIDE first to learn its label: a `row` callback must
+  have no effect besides `put`. The value column is aligned by `--d`, the depth. An
+  entry's `id` is its open state, its focus key (`data-path`, `controlKeys`) and
+  what "just added" is judged by: unique in the panel, never a position; rows
+  without a name of their own (steps, enumeration values) have `#<index>` as
+  `data-key`. A disabled "+" or "×" needs its reason in the text too (`why` is
+  only the tooltip). `aria-label` of a "+" / "×" is what the palette (R17) lists. A value
+  the host may refuse shows the YAML's again at once, as everywhere. Deleting a
+  port CASCADES NOTHING: `portUsers` (`src/quickuvm.ts`) is behind the disabled
+  "×" and `removeAgentPort`'s refusal; a new key that names a port is found there
+  if it is a value of the agent, and must be added if it is elsewhere. Only a browser shows
+  the focus rules: drive the real `dist/properties.js` with real keys.
+- **The provenance of a property (docs/08 R16; its headings "Declared / Common /
+  More options" went with D36)**: the third rule of
   `src/inspector.ts`, PROVENANCE (`fieldGroups`, `test:inspector`), sits
   NEXT to relevance/rarity, not instead: `agentRows`/`scoreboardRows`/
   `portRows` still decide what is relevant; `fieldGroups` then lifts the
   DECLARED keys out (always shown — a declared key relevance would hide is a
   problem to see, not to hide; it comes last), keeps the undeclared relevant
-  ones as "Common" (the default dimmed as the placeholder) and the rare ones
-  as "More options" (the persisted section key stays `agent.advanced` / `sb.advanced`).
+  ones as `common` (the default dimmed as the placeholder) and the rare ones
+  as `all` (what "+ add property…" offers).
   The defaults are the schema reference's (§1.5, §1.5.1, §1.6) in
   `AGENT_SPEC` / `SCOREBOARD_SPEC` / `PORT_SPEC` — a new editable key must be
   added to the spec's `rows`, or a declared value of it lands among the
@@ -1924,7 +1943,7 @@ designs — do not reintroduce the name collision.
   one), `proposalsFor`, a real `quick-uvm resolve`, and for the results figure
   the Xcelium fixtures. After a UI change, re-run it and READ the figures
   against the steps' text: the walkthrough still said "MORE" / "ADVANCED"
-  three months after R16 renamed them "ALL" ("MORE OPTIONS" since Dec 2026). `docs/tutorial-shots/layouts.json`
+  three months after R16 renamed them "ALL" (the headings are gone since D36). `docs/tutorial-shots/layouts.json`
   is the user's HAND ARRANGEMENT (`--arrange`: every drag in the served
   harness is POSTed back and saved, one sidecar per bench — the views of a
   bench share it); it is keyed by the layout keys, so renaming a scene's
@@ -2733,13 +2752,12 @@ designs — do not reintroduce the name collision.
   later and `renderInspector` replaces every element — the field just clicked
   lost the focus and the text typed in it, and a button replaced between press
   and release got no click. `src/webview/panelfocus.ts` holds the answer
-  (`controlKeys` pure, `test:inspector`): a control is found again by heading,
-  port and label, never by position (the edited row moves from "More options" to
-  "Declared"); typed and unsent text is carried over and still sent on leaving
+  (`controlKeys` pure, `test:inspector`): a control is found again by its
+  entry (`data-path`) or heading and by label, never by position; typed and unsent text is carried over and still sent on leaving
   (a value set by a script raises no `change`); the redraw waits for the end of
   a press or an open list; only while the document has the focus. A new row goes
   through `tbPropRow` (`.prop-row` / `.prop-label`) and a new per-item heading is
-  a `.prop-group`, or its fields cannot be told apart. Only a browser shows any
+  a `node`, or its fields cannot be told apart. Only a browser shows any
   of it: drive the real `dist/properties.js` with real mouse events.
 - **Which object the side bar is about is ONE rule** (`subjectOf`,
   `src/webview/actionlist.ts`, `test:actionlist`): Properties' sticky header and

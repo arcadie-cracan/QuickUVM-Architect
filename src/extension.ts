@@ -380,6 +380,9 @@ export function activate(context: vscode.ExtensionContext): void {
         case "addPinsToAgent":
           void actions.addPinsToAgent(target, String(args.agent ?? ""), pins);
           break;
+        case "pickAgentPorts":
+          void actions.pickAgentPorts(target, String(args.agent ?? ""));
+          break;
         case "applyProposals":
           // docs/08 R12 — the checked proposals, in order, through the flows above
           void actions.applyProposals(

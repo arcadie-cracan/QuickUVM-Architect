@@ -2208,3 +2208,68 @@ export function scoreboardNodeIds(config: QuvmConfig): (ScoreboardNode | null)[]
     return { id, cross: false };
   });
 }
+
+/**
+ * What in the configuration names the port `port` of `agent`, as the user reads it
+ * (docs/09): while there is any, the port cannot be deleted — quick-uvm refuses a
+ * key that names a port the agent does not have. Nothing is cascaded: what a
+ * constraint or a match key should say without the port is the user's to decide.
+ */
+export function portUsers(config: QuvmConfig | undefined, agent: string, port: string): string[] {
+  const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+  const obj = (v: unknown): Record<string, unknown> =>
+    v && typeof v === "object" ? (v as Record<string, unknown>) : {};
+  const word = new RegExp(`(?<![A-Za-z0-9_$])${port.replace(/\$/g, "\\$&")}(?![A-Za-z0-9_$])`);
+  const names = (v: unknown): boolean =>
+    typeof v === "string"
+      ? word.test(v)
+      : v !== null && typeof v === "object"
+        ? Object.entries(v).some(([k, x]) => (!Array.isArray(v) && word.test(k)) || names(x))
+        : false;
+  const users: string[] = [];
+  const add = (text: string): void => {
+    if (!users.includes(text)) {
+      users.push(text);
+    }
+  };
+  const a = obj(list(config?.agents).find((x) => obj(x).name === agent));
+  for (const [key, v] of Object.entries(a)) {
+    if (["name", "interface", "sequence_item", "from_vip", "clock", "reset"].includes(key)) {
+      continue; // names of other things
+    }
+    if (key === "ports") {
+      for (const p of Object.values(obj(v)).flatMap(list).map(obj)) {
+        const { name, ...rest } = p;
+        if (name !== port && names({ constraint: rest.constraint })) {
+          add(`the constraint of ${String(name)}`);
+        }
+      }
+    } else if (key === "sequences") {
+      for (const s of list(v).map(obj)) {
+        if (s.field === port) {
+          add(`the sequence ${String(s.name)}`);
+        }
+      }
+    } else if (names(v)) {
+      add(`\`${key}\` of the agent`);
+    }
+  }
+  const analysis = obj(config?.analysis);
+  for (const s of list(analysis.scoreboards).map(obj)) {
+    if (
+      ((s.source === agent || s.monitor === agent) && s.match_key === port) ||
+      (s.source === agent && obj(s.window).boundary === port)
+    ) {
+      add(`the scoreboard ${String(s.name ?? "sbd")}`);
+    }
+  }
+  for (const c of list(analysis.coverage).map(obj)) {
+    if (c.agent === agent && list(c.coverpoints).some((p) => obj(p).field === port)) {
+      add(`a coverpoint of ${agent}_cov`);
+    }
+  }
+  if (names(list(config?.connections).flatMap((c) => Object.values(obj(c))).filter((e) => e === `${agent}.${port}`))) {
+    add("a connection");
+  }
+  return users;
+}

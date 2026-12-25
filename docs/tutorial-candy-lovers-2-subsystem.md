@@ -126,13 +126,13 @@ In Actions, press **"Open verification view"**; double-click **Env**, and select
 the YAML the components QuickUVM infers — the scoreboard and the collector it
 adds by itself while the file has no `analysis:` block, part 1's step 5; leave
 it — step 5 declares them.) In
-the agent's properties open **Sequences (0)**:
+the agent's properties, with the **+** of **Sequences (0)**:
 
-1. **"Add sequence…"** → name `two_beans` → kind **Random** → number of items `2`.
+1. **+** → name `two_beans` → kind **Random** → number of items `2`.
 
 Select **jb2**:
 
-2. **"Add sequence…"** → name `three_beans` → kind **Random** → number of items `3`.
+2. **+** → name `three_beans` → kind **Random** → number of items `3`.
 
 <!-- listing: sequences -->
 ```yaml
@@ -161,7 +161,7 @@ sequence"**:
    first choice is always its default sequence — `jb1_seq`, `jb2_seq`: the
    random sequence every agent gets, part 1's step 4.)
 
-Then open **Tests** in Properties (nothing selected), press **"Add test…"**, name
+Then, in Properties (nothing selected), press the **+** of **Tests**, name
 it **`recipe_test`**, and pick **`recipe_vseq`** in its **Vseq** row.
 
 <!-- listing: vseq -->
@@ -234,8 +234,8 @@ Each generated comparator buffers the expected and the observed transactions in
 two analysis FIFOs and pairs them as they arrive — the structure the original
 builds by hand in its post 19 (`…_taste1_sb_comparator.svh`).
 
-Select `taste2_sb` and open **More options**: the **Predictor** row is disabled, and a note
-says that C is not available on a bench with several scoreboards. That is the
+Select `taste2_sb` and choose **Predictor** in **"+ add property…"**: the row is disabled,
+and a note says that C is not available on a bench with several scoreboards. That is the
 limit mentioned at the end of part 1.
 
 ---
