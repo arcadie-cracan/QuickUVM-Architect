@@ -815,17 +815,16 @@ export function routeEdges(
     });
   // we group the wire-edges by net: a bus's fan-in is drawn as a
   // COMB (combPolys), not as a star converging in the sink (4-way)
-  const netPolys = new Map<string, Pt[][]>();
   const byNet = new Map<string, { e: SceneEdge; s: Anchor; t: Anchor }[]>();
   for (const p of pending) {
     if (p.e.kind === "wire" && p.e.net) {
       (byNet.get(p.e.net) ?? byNet.set(p.e.net, []).get(p.e.net)!).push(p);
     } else {
-      // interface / no net: per-edge (without junction dots)
+      // interface / no net: per-edge
       drawOne(p);
     }
   }
-  for (const [net, eds] of byNet) {
+  for (const eds of byNet.values()) {
     const polysRouted = eds
       .map(({ e }) => routed.get(e.id))
       .filter((pp): pp is Pt[] => !!pp);
@@ -848,7 +847,6 @@ export function routeEdges(
     if (comb && trunkX !== null && combClear(comb)) {
       const zz = asleep(eds.map(({ e }) => e.id));
       comb.forEach((poly) => draw(eds[0].e, poly, zz.cls, zz.note));
-      netPolys.set(net, comb);
       // what each edge IS in the comb: its two taps and its part of the trunk
       // — the comb is exactly the union of these (a wire gesture freezes them)
       for (const { e, s, t } of eds) {
@@ -867,18 +865,11 @@ export function routeEdges(
         });
       }
     } else {
-      netPolys.set(net, eds.map(drawOne));
+      eds.forEach(drawOne);
     }
   }
   // the junction points (T) of the nets with fanout (docs/04, vocabulary)
-  for (const dot of junctionDots(netPolys)) {
-    group.append(
-      el("circle", {
-        class: "junction",
-        cx: String(dot.x), cy: String(dot.y), r: "3",
-      })
-    );
-  }
+  drawForks(group, [...geoms.values()]);
   const drawn: WireDrawn = { geoms, dormant: placed.dormant, bad: badWires(placed.manual) };
   wires?.onDrawn?.(drawn);
   return drawn;
@@ -973,6 +964,74 @@ export function junctionDots(netPolys: Map<string, Pt[][]>): Pt[] {
     }
   }
   return dots;
+}
+
+/** a branching point of one signal, with the wires that meet in it */
+export interface Fork {
+  x: number;
+  y: number;
+  edges: string[];
+}
+
+/** what a fork needs of a drawn wire */
+export type ForkWire = Pick<WireGeom, "edge" | "pts">;
+
+/**
+ * The branching points of the drawn wires, in either view family. Wires are the
+ * same signal when they share a PIN — not when they share a `net`: in the
+ * verification view the wires from one analysis port to a scoreboard and to a
+ * collector carry two nets, and an interface edge of a design view none. A
+ * reference (`ref`) is not a signal: several leaving one pin are several handles.
+ */
+export function forksOf(wires: readonly ForkWire[]): Fork[] {
+  const groups: { pins: Set<string>; wires: ForkWire[] }[] = [];
+  for (const w of wires) {
+    if (w.edge.kind === "ref") {
+      continue;
+    }
+    const pins = [w.edge.sourcePort ?? w.edge.source, w.edge.targetPort ?? w.edge.target];
+    const met = groups.filter((o) => pins.some((p) => o.pins.has(p)));
+    met.forEach((o) => groups.splice(groups.indexOf(o), 1));
+    groups.push({
+      pins: new Set([...met.flatMap((o) => [...o.pins]), ...pins]),
+      wires: [...met.flatMap((o) => o.wires), w],
+    });
+  }
+  return groups.flatMap((g) =>
+    g.wires.length < 2
+      ? []
+      : junctionDots(new Map([["", g.wires.map((w) => w.pts)]])).map((d) => ({
+          ...d,
+          edges: g.wires.filter((w) => onPoly(w.pts, d)).map((w) => w.edge.id),
+        }))
+  );
+}
+
+function onPoly(poly: readonly Pt[], p: Pt): boolean {
+  return poly.some((b, i) => {
+    const a = poly[Math.max(0, i - 1)];
+    return (
+      p.x >= Math.min(a.x, b.x) && p.x <= Math.max(a.x, b.x) &&
+      p.y >= Math.min(a.y, b.y) && p.y <= Math.max(a.y, b.y) &&
+      (a.x === b.x || a.y === b.y)
+    );
+  });
+}
+
+/** draws the junction dots over the wires (both view families) */
+export function drawForks(group: SVGGElement, wires: readonly ForkWire[]): void {
+  const byId = new Map(wires.map((w) => [w.edge.id, w.edge]));
+  for (const f of forksOf(wires)) {
+    const edges = f.edges.map((id) => byId.get(id));
+    const iface = edges.some((e) => e?.kind === "iface");
+    const dot = el("circle", {
+      class:
+        "junction" + (iface ? " iface" : "") + (edges.every((e) => e?.inferred) ? " ghost" : ""),
+      cx: String(f.x), cy: String(f.y), r: iface ? "5" : "3",
+    });
+    dot.dataset.edges = JSON.stringify(f.edges);
+    group.append(dot);
+  }
 }
 
 /** Reconstructs the routes of a net with FAN (>=2 wire edges, endpoints on

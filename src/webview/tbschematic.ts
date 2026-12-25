@@ -7,6 +7,7 @@
 
 import type { ElkNode } from "elkjs/lib/elk.bundled.js";
 import { Rect, route, RouteRequest } from "./router";
+import { drawForks } from "./schematic";
 import { el } from "./svg";
 import {
   badWires,
@@ -815,6 +816,8 @@ export function drawTbEdges(
     );
     group.append(edge);
   }
+  // where one signal branches: the same mark as in the design views
+  drawForks(group, [...geoms.values()]);
   const drawn: WireDrawn = { geoms, dormant: placed.dormant, bad: badWires(placed.manual) };
   wires?.onDrawn?.(drawn);
   return drawn;

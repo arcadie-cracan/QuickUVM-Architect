@@ -829,6 +829,8 @@ text.mult {
   fill: var(--vscode-foreground);
   stroke: none;
 }
+.junction.iface { fill: var(--vscode-charts-orange, #d18616); }
+.junction.ghost { opacity: 0.5; }
 
 .edge.iface .edge-line {
   stroke: var(--vscode-charts-orange, #d18616);

@@ -30,7 +30,7 @@ await esbuild.build({
   platform: "node",
   logLevel: "silent",
 });
-const { edgeObstacles, junctionDots, combPolys, alignSnap, pinTipOffsets, flagAnchorOffset } = await import(pathToFileURL(schFile));
+const { edgeObstacles, junctionDots, forksOf, combPolys, alignSnap, pinTipOffsets, flagAnchorOffset } = await import(pathToFileURL(schFile));
 
 let passed = 0;
 function test(name, fn) {
@@ -432,6 +432,29 @@ test("junctionDots: DIFFERENT nets that touch produce no dot", () => {
     ["b", [[P(50, 0), P(50, 50)]]], // touches net a at (50,0), but is a different net
   ]);
   assert.deepEqual(dotKeys(m), []);
+});
+
+test("forksOf: one signal is one PIN, whatever the nets are called", () => {
+  const w = (id, from, to, pts, kind = "wire", net = id) => ({
+    edge: { id, kind, net, source: from, sourcePort: from.startsWith("<") ? null : from, target: to, targetPort: to.startsWith("<") ? null : to },
+    pts,
+  });
+  const straight = [P(0, 80), P(100, 80)];
+  const up = [P(0, 80), P(40, 80), P(40, 0), P(100, 0)];
+  // an analysis port with two readers: two nets, one signal
+  assert.deepEqual(forksOf([w("a", "jb.ap", "sbd.source", straight), w("b", "jb.ap", "cov.ap", up)]), [{ x: 40, y: 80, edges: ["a", "b"] }]);
+  // the driver's interface to the flag, and from the flag to the monitor
+  const back = [P(100, 0), P(40, 0), P(40, 80), P(100, 80)];
+  assert.deepEqual(
+    forksOf([w("drv", "drv.if", "<if>", up, "iface"), w("mon", "<if>", "mon.if", back, "iface")]).map((f) => [f.x, f.y]),
+    [[40, 80]]
+  );
+  // wires that share no pin only cross or touch; references are no signal
+  assert.deepEqual(forksOf([w("a", "p", "q", straight), w("b", "r", "s", up)]), []);
+  assert.deepEqual(forksOf([w("a", "v.x", "q", straight, "ref"), w("b", "v.x", "s", up, "ref")]), []);
+  // a third wire joins two groups that had nothing in common
+  const joined = forksOf([w("a", "p", "q", straight), w("b", "r", "s", up), w("c", "p", "s", [P(0, 80), P(0, 80)])]);
+  assert.deepEqual(joined.map((f) => f.edges), [["a", "b"]]);
 });
 
 test("junctionDots: fanout with a shared trunk -> a dot at the fork", () => {

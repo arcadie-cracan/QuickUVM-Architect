@@ -2740,6 +2740,12 @@ designs — do not reintroduce the name collision.
 - **A coverage collector's badge is its own file's** (`classify`,
   `src/genstate.ts`): the manifest lists `<agent>_cov.svh` under the agent, so
   the collector's box stayed bare next to a "U" agent and read as generated.
+- **One signal is one shared PIN, not one `net`** (`forksOf` / `drawForks`,
+  `src/webview/schematic.ts`, `test:router`): both view families draw their
+  junction dots through it; the verification view had none.
+- **`validNodeKeys` answers for every view a user can arrange**: a leaf's inside
+  view (ports only) has no schematic scene, and each model load moved its placed
+  ports to the orphans (seen in the user's sidecar, no gesture reported it).
 - **A wire carries the `data-id` of the component it leaves from** (its net:
   `agent:jb` on the `ap` wire). A pass over `[data-id]` that decorates BLOCKS
   must leave out `[data-edge]` — the "U" badge of `jb` was drawn a second time at

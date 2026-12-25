@@ -17,7 +17,7 @@ import type { ElementCard, GenerateStatus, Proposal, ProposalApply, ProposalSet,
 import { compositionForbids, setGeneratorVersion, vipForbids } from "../quickuvm";
 import { probeIds, ProbeViewCtx, remapSelection } from "../locmap";
 import { ElementStatus, statusIdsRtl, statusIdsTb } from "../status";
-import { alignSnap, AlignPt, AlignSnap, centerChipSigns, drawSchematic, Flip, layoutSchematic, pinTipOffsets, portLabelText, routeEdges } from "./schematic";
+import { alignSnap, AlignPt, AlignSnap, centerChipSigns, drawSchematic, Flip, forksOf, layoutSchematic, pinTipOffsets, portLabelText, routeEdges } from "./schematic";
 import { cameraForMinimapPoint, minimapLayout, minimapUseTransform, minimapViewRect, MmLayout } from "./minimap";
 import { pruneNcPins, buildLeafScene, buildSchematicScene, coneOf, hasSchematic, netOfPin as sceneNetOfPin, portLabel, SchematicScene } from "./scene";
 import {
@@ -6034,6 +6034,17 @@ function applyFilterEdges(): void {
     const fx = res ? edgeEffect(res, g.dataset.src ?? "", g.dataset.dst ?? "") : null;
     g.classList.toggle("f-hide", fx === "hide");
     g.classList.toggle("f-dim", fx === "dim");
+  });
+  // a junction dot stays only while the wires still drawn branch there
+  canvas.querySelectorAll<SVGElement>(".junction[data-edges]").forEach((dot) => {
+    const wires = (JSON.parse(dot.dataset.edges ?? "[]") as string[])
+      .map((id) => currentWires?.geoms.get(id))
+      .filter((w) => w !== undefined);
+    const fx = wires.map((w) => (res ? edgeEffect(res, w.edge.source, w.edge.target) : null));
+    const left = forksOf(wires.filter((_, i) => fx[i] !== "hide"));
+    const at = left.some((f) => String(f.x) === dot.getAttribute("cx") && String(f.y) === dot.getAttribute("cy"));
+    dot.classList.toggle("f-hide", fx.includes("hide") && !at);
+    dot.classList.toggle("f-dim", fx.every((e) => e !== null));
   });
 }
 

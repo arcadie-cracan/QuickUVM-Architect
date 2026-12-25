@@ -594,7 +594,12 @@ Jul 2026). A **bend** (2 directions) gets no dot. The dangerous crossings are
 per net**, so they are not in the same group; (2) a crossing of the same net
 without a bend (two straight wires) has no vertex at the intersection, so it
 does not reach the check. The common trunk of a fan-out (the waive) is
-deduplicated per vertex.
+deduplicated per vertex. **Both view families** draw them since Dec 2026
+(`forksOf` / `drawForks`, `test:router`; found by the user at the validation: the
+interface that leaves the driver for the flag and for the monitor forked without
+a dot). There "one signal" is one shared PIN, not one `net` — an analysis port
+read by a scoreboard and by a collector is two nets in the scene — and references
+(dashed handles) get none. A dot goes when a filter hides the branch that made it.
 **The bus comb** (`combPolys`, pure, `test:router`): a net with a fan
 (≥2 wire edges, ends on different rows) is redrawn as a **vertical trunk + one
 horizontal tap per end**, not as a STAR in which all the edges converge in the

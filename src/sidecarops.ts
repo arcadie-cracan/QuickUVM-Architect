@@ -30,7 +30,7 @@ import {
   type ViewFilters,
 } from "./protocol";
 import { sanitizeFilters } from "./webview/filters";
-import { buildSchematicScene } from "./webview/scene";
+import { buildLeafScene, buildSchematicScene } from "./webview/scene";
 import { formatRoute, parseRoute } from "./webview/wireroute";
 
 export const SIDECAR_VERSION = 1;
@@ -644,7 +644,10 @@ export function validNodeKeys(
   model: ProjectModel,
   viewId: string
 ): Set<string> | null {
-  const collapsed = buildSchematicScene(model, viewId, new Set());
+  // a leaf is drawn from the inside as its ports alone: those can be arranged
+  // too (judged by the schematic only, every recompile threw the places away)
+  const collapsed =
+    buildSchematicScene(model, viewId, new Set()) ?? buildLeafScene(model, viewId);
   if (!collapsed) {
     return null;
   }
@@ -941,11 +944,9 @@ export function invalidate(
       delete view.nodes;
     }
     // docs/08 R18 — a view-level override (`hidePins`) is not a node: it stays
-    // while the view is a view. A LEAF instance has no schematic keys (`keys ===
-    // null`) but its symbol is a valid view, so the override on it stays too —
-    // the first cut lost the DUT's hidden pins on every recompile (review finding).
-    // docs/08 R21: the same for its frames and notes (the leaf's boundary view
-    // can carry them, and there are no keys to judge a frame's members by)
+    // while the view is a view. An instance without keys (`keys ===
+    // null`: its module is not in the model) is still a view, so the override on
+    // it stays, and its frames, notes and rules (docs/08 R21) with it.
     const hasAnnot = !viewEmpty({
       frames: view.frames,
       notes: view.notes,

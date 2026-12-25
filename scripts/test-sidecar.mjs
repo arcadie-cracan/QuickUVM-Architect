@@ -110,12 +110,13 @@ test("deterministic serialization: sorted keys, stable under the insertion order
   assert.equal(ops.serializeSidecar(a), ops.serializeSidecar(b));
 });
 
-test("validNodeKeys: nodes, folds and the folds' members; null on leaves", () => {
+test("validNodeKeys: nodes, folds and the folds' members; the ports of a leaf", () => {
   const keys = ops.validNodeKeys(model, "demo_top.u_soc");
   for (const k of ["u_add", "u_inv", "g_ch[0..2].u_ch", "g_ch[1].u_ch"]) {
     assert.ok(keys.has(k), `missing ${k}`);
   }
-  assert.equal(ops.validNodeKeys(model, "demo_top.u_soc.u_add"), null);
+  assert.deepEqual([...ops.validNodeKeys(model, "demo_top.u_soc.u_add")].sort(), ["<port>.din", "<port>.dout"], "a leaf: its ports");
+  assert.equal(ops.validNodeKeys(model, "demo_top.no_such"), null);
 });
 
 test("invalidate: the vanished keys migrate into orphans with lastSeen, they are not deleted", () => {
@@ -146,6 +147,17 @@ test("invalidate: the orphans that reappear are restored (a temporary error)", (
   assert.equal(changed, true);
   assert.deepEqual(d.views["demo_top.u_soc"].nodes["u_add"], { x: 77, y: 88 });
   assert.equal(d.orphans.length, 0);
+});
+
+test("invalidate: a leaf keeps its arranged ports, and gets back those an older version threw away", () => {
+  const leaf = "demo_top.u_soc.u_add";
+  assert.ok(!model.views[leaf], "the fixture: no schematic of its own");
+  const d = ops.emptySidecar();
+  d.views[leaf] = { nodes: { "<port>.din": { x: 8, y: 16 }, "<port>.gone": { x: 0, y: 0 } } };
+  d.orphans.push({ view: leaf, node: "<port>.dout", value: { x: 200, y: 16 }, lastSeen: "2026-12-25" });
+  ops.invalidate(d, model, "2026-12-26");
+  assert.deepEqual(d.views[leaf].nodes, { "<port>.din": { x: 8, y: 16 }, "<port>.dout": { x: 200, y: 16 } });
+  assert.deepEqual(d.orphans.map((o) => o.node), ["<port>.gone"]);
 });
 
 test("invalidate: the restore does not step over a newer override", () => {

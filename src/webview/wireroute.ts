@@ -55,6 +55,9 @@ export interface WireEdge {
   sourcePort: string | null;
   target: string;
   targetPort: string | null;
+  /** `ref` is a handle, not a signal: it gets no junction dot */
+  kind?: string;
+  inferred?: boolean;
 }
 
 /** a wall: a block's box (with the id of its node, so an edge's own pin stubs
