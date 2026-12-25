@@ -1369,6 +1369,10 @@ function resetCanvas(): SVGGElement {
 
 /** the height of the gap between the pin sections in the symbol view (docs/04) */
 const SECTION_GAP = 18;
+/** from a section's title (its baseline) down to the row of its first pin: the
+ *  title is anchored to the group it NAMES, about twice as close to it as to
+ *  the pin above */
+const SECTION_TITLE_RISE = 13;
 
 function draw(inst: Instance, pins: PinSpec[], layout: ElkNode): void {
   const ctx = layout.children?.[0];
@@ -1386,15 +1390,16 @@ function draw(inst: Instance, pins: PinSpec[], layout: ElkNode): void {
   const westPorts = (ctx.ports ?? [])
     .filter((p) => byId.get(p.id)?.side === "WEST")
     .sort((a, b) => (a.y ?? 0) - (b.y ?? 0));
-  let sectionY = -1;
+  let sectionY = -1; // the baseline of the section's title
   for (let i = 1; i < westPorts.length; i++) {
     const prev = byId.get(westPorts[i - 1].id)?.section;
     const cur = byId.get(westPorts[i].id)?.section;
     if (prev === "signals" && cur === "clock/reset") {
-      sectionY = (westPorts[i - 1].y ?? 0) + 4 + SECTION_GAP / 2;
       for (let j = i; j < westPorts.length; j++) {
         westPorts[j].y = (westPorts[j].y ?? 0) + SECTION_GAP;
       }
+      const first = westPorts[i];
+      sectionY = (first.y ?? 0) + (first.height ?? 0) / 2 - SECTION_TITLE_RISE;
       nodeH += SECTION_GAP;
       break;
     }
@@ -1434,7 +1439,7 @@ function draw(inst: Instance, pins: PinSpec[], layout: ElkNode): void {
     node.append(
       el(
         "text",
-        { class: "sym-section", x: "10", y: String(sectionY + 11) },
+        { class: "sym-section", x: "10", y: String(sectionY) },
         "clock / reset"
       )
     );

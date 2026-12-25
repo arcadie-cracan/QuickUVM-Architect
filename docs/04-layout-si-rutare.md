@@ -666,12 +666,13 @@ consumers (the ELK margins and the router's obstacles), so that the wider
 glyphs do not leave the reserved area.
 **Pin sections by role** (the symbol view, symbolator): the clock/reset pins
 (the `isClockOrReset` heuristic) are already grouped bottom-left
-(`buildPins`); the grouping is made VISIBLE through a gap + a divider + a
-title — `draw` (main.ts) detects the signals→clock/reset boundary on the
+(`buildPins`); the grouping is made VISIBLE through a gap + a title (no
+divider: a rule across the box cut the output labels) — `draw` (main.ts) detects the signals→clock/reset boundary on the
 west, shifts the clock/reset group down by `SECTION_GAP` (ELK FIXED_ORDER
-leaves no per-group gap), enlarges the box and draws a dotted divider + the
-label "clock / reset" (the top group is implicit by contrast). Only in the
-symbol view and only when the module has a clock/reset (a purely
+leaves no per-group gap), enlarges the box and draws the label "clock /
+reset" right above the first pin of the group it names, not under the pin
+that comes before (the top group is implicit by contrast). Only in the symbol
+view and only when the module has a clock/reset (a purely
 combinational one stays flat).
 The vocabulary (slash+width, junction dots) can be hidden with the
 `quickuvm.schematicDecorations` setting (on by default; a `decor-off` class on
