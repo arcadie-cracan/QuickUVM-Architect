@@ -2772,6 +2772,12 @@ designs — do not reintroduce the name collision.
 - **A coverage collector's badge is its own file's** (`classify`,
   `src/genstate.ts`): the manifest lists `<agent>_cov.svh` under the agent, so
   the collector's box stayed bare next to a "U" agent and read as generated.
+- **Nothing waits for the answer to a notification** (Dec 2026, the validation): a
+  toast with a button hides by itself and its promise stays pending. "Generate
+  testbench" awaited "Show Files" before it returned, so `markGenerated` never ran
+  and no edit was ever marked M (`test:genstate` runs the real `Generator` and
+  `GenStateService` over a stub of `vscode`). What must follow a notification is
+  only what its button does; a question whose answer decides is a modal.
 - **One signal is one shared PIN, not one `net`** (`forksOf` / `drawForks`,
   `src/webview/schematic.ts`, `test:router`): both view families draw their
   junction dots through it; the verification view had none.

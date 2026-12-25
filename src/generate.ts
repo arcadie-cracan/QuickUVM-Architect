@@ -148,16 +148,18 @@ export class Generator {
     this.setStatus(r.code === 0, r.code, detail);
 
     if (r.code === 0) {
-      const pick = await vscode.window.showInformationMessage(
-        vscode.l10n.t("QuickUVM Architect: testbench generated in {0}.", abs),
-        vscode.l10n.t("Show Files")
-      );
-      if (pick) {
-        await vscode.commands.executeCommand(
-          "revealInExplorer",
-          vscode.Uri.file(abs)
+      // not awaited: a notification that hides by itself never answers, and the
+      // caller records what was generated from when this returns (the M badge)
+      void vscode.window
+        .showInformationMessage(
+          vscode.l10n.t("QuickUVM Architect: testbench generated in {0}.", abs),
+          vscode.l10n.t("Show Files")
+        )
+        .then((pick) =>
+          pick
+            ? vscode.commands.executeCommand("revealInExplorer", vscode.Uri.file(abs))
+            : undefined
         );
-      }
     } else {
       void vscode.window.showErrorMessage(
         vscode.l10n.t(

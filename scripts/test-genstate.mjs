@@ -5,7 +5,7 @@
 //   npm run test:genstate
 
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync, mkdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -342,4 +342,90 @@ test("docs/08 R15: ownedFilesFor lists an element's own files with their flags, 
   assert.deepEqual(ownedFilesFor(manifest, "env"), [], "the aggregates belong to no box");
 });
 
+// The host's side, against a stub of `vscode`. A notification with a button that
+// hides by itself never answers: "Generate testbench" waited for it before it
+// recorded what was generated from, so no edit was ever marked M (the validation
+// of Dec 2026). `generate` / `manifest` are run by node as files of the workspace.
+{
+  const ws = mkdtempSync(join(tmpdir(), "quickuvm-genflow-"));
+  const yaml = join(ws, "b.quickuvm.yaml");
+  mkdirSync(join(ws, "tb"));
+  writeFileSync(yaml, "count: 4\n");
+  writeFileSync(join(ws, "generate"), 'require("fs").writeFileSync("tb/a_agent.svh", "x");');
+  writeFileSync(
+    join(ws, "manifest"),
+    `console.log(JSON.stringify({ version: "1", layout: "flat", kind: "bench", output_dir: "tb",
+      elements: [{ owner: "agent:a", files: [{ file: "a_agent.svh", exists: true }] }] }));`
+  );
+  globalThis.__genflow = { ws, node: process.execPath, shown: 0 };
+  const stub = `
+    const G = globalThis.__genflow, fs = require("fs"), path = require("path");
+    class EventEmitter { constructor() { this.l = []; this.event = (f) => { this.l.push(f); return { dispose() {} }; }; } fire(x) { this.l.forEach((f) => f(x)); } dispose() {} }
+    const file = (p) => ({ fsPath: p, path: p, toString: () => "file:" + p });
+    const ev = () => ({ dispose() {} });
+    module.exports = {
+      EventEmitter, RelativePattern: class {}, Uri: { file },
+      l10n: { t: (s) => s },
+      window: { showInformationMessage: () => { G.shown++; return new Promise(() => {}); }, showWarningMessage: async () => undefined, showErrorMessage: async () => undefined },
+      commands: { executeCommand: async () => undefined },
+      workspace: {
+        workspaceFolders: [{ uri: file(G.ws) }],
+        getConfiguration: () => ({ get: (k, d) => (k === "quickUvm" ? G.node : d) }),
+        openTextDocument: async () => ({ isDirty: false }),
+        createFileSystemWatcher: () => ({ onDidCreate: ev, onDidDelete: ev, onDidChange: ev, dispose() {} }),
+        fs: { stat: async (u) => fs.statSync(u.fsPath), readFile: async (u) => fs.readFileSync(u.fsPath) },
+      },
+    };`;
+  const flowFile = join(outDir, "flow.cjs");
+  await esbuild.build({
+    stdin: {
+      contents:
+        'export { Generator } from "./src/generate.ts"; export { GenStateService } from "./src/genstate-service.ts";',
+      resolveDir: ".",
+      loader: "ts",
+    },
+    outfile: flowFile,
+    bundle: true,
+    format: "cjs",
+    platform: "node",
+    logLevel: "silent",
+    plugins: [
+      {
+        name: "vscode-stub",
+        setup(b) {
+          b.onResolve({ filter: /^vscode$/ }, () => ({ path: "vscode", namespace: "stub" }));
+          b.onLoad({ filter: /.*/, namespace: "stub" }, () => ({ contents: stub, resolveDir: "." }));
+        },
+      },
+    ],
+  });
+  const { Generator, GenStateService } = (await import(pathToFileURL(flowFile))).default;
+  const uri = { fsPath: yaml, toString: () => "file:" + yaml };
+  const log = { appendLine() {}, show() {} };
+  const store = new Map();
+  const memento = { get: (k) => store.get(k), update: async (k, v) => void store.set(k, v) };
+  const states = new GenStateService(log, memento);
+  const gen = new Generator({ configUri: uri, lastOverlay: null }, log, { clear() {}, set() {} });
+  await states.refresh(uri);
+  const done = await Promise.race([
+    gen.generate(),
+    new Promise((r) => setTimeout(() => r("still waiting for the notification"), 8000)),
+  ]);
+  if (done === true) {
+    await states.markGenerated("all"); // what the command does next
+  }
+  const fresh = [...states.stale];
+  writeFileSync(yaml, "count: 5\n");
+  await states.refresh(uri);
+  const edited = [...states.stale];
+  test("the bench counts as generated without an answer to the notification, and an edit marks it M", () => {
+    assert.equal(done, true);
+    assert.equal(globalThis.__genflow.shown, 1, "the notification is shown");
+    assert.ok(readFileSync(join(ws, "tb", "a_agent.svh")), "the generator ran");
+    assert.deepEqual(fresh, []);
+    assert.deepEqual(edited, ["agent:a"]);
+  });
+}
+
 console.log(`\ntest-genstate: ${passed} tests passed.`);
+process.exit(0); // the unanswered race timer
