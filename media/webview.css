@@ -509,6 +509,21 @@ body.sidebar #inspector .subject {
   font-weight: 600;
 }
 
+/* a row just asked for with "+ add property…": nothing is in the YAML yet. The mark
+   takes no room, so the value column stays in line */
+#inspector .asked {
+  margin: 0 -4px;
+  padding: 4px;
+  background: color-mix(in srgb, var(--vscode-focusBorder) 14%, transparent);
+  box-shadow: inset 2px 0 0 var(--vscode-focusBorder);
+}
+
+#inspector .note.asked {
+  margin-bottom: 4px;
+  padding-top: 0;
+  opacity: 1;
+}
+
 #inspector .prop-dim {
   color: var(--vscode-descriptionForeground, inherit);
   opacity: 0.8;

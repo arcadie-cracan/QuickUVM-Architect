@@ -1307,7 +1307,9 @@ designs — do not reintroduce the name collision.
   field that adds. Rules: `put(…)`, never `ctx.root.append`: the rows go into the
   entry being drawn. The single properties go through `fields(scope, rows, groups,
   row)`, which draws each row ASIDE first to learn its label: a `row` callback must
-  have no effect besides `put`. The value column is aligned by `--d`, the depth. An
+  have no effect besides `put`. A row just asked for with "+ add property…" is marked
+  (`.asked`) until it has a value: unmarked, among the others in its fixed place, the
+  user could not tell what the choice had added (Dec 2026). The value column is aligned by `--d`, the depth. An
   entry's `id` is its open state, its focus key (`data-path`, `controlKeys`) and
   what "just added" is judged by: unique in the panel, never a position; rows
   without a name of their own (steps, enumeration values) have `#<index>` as

@@ -599,7 +599,9 @@ confirmation) adds its messages here as well, at implementation time.
   default, and ⟲ removes the key (a key another key requires has no ⟲: the
   enabling key resets instead, and its ⟲ names the cascade). The rare ones the YAML
   does not declare are in **"+ add property…"**: the choice shows the row, with the
-  caret in it; nothing is written until a value is given.
+  caret in it; nothing is written until a value is given. Until then the row is
+  tinted, says "not set yet: the generator's default applies" and has a "×" that takes
+  it away.
   New edits: `editCoverage {op: pickCoverpoints | pickCross | askBin}`,
   `editSequence {op: addStep}`, `editAgentPort {field: enum.add | remove}` and
   `pickAgentPorts {agent}`. A port that anything names is not deleted: `portUsers`
