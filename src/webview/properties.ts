@@ -1,4 +1,8 @@
-// The sidebar "Properties" view: the ONE inspector. It used to be the config-editing
+// The side bar's two webview sections, from one bundle: the page has either `#actions`
+// (what can be done now with the selection, `actions-view.ts`) or `#inspector`
+// ("Properties"), and both mirror the same state.
+//
+// "Properties" is the ONE inspector. It used to be the config-editing
 // half of a pair, with the diagram's `<aside>` keeping the drawing tools; the split
 // cost a whole column of horizontal space and had already drifted (the aside grew
 // Set as DUT / Agent from selection / Wire connections — config edits, not canvas
@@ -18,7 +22,10 @@
 
 import { buildSchematicScene, hasSchematic, netOfPin as sceneNetOfPin } from "./scene";
 import { buildTbScene } from "./tbscene";
+import type { ActionInput, Move } from "./actionlist";
+import { renderActions } from "./actions-view";
 import { renderInspector } from "./inspector-view";
+import { busyPointer } from "./panelfocus";
 import { pinIdentities } from "../inspector";
 import { setGeneratorVersion } from "../quickuvm";
 import type {
@@ -38,7 +45,8 @@ declare function acquireVsCodeApi(): {
 };
 
 const vscode = acquireVsCodeApi();
-const root = document.getElementById("inspector") as HTMLElement;
+const actionsRoot = document.getElementById("actions");
+const inspectorRoot = document.getElementById("inspector");
 
 const state: State = {
   model: undefined,
@@ -86,8 +94,26 @@ function postAction(action: ActionKind, args: Record<string, unknown>): void {
   post({ v: 1, type: "action/request", action, args });
 }
 
+/** a redraw waits for the end of a press (`panelfocus.ts`); one is enough for all
+ *  the messages that arrived meanwhile, since it draws the state */
+const busy = busyPointer();
+let waiting = false;
+
 function render(): void {
-  if (!root) {
+  if (waiting) {
+    return;
+  }
+  if (busy()) {
+    waiting = true;
+    const again = (): void => {
+      if (busy()) {
+        setTimeout(again, 50);
+      } else {
+        waiting = false;
+        render();
+      }
+    };
+    setTimeout(again, 50);
     return;
   }
   // Both scenes come from the same pure builders the diagram uses, so the two
@@ -138,44 +164,73 @@ function render(): void {
         ]
       : undefined;
 
+  const pins = def ? pinIdentities(def) : [];
+  const netOfPin = (id: string): string | null => (scene ? sceneNetOfPin(scene, id) : null);
+  // the collapse state is read from this view's copy of the sidecar under the
+  // panel's level key (docs/08 R18)
+  const level = `tb:${state.configPath ?? ""}|${state.tbFocus}`;
+  const input: ActionInput = {
+    state, tbScene, scene, pins, netOfPin, sidecar,
+    isCollapsed: (id) => sidecar.views[level]?.nodes?.[id]?.collapsed === true,
+  };
+  if (actionsRoot) {
+    renderActions({ root: actionsRoot, ...input, postAction, move: relayMove, vscode });
+  }
+  if (inspectorRoot) {
+    renderProperties(inspectorRoot, tbScene, scene, pins, netOfPin);
+  }
+}
+
+/** The drawing gestures need a canvas this view does not have, so they are relayed:
+ *  the host forwards each to the panel, which applies it as if it were its own. With
+ *  no panel open they are dropped — nothing here depends on their effect. */
+function relayMove(m: Move): void {
+  switch (m.do) {
+    case "focus":
+      return post({ v: 1, type: "tb/focus", focus: m.drill });
+    case "flip":
+      return post({ v: 1, type: "relay/flip", nodeId: m.id, axis: m.axis });
+    case "collapse":
+      return post({ v: 1, type: "relay/collapse", nodeId: m.id });
+    case "fold":
+      return post({ v: 1, type: "relay/fold", foldId: m.id });
+    case "netRender":
+      return post({ v: 1, type: "relay/netRender", net: m.net });
+    case "resetRoute":
+      return post({ v: 1, type: "relay/resetRoute", net: m.net });
+    case "navigate":
+      return post({ v: 1, type: "nav/drill", instancePath: m.path, mode: m.mode });
+    case "source":
+      return postAction("openSource", { viewId: m.path });
+    case "openTb":
+      return post({ v: 1, type: "relay/openTb" });
+  }
+}
+
+function renderProperties(
+  root: HTMLElement,
+  tbScene: ReturnType<typeof buildTbScene> | undefined,
+  scene: ReturnType<typeof buildSchematicScene> | null,
+  pins: { name: string; iface: boolean }[],
+  netOfPin: (id: string) => string | null
+): void {
   // docs/08 R8 — the inspector's editors dereference the config's entries
   // too; on a file whose shape cannot be read the panel says so instead of
   // dying half-built (the diagram's banner names the entry and offers the text)
   try {
     renderInspector({
-    root,
-    state,
-    tbScene,
-    scene,
-    pins: def ? pinIdentities(def) : [],
-    post,
-    postAction,
-    vscode,
-    // The drawing gestures need a canvas this view does not have, so they are
-    // relayed: the host forwards each to the panel, which applies it as if its own
-    // inspector had sent it. With no panel open they are dropped — nothing here
-    // depends on their effect.
-    onOpen: (drill) => post({ v: 1, type: "tb/focus", focus: drill }),
-    onFlip: (id, axis) =>
-      post({ v: 1, type: "relay/flip", nodeId: id, axis }),
-    // docs/08 R18 — relayed like a flip; the state is read from this view's copy
-    // of the sidecar under the panel's level key
-    onCollapse: (id) => post({ v: 1, type: "relay/collapse", nodeId: id }),
-    isCollapsed: (id) =>
-      sidecar.views[`tb:${state.configPath ?? ""}|${state.tbFocus}`]?.nodes?.[id]?.collapsed === true,
-    onSelectPins: (names) => post({ v: 1, type: "relay/selectPins", names }),
-    findInstance: (v) => state.model?.instances.find((i) => i.path === v),
-    tbAvailable: () => Boolean(state.config),
-    openTbView: () => post({ v: 1, type: "relay/openTb" }),
-    netOfPin: (id) => (scene ? sceneNetOfPin(scene, id) : null),
-    sidecar,
-    toggleNetRender: (net) => post({ v: 1, type: "relay/netRender", net }),
-    // docs/04 level 3 — relayed like the wire/label toggle
-    resetNetRoute: (net) => post({ v: 1, type: "relay/resetRoute", net }),
-    toggleFold: (id) => post({ v: 1, type: "relay/fold", foldId: id }),
-    hasSchematic: (_model, v) => Boolean(state.model && hasSchematic(state.model, v)),
-    navigateTo: (v, mode) =>
-      post({ v: 1, type: "nav/drill", instancePath: v, mode }),
+      root,
+      state,
+      tbScene: tbScene ?? undefined,
+      scene,
+      pins,
+      post,
+      postAction,
+      vscode,
+      onSelectPins: (names) => post({ v: 1, type: "relay/selectPins", names }),
+      findInstance: (v) => state.model?.instances.find((i) => i.path === v),
+      netOfPin,
+      sidecar,
     });
   } catch {
     const note = document.createElement("div");

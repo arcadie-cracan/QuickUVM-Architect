@@ -33,7 +33,7 @@ import {
   WebviewMessage,
   XprobeTarget,
 } from "./protocol";
-import { PropertiesViewProvider } from "./propertiesview";
+import { ACTIONS_VIEW, PROPERTIES_VIEW, SidebarViewProvider } from "./propertiesview";
 import { LayoutStore } from "./sidecar";
 import { SignalsProvider } from "./signals-view";
 import { VerificationProvider } from "./tbtree";
@@ -74,12 +74,18 @@ export function activate(context: vscode.ExtensionContext): void {
   const actions = new Actions(() => model, config, log, preview, (text, uri) =>
     resolve.resolveText(text, uri)
   );
-  // `resolve` is created further down: the callback binds late
-  const generator = new Generator(config, log, generateDiags, () => resolve.probeGenerator());
+  // `resolve` and `genState` are created further down: the callbacks bind late
+  const generator = new Generator(
+    config,
+    log,
+    generateDiags,
+    () => resolve.probeGenerator(),
+    (ids) => genState.generated(ids)
+  );
   const layout = new LayoutStore(log);
   // docs/07 line 1 — the "not generated" star on the verification tree, driven by
   // `quick-uvm manifest` (which elements have no generated code behind them yet).
-  const genState = new GenStateService(log, context.workspaceState);
+  const genState = new GenStateService(log);
   const genDeco = new GenDecorationProvider(
     () => genState.unsaved,
     () => genState.missing,
@@ -204,13 +210,36 @@ export function activate(context: vscode.ExtensionContext): void {
     genMissing: [...genState.missing],
     genStale: [...genState.stale],
   });
+  const statusMessage = () => ({
+    v: 1 as const,
+    type: "status/decorations" as const,
+    ...statusSnapshot(),
+  });
+  /** the active configuration the per-file editors were last told about */
+  let statusUri: vscode.Uri | undefined;
+  /** the status to both kinds of diagram: the panel, and the per-file editors that
+   *  hold the active configuration (another one's know nothing any more) */
+  const pushStatus = (): void => {
+    DiagramPanel.current?.postStatus();
+    const uri = config.configUri;
+    if (statusUri && statusUri.toString() !== uri?.toString()) {
+      postToConfigEditors(statusUri, {
+        v: 1, type: "status/decorations", decos: [], generate: null,
+        genUnsaved: [], genMissing: [], genStale: [], genKnown: false,
+      });
+    }
+    statusUri = uri;
+    if (uri) {
+      postToConfigEditors(uri, statusMessage());
+    }
+  };
   // the tree star (FileDecoration), the row actions (Generate/Regenerate) and the
   // diagram badges all refresh when the generation state changes
   genState.onDidChange(() => {
     genDeco.refresh();
     vtree.refresh(); // re-render rows: contextValue carries the state
     trace.refresh(); // docs/08 R20: the lenses and the lit lines follow the manifest
-    DiagramPanel.current?.postStatus();
+    pushStatus();
   });
   context.subscriptions.push(
     log, slangDiags, configDiags, generateDiags, tree, vtree, backend, config,
@@ -265,7 +294,9 @@ export function activate(context: vscode.ExtensionContext): void {
           if (uri.toString() === config.configUri?.toString()) {
             trace.select(ids, true);
           }
-        }
+        },
+        (uri) =>
+          uri.toString() === config.configUri?.toString() ? statusMessage() : null
       ),
       {
         webviewOptions: { retainContextWhenHidden: true },
@@ -379,6 +410,9 @@ export function activate(context: vscode.ExtensionContext): void {
           break;
         case "addPinsToAgent":
           void actions.addPinsToAgent(target, String(args.agent ?? ""), pins);
+          break;
+        case "pickAgentPorts":
+          void actions.pickAgentPorts(target, String(args.agent ?? ""));
           break;
         case "applyProposals":
           // docs/08 R12 — the checked proposals, in order, through the flows above
@@ -652,115 +686,127 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     };
 
-  // docs/07 UX slice 2 — the sidebar "Properties" view: the same inspector as the
-  // diagram's aside, minus the canvas tools. It can mount long after the config was
-  // loaded, so it asks for a state snapshot at `ready` rather than waiting for the
-  // next change.
-  const propsView = new PropertiesViewProvider(
-    context.extensionUri,
-    () => {
-      const c = config.configUri
-        ? {
-            configPath: vscode.workspace.asRelativePath(config.configUri),
-            config: config.current,
-            childAgents: config.childAgents,
-            // the replay must carry what the live push carries, or a sidebar that
-            // reloads (view moved, window reopened) loses its ghosts until the next
-            // config edit — the divergence that once left "Create agent" disabled
-            resolved: resolve.current,
-            generator: resolve.generator,
-          }
-        : null;
-      const overlay = config.lastOverlay;
-      const out: HostMessage[] = [];
-      // the model + sidecar come FIRST: the inspector's RTL half resolves the
-      // instance, its pins and the fold state out of them, so a config/full that
-      // arrived first would render a view/show it cannot yet interpret
-      if (model) {
-        out.push({ v: 1, type: "model/full", model });
-      }
-      out.push({ v: 1, type: "layout/full", sidecar: layout.sidecar });
-      const view = DiagramPanel.current;
-      if (view?.currentView) {
-        out.push({
-          v: 1, type: "view/show", viewId: view.currentView, mode: view.currentMode,
-        });
-      }
-      if (c) {
-        out.push({ v: 1, type: "config/full", ...c });
-      }
-      if (overlay) {
-        out.push({ v: 1, type: "overlay/config", ...overlay });
-      }
-      // docs/08 R3 — the Properties panel lists a selection's problems + repairs
-      out.push({ v: 1, type: "status/decorations", ...statusSnapshot() });
-      return out;
-    },
-    (m: WebviewMessage) => {
-      // an editing gesture from the sidebar: the same protocol the panel speaks.
-      // The sidebar has no view of its own — it mirrors the diagram panel's — so
-      // the view the gesture is about is the PANEL's, exactly what the panel
-      // passes for its own gestures. Without it every action that needs the
-      // view ("Set as DUT", "New testbench…", "Create subenv", "Wire
-      // connections", "Compose into parent", "Create probe") answered "open
-      // the symbol view of an instance first" from the day these buttons moved
-      // to the sidebar (found at the manual validation, Nov 2026)
-      if (m.type === "action/request") {
-        onWebviewAction(m.action, m.args, DiagramPanel.current?.currentView);
-        return;
-      }
-      // a DRAWING gesture from the sidebar inspector: it has no canvas, so the
-      // panel performs it. No panel open => dropped, which is correct: the gesture
-      // only ever changes what is drawn.
-      switch (m.type) {
-        case "relay/flip":
-          DiagramPanel.current?.postRelay({
-            v: 1, type: "relay/flip", nodeId: m.nodeId, axis: m.axis,
-          });
-          break;
-        case "relay/fold":
-          DiagramPanel.current?.postRelay({ v: 1, type: "relay/fold", foldId: m.foldId });
-          break;
-        case "relay/collapse":
-          DiagramPanel.current?.postRelay({ v: 1, type: "relay/collapse", nodeId: m.nodeId });
-          break;
-        case "relay/netRender":
-          DiagramPanel.current?.postRelay({ v: 1, type: "relay/netRender", net: m.net });
-          break;
-        case "relay/resetRoute":
-          DiagramPanel.current?.postRelay({ v: 1, type: "relay/resetRoute", net: m.net });
-          break;
-        case "relay/selectPins":
-          DiagramPanel.current?.postRelay({
-            v: 1, type: "relay/selectPins", names: m.names,
-          });
-          break;
-        case "relay/openTb":
-          DiagramPanel.current?.postRelay({ v: 1, type: "relay/openTb" });
-          break;
-        case "tb/focus":
-          DiagramPanel.current?.postRelay({
-            v: 1, type: "tb/navigate", focus: m.focus, select: m.select ?? null,
-          });
-          break;
-        case "nav/drill":
-          void vscode.commands.executeCommand(
-            m.mode === "symbol"
-              ? "quickuvm.openSymbolView"
-              : "quickuvm.openSchematicView",
-            m.instancePath
-          );
-          break;
-        default:
-          break;
-      }
+  // docs/07 UX slice 2 — the side bar's "Actions" and "Properties": two views of one
+  // state. Each can mount long after the config was loaded (or be opened again after
+  // it was collapsed), so it asks for a state snapshot at `ready` rather than waiting
+  // for the next change.
+  let sideSelection: string[] = [];
+  const sideSnapshot = (): HostMessage[] => {
+    const c = config.configUri
+      ? {
+          configPath: vscode.workspace.asRelativePath(config.configUri),
+          config: config.current,
+          childAgents: config.childAgents,
+          // the replay must carry what the live push carries, or a sidebar that
+          // reloads (view moved, window reopened) loses its ghosts until the next
+          // config edit — the divergence that once left "Create agent" disabled
+          resolved: resolve.current,
+          generator: resolve.generator,
+        }
+      : null;
+    const overlay = config.lastOverlay;
+    const out: HostMessage[] = [];
+    // the model + sidecar come FIRST: the inspector's RTL half resolves the
+    // instance, its pins and the fold state out of them, so a config/full that
+    // arrived first would render a view/show it cannot yet interpret
+    if (model) {
+      out.push({ v: 1, type: "model/full", model });
     }
-  );
+    out.push({ v: 1, type: "layout/full", sidecar: layout.sidecar });
+    const view = DiagramPanel.current;
+    if (view?.currentView) {
+      out.push({
+        v: 1, type: "view/show", viewId: view.currentView, mode: view.currentMode,
+      });
+    }
+    if (c) {
+      out.push({ v: 1, type: "config/full", ...c });
+    }
+    if (overlay) {
+      out.push({ v: 1, type: "overlay/config", ...overlay });
+    }
+    // docs/08 R3 — the Properties panel lists a selection's problems + repairs
+    out.push({ v: 1, type: "status/decorations", ...statusSnapshot() });
+    // a section opened AFTER the pins were selected must know the selection, or
+    // "Agent from selection" is unavailable with the pins selected on screen
+    out.push({ v: 1, type: "tb/navigate", focus: tbFocus, select: null });
+    out.push({ v: 1, type: "select/reveal", ids: sideSelection });
+    return out;
+  };
+  const onSideMessage = (m: WebviewMessage): void => {
+    // an editing gesture from the sidebar: the same protocol the panel speaks.
+    // The sidebar has no view of its own — it mirrors the diagram panel's — so
+    // the view the gesture is about is the PANEL's, exactly what the panel
+    // passes for its own gestures. Without it every action that needs the
+    // view ("Set as DUT", "New testbench…", "Create subenv", "Wire
+    // connections", "Compose into parent", "Create probe") answered "open
+    // the symbol view of an instance first" from the day these buttons moved
+    // to the sidebar (found at the manual validation, Nov 2026)
+    if (m.type === "action/request") {
+      onWebviewAction(m.action, m.args, DiagramPanel.current?.currentView);
+      return;
+    }
+    // a DRAWING gesture from the sidebar inspector: it has no canvas, so the
+    // panel performs it. No panel open => dropped, which is correct: the gesture
+    // only ever changes what is drawn.
+    switch (m.type) {
+      case "relay/flip":
+        DiagramPanel.current?.postRelay({
+          v: 1, type: "relay/flip", nodeId: m.nodeId, axis: m.axis,
+        });
+        break;
+      case "relay/fold":
+        DiagramPanel.current?.postRelay({ v: 1, type: "relay/fold", foldId: m.foldId });
+        break;
+      case "relay/collapse":
+        DiagramPanel.current?.postRelay({ v: 1, type: "relay/collapse", nodeId: m.nodeId });
+        break;
+      case "relay/netRender":
+        DiagramPanel.current?.postRelay({ v: 1, type: "relay/netRender", net: m.net });
+        break;
+      case "relay/resetRoute":
+        DiagramPanel.current?.postRelay({ v: 1, type: "relay/resetRoute", net: m.net });
+        break;
+      case "relay/selectPins":
+        DiagramPanel.current?.postRelay({
+          v: 1, type: "relay/selectPins", names: m.names,
+        });
+        break;
+      case "relay/openTb":
+        DiagramPanel.current?.postRelay({ v: 1, type: "relay/openTb" });
+        break;
+      case "tb/focus":
+        DiagramPanel.current?.postRelay({
+          v: 1, type: "tb/navigate", focus: m.focus, select: m.select ?? null,
+        });
+        break;
+      case "nav/drill":
+        void vscode.commands.executeCommand(
+          m.mode === "symbol"
+            ? "quickuvm.openSymbolView"
+            : "quickuvm.openSchematicView",
+          m.instancePath
+        );
+        break;
+      default:
+        break;
+    }
+  };
+  const actionsView = new SidebarViewProvider("actions", context.extensionUri, sideSnapshot, onSideMessage);
+  const inspectorView = new SidebarViewProvider("inspector", context.extensionUri, sideSnapshot, onSideMessage);
+  // one state, two sections: whatever is said to one is said to the other
+  const propsView = {
+    post(message: HostMessage): void {
+      if (message.type === "select/reveal") {
+        sideSelection = message.ids;
+      }
+      actionsView.post(message);
+      inspectorView.post(message);
+    },
+  };
   context.subscriptions.push(
-    vscode.window.registerWebviewViewProvider(
-      PropertiesViewProvider.viewType,
-      propsView
-    )
+    vscode.window.registerWebviewViewProvider(ACTIONS_VIEW, actionsView),
+    vscode.window.registerWebviewViewProvider(PROPERTIES_VIEW, inspectorView)
   );
 
   // A completed `resolve` re-pushes `config/full` rather than a message of its own:
@@ -1004,7 +1050,7 @@ export function activate(context: vscode.ExtensionContext): void {
   // (re)creates files, so refresh the "not generated" decoration (docs/07 line 1)
   context.subscriptions.push(
     generator.onStatus(() => {
-      DiagramPanel.current?.postStatus();
+      pushStatus();
       propsView.post({ v: 1, type: "status/decorations", ...statusSnapshot() });
       void genState.refresh(config.configUri, config.current);
       void resolve.refresh(config.configUri);
@@ -1070,7 +1116,7 @@ export function activate(context: vscode.ExtensionContext): void {
         generator: resolve.generator,
       });
     }
-    DiagramPanel.current?.postStatus(); // the status decorations (docs/05)
+    pushStatus(); // the status decorations (docs/05)
     // the verification hierarchy: the tree derived from the current configuration
     vtree.setConfig(
       config.configUri ? config.current : null,
@@ -1323,12 +1369,7 @@ export function activate(context: vscode.ExtensionContext): void {
       void actions.ignorePorts(DiagramPanel.current?.selection ?? [], true);
     }),
 
-    vscode.commands.registerCommand("quickuvm.generate", async () => {
-      if (await generator.generate()) {
-        // every element is now generated from THIS config — clears every ● stale
-        await genState.markGenerated("all");
-      }
-    }),
+    vscode.commands.registerCommand("quickuvm.generate", () => generator.generate()),
 
     // docs/07 line 2 — regenerate just one element's files (+ the aggregate set),
     // from the verification-hierarchy context menu. `node` is the VNode the tree
@@ -1365,10 +1406,7 @@ export function activate(context: vscode.ExtensionContext): void {
           log.show(true);
           return;
         }
-        if (await generator.generateItem(node.label ?? "item", files)) {
-          // this element is now generated from THIS config — clears its ● stale
-          await genState.markGenerated([nodeId]);
-        }
+        await generator.generateItem(nodeId, node.label ?? "item", files);
       }
     ),
 
@@ -1410,8 +1448,8 @@ export function activate(context: vscode.ExtensionContext): void {
             return;
           }
           const files = genState.scopedFiles(nodeId);
-          if (files && (await generator.generateItem(label, files))) {
-            await genState.markGenerated([nodeId]);
+          if (files) {
+            await generator.generateItem(nodeId, label, files);
           }
         }
         try {
@@ -1520,6 +1558,11 @@ export function activate(context: vscode.ExtensionContext): void {
           : actions.editReset("set", { name: port, field: "external", value: "true" }));
       }
     ),
+
+    // the YAML quick-fix of the `clock-no-port` finding: the "DUT port" row's gesture
+    vscode.commands.registerCommand("quickuvm.fixClockPort", (port: string) => {
+      void actions.editClock("port", { value: port });
+    }),
 
     // the YAML quick-fix of the `agent-name-shared` finding
     vscode.commands.registerCommand("quickuvm.giveAgentOwnNames", (agent: string) => {

@@ -38,6 +38,8 @@ import {
   constrainsLine,
   LATENCY_NEEDS_MONITOR,
   vipForbids,
+  portUsers,
+  dutClockPorts,
 } from "./quickuvm";
 // the rule is quickuvm.ts's (the panel uses it too); re-exported for the host and the tests
 export {
@@ -57,6 +59,7 @@ export {
   portRefusals,
   vseqForbids,
   LATENCY_NEEDS_MONITOR,
+  dutClockPorts,
   unlistedDutClock,
   compositionClockUnitMismatch,
   compositionGeneratedNames,
@@ -568,6 +571,50 @@ export function createAgent(text: string, spec: AgentSpec): string {
   // a C scoreboard may already name this agent as its source: the bridge
   // carries that agent's fields; a replicated agent must stay the only one
   return packagedReplicasGuarded(text, cGuarded(text, serialize(doc)));
+}
+
+/**
+ * Deletes one port of an agent (docs/09). Refused while anything names it
+ * (`portUsers`), and on a list another key shares; an unknown port is a no-op.
+ */
+export function removeAgentPort(text: string, agent: string, port: string): string {
+  const doc = parse(text);
+  const users = portUsers(doc.toJS() as QuvmConfig, agent, port);
+  const agents = doc.getIn(["agents"]);
+  const a = isSeq(agents)
+    ? agents.items.map((x) => resolvedItem(doc, x)).find((x) => isMap(x) && x.get("name") === agent)
+    : undefined;
+  if (!isMap(a)) {
+    return text;
+  }
+  const raw = a.get("ports", true);
+  const ports = resolvedItem(doc, raw);
+  if (!isMap(ports)) {
+    return text;
+  }
+  for (const side of ["inputs", "outputs", "inouts"] as const) {
+    const node = ports.get(side, true);
+    const list = resolvedItem(doc, node);
+    if (!isSeq(list)) {
+      continue;
+    }
+    const at = list.items.findIndex((x) => {
+      const p = resolvedItem(doc, x);
+      return isMap(p) && p.get("name") === port;
+    });
+    if (at < 0) {
+      continue;
+    }
+    if (users.length) {
+      throw new Error(`"${port}" is used by ${users.join(", ")} — change that first`);
+    }
+    if ([a, raw, node].some((n) => nodeShared(doc, n))) {
+      throw new Error(listShared(["agents", agent, "ports", side]));
+    }
+    list.delete(at);
+    return serialize(doc);
+  }
+  return text;
 }
 
 /**
@@ -3940,6 +3987,27 @@ export function setClockDomainField(
       }
     }
   }
+  return textOrOriginal(text, doc);
+}
+
+/**
+ * The DUT port the SINGLE clock is connected to (`dut.clock`). Under a list each
+ * clock is connected to the port of its own name: there the domain is renamed.
+ */
+export function setDutClock(text: string, port: string): string {
+  const doc = parse(text);
+  if (isSeq(doc.getIn(["clock"]))) {
+    throw new Error("under a list of clock domains each clock is connected to the DUT port of its own name — rename the domain");
+  }
+  if (!isMap(doc.getIn(["dut"]))) {
+    throw new Error("the configuration names no DUT");
+  }
+  assertDomainName("clock port", port);
+  if (dutClockPorts(configOf(doc))[0] === port) {
+    return text;
+  }
+  setNameIn(doc, ["dut", "clock"], port);
+  keepClockPort(doc, port);
   return textOrOriginal(text, doc);
 }
 

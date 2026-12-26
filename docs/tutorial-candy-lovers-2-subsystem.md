@@ -48,7 +48,7 @@ jelly_bean_taster_subsystem)"**, F5 — as in part 1's step 0. The new window op
 1. In **Design Hierarchy**, click `jelly_bean_taster_subsystem`. A module with
    instances opens as a **schematic**: the two tasters, the twelve ports of the
    subsystem as flags on the two sides.
-2. With nothing selected, press **"Set as DUT"** in Properties and confirm `clk`
+2. With nothing selected, press **"Set as DUT"** in Actions and confirm `clk`
    and `rst_n` (as in part 1's step 1: the list comes ticked, press Enter). The new file,
    `jelly_bean_taster_subsystem.quickuvm.yaml`, comes as in part 1 with a first
    test — `jelly_bean_taster_subsystem_test` — and `reset: external: true`.
@@ -121,18 +121,18 @@ entries, and two sets of generated classes (`jb1_driver.svh`, `jb2_driver.svh`,
 
 ## 3. A sequence for each stream
 
-Press **"Open verification view"**, double-click **Env**, and select the agent
+In Actions, press **"Open verification view"**; double-click **Env**, and select the agent
 **jb1**. (Once the file is saved, a strip above the canvas offers to write into
 the YAML the components QuickUVM infers — the scoreboard and the collector it
 adds by itself while the file has no `analysis:` block, part 1's step 5; leave
 it — step 5 declares them.) In
-the agent's properties open **Sequences (0)**:
+the agent's properties, with the **+** of **Sequences (0)**:
 
-1. **"Add sequence…"** → name `two_beans` → kind **Random** → number of items `2`.
+1. **+** → name `two_beans` → kind **Random** → number of items `2`.
 
 Select **jb2**:
 
-2. **"Add sequence…"** → name `three_beans` → kind **Random** → number of items `3`.
+2. **+** → name `three_beans` → kind **Random** → number of items `3`.
 
 <!-- listing: sequences -->
 ```yaml
@@ -150,7 +150,7 @@ runs it, and the editor refuses the second one.
 
 *Original: post 7.*
 
-Click an empty spot of the canvas. Under **Add component**, press **"Virtual
+Click an empty spot of the canvas. In Actions, press **"Add virtual
 sequence"**:
 
 1. name → **`recipe_vseq`**;
@@ -161,7 +161,7 @@ sequence"**:
    first choice is always its default sequence — `jb1_seq`, `jb2_seq`: the
    random sequence every agent gets, part 1's step 4.)
 
-Then open **Tests** in Properties (nothing selected), press **"Add test…"**, name
+Then, in Properties (nothing selected), press the **+** of **Tests**, name
 it **`recipe_test`**, and pick **`recipe_vseq`** in its **Vseq** row.
 
 <!-- listing: vseq -->
@@ -215,10 +215,10 @@ agent.*
 
 At the **Env** level, with nothing selected:
 
-1. **"Scoreboard"** → predicted from **`jb1`** → compared against **None —
+1. **"Add scoreboard"** → predicted from **`jb1`** → compared against **None —
    single-stream** → name **`taste1_sb`**.
-2. **"Scoreboard"** → **`jb2`** → **None — single-stream** → **`taste2_sb`**.
-3. **"Coverage collector"**. It asks nothing: `jb2` is the only agent without one.
+2. **"Add scoreboard"** → **`jb2`** → **None — single-stream** → **`taste2_sb`**.
+3. **"Add coverage collector"**. It asks nothing: `jb2` is the only agent without one.
 
 The first gesture declares `analysis:`, so it keeps what QuickUVM had inferred —
 the collector on `jb1` — and replaces the inferred scoreboard, as in part 1.
@@ -234,8 +234,8 @@ Each generated comparator buffers the expected and the observed transactions in
 two analysis FIFOs and pairs them as they arrive — the structure the original
 builds by hand in its post 19 (`…_taste1_sb_comparator.svh`).
 
-Select `taste2_sb` and open **All**: the **Predictor** row is disabled, and a note
-says that C is not available on a bench with several scoreboards. That is the
+Select `taste2_sb` and choose **Predictor** in **"+ add property…"**: the row is disabled,
+and a note says that C is not available on a bench with several scoreboards. That is the
 limit mentioned at the end of part 1.
 
 ---
@@ -270,7 +270,7 @@ is refused by QuickUVM at "Generate testbench".
 
 ## 7. Generate the testbench
 
-**"Generate testbench"** in Properties. The configuration, as the steps leave it:
+**"Generate testbench"** in Actions. The configuration, as the steps leave it:
 
 <!-- listing: final -->
 ```yaml

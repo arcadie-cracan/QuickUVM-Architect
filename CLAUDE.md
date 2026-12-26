@@ -140,6 +140,7 @@ npm run test:minimap     # the minimap math (fitting, U = M ∘ V⁻¹, jump)
 npm run test:locmap      # editor->diagram cross-probing: loc->target + target->ids
 npm run test:status      # the status decorations: findings->decorations + decorations->ids
 npm run test:navfind     # keyboard navigation (docs/08 R5): view history, Ctrl+F ranking, up-level, fit bounds; level of detail (R6): hysteresis, title fit
+npm run test:actionlist  # the side bar's Actions section (D35): what can be pressed with a selection, what cannot and why, what each row sends
 npm run test:textedit    # the MINIMAL edit between two YAML texts + the span to highlight (docs/08 R4)
 npm run test:yamlmap     # YAML caret -> TB element and element -> YAML span (docs/08 R4)
 npm run test:wiring      # the temporary-wire rules (docs/08 R10/R11): origins, legality, drop outcomes
@@ -916,7 +917,7 @@ designs — do not reintroduce the name collision.
   reads the file on **DISK**, so `buildTbScene` drops every ghost the moment the
   LIVE config has an `analysis:` key — otherwise hand-typing `analysis:` renders a
   declared scoreboard next to the inferred ghosts, a state the generator cannot
-  produce. Ghosts are READ-ONLY: `tbDeleteTarget` returns `null` for them, which
+  produce. Ghosts are READ-ONLY: `deleteTarget` returns `null` for them, which
   disables the inspector button, the `Delete` key and the context menu at once
   (all three resolve through it — gating the call sites separately is how one gets
   missed). The origin filter needs its OWN suite (`test:resolved`): at scene level
@@ -1120,9 +1121,9 @@ designs — do not reintroduce the name collision.
 - **In-place rename (docs/08 R14)**: `.tb-name` takes pointer events (the
   title's double-click renames; everywhere else the node labels stay
   `pointer-events: none` — the ghost hit-testing note above); the click still
-  bubbles to the box, so selection and drag are unchanged. `tbRenameTarget` in
-  `inspector-view.ts` is the ONE resolver for F2, the double-click and the
-  menu (ghost, unnamed scoreboard, derived names → null), like `tbDeleteTarget`.
+  bubbles to the box, so selection and drag are unchanged. `renameTarget` in
+  `actionlist.ts` is the ONE resolver for F2, the double-click and the
+  menu (ghost, unnamed scoreboard, derived names → null), like `deleteTarget`.
   The webview carries the sidecar positions to the new ids (`agent:` + its
   `cov:` and `<if>.` flag, and the agent's own level key
   `tb:<config>|agent:<name>`) on the RENDER that shows the new id
@@ -1170,7 +1171,11 @@ designs — do not reintroduce the name collision.
   per id and clears the cache on `config/full` and `status/decorations`, so a
   card never shows a stale entry or a stale ●/U/M state. The card is a DOM
   overlay (`.gencard`), not a `<foreignObject>`: the SVG export must stay
-  untouched and the card must sit above the R1 node-tools strip. It closes on
+  untouched. It NEVER covers its own box (`placeCard`, `test:navfind`): in a small
+  window it did, the pointer was then on the card, the box read as left and the R1
+  "+" strip hid itself (the user's recording, Dec 2026) — beside the box, narrowed,
+  else under or over it, else no card; the strip is clamped whole into the canvas
+  and drawn over the card. It closes on
   every `render()` (its box is redrawn), on a press (a drag/wire/selection is
   not a dwell), on a wheel (a fixed overlay would detach), and leaves with the
   pointer unless the pointer moved ONTO the card (its buttons) or `I` pinned
@@ -1295,14 +1300,33 @@ designs — do not reintroduce the name collision.
   viewport is rebuilt), on a press and on leaving the box; the cache is per
   child name and cleared on every `config/full`. The children's configs ride
   on `config/full` (the panel only — the per-file editor has no ConfigService).
-- **Declared / Common / All inspector (docs/08 R16)**: the third rule of
+- **The property tree (docs/09, D36, Dec 2026)**: every editor of
+  `src/webview/inspector-view.ts` draws rows through `node` (a list, an entry) and
+  `tbPropRow`; ONE way to add ("+" on the list's row, the host asks) and ONE to
+  delete ("×" on the entry's row) — a new editor gets no full-width button and no
+  field that adds. Rules: `put(…)`, never `ctx.root.append`: the rows go into the
+  entry being drawn. The single properties go through `fields(scope, rows, groups,
+  row)`, which draws each row ASIDE first to learn its label: a `row` callback must
+  have no effect besides `put`. The value column is aligned by `--d`, the depth. An
+  entry's `id` is its open state, its focus key (`data-path`, `controlKeys`) and
+  what "just added" is judged by: unique in the panel, never a position; rows
+  without a name of their own (steps, enumeration values) have `#<index>` as
+  `data-key`. A disabled "+" or "×" needs its reason in the text too (`why` is
+  only the tooltip). `aria-label` of a "+" / "×" is what the palette (R17) lists. A value
+  the host may refuse shows the YAML's again at once, as everywhere. Deleting a
+  port CASCADES NOTHING: `portUsers` (`src/quickuvm.ts`) is behind the disabled
+  "×" and `removeAgentPort`'s refusal; a new key that names a port is found there
+  if it is a value of the agent, and must be added if it is elsewhere. Only a browser shows
+  the focus rules: drive the real `dist/properties.js` with real keys.
+- **The provenance of a property (docs/08 R16; its headings "Declared / Common /
+  More options" went with D36)**: the third rule of
   `src/inspector.ts`, PROVENANCE (`fieldGroups`, `test:inspector`), sits
   NEXT to relevance/rarity, not instead: `agentRows`/`scoreboardRows`/
   `portRows` still decide what is relevant; `fieldGroups` then lifts the
   DECLARED keys out (always shown — a declared key relevance would hide is a
   problem to see, not to hide; it comes last), keeps the undeclared relevant
-  ones as "Common" (the default dimmed as the placeholder) and the rare ones
-  as "All" (the persisted section key stays `agent.advanced` / `sb.advanced`).
+  ones as `common` (the default dimmed as the placeholder) and the rare ones
+  as `all` (what "+ add property…" offers).
   The defaults are the schema reference's (§1.5, §1.5.1, §1.6) in
   `AGENT_SPEC` / `SCOREBOARD_SPEC` / `PORT_SPEC` — a new editable key must be
   added to the spec's `rows`, or a declared value of it lands among the
@@ -1919,7 +1943,7 @@ designs — do not reintroduce the name collision.
   one), `proposalsFor`, a real `quick-uvm resolve`, and for the results figure
   the Xcelium fixtures. After a UI change, re-run it and READ the figures
   against the steps' text: the walkthrough still said "MORE" / "ADVANCED"
-  three months after R16 renamed them "ALL". `docs/tutorial-shots/layouts.json`
+  three months after R16 renamed them "ALL" (the headings are gone since D36). `docs/tutorial-shots/layouts.json`
   is the user's HAND ARRANGEMENT (`--arrange`: every drag in the served
   harness is POSTed back and saved, one sidecar per bench — the views of a
   bench share it); it is keyed by the layout keys, so renaming a scene's
@@ -1991,7 +2015,8 @@ designs — do not reintroduce the name collision.
   WHY (`LiveResolve.why`: no `resolve` command, the configuration refused with
   its first error line, the text changed meanwhile, the process failed) — one
   text for all sent a user with an old quick-uvm to "save and try again"; what
-  was kept or replaced is said afterwards. (6) `analysis:` with no value is a
+  was kept or replaced is said afterwards — and BEFORE, under the scoreboard's name
+  box: the user adds one thing and another box stops being a ghost (they asked why). (6) `analysis:` with no value is a
   null scalar and `setIn` cannot descend into it: the two add mutations THREW
   on a file the scene draws as an implicit bench; `openAnalysis` gives it an
   empty mapping in place (position and comment kept). From the adversarial
@@ -2699,6 +2724,121 @@ designs — do not reintroduce the name collision.
   uses it or refuses it — keep such a rule one function and one finding, so
   that turning it round is small.
 
+- **The side bar's Actions section (D35, Dec 2026)**: `actionList`
+  (`src/webview/actionlist.ts`, pure, `test:actionlist`) is the ONE list of what
+  can be done with a selection — the section draws it, the palette (R17) lists
+  it; do not put such a button back into `inspector-view.ts`, or the palette
+  offers it twice and the reasons diverge. Every row that cannot be pressed has a
+  REASON that says what to do first (the suite refuses an empty one). Whatever is
+  done to the ONE selected object is there too — `gestures` (open, flip, collapse,
+  go to source: a `Move`, carried out by `doMove` in the panel and relayed by
+  `relayMove` from the side bar; a new one goes into both) and `remove`; Properties
+  keeps only what belongs to one row or one entry (⟲, "Add sequence…", "Delete
+  sequence x"). `deleteTarget` and `renameTarget` take the
+  configuration as an argument: read from the panel's render context they threw in
+  the diagram, which renders no panel (F2 and the context menu, until the palette was
+  opened once) — nothing `main.ts` calls may read `ctx` of `inspector-view.ts`. Both sections are one bundle and one provider class
+  (`SidebarViewProvider`), told apart by the element in the page; `propsView` in
+  `activate` posts to both and remembers the last `select/reveal`, because a
+  section opened after the selection was made got none in its snapshot. The ▷ of
+  "Generate testbench" is in the title bar of Actions. The harness has the two in
+  its side column (`?only=side`; `?only=inspector` is Properties alone), and
+  `npm run shots` does NOT build: run `npm run build` first or the figures show
+  the previous labels. The labels say "Add …" because there is no "Add component"
+  heading above them any more.
+
+- **The Properties panel is rebuilt under the user's hands** (Dec 2026, the
+  validation): leaving a field sends the edit, `config/full` comes back a moment
+  later and `renderInspector` replaces every element — the field just clicked
+  lost the focus and the text typed in it, and a button replaced between press
+  and release got no click. `src/webview/panelfocus.ts` holds the answer
+  (`controlKeys` pure, `test:inspector`): a control is found again by its
+  entry (`data-path`) or heading and by label, never by position; typed and unsent text is carried over and still sent on leaving
+  (a value set by a script raises no `change`); the redraw waits for the end of
+  a press or an open list; only while the document has the focus. A new row goes
+  through `tbPropRow` (`.prop-row` / `.prop-label`) and a new per-item heading is
+  a `node`, or its fields cannot be told apart. Only a browser shows any
+  of it: drive the real `dist/properties.js` with real mouse events.
+- **Which object the side bar is about is ONE rule** (`subjectOf`,
+  `src/webview/actionlist.ts`, `test:actionlist`): Properties' sticky header and
+  the line above the actions. In the testbench WHICH components it is about is
+  `tbTargets`: the selected ones, or the agent whose INSIDE is shown with nothing
+  selected — a click on an agent in Verification Hierarchy does exactly that, and
+  the panel described the testbench. Do not filter the scene by the selection anew. A new kind of selectable thing gets its case there,
+  not an `h3` in the panel. Two mix-ups it brought out: a net is selected by its
+  bare name and an own pin by `<port>.x` — stripping the prefix took a wire for the
+  port it is named after — and `netOfPin` answered for a BLOCK with the first of
+  its wires (a "Net" section and "Create probe" on that net).
+- **A coverage collector's badge is its own file's** (`classify`,
+  `src/genstate.ts`): the manifest lists `<agent>_cov.svh` under the agent, so
+  the collector's box stayed bare next to a "U" agent and read as generated.
+- **"I changed it, I saved it, no badge"** (Dec 2026, the validation; FIVE rounds).
+  Three were defects of the memory behind the M: "Generate testbench" awaited the
+  "Show Files" notification, which hides by itself and never answers; the BUTTON,
+  unlike the command, recorded nothing; and with no record the badge kept silent, on
+  purpose ("never lies") — a bench generated in a terminal, or before the fix, got
+  nothing and nothing said why. The memory is GONE: `quick-uvm status` says which
+  files a generation would change (`changedFiles`, `src/genstate.ts`; its text is
+  locked by scenario 28 of `test:e2e`), asked in the background when the saved
+  configuration, a composed block's or a generated file changes. Do not bring a
+  record back. The fourth was WHERE the user looks: a click on an agent in
+  Verification Hierarchy opens its INSIDE, where no block had a badge; the root and
+  the per-file editor (the file's default one) had none either. `boxGenState` answers
+  for every level (a block inside an agent by ITS files, `agentPart`: marking all of
+  them with the agent's state put an M on the driver for an edited sequence), `pushStatus` (`src/extension.ts`) reaches both surfaces, and the
+  header's chip says `M generate` everywhere. Rules: a state that depends on something
+  the user cannot see must say so or not depend on it; "it does not appear" is walked
+  in a real window, by the user's own steps, before the first fix, not after the
+  second; test a gesture through the way the user presses (`test:genstate` activates
+  the whole extension over a stub of `vscode` and sends the button's message).
+- **One signal is one shared PIN, not one `net`** (`forksOf` / `drawForks`,
+  `src/webview/schematic.ts`, `test:router`): both view families draw their
+  junction dots through it; the verification view had none.
+- **`validNodeKeys` answers for every view a user can arrange**: a leaf's inside
+  view (ports only) has no schematic scene, and each model load moved its placed
+  ports to the orphans (seen in the user's sidecar, no gesture reported it).
+- **A message that SETS the diagram's selection says it back** (`postSelection`, in
+  `select/reveal` and `tb/navigate`): the host passes what the diagram reports on to
+  the side bar, and the LAST report wins. A click on `taste_sb` in Verification
+  Hierarchy sent `view/show` (selection cleared, reported empty), then `tb/navigate`
+  (selected, not reported): lit in the diagram, "testbench" in Properties, for every
+  component row since the tree exists. Only a real window shows it — the harness has
+  no host.
+- **The clock's port is checked against the DUT, like the reset's** (`clock-no-port`,
+  `dutClockPorts` in `src/quickuvm.ts` = the generator's `dut_clock_ports`; `test:configcheck`):
+  renaming a domain and going back to a single clock left `dut.clock: sysclk` on a DUT
+  whose port is `clk`, exit 0 and no word (quick-uvm's DUT stub HAS the port; the real
+  one does not elaborate), and the panel had no row to put it right. A single clock has no
+  name to edit: its "DUT port" row (`setDutClock`, `editClock` `op: port`) chooses among the
+  DUT's pins; under a list the domain's Name is that port. A gesture that carries a name
+  into a key that means an RTL port asks the model whether the port exists.
+- **A new element on an ARRANGED testbench level is placed by `placeNew`**
+  (`src/webview/tbschematic.ts`, `test:tblayout`), never where ELK says: ELK draws in
+  its own frame and gives every element without a seed the top row, so the tutorial's
+  two scoreboards and its second collector were all pinned at ONE position, each hiding
+  the one before (Dec 2026). The YAML, the tree and every suite were right; only a
+  screenshot, and a click that selected another block, showed it. The column is ELK's,
+  moved as its nearest known neighbour was; the row starts at the element it is wired
+  to; nothing known is moved. The design views have their own guard (`freeSpot`).
+- **A wire carries the `data-id` of the component it leaves from** (its net:
+  `agent:jb` on the `ap` wire). A pass over `[data-id]` that decorates BLOCKS
+  must leave out `[data-edge]` — the "U" badge of `jb` was drawn a second time at
+  the start of its wire — and a corner badge sits on the block's own rectangle
+  (`badgeBox`), not on the group, whose extent includes the port labels.
+- **What a walk of the checklist in a REAL window found** (Dec 2026,
+  `docs/validation-2026-12.md`): six defects no suite could show. (1) "The diagram
+  shows only what could be read" was a promise nobody kept: a section of the wrong
+  shape made `buildTbScene` throw and the canvas went blank — `readableConfig`
+  (`src/quickuvm.ts`, `test:tbscene`) leaves out what cannot be drawn; a new list in
+  the configuration is added there. (2) An instance's `params` are only what an
+  instantiation can set (`isLocalParam`, `svmodel.py`): a localparam in the list went
+  into a subenv's `params:`. (3) What lies UNDER a wire cannot be pressed: the flags are
+  drawn after the wires (`drawTb`), because a flipped flag's wire runs across it. (4)
+  Every view of the side bar's container needs an `initialSize`: one without it gets
+  VS Code's default weight, 20 times the others'. (5) The tree and the diagram state
+  one rule for the DUT (`hasDut`), in two files. (6) A note under a control is asked of
+  the rule that refuses, never written as a constant.
+
 ## Current phase
 
 Phases 0–2 are closed: 0 (backend validation), 1 (extension skeleton + the
@@ -2923,7 +3063,7 @@ monitor (and vice versa), as at add. (5) The `tbsb` branch of the inspector is
 restricted to `id.startsWith("sb:")` — the cross-block `xsb:` nodes
 (`subenv_scoreboards`) have another source and have no editor/delete yet. (6)
 Deleting also has a **keyboard gesture** (`Delete`/`Backspace` on the selected
-TB node → the same `tbDeleteTarget` + modal confirmation as the button); the
+TB node → the same `deleteTarget` + modal confirmation as the button); the
 `keydown` handler (on `window`) short-circuits if `e.target` is
 `INPUT`/`SELECT`/`TEXTAREA`/contenteditable — otherwise `f`/`h`/`Delete` typed
 in the inspector's fields (match_key, max_latency) would command the diagram
@@ -2935,11 +3075,11 @@ sequence, on a flag only Flip H, on DUT/Env no Delete; on the background
 (before the selection is cleared), on a `pointerdown` outside (a listener on
 `window` in the **capture** phase, so that it precedes the canvas's handlers)
 and on zoom. A right-click on an element OUTSIDE the selection selects it (the
-editors' convention). `tbDeleteTarget` is the single source of the id→name
+editors' convention). `deleteTarget` is the single source of the id→name
 resolution for the button, the key AND the menu (they cannot diverge).
 **Slice 3 is in progress** — **the whitebox probe (K2) is implemented** (Jul
-2026): you select a net in the schematic view → "Create probe" in the Net
-section sends `createProbe {net}`; all the deduction lives in the **pure**
+2026): you select a net in the schematic view → "Create probe" in Actions (D35; it was in the Net
+section), which sends `createProbe {net}`; all the deduction lives in the **pure**
 module `src/probe.ts` (`proposeProbe` — it resolves the DUT instance from the
 MODULE name in the YAML, computes the XMR path relative to it and derives the
 width correctly; `test:probe`, 15 tests on the real model). The refusals
@@ -3034,7 +3174,7 @@ header (`C`, `node/collapsed`), an RTL view's nc / ignored pins hidden
 (`Ctrl+H`, `view/pins`, `pruneNcPins` in `test:scene`), the hover preview of a
 composed child (`config/full.children`); `setCollapsed` / `setHidePins` in
 `test:sidecar`, the collapsed height in `test:tblayout`.
-**R16 (docs/08) is implemented** (Oct 2026): the Declared / Common / All
+**R16 (docs/08) is implemented** (Oct 2026): the Declared / Common / More options
 inspector — provenance per field (`fieldGroups` + the schema defaults in
 `src/inspector.ts`, `test:inspector`), bold when off the default, ⟲ removes the
 key, dimmed placeholders for the generator's defaults.

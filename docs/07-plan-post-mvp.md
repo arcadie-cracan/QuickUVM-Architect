@@ -220,7 +220,7 @@ nothing to learn:
 |---|---|---|---|
 | unsaved | `●` | green `gitDecoration.untrackedResourceForeground` | declared in the editor, not yet in the file — a crash loses it |
 | ungenerated | `U` | amber `list.warningForeground` | on disk, but with no code behind it (git: *untracked*) |
-| stale | `M` | blue `charts.blue` | code exists, the configuration has moved on (git: *modified*) |
+| stale | `M` | blue `charts.blue` | code exists, and a generation would change it (git: *modified*) |
 
 `●` is exactly the mark VS Code puts on an unsaved tab; `U`/`M` are the git letters
 with their git meaning. Priority: unsaved > ungenerated > stale.
@@ -317,10 +317,12 @@ against the committed examples (flat/packaged/subenv).
 
 > **Status (audited against the code, Nov 2026): shipped**, slices 1.1–1.4 — the detector
 > on the manifest (`src/genstate.ts`), the ●/U/M badges on the verification tree
-> (`src/tbdecorations.ts`) and on the diagram, `stale` on a content hash. Two things in the
+> (`src/tbdecorations.ts`) and on the diagram, `stale` from `quick-uvm status` (a content hash until Dec 2026, below). Two things in the
 > plan below are NOT in the code: the hard-coded name table as a fallback for a quick-uvm
 > without `manifest` (the card says "not resolved" instead), and the bubble-up of a badge
-> to `env` / the root. The "open decisions for the user" at the end of this section were
+> to `env` / the root in the TREE. On the DIAGRAM every level shows the state since
+> Dec 2026 (`boxGenState`): the Env box the most urgent one inside it, the parts of an
+> agent each by its own files — and the per-file editor of the active configuration, which had none. The "open decisions for the user" at the end of this section were
 > settled by the implementation and never written down: the DUT, subenv, coverage, test
 > and RAL nodes carry no generation badge (`ownerToNodeId`).
 
@@ -377,6 +379,13 @@ generation (`generator.onStatus`), on changes in the output dir (a debounced
   `workspaceState`, per element, the hash of the config it generated from; `stale` =
   recorded hash ≠ current hash. An element with no record (generated from the CLI,
   outside the extension) is not claimed `stale` — the badge never lies.
+  **Replaced in Dec 2026 by `quick-uvm status`**: never lying was also never saying
+  anything about a bench the extension had not generated itself, and nothing told the
+  user why (four rounds of the manual validation went into that). The generator
+  compares the files with what it would write now (`changedFiles`), so no memory is
+  needed, only the elements whose files change are marked, and a file no box owns
+  (a test's, a package) marks Env. It costs one more run of the generator, in the
+  background, when the saved configuration or a generated file changes.
 
 **Open decisions for the user**:
 - Visual language: a star (FileDecoration) vs a dimmed row vs an icon overlay; in the
@@ -390,7 +399,8 @@ generation (`generator.onStatus`), on changes in the output dir (a debounced
   recursive check, or undecorated in v1?
 - The coverage node: `<agent>_cov.svh` exists regardless of `analysis.coverage`, so
   the file's existence does not distinguish "coverage generated" — a coarse proxy
-  until the manifest.
+  until the manifest. (Since Dec 2026 the collector's box shows the state of that
+  file: bare next to a "U" agent, it read as generated.)
 - Bubble-up: do `env`/the root show the star when any descendant is ungenerated?
 
 ---

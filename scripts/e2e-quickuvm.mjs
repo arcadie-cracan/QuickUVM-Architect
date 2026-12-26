@@ -4064,4 +4064,55 @@ endpackage
   );
 }
 
+// --- scenario 28 (Dec 2026): `quick-uvm status` SAYS WHAT A GENERATION WOULD CHANGE.
+// The M badges are its answer (`changedFiles`, src/genstate.ts), read from a text meant
+// for a person: a release that words a note differently must fail here, not go quiet.
+{
+  const outfile = join(outDir, "genstate-28.mjs");
+  await esbuild.build({ entryPoints: ["src/genstate.ts"], outfile, bundle: true, format: "esm", platform: "node", logLevel: "silent" });
+  const { changedFiles } = await import(pathToFileURL(outfile));
+  const ws = mkdtempSync(join(tmpdir(), "quickuvm-e2e-status-"));
+  const cfg = join(ws, "b.quickuvm.yaml");
+  const file = (n) => join(ws, "tb", n);
+  const generateNow = () => {
+    const r = quickUvm(["generate", "-c", cfg, "-o", join(ws, "tb")], ws);
+    assert.equal(r.status, 0, (r.stdout + r.stderr).slice(-600));
+  };
+  const changed = () => {
+    const r = quickUvm(["status", "-c", cfg, "-o", join(ws, "tb")], ws);
+    assert.equal(r.status, 0, (r.stdout + r.stderr).slice(-600));
+    return [...changedFiles(r.stdout)].sort();
+  };
+  let base = ops.setDut(ops.newConfigText("cbox"), { module: "cbox", clock: "clk", reset: "rst_n", resetActiveLow: true, combinational: false });
+  base = ops.createAgent(base, { name: "a", inputs: [{ name: "ax", width: 4 }], outputs: [{ name: "ay", width: 4 }] });
+  base = ops.addAgentSequence(base, "a", { name: "run", kind: "directed" });
+  const seqs = (n) => ops.setAgentSequenceField(base, "a", "run", "count", String(n));
+  writeFileSync(cfg, seqs(4));
+  generateNow();
+  assert.deepEqual(changed(), [], "a fresh bench");
+  // the user's code in a marked section is no difference
+  const body = readFileSync(file("run.svh"), "utf8").replace(/(pragma quickuvm custom body begin[^\n]*\n)/, "$1    // mine\n");
+  assert.match(body, /\/\/ mine/);
+  writeFileSync(file("run.svh"), body);
+  assert.deepEqual(changed(), [], "a hand-written section");
+  // the configuration moves on: that file, and only it; a generation settles it
+  writeFileSync(cfg, seqs(5));
+  assert.deepEqual(changed(), ["run.svh"]);
+  generateNow();
+  assert.match(readFileSync(file("run.svh"), "utf8"), /\/\/ mine/);
+  assert.deepEqual(changed(), [], "after the generation, the hand-written section kept");
+  // an untouched section that would be refreshed (tb_top's DUT instance), then one
+  // the user edited while the generated one changes
+  const second = ops.createAgent(seqs(5), { name: "b", inputs: [{ name: "bx", width: 4 }], outputs: [{ name: "by", width: 4 }] });
+  writeFileSync(cfg, second);
+  assert.ok(changed().includes("tb_top.sv"), changed().join(", "));
+  const top = readFileSync(file("tb_top.sv"), "utf8").replace(/(pragma quickuvm custom dut_connections begin[^\n]*\n)/, "$1    // mine\n");
+  assert.match(top, /\/\/ mine/);
+  writeFileSync(file("tb_top.sv"), top);
+  assert.ok(changed().includes("tb_top.sv"), "an edited section whose generated text has moved on");
+  generateNow();
+  assert.deepEqual(changed(), [], "a kept section is not reported for ever");
+  console.log(`  ok    status: quick-uvm ${GEN} names the files a generation would change, not the user's marked sections, and nothing after the generation`);
+}
+
 console.log("the end-to-end flow (yamlops -> quick-uvm generate) is green");

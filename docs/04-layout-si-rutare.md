@@ -209,7 +209,7 @@ demonstrated demand (D7). That demand came in Nov 2026, from the user arranging
 diagrams by hand: level 3 is implemented (D27, below). Level 2 is still open.
 
 **Level 4, implemented (Jul 2026)**: a net is selected by a click on its route
-or on its label, and the inspector offers the "Show as label" / "Show as wire"
+or on its label, and the side bar's Actions offers the "Show as label" / "Show as wire"
 switch (the `net/render` message, docs/05). On a selection of ONE pin / flag the
 inspector derives its net (from the edges or `pin.nets` / `bport.nets`) and
 shows the same switch — discoverable from either end, not only from the route or
@@ -346,7 +346,7 @@ the same net may share them. A net with a hand-placed edge is never redrawn as
 a comb.
 
 **Back to automatic.** "Reset wire route" in the wire's context menu and in the
-action palette, "Reset route" in the inspector's Net section (schematic views),
+action palette, "Reset route" in the side bar's Actions with the net selected (schematic views),
 and "Wires: reset all hand-placed routes" in the palette; a reset works on the
 whole wire group. "Re-arrange all" (⟲) discards the view's routes with its
 positions — they describe the arrangement being discarded. A wire gesture is
@@ -364,8 +364,8 @@ so removing another connection does not move its route). On a trunk shared by
 edges with NO pin in common (two drivers and two sinks) each segment follows
 its own edge's pin, and moving one block can split the trunk. The suspended
 state is shown on the wire (tooltip, context menu), not in the sidebar
-inspector, which has no geometry; the inspector's "Reset route" exists in the
-schematic views only (the verification view has no Net section — context menu
+inspector, which has no geometry; the side bar's "Reset route" exists in the
+schematic views only (the verification view selects no net — context menu
 and palette there). There are no visible handles — the cursor is the
 affordance.
 
@@ -594,7 +594,12 @@ Jul 2026). A **bend** (2 directions) gets no dot. The dangerous crossings are
 per net**, so they are not in the same group; (2) a crossing of the same net
 without a bend (two straight wires) has no vertex at the intersection, so it
 does not reach the check. The common trunk of a fan-out (the waive) is
-deduplicated per vertex.
+deduplicated per vertex. **Both view families** draw them since Dec 2026
+(`forksOf` / `drawForks`, `test:router`; found by the user at the validation: the
+interface that leaves the driver for the flag and for the monitor forked without
+a dot). There "one signal" is one shared PIN, not one `net` — an analysis port
+read by a scoreboard and by a collector is two nets in the scene — and references
+(dashed handles) get none. A dot goes when a filter hides the branch that made it.
 **The bus comb** (`combPolys`, pure, `test:router`): a net with a fan
 (≥2 wire edges, ends on different rows) is redrawn as a **vertical trunk + one
 horizontal tap per end**, not as a STAR in which all the edges converge in the
@@ -666,12 +671,13 @@ consumers (the ELK margins and the router's obstacles), so that the wider
 glyphs do not leave the reserved area.
 **Pin sections by role** (the symbol view, symbolator): the clock/reset pins
 (the `isClockOrReset` heuristic) are already grouped bottom-left
-(`buildPins`); the grouping is made VISIBLE through a gap + a divider + a
-title — `draw` (main.ts) detects the signals→clock/reset boundary on the
+(`buildPins`); the grouping is made VISIBLE through a gap + a title (no
+divider: a rule across the box cut the output labels) — `draw` (main.ts) detects the signals→clock/reset boundary on the
 west, shifts the clock/reset group down by `SECTION_GAP` (ELK FIXED_ORDER
-leaves no per-group gap), enlarges the box and draws a dotted divider + the
-label "clock / reset" (the top group is implicit by contrast). Only in the
-symbol view and only when the module has a clock/reset (a purely
+leaves no per-group gap), enlarges the box and draws the label "clock /
+reset" right above the first pin of the group it names, not under the pin
+that comes before (the top group is implicit by contrast). Only in the symbol
+view and only when the module has a clock/reset (a purely
 combinational one stays flat).
 The vocabulary (slash+width, junction dots) can be hidden with the
 `quickuvm.schematicDecorations` setting (on by default; a `decor-off` class on
@@ -698,6 +704,11 @@ are moved to the nearest free spot on the grid (`freeSpot`, pure — it scans
 on growing circles, prefers below), without touching the user's blocks; a
 fresh view (without seeds) goes through full ELK, so it needs no
 nudge. `⟲` stays the way to a clean arrangement.
+
+The verification view places its new elements by a rule of its own (`placeNew` in
+`src/webview/tbschematic.ts`, Dec 2026): the column ELK chose, in the user's frame,
+and in it the closest free row to the element the new one is wired to, below rather
+than above. No element the user has placed is moved.
 
 **The routes always come from our own router** — ELK gives only the
 positions; a single routing behaviour (halo, protected labels, occupancy) in

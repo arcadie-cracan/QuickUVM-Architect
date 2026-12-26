@@ -1152,6 +1152,38 @@ test("port-refused: what a port's direction, or the generated interface, does no
   }
 });
 
+test("clock-no-port: a clock on a port the model's DUT does not have (validation, Dec 2026)", () => {
+  const model = (...names) => ({
+    modules: { d: { ports: [...names.map((name) => ({ name, width: 1, dir: "in" })), { name: "x", width: 8, dir: "in" }] } },
+  });
+  const found = (dut, more = "", m = model("clk", "clk_en_i", "rst_n"), opts) => {
+    const r = check(B190(more, `dut: ${dut}`), m, opts);
+    return only(r, "clock-no-port").map((f) => [f.severity, f.params, f.code, r.text.slice(...f.span)]);
+  };
+  // the user's own case: a domain renamed, then "back to a single clock"
+  assert.deepEqual(found("{ name: d, clock: sysclk, reset: '' }"), [
+    ["error", { port: "sysclk", dut: "d", repair: "clk" }, "quickuvm.clock-no-port:clk", "sysclk"],
+  ]);
+  assert.deepEqual(found("{ name: d, clock: clk, reset: '' }"), []);
+  assert.deepEqual(found("{ name: d, reset: '' }"), [], "the default port, clk");
+  assert.deepEqual(found("{ name: d, clock: sysclk, reset: '' }", "", model("a_clk", "b_clk"))[0][1], { port: "sysclk", dut: "d" }, "two clocks: no guess");
+  // under a list the domain's NAME is the port, and no repair is offered
+  assert.deepEqual(found("{ name: d, clock: clk, reset: '' }", "clock: [ { name: clk }, { name: sck } ]\n"), [
+    ["error", { port: "sck", dut: "d", list: 1 }, undefined, "sck"],
+  ]);
+  // a mapping's `name` is the net — but next to a reset LIST the default port follows it
+  assert.deepEqual(found("{ name: d, clock: clk, reset: '' }", "clock: { name: core }\n"), []);
+  assert.deepEqual(found("{ name: d, clock: clk, reset: rst_n }", "clock: { name: core }\nreset: [ { name: rst_n } ]\n").map((f) => f[1].port), ["core"]);
+  // nothing is connected, or nothing is known
+  assert.deepEqual(found("{ name: d, clock: sysclk, reset: '', combinational: true }"), []);
+  assert.deepEqual(found("{ name: d, clock: sysclk, reset: '' }", "kind: vip\n"), []);
+  assert.deepEqual(found("{ name: d, clock: sysclk, reset: '' }", "subenvs: [ { name: u, config: u.yaml }, { name: v, config: v.yaml } ]\n"), []);
+  assert.deepEqual(only(check(B190("", "dut: { name: d, clock: sysclk, reset: '' }")), "clock-no-port"), [], "no design loaded");
+  for (const junk of ["[ ~, 5 ]", "5", "~", "[]"]) {
+    assert.doesNotThrow(() => found("{ name: d, clock: sysclk }", `clock: ${junk}\n`), junk);
+  }
+});
+
 test("dut-clock-unlisted: dut.clock must be one of the domains of a list", () => {
   const found = (dut, clock, more = "") => {
     const r = check(B190(`clock: ${clock}\n${more}`, `dut: ${dut}`));

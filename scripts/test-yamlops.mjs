@@ -1392,6 +1392,20 @@ test("reset domains: collapsing a list restores `external: true`", () => {
   assert.deepEqual(ops.parseQuvm(high).reset, { active_low: false, external: true });
 });
 
+test("setDutClock: the DUT port of the single clock", () => {
+  const t = (clock, more = "") => `${more}dut:\n  name: d\n${clock}  reset: ''   # none\n`;
+  assert.match(ops.setDutClock(t("  clock: sysclk # c\n"), "clk"), /\n  clock: clk # c\n/, "the comment stays");
+  for (const same of [t("  clock: clk\n"), t("")]) {
+    assert.equal(ops.setDutClock(same, "clk"), same, "already that port: the original text");
+  }
+  // next to a reset list the default port follows the clock's name: the name goes
+  const list = "clock: { name: core, period: 5 }\nreset: [ { name: rst_n } ]\n";
+  const back = YAML.parse(ops.setDutClock(t("  clock: clk\n", list), "clk"));
+  assert.deepEqual([back.clock, back.dut.clock], [{ period: 5 }, "clk"]);
+  assert.throws(() => ops.setDutClock(t("", "clock: [ { name: a } ]\n"), "clk"), /rename the domain/);
+  assert.throws(() => ops.setDutClock(t(""), "small"), /reserved word/);
+});
+
 test("setResetDomainField: a no-op returns the ORIGINAL text (the reset-undriven repair)", () => {
   // the repair of an OLD-shape config (dut.reset set, no `reset:` block, no agent port)
   const old = [
@@ -4534,4 +4548,50 @@ if (failures) {
   console.error(`\n${failures} tests failed`);
   process.exit(1);
 }
+// docs/09 — × on a port
+const PORTS = `# the taster
+agents:
+  - name: jb
+    interface: jb_if
+    sequence_item: jb_seq_item
+    ports:
+      inputs:
+        - { name: flavor, width: 3 } # kept
+        - { name: color, width: 2, constraint: flavor != 1 || color == 2 }
+        - { name: colored }
+        - { name: step }
+      outputs:
+        - { name: taste, width: 2 }
+        - { name: done }
+    emit_when: done
+    sequences:
+      - { name: walk, kind: incrementing, field: step }
+analysis:
+  scoreboards: [ { name: sb, source: jb, window: { boundary: taste } } ]
+  coverage: [ { agent: jb, coverpoints: [ { field: color, bins: [] } ] } ]
+`;
+test("removeAgentPort: refuses a port something names, and says what", () => {
+  const why = (port) => {
+    try {
+      ops.removeAgentPort(PORTS, "jb", port);
+      return "";
+    } catch (e) {
+      return e.message;
+    }
+  };
+  assert.match(why("flavor"), /"flavor" is used by the constraint of color — change that first/);
+  assert.match(why("color"), /used by a coverpoint of jb_cov —/, "its own constraint is no user");
+  assert.match(why("step"), /used by the sequence walk/);
+  assert.match(why("taste"), /used by the scoreboard sb/);
+  assert.match(why("done"), /used by `emit_when` of the agent/);
+});
+
+test("removeAgentPort: deletes one entry and nothing else; unknown = the same text", () => {
+  assert.equal(ops.removeAgentPort(PORTS, "jb", "colored"), PORTS.replace("        - { name: colored }\n", ""));
+  assert.equal(ops.removeAgentPort(PORTS, "jb", "nope"), PORTS);
+  assert.equal(ops.removeAgentPort(PORTS, "other", "color"), PORTS);
+  const shared = PORTS.replace("inputs:\n", "inputs: &in\n") + "x: *in\n";
+  assert.throws(() => ops.removeAgentPort(shared, "jb", "colored"), /shared with another key/);
+});
+
 console.log("all yamlops tests passed");

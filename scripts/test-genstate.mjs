@@ -1,11 +1,11 @@
 // Node tests for the pure generation-state detector (src/genstate.ts): the
-// `quick-uvm manifest` element→files map + the files present on disk + the
-// per-element "generated from this config hash" records -> the `missing` (absent)
-// and `stale` (generated from a different config) element-id sets. No DOM, no vscode.
+// `quick-uvm manifest` element→files map + the files present on disk + what
+// `quick-uvm status` says a generation would change -> the `missing` (absent) and
+// `stale` (behind the configuration) element-id sets. No DOM, no vscode.
 //   npm run test:genstate
 
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync, mkdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -27,6 +27,9 @@ await esbuild.build({
   logLevel: "silent",
 });
 const {
+  boxGenState,
+  changedFiles,
+  librarySequenceKeys,
   ownerToNodeId,
   classify,
   declaredElements,
@@ -76,52 +79,57 @@ test("classify: a missing file -> `missing`; all present & same hash -> generate
     el("scoreboard:sbd", ["c"]),
   ]);
   const present = new Set(["a", "b"]); // c absent
-  const gen = new Map([["agent:cmd", "H1"]]); // generated from the current config
-  const { missing, stale } = classify(m, present, gen, "H1");
+  const { missing, stale } = classify(m, present, new Set());
   assert.deepEqual([...missing], ["sb:sbd"]);
-  assert.equal(stale.size, 0); // agent:cmd present & same hash -> generated
+  assert.equal(stale.size, 0); // agent:cmd present & unchanged -> generated
 });
 
-test("classify: all present but generated from another config hash -> `stale`", () => {
-  const m = manifest([el("agent:cmd", ["a", "b"])]);
-  const present = new Set(["a", "b"]);
-  const { missing, stale } = classify(m, present, new Map([["agent:cmd", "OLD"]]), "H1");
+test("classify: all present, a generation would change one file -> `stale`, that element only", () => {
+  const m = manifest([el("agent:cmd", ["a", "b"]), el("agent:rsp", ["c"])]);
+  const present = new Set(["a", "b", "c"]);
+  const { missing, stale } = classify(m, present, new Set(["b"]));
   assert.equal(missing.size, 0);
   assert.deepEqual([...stale], ["agent:cmd"]);
+  assert.equal(classify(m, present, new Set()).stale.size, 0);
 });
 
-test("classify: regenerating clears `stale` even if no file content changed", () => {
-  // the bug this design fixes: quick-uvm does not rewrite unchanged files, so an
-  // mtime-based check latched `stale` forever. Re-recording the hash clears it.
-  const m = manifest([el("agent:cmd", ["a"])]);
-  const present = new Set(["a"]);
-  assert.deepEqual([...classify(m, present, new Map([["agent:cmd", "OLD"]]), "H1").stale], [
-    "agent:cmd",
-  ]);
-  const after = classify(m, present, new Map([["agent:cmd", "H1"]]), "H1"); // markGenerated
-  assert.equal(after.stale.size, 0);
+test("changedFiles: what the next run would change, not what the user wrote in a marked section", () => {
+  // quick-uvm 1.9.0's own output, one entry per kind of note
+  const out = [
+    "  same_flavor_run.svh",
+    "      - user-modified: body",
+    "      - out-of-band edits to generated region (regen will overwrite)",
+    "  jelly_bean_taster_reference_model.svh",
+    "      - user-modified: prediction_logic",
+    "  tb_top.sv",
+    "      - generated content, never edited (regen will refresh): dut_connections",
+    "  a_driver.svh",
+    "      - user-modified: drive_item",
+    "      - user-modified, and the generated content has changed since (review): drive_item",
+    "  b_cov.svh",
+    "      - ORPHANED (will be LOST): old_section",
+    "  dut.sv",
+    "      - none of QuickUVM's markers: your design, which `generate` leaves as it is",
+    "",
+  ];
+  const want = ["a_driver.svh", "b_cov.svh", "same_flavor_run.svh", "tb_top.sv"];
+  assert.deepEqual([...changedFiles(out.join("\n"))].sort(), want);
+  assert.deepEqual([...changedFiles(out.join("\r\n"))].sort(), want, "a Windows console");
+  assert.equal(changedFiles("  Clean: every file matches the generator (no user edits, no drift).\n").size, 0);
 });
 
-test("classify: no record for an element -> never claimed stale", () => {
-  // generated outside the extension (CLI): we cannot know, so we do not badge it
-  const m = manifest([el("agent:cmd", ["a"])]);
-  const { missing, stale } = classify(m, new Set(["a"]), new Map(), "H1");
-  assert.equal(missing.size, 0);
-  assert.equal(stale.size, 0);
-});
-
-test("classify: aggregate/test owners are ignored even if missing", () => {
-  const m = manifest([el("aggregate", ["x"]), el("test:t1", ["y"])]);
-  const { missing, stale } = classify(m, new Set(), new Map(), "H1"); // both absent
-  assert.equal(missing.size, 0);
-  assert.equal(stale.size, 0);
+test("classify: a file no box owns is the environment's", () => {
+  const m = manifest([el("aggregate", ["pkg.sv"]), el("test:t1", ["t1.svh"]), el("agent:cmd", ["a"])]);
+  const none = classify(m, new Set(), new Set());
+  assert.deepEqual([[...none.missing], [...none.stale]], [["agent:cmd"], []], "nothing generated: said by the elements");
+  assert.deepEqual([...classify(m, new Set(["pkg.sv", "t1.svh", "a"]), new Set(["t1.svh"])).stale], ["env"]);
+  assert.deepEqual([...classify(m, new Set(["pkg.sv", "a"]), new Set()).stale], ["env"], "a test added since");
 });
 
 test("classify: vseqs collapse onto vsqr — missing wins over stale", () => {
   const m = manifest([el("vseq:a", ["a"]), el("vseq:b", ["b"])]);
-  // a is stale (old hash), b is missing -> vsqr should be MISSING, not stale
-  const gen = new Map([["vsqr", "OLD"]]);
-  const { missing, stale } = classify(m, new Set(["a"]), gen, "H1");
+  // a is stale, b is missing -> vsqr should be MISSING, not stale
+  const { missing, stale } = classify(m, new Set(["a"]), new Set(["a"]));
   assert.deepEqual([...missing], ["vsqr"]);
   assert.equal(stale.size, 0);
 });
@@ -168,8 +176,7 @@ test("declaredElements: only what the manifest can ever own (1.4.0 review)", () 
     classify(
       manifest(owners.map((o) => el(o, [o]))),
       new Set(owners),
-      new Map(),
-      "H",
+      new Set(),
       declaredElements(cfg)
     ).unsaved;
   // flat, automatic: the saved, generated bench has no ●
@@ -231,31 +238,65 @@ test("classify: a JUST-ADDED element is UNSAVED, its own state (● green)", () 
   // gets its own badge rather than borrowing the "not generated" one.
   const m = manifest([el("agent:cmd", ["a"])]);
   const present = new Set(["a"]);
-  const gen = new Map([["agent:cmd", "H1"]]);
-  const saved = classify(m, present, gen, "H1");
+  const saved = classify(m, present, new Set());
   assert.equal(saved.unsaved.size, 0);
   assert.equal(saved.missing.size, 0, "the saved state is clean");
 
-  const dirty = classify(m, present, gen, "H1", ["agent:cmd", "vseq:v"]);
+  const dirty = classify(m, present, new Set(), ["agent:cmd", "vseq:v"]);
   assert.deepEqual([...dirty.unsaved], ["vsqr"]);
   assert.equal(dirty.missing.size, 0, "an unsaved element is NOT `missing` as well");
   assert.equal(dirty.stale.size, 0);
+});
+
+test("classify: a coverage collector has the state of its own file", () => {
+  const m = {
+    elements: [
+      { owner: "agent:jb", files: [{ file: "jb_agent.svh" }, { file: "jb_cov.svh" }] },
+      { owner: "agent:vip", files: [{ file: "vip_agent.svh" }] },
+    ],
+  };
+  const all = new Set(["jb_agent.svh", "jb_cov.svh", "vip_agent.svh"]);
+  const of = (present, changed = [], declared = []) => classify(m, present, new Set(changed), declared);
+  assert.deepEqual([...of(new Set()).missing].sort(), ["agent:jb", "agent:vip", "cov:jb"], "nothing generated yet");
+  assert.ok(!of(new Set(["jb_cov.svh"])).missing.has("cov:jb"), "its file is there");
+  assert.deepEqual([...of(all, ["jb_cov.svh"]).stale].sort(), ["agent:jb", "cov:jb"]);
+  assert.deepEqual([...of(all, ["jb_agent.svh"]).stale], ["agent:jb"], "another file of its agent");
+  assert.deepEqual([...of(all, [], ["agent:fresh"]).unsaved].sort(), [
+    "agent:fresh", "agent:fresh:u.driver", "agent:fresh:u.monitor", "agent:fresh:u.sequencer", "cov:fresh",
+  ]);
+});
+
+test("classify: a block inside an agent has the state of its own files", () => {
+  const files = ["jb_if.sv", "bean.svh", "jb_agent.svh", "jb_sequencer.svh", "jb_seq.svh", "jb_driver.svh", "jb_monitor.svh", "run.svh"];
+  const m = manifest([el("agent:jb", files)]);
+  const cfg = { agents: [{ name: "jb", sequence_item: "bean", sequences: [{ name: "run" }] }, null] };
+  const lib = librarySequenceKeys(cfg);
+  const stale = (...changed) => [...classify(m, new Set(files), new Set(changed), [], lib).stale].sort();
+  // the validation's question: a sequence's count changed, and the driver was marked
+  assert.deepEqual(stale("run.svh"), ["agent:jb", "agent:jb:u.sequencer"]);
+  assert.deepEqual(stale("jb_seq.svh"), ["agent:jb", "agent:jb:u.sequencer"]);
+  assert.deepEqual(stale("jb_driver.svh"), ["agent:jb", "agent:jb:u.driver"]);
+  assert.deepEqual(stale("jb_monitor.svh"), ["agent:jb", "agent:jb:u.monitor"]);
+  assert.deepEqual(stale("bean.svh", "jb_if.sv", "jb_agent.svh"), ["agent:jb"], "the item is no sequence");
+  // a sequence just added and saved: its file is not there yet, the driver's is
+  const { missing } = classify(m, new Set(files.filter((f) => f !== "run.svh")), new Set(), [], lib);
+  assert.deepEqual([...missing].sort(), ["agent:jb", "agent:jb:u.sequencer"]);
+  assert.equal(librarySequenceKeys({ agents: 5 }).size, 0);
 });
 
 test("classify: precedence is unsaved > missing > stale on a shared node", () => {
   // every vseq collapses onto the single `vsqr` node, so one node can qualify for
   // several states at once; the most urgent must win, or the badge understates it.
   const m = manifest([el("vseq:a", ["a"]), el("vseq:b", ["b"])]);
-  // `a` is stale (old hash), `b` is missing (absent file), and a THIRD vseq is
+  // `a` is stale, `b` is missing (absent file), and a THIRD vseq is
   // declared but unsaved -> vsqr is UNSAVED. The node was already known, so this
   // only works because declarations are matched at OWNER level.
-  const gen = new Map([["vsqr", "OLD"]]);
-  const all = classify(m, new Set(["a"]), gen, "H1", ["vseq:a", "vseq:b", "vseq:c"]);
+  const all = classify(m, new Set(["a"]), new Set(["a"]), ["vseq:a", "vseq:b", "vseq:c"]);
   assert.deepEqual([...all.unsaved], ["vsqr"]);
   assert.equal(all.missing.size, 0);
   assert.equal(all.stale.size, 0);
   // without the declaration it falls back to missing, still ahead of stale
-  const noDecl = classify(m, new Set(["a"]), gen, "H1");
+  const noDecl = classify(m, new Set(["a"]), new Set(["a"]));
   assert.deepEqual([...noDecl.missing], ["vsqr"]);
   assert.equal(noDecl.stale.size, 0);
 });
@@ -326,4 +367,181 @@ test("docs/08 R15: ownedFilesFor lists an element's own files with their flags, 
   assert.deepEqual(ownedFilesFor(manifest, "env"), [], "the aggregates belong to no box");
 });
 
+test("boxGenState: every level of the diagram shows the state, not only the one that draws the element", () => {
+  const states = (o) => ({ unsaved: new Set(o.unsaved), missing: new Set(o.missing), stale: new Set(o.stale) });
+  const m = states({ stale: ["agent:jb", "agent:jb:u.driver", "cov:jb", "sb:s"] });
+  // the element's own box
+  assert.deepEqual(boxGenState("agent:jb", "env", m), { kind: "stale", subject: "agent:jb" });
+  // the level above: one box for all of them, the most urgent state
+  assert.deepEqual(boxGenState("env", "", m), { kind: "stale", subject: "env" });
+  assert.deepEqual(boxGenState("env", "", states({ stale: ["agent:jb"], missing: ["sb:s"] })), { kind: "missing", subject: "env" });
+  assert.equal(boxGenState("env", "", states({})), null);
+  assert.equal(boxGenState("dut", "", m), null);
+  // the level below: the parts of the agent whose inside is shown, and of no other
+  assert.deepEqual(boxGenState("u.driver", "agent:jb", m), { kind: "stale", subject: "agent:jb:u.driver" });
+  assert.equal(boxGenState("u.monitor", "agent:jb", m), null, "its own files are up to date");
+  assert.equal(boxGenState("u.driver", "agent:other", m), null);
+  // a cross-block scoreboard is drawn at the root under its own id
+  assert.deepEqual(boxGenState("xsb:s", "", m), { kind: "stale", subject: "sb:s" });
+});
+
+// The host's side: the whole extension, activated over a stub of `vscode`, driven
+// by the message the "Generate testbench" button of the Actions section sends. The
+// validation of Dec 2026 found, one after the other: a bench whose generation the
+// extension had not seen never got an M; the run waited for the answer to a
+// notification that hides by itself; the button (unlike the command) told nobody.
+// The generator's commands are run by node, as files of the workspace: a "generated"
+// file is a copy of the configuration, and `status` compares the two.
+{
+  const ws = mkdtempSync(join(tmpdir(), "quickuvm-genflow-"));
+  const yaml = join(ws, "b.quickuvm.yaml");
+  const text = (n) => `dut: { name: b }\nagents:\n  - { name: a }\ntests:\n  - { name: t, num_items: ${n} }\n`;
+  mkdirSync(join(ws, "tb"));
+  writeFileSync(yaml, text(4));
+  writeFileSync(join(ws, "tb", "a_agent.svh"), text(3)); // generated once, not by this window
+  const fs = 'const fs = require("fs"); const made = "tb/a_agent.svh", cfg = "b.quickuvm.yaml";';
+  writeFileSync(join(ws, "generate"), `${fs} fs.copyFileSync(cfg, made);`);
+  writeFileSync(
+    join(ws, "status"),
+    `${fs} if (fs.readFileSync(made, "utf8") !== fs.readFileSync(cfg, "utf8"))
+      console.log("  a_agent.svh\\n      - out-of-band edits to generated region (regen will overwrite)");`
+  );
+  writeFileSync(join(ws, "resolve"), "process.exit(2);");
+  writeFileSync(
+    join(ws, "manifest"),
+    `console.log(JSON.stringify({ version: "1", layout: "flat", kind: "bench", output_dir: "tb",
+      elements: [{ owner: "agent:a", files: [{ file: "a_agent.svh", exists: true }] }] }));`
+  );
+  const G = (globalThis.__genflow = { ws, yaml, node: process.execPath, shown: [], views: {}, watch: [], posts: [] });
+  const stub = `
+    const G = globalThis.__genflow, fs = require("fs"), path = require("path");
+    class EventEmitter { constructor() { this.l = []; this.event = (f) => { this.l.push(f); return { dispose() {} }; }; } fire(x) { this.l.forEach((f) => f(x)); } dispose() {} }
+    const file = (p) => ({ fsPath: p, path: p.replace(/\\\\/g, "/"), scheme: "file", toString: () => "file:" + p, with() { return this; } });
+    // what the test does not look at: callable, constructible, any property, no promise
+    const any = () => new Proxy(function () {}, {
+      get: (t, k) => (k === "then" || typeof k === "symbol" ? undefined : (t[k] ??= any())),
+      apply: () => any(), construct: () => any(), });
+    const over = (known) => new Proxy(known, { get: (t, k) => (k in t ? t[k] : typeof k === "symbol" ? undefined : (t[k] = any())) });
+    const later = () => { G.shown.push(1); return new Promise(() => {}); };
+    const doc = (u) => { const s = fs.readFileSync(u.fsPath, "utf8"); return { uri: u, fileName: u.fsPath, isDirty: false, version: 1, eol: 1, getText: () => s, positionAt: () => ({ line: 0, character: 0 }), save: async () => true }; };
+    module.exports = {
+      EventEmitter,
+      TreeItem: class {}, ThemeIcon: class {}, ThemeColor: class {}, Range: class {}, Position: class {}, Diagnostic: class {}, RelativePattern: class { constructor(base, pattern) { this.pattern = pattern; } },
+      Uri: { file, joinPath: (u, ...p) => file(path.join(u.fsPath, ...p)), parse: file },
+      l10n: { t: (s) => s },
+      commands: over({ registerCommand: (id, f) => { (G.commands ??= {})[id] = f; return { dispose() {} }; }, executeCommand: async (id, ...a) => G.commands[id]?.(...a) }),
+      window: over({
+        showInformationMessage: later, showWarningMessage: later, showErrorMessage: later,
+        registerWebviewViewProvider: (id, p) => { G.views[id] = p; return { dispose() {} }; },
+        registerCustomEditorProvider: (id, p) => { G.editor = p; return { dispose() {} }; },
+        visibleTextEditors: [], activeTextEditor: undefined,
+      }),
+      workspace: over({
+        workspaceFolders: [{ uri: file(G.ws), name: "ws", index: 0 }],
+        textDocuments: [],
+        asRelativePath: (u) => path.basename(u.fsPath ?? u),
+        getConfiguration: () => ({ get: (k, d) => (k === "quickUvm" || k === "python" ? G.node : d), inspect: () => undefined, update: async () => undefined }),
+        findFiles: async (p) => (String(p.pattern ?? p).includes("quickuvm.yaml") ? [file(G.yaml)] : []),
+        openTextDocument: async (u) => doc(u),
+        createFileSystemWatcher: () => { const on = (f) => { G.watch.push(f); return { dispose() {} }; }; return { onDidCreate: on, onDidDelete: on, onDidChange: on, dispose() {} }; },
+        fs: over({ stat: async (u) => fs.statSync(u.fsPath), readFile: async (u) => fs.readFileSync(u.fsPath) }),
+      }),
+    };
+    // as the prototype: the bundler copies the own properties of a CJS module
+    Object.setPrototypeOf(module.exports, over({}));`;
+  const hostFile = join(outDir, "host.cjs");
+  await esbuild.build({
+    entryPoints: ["src/extension.ts"],
+    outfile: hostFile,
+    bundle: true,
+    format: "cjs",
+    platform: "node",
+    logLevel: "silent",
+    plugins: [
+      {
+        name: "vscode-stub",
+        setup(b) {
+          b.onResolve({ filter: /^vscode$/ }, () => ({ path: "vscode", namespace: "stub" }));
+          b.onLoad({ filter: /.*/, namespace: "stub" }, () => ({ contents: stub, resolveDir: "." }));
+        },
+      },
+    ],
+  });
+  const host = (await import(pathToFileURL(hostFile))).default;
+  const store = new Map();
+  const memento = { get: (k, d) => store.get(k) ?? d, update: async (k, v) => void store.set(k, v) };
+  const uriOf = (p) => ({ fsPath: p, path: p, toString: () => "file:" + p });
+  await host.activate({
+    subscriptions: [],
+    workspaceState: memento,
+    globalState: memento,
+    extensionUri: uriOf(process.cwd()),
+    extensionPath: process.cwd(),
+    storageUri: uriOf(join(ws, ".store")),
+    globalStorageUri: uriOf(join(ws, ".store")),
+    asAbsolutePath: (p) => join(process.cwd(), p),
+  });
+  let send;
+  G.views["quickuvm.actions"].resolveWebviewView({
+    visible: true,
+    webview: {
+      cspSource: "",
+      asWebviewUri: (u) => u,
+      onDidReceiveMessage: (f) => void (send = f),
+      postMessage: async (m) => void G.posts.push(m),
+    },
+    onDidChangeVisibility: () => undefined,
+  });
+  // the file's own editor: the DEFAULT one, which showed no badge at all
+  const filePosts = [];
+  let sendFile;
+  G.editor.resolveCustomTextEditor(
+    { uri: uriOf(yaml), getText: () => readFileSync(yaml, "utf8") },
+    {
+      active: false,
+      onDidChangeViewState: () => undefined,
+      onDidDispose: () => undefined,
+      webview: {
+        cspSource: "",
+        asWebviewUri: (u) => u,
+        onDidReceiveMessage: (f) => void (sendFile = f),
+        postMessage: async (m) => void filePosts.push(m),
+      },
+    }
+  );
+  const fileStatus = () => filePosts.filter((m) => m.type === "status/decorations").at(-1);
+  sendFile({ v: 1, type: "ready" });
+  const until = async (ok) => {
+    for (let i = 0; i < 100 && !ok(); i++) await new Promise((r) => setTimeout(r, 100));
+  };
+  const generated = () => readFileSync(join(ws, "tb", "a_agent.svh"), "utf8") === text(4);
+  G.watch.forEach((f) => f(uriOf(yaml))); // the configuration is found
+  // the diagram hears of every change of state; the side bar only of the next check
+  await until(() => fileStatus()?.genStale.length);
+  const unseen = fileStatus()?.genStale;
+  send({ v: 1, type: "action/request", action: "generate", args: {} });
+  await until(() => generated() && !fileStatus().genStale.length);
+  const before = fileStatus().genStale;
+  writeFileSync(yaml, text(5));
+  G.watch.forEach((f) => f(uriOf(yaml)));
+  await until(() => fileStatus().genStale.length);
+  const pushed = fileStatus();
+  filePosts.length = 0;
+  sendFile({ v: 1, type: "ready" });
+  const opened = fileStatus();
+  test("a bench generated outside this window: behind the configuration, so M", () => {
+    assert.deepEqual(unseen, ["agent:a"]);
+  });
+  test("the Generate button, its notification unanswered: the next edit marks the blocks M", () => {
+    assert.ok(generated(), "the generator ran");
+    assert.ok(G.shown.length > 0, "the notification is shown");
+    assert.deepEqual(before, []);
+    assert.deepEqual(pushed.genStale, ["agent:a"]);
+  });
+  test("the diagram opened from the file gets the badges when it opens too", () => {
+    assert.deepEqual(opened?.genStale, ["agent:a"]);
+  });
+}
+
 console.log(`\ntest-genstate: ${passed} tests passed.`);
+process.exit(0); // the host's watchers and timers

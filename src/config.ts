@@ -9,6 +9,7 @@ import * as vscode from "vscode";
 import { parseDocument } from "yaml";
 import {
   AGENT_NAMES_CODE,
+  CLOCK_CODE,
   checkConfig,
   Finding,
   passiveResetAgent,
@@ -641,6 +642,18 @@ export class ConfigFixProvider implements vscode.CodeActionProvider {
         actions.push(fix);
         continue;
       }
+      if (code.startsWith(`${CLOCK_CODE}:`)) {
+        const port = code.slice(CLOCK_CODE.length + 1);
+        const fix = new vscode.CodeAction(
+          vscode.l10n.t('Connect the clock to "{0}" (dut.clock)', port),
+          vscode.CodeActionKind.QuickFix
+        );
+        fix.diagnostics = [d];
+        fix.isPreferred = true;
+        fix.command = { command: "quickuvm.fixClockPort", title: fix.title, arguments: [port] };
+        actions.push(fix);
+        continue;
+      }
       if (code.startsWith(`${AGENT_NAMES_CODE}:`)) {
         const agent = code.slice(AGENT_NAMES_CODE.length + 1);
         const fix = new vscode.CodeAction(
@@ -799,6 +812,18 @@ function findingMessage(f: Finding): string {
         String(p.port),
         String(p.listed)
       );
+    case "clock-no-port":
+      return p.list
+        ? vscode.l10n.t(
+            'Clock domain "{0}" is connected to the DUT port of its own name, and "{1}" has no such port — the bench does not elaborate with the real DUT. Rename the domain to a clock port of the DUT, or remove it.',
+            String(p.port),
+            String(p.dut)
+          )
+        : vscode.l10n.t(
+            'The clock is connected to the DUT port "{0}" (dut.clock), and "{1}" has no such port — the bench does not elaborate with the real DUT.',
+            String(p.port),
+            String(p.dut)
+          );
     case "cov-unknown-agent":
       return vscode.l10n.t(
         'Coverage names agent "{0}", which does not exist in this configuration',

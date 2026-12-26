@@ -112,6 +112,9 @@ export type ActionKind =
   // docs/08 R10: a wire from a DUT pin dropped on a pin an agent already claims
   // — the dragged pins join that agent (`addAgentPorts`)
   | "addPinsToAgent"
+  // docs/09: "+" on an agent's Ports — the host lists the DUT pins nobody has,
+  // several can be ticked: `{agent}`, then the flow of `addPinsToAgent`
+  | "pickAgentPorts"
   // docs/08 R12: the proposals the user CHECKED in the designer-assistance strip
   // (`{items: ProposalApply[]}`), applied in order through the flows above
   | "applyProposals"
@@ -502,6 +505,9 @@ export type HostMessage =
       genUnsaved: string[];
       genMissing: string[];
       genStale: string[];
+      /** false = a per-file editor whose document is no longer the active
+       *  configuration: the sets are empty because nothing is known (absent = known) */
+      genKnown?: boolean;
     }
   // level navigation in the verification (TB) view (D24): opens the level
   // `focus` and, optionally, selects the block `select`

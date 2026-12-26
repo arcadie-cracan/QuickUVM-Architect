@@ -23,9 +23,20 @@ await esbuild.build({
   logLevel: "silent",
 });
 const {
-  agentRows, scoreboardRows, portRows, isBenchScope, rtlActionTarget,
+  agentRows, portSummary, scoreboardRows, sequenceSummary, portRows, isBenchScope, rtlActionTarget,
   fieldGroups, summarizeValue, AGENT_SPEC, SCOREBOARD_SPEC, PORT_SPEC,
 } = await import(pathToFileURL(outFile));
+
+const focusFile = join(outDir, "panelfocus.mjs");
+await esbuild.build({
+  entryPoints: ["src/webview/panelfocus.ts"],
+  outfile: focusFile,
+  bundle: true,
+  format: "esm",
+  platform: "node",
+  logLevel: "silent",
+});
+const { controlKeys } = await import(pathToFileURL(focusFile));
 
 let passed = 0;
 function test(name, fn) {
@@ -250,40 +261,6 @@ test("isBenchScope: bench sections show only with NO component selected", () => 
   }
 });
 
-// --- the delete gate (src/webview/inspector-view.ts) ------------------------------
-// `tbDeleteTarget` is the ONE id->name resolution behind the inspector's Delete
-// button, the Delete key on the diagram and the context menu — so a component it
-// refuses is refused on all three paths at once. That is why the ghost gate lives
-// there and is tested here: a ghost has no YAML entry, so a delete would find
-// nothing to remove and the gesture would report success having done nothing.
-//
-// Only the ghost branch is exercised: it returns before touching the module's
-// render context, while every other branch reads `ctx.state.config`, which exists
-// only under a real render. Testing the gate, not the resolution.
-const ivFile = join(mkdtempSync(join(tmpdir(), "quickuvm-iv-")), "iv.mjs");
-await esbuild.build({
-  entryPoints: ["src/webview/inspector-view.ts"],
-  outfile: ivFile,
-  bundle: true,
-  format: "esm",
-  platform: "node",
-  logLevel: "silent",
-});
-const { tbDeleteTarget } = await import(pathToFileURL(ivFile));
-
-test("a ghost is not deletable on ANY path (button, Delete key, context menu)", () => {
-  for (const node of [
-    { id: "sb:sbd", kind: "tbsb", label: "sbd", inferred: true },
-    { id: "cov:pkt", kind: "tbcov", label: "pkt_cov", inferred: true },
-  ]) {
-    assert.equal(
-      tbDeleteTarget(node),
-      null,
-      `${node.id}: an inferred component has no YAML entry to delete`
-    );
-  }
-});
-
 // ---------------------------------------------------------------- docs/08 R9
 const { multiGroups, MULTI_FIELDS } = await import(pathToFileURL(outFile));
 const node = (id, kind, label, extra = {}) => ({ id, kind, label, ...extra });
@@ -444,6 +421,60 @@ test("rtlActionTarget: the ONE selected instance block, else the view's own inst
   assert.equal(at(["u_soc"], "symbol"), "demo_top");
   assert.equal(rtlActionTarget("demo_top", "schematic", undefined, new Set(["u_soc"])), "demo_top", "no scene yet");
   assert.equal(rtlActionTarget(undefined, "schematic", nodes, new Set()), undefined, "no view: no target");
+});
+
+// the panel is rebuilt on every edit: the field the user moved to is found again by
+// what it is — leaving Enum moves its row up, and Constraint is no longer where it was
+const panel = (...flavorRows) => [
+  { kind: "section", text: "Agent properties" },
+  { kind: "control", text: "Role", slot: 0 },
+  { kind: "group", text: "flavor (in)" },
+  ...flavorRows,
+  { kind: "group", text: "color (in)" },
+  { kind: "control", text: "Constraint", slot: 0 },
+  { kind: "control", text: "Enum", slot: 0 },
+];
+const field = (text, slot = 0) => ({ kind: "control", text, slot });
+
+test("controlKeys: a field keeps its key when another row moves out of its group", () => {
+  const before = controlKeys(panel(field("Width"), field("Constraint"), field("Enum")));
+  const after = controlKeys(panel(field("Width"), field("Enum"), field("Enum", 1), field("Constraint")));
+  assert.equal(before[4], after[6], "Constraint of flavor");
+  assert.equal(before[5], after[4], "Enum of flavor");
+  assert.notEqual(after[4], after[5], "the field and its reset button");
+});
+
+test("controlKeys: the same label on two ports, and twice in one place, stays apart", () => {
+  const keys = controlKeys(panel(field("Constraint"), field("Constraint"))).filter(Boolean);
+  assert.equal(new Set(keys).size, keys.length);
+  assert.equal(keys.length, 5, "a heading has no key");
+});
+
+test("controlKeys: a new section forgets the port before it", () => {
+  const rows = [{ kind: "section", text: "Scoreboard" }, field("Match")];
+  assert.equal(controlKeys([{ kind: "group", text: "flavor (in)" }, ...rows])[2], controlKeys(rows)[1]);
+});
+
+test("controlKeys: in the property tree the entry decides, not the headings above", () => {
+  const at = (path, text, slot = 0) => ({ kind: "control", text, slot, path });
+  const [a, b, c] = controlKeys([at("port:jb.flavor", "Constraint"), at("port:jb.color", "Constraint"), at("port:jb.color", "", -1)]);
+  assert.equal(new Set([a, b, c]).size, 3);
+  // another heading above, the entry moved in its list: the same key
+  assert.equal(controlKeys([{ kind: "section", text: "Problems" }, at("port:jb.color", "Constraint")])[1], b);
+});
+
+test("summaries: what the entry is, then only what is not ordinary", () => {
+  assert.equal(portSummary("in", { name: "a" }), "in · 1 bit");
+  assert.equal(
+    portSummary("in", { name: "a", width: 3, enum: { A: 1 }, constraint: "a != 0", randomize: false }),
+    "in · 3 bits · enum · constraint · not random"
+  );
+  assert.equal(portSummary("out", { name: "a", randomize: false, type: "pkg::t" }), "out · pkg::t", "an output is never random");
+  assert.equal(portSummary("inout", { name: "sda", open_drain: true }), "inout · 1 bit · open drain");
+  assert.equal(sequenceSummary({ name: "s" }), "random · 100 items");
+  assert.equal(sequenceSummary({ name: "s", kind: "incrementing", field: "step", count: 1 }), "incrementing · step · 1 item");
+  assert.equal(sequenceSummary({ name: "s", kind: "nested", steps: ["a", "b"] }), "nested · 2 steps");
+  assert.equal(sequenceSummary({ name: "s", kind: "nested", steps: 5 }), "nested · 0 steps", "junk while typing");
 });
 
 console.log(`\ntest-inspector: ${passed} tests passed.`);

@@ -14,24 +14,25 @@ import type {
   WebviewMessage,
 } from "../protocol";
 import type { ElementCard, GenerateStatus, Proposal, ProposalApply, ProposalSet, SidecarData, SidecarNode, StatusDeco, UiConfig, XprobeTarget } from "../protocol";
-import { compositionForbids, setGeneratorVersion, vipForbids } from "../quickuvm";
+import { compositionForbids, readableConfig, setGeneratorVersion, vipForbids } from "../quickuvm";
 import { probeIds, ProbeViewCtx, remapSelection } from "../locmap";
+import { boxGenState } from "../genstate";
 import { ElementStatus, statusIdsRtl, statusIdsTb } from "../status";
-import { alignSnap, AlignPt, AlignSnap, centerChipSigns, drawSchematic, Flip, layoutSchematic, pinTipOffsets, portLabelText, routeEdges } from "./schematic";
+import { alignSnap, AlignPt, AlignSnap, centerChipSigns, drawSchematic, Flip, forksOf, layoutSchematic, pinTipOffsets, portLabelText, routeEdges } from "./schematic";
 import { cameraForMinimapPoint, minimapLayout, minimapUseTransform, minimapViewRect, MmLayout } from "./minimap";
 import { pruneNcPins, buildLeafScene, buildSchematicScene, coneOf, hasSchematic, netOfPin as sceneNetOfPin, portLabel, SchematicScene } from "./scene";
 import {
   h,
   renderInspector as renderInspectorInto,
-  tbDeleteTarget,
-  tbRenameTarget,
 } from "./inspector-view";
+import { actionList, deleteTarget, renameTarget, type ActionInput, type Move } from "./actionlist";
+import { renderActions } from "./actions-view";
 import { multiGroups } from "../inspector";
 import { SV_KEYWORDS } from "../heuristics";
 import type { State } from "./state";
 import type { TbNode, TbScene } from "./tbscene";
 import { buildTbScene, canCollapse } from "./tbscene";
-import { anchor, drawTb, drawTbEdges, layoutTb, TbLayout } from "./tbschematic";
+import { anchor, drawTb, drawTbEdges, layoutTb, placeNew, TbLayout } from "./tbschematic";
 import {
   dragWire,
   formatRoute,
@@ -126,6 +127,7 @@ import {
   findMatches,
   lodFor,
   NavHistory,
+  placeCard,
   pushRecent,
   QuickMarks,
   rankPalette,
@@ -437,6 +439,9 @@ function selectPins(names: string[]): void {
  */
 function renderInspectorHere(): void {
   renderNodeTools(); // docs/08 R1: a (de)selection changes which node gets the "+" strip
+  if (actionsPanel) {
+    renderActions({ root: actionsPanel, ...actionInput(), postAction, move: doMove, vscode });
+  }
   if (!inspector) {
     return;
   }
@@ -453,6 +458,42 @@ function renderInspectorHere(): void {
   inspector.hidden = inspector.childElementCount === 0;
 }
 
+/** what the Actions list is computed from — the side bar's section, the harness's
+ *  copy of it and the action palette ask the same question (`actionlist.ts`) */
+function actionInput(): ActionInput {
+  return {
+    state, tbScene: currentTbScene, scene: currentScene, pins: currentPins, netOfPin,
+    sidecar, isCollapsed,
+  };
+}
+
+/** carries out a gesture of the Actions list: the side bar's arrive one by one as
+ *  `relay/*` and land on the same functions */
+function doMove(m: Move): void {
+  switch (m.do) {
+    case "focus":
+      return tbOpen(m.drill);
+    case "flip":
+      return toggleFlip(m.id, m.axis);
+    case "collapse":
+      return toggleCollapse(m.id);
+    case "fold":
+      return toggleFold(m.id);
+    case "netRender":
+      return toggleNetRender(m.net);
+    case "resetRoute": {
+      const edge = currentScene?.edges.find((e) => e.net === m.net);
+      return edge && resetWireRoutes(edge.id);
+    }
+    case "navigate":
+      return navigateTo(m.path, m.mode);
+    case "source":
+      return post({ v: 1, type: "action/request", action: "openSource", args: { viewId: m.path } });
+    case "openTb":
+      return openTbView();
+  }
+}
+
 /** the inspector's render context for `root` — the panel's aside, or a
  *  detached element the action palette collects the buttons from (R17) */
 function inspectorCtx(root: HTMLElement, allOpen = false): Parameters<typeof renderInspectorInto>[0] {
@@ -466,26 +507,10 @@ function inspectorCtx(root: HTMLElement, allOpen = false): Parameters<typeof ren
     post,
     postAction,
     vscode,
-    onOpen: tbOpen,
-    onFlip: toggleFlip,
-    onCollapse: toggleCollapse,
-    isCollapsed,
     onSelectPins: selectPins,
     findInstance,
-    tbAvailable,
-    openTbView,
     netOfPin,
     sidecar,
-    toggleNetRender,
-    resetNetRoute: (net) => {
-      const edge = currentScene?.edges.find((e) => e.net === net);
-      if (edge) {
-        resetWireRoutes(edge.id);
-      }
-    },
-    toggleFold,
-    hasSchematic,
-    navigateTo,
   };
 }
 
@@ -552,7 +577,11 @@ window.addEventListener("message", (e: MessageEvent) => {
           "showing the last valid model."
       );
       break;
-    case "view/show":
+    case "view/show": {
+      // the verification view asked for while it is shown (every click in Verification
+      // Hierarchy): what is selected is `tb/navigate`'s to say, right after — an
+      // empty selection reported in between sent the tree back to the level's row
+      const sameTb = state.mode === "tb" && m.mode === "tb" && state.viewId === m.viewId;
       if (m.mode === "tb" || m.viewId.startsWith("tb:")) {
         rememberDesignView(); // the host opens the verification view over a design view
       }
@@ -566,11 +595,14 @@ window.addEventListener("message", (e: MessageEvent) => {
         // verification (TB) view was open: the tb mode is not inherited
         state.mode = "symbol";
       }
-      state.selection.clear();
-      postSelection();
+      if (!sameTb) {
+        state.selection.clear();
+        postSelection();
+      }
       persistState();
       void render(true);
       break;
+    }
     case "select/reveal": {
       state.selection = new Set(m.ids);
       // docs/08 R23 — what a rule hides cannot be selected (nothing on screen
@@ -628,7 +660,7 @@ window.addEventListener("message", (e: MessageEvent) => {
       // the quick-uvm status decorations (docs/05): badges + generate chip
       cardCache.clear(); // the generation state changed: the cards say so
       cardRequested.clear();
-      genStatusKnown = true;
+      genStatusKnown = m.genKnown !== false;
       statusDecos = m.decos;
       state.statusDecos = m.decos; // the Properties panel lists them too (R3)
       genStatus = m.generate;
@@ -659,6 +691,9 @@ window.addEventListener("message", (e: MessageEvent) => {
     case "tb/navigate":
       state.tbFocus = m.focus;
       state.selection = new Set(m.select ? [m.select] : []);
+      // said back, as `select/reveal` does: the last thing the host heard may be
+      // `view/show`'s empty selection, and it passes it on to the side bar
+      postSelection();
       if (state.mode === "tb") {
         void render(true);
       }
@@ -1369,6 +1404,10 @@ function resetCanvas(): SVGGElement {
 
 /** the height of the gap between the pin sections in the symbol view (docs/04) */
 const SECTION_GAP = 18;
+/** from a section's title (its baseline) down to the row of its first pin: the
+ *  title is anchored to the group it NAMES, about twice as close to it as to
+ *  the pin above */
+const SECTION_TITLE_RISE = 13;
 
 function draw(inst: Instance, pins: PinSpec[], layout: ElkNode): void {
   const ctx = layout.children?.[0];
@@ -1386,15 +1425,16 @@ function draw(inst: Instance, pins: PinSpec[], layout: ElkNode): void {
   const westPorts = (ctx.ports ?? [])
     .filter((p) => byId.get(p.id)?.side === "WEST")
     .sort((a, b) => (a.y ?? 0) - (b.y ?? 0));
-  let sectionY = -1;
+  let sectionY = -1; // the baseline of the section's title
   for (let i = 1; i < westPorts.length; i++) {
     const prev = byId.get(westPorts[i - 1].id)?.section;
     const cur = byId.get(westPorts[i].id)?.section;
     if (prev === "signals" && cur === "clock/reset") {
-      sectionY = (westPorts[i - 1].y ?? 0) + 4 + SECTION_GAP / 2;
       for (let j = i; j < westPorts.length; j++) {
         westPorts[j].y = (westPorts[j].y ?? 0) + SECTION_GAP;
       }
+      const first = westPorts[i];
+      sectionY = (first.y ?? 0) + (first.height ?? 0) / 2 - SECTION_TITLE_RISE;
       nodeH += SECTION_GAP;
       break;
     }
@@ -1434,7 +1474,7 @@ function draw(inst: Instance, pins: PinSpec[], layout: ElkNode): void {
     node.append(
       el(
         "text",
-        { class: "sym-section", x: "10", y: String(sectionY + 11) },
+        { class: "sym-section", x: "10", y: String(sectionY) },
         "clock / reset"
       )
     );
@@ -1958,6 +1998,18 @@ let genStatus: GenerateStatus | null = null;
  *  the problems list read the SAME map, so none of them can disagree) */
 let statusByElement: Map<string, ElementStatus> = new Map();
 
+/** What a corner badge sits on: the block's own rectangle, not its group, whose
+ *  extent includes the port labels drawn outside it. A pin has no rectangle. */
+function badgeBox(g: SVGGraphicsElement): DOMRect {
+  return (
+    g.querySelector<SVGGraphicsElement>(":scope > .tb-box, :scope > .module-box") ?? g
+  ).getBBox();
+}
+
+/** Every drawn element with an id except the WIRES: a wire carries the id of the
+ *  component it leaves from (its net), and would show the component's badge again. */
+const BADGED = "[data-id]:not([data-edge])";
+
 function applyStatusBadges(): void {
   renderNodeTools(); // docs/08 R1: every render rebuilds the DOM the strip is anchored to
   canvas.querySelectorAll(".status-badge").forEach((b) => b.remove());
@@ -1989,14 +2041,14 @@ function applyStatusBadges(): void {
     });
   }
   statusByElement = map;
-  canvas.querySelectorAll<SVGGraphicsElement>("[data-id]").forEach((g) => {
+  canvas.querySelectorAll<SVGGraphicsElement>(BADGED).forEach((g) => {
     const st = map.get(g.dataset.id ?? "");
     if (!st) {
       return;
     }
     let bb: DOMRect;
     try {
-      bb = g.getBBox();
+      bb = badgeBox(g);
     } catch {
       return; // element still unattached/invisible
     }
@@ -2232,22 +2284,20 @@ function applyGenBadges(): void {
   ) {
     return;
   }
-  canvas.querySelectorAll<SVGGraphicsElement>("[data-id]").forEach((g) => {
+  canvas.querySelectorAll<SVGGraphicsElement>(BADGED).forEach((g) => {
     const id = g.dataset.id ?? "";
-    // most urgent first, matching the tree's precedence
-    const kind = genUnsaved.has(id)
-      ? "unsaved"
-      : genMissing.has(id)
-        ? "missing"
-        : genStale.has(id)
-          ? "stale"
-          : null;
-    if (!kind) {
+    const st = boxGenState(id, state.tbFocus, {
+      unsaved: genUnsaved,
+      missing: genMissing,
+      stale: genStale,
+    });
+    if (!st) {
       return;
     }
+    const { kind, subject } = st;
     let bb: DOMRect;
     try {
-      bb = g.getBBox();
+      bb = badgeBox(g);
     } catch {
       return;
     }
@@ -2262,11 +2312,12 @@ function applyGenBadges(): void {
       el(
         "title",
         {},
-        kind === "unsaved"
-          ? "New — not saved to the configuration yet"
-          : kind === "missing"
-            ? "Not generated — run Generate Testbench"
-            : "Modified — the config changed since Generate Testbench"
+        (subject === "env" ? "In the environment: " : "") +
+          (kind === "unsaved"
+            ? "New — not saved to the configuration yet"
+            : kind === "missing"
+              ? "Not generated — run Generate Testbench"
+              : "Modified — Generate Testbench would change its files")
       )
     );
     g.append(badge);
@@ -2278,6 +2329,23 @@ function applyGenBadges(): void {
 function updateGenChip(): void {
   head.querySelector(".gen-chip")?.remove();
   const tgl = head.querySelector(".mode-toggle");
+  // the code is behind: said on EVERY level and in the design views, whatever block
+  // it is about (docs/07) — unless the last run failed, which comes first
+  const behind = genMissing.size ? "U" : genStale.size ? "M" : null;
+  if (tgl && behind && genStatus?.ok !== false) {
+    const chip = h("span", `gen-chip gen-behind-${behind}`, `${behind} generate`);
+    // named: a file no block of this level owns (an agent's interface) has only this
+    const what = [...(behind === "U" ? genMissing : genStale)]
+      .filter((id) => !id.includes(":u."))
+      .map((id) => id.replace(/^(\w+):/, "$1 "));
+    chip.title =
+      (behind === "U"
+        ? "Some of the testbench is not generated yet"
+        : "The generated testbench is behind the saved configuration") +
+      ` — run Generate Testbench\n${what.join(", ")}`;
+    tgl.prepend(chip);
+    return;
+  }
   if (!tgl || !genStatus) {
     return;
   }
@@ -2506,7 +2574,7 @@ canvas.addEventListener("dblclick", (e) => {
       : undefined;
     // not at the overview level: the enlarged title covers most of its box
     // there, and the box's double-click is the drill (F2 still renames)
-    if (lod !== "low" && titled && tbRenameTarget(titled)) {
+    if (lod !== "low" && titled && renameTarget(state.config, titled)) {
       startRename(titled.id);
       return;
     }
@@ -2962,7 +3030,8 @@ let cardPinned = false;
 let cardTimer: ReturnType<typeof setTimeout> | undefined;
 let cardHideTimer: ReturnType<typeof setTimeout> | undefined;
 /** a `status/decorations` snapshot has arrived: the ●/U/M sets mean something.
- *  The per-file editor never sends one — its cards show no state line */
+ *  A per-file editor gets one only while its document is the active configuration —
+ *  otherwise its cards show no state line */
 let genStatusKnown = false;
 
 /** what a box's card is ABOUT, in the host's terms: the id to request (the YAML
@@ -2974,7 +3043,7 @@ function cardSubject(nodeId: string): { request: string | null; stateId: string 
     return { request: `${state.tbFocus}:${nodeId}`, stateId: state.tbFocus, note: `part of agent ${state.tbFocus.slice("agent:".length)}` };
   }
   if (nodeId.startsWith("cov:")) {
-    return { request: nodeId, stateId: `agent:${nodeId.slice("cov:".length)}`, note: "the collector is emitted with its agent" };
+    return { request: nodeId, stateId: nodeId, note: "the collector is emitted with its agent" };
   }
   if (nodeId.startsWith("xsb:")) {
     return { request: nodeId, stateId: `sb:${nodeId.slice("xsb:".length)}` };
@@ -3002,7 +3071,7 @@ function closeCard(): void {
 }
 
 /** the generation state of an element, as the badges say it (docs/07 line 1);
- *  null when nothing is known — no snapshot yet (the per-file editor), or an
+ *  null when nothing is known — no snapshot (the per-file editor of another configuration), or an
  *  element the badges do not track: no line beats a line that lies */
 function genStateOf(id: string | null): { text: string; cls: string } | null {
   if (!genStatusKnown || !id) {
@@ -3015,7 +3084,7 @@ function genStateOf(id: string | null): { text: string; cls: string } | null {
     return { text: "U not generated — run Generate Testbench", cls: "missing" };
   }
   if (genStale.has(id)) {
-    return { text: "M modified — the config changed since Generate Testbench", cls: "stale" };
+    return { text: "M modified — Generate Testbench would change its files", cls: "stale" };
   }
   return { text: "✓ generated from this configuration", cls: "ok" };
 }
@@ -3104,7 +3173,8 @@ function renderCard(
   if (subject.note) {
     card.append(h("div", "gencard-note", subject.note));
   }
-  const st = genStateOf(subject.stateId);
+  // a block inside an agent has the state of its own files, not its agent's
+  const st = genStateOf(node.id.startsWith("u.") ? subject.request : subject.stateId);
   if (st) {
     card.append(h("div", `gencard-state ${st.cls}`, st.text));
   }
@@ -3146,22 +3216,42 @@ function renderCard(
   card.append(actions);
 }
 
-/** beside the box: to its right, or to its left when the window ends; kept on screen */
+/** beside the box, or under / over it: never on it (`placeCard`). A dwell with no
+ *  room at all shows nothing; a card asked for with `I` is shown over the box. */
 function positionCard(g: SVGGraphicsElement): void {
   if (!card) {
     return;
   }
-  const r = g.getBoundingClientRect();
-  const cw = card.offsetWidth || 320;
-  const ch = card.offsetHeight || 200;
-  let left = r.right + 8;
-  if (left + cw > window.innerWidth - 4) {
-    left = r.left - cw - 8; // to the left of the box when the window ends
+  const rect = (el: Element): Rect => {
+    const r = el.getBoundingClientRect();
+    return { x: r.left, y: r.top, w: r.width, h: r.height };
+  };
+  card.style.width = card.style.maxHeight = ""; // measured at its own size
+  const own = card.offsetWidth;
+  const win = { w: window.innerWidth, h: window.innerHeight };
+  const at = (): ReturnType<typeof placeCard> =>
+    placeCard(rect(g), nodeTools && rect(nodeTools), { w: own, h: card?.offsetHeight ?? 0 }, win);
+  let p = at();
+  if (p && p.width < own) {
+    card.style.width = `${p.width}px`; // narrower is taller
+    p = at();
   }
-  left = Math.max(4, Math.min(left, window.innerWidth - cw - 4)); // never off-screen
-  const top = Math.max(4, Math.min(r.top, window.innerHeight - ch - 4));
-  card.style.left = `${left}px`;
-  card.style.top = `${top}px`;
+  if (!p) {
+    if (!cardPinned) {
+      closeCard();
+      return;
+    }
+    const h0 = Math.min(card.offsetHeight, win.h - 8);
+    const b = rect(g);
+    p = {
+      left: Math.max(4, Math.min(b.x, win.w - own - 4)), width: own,
+      top: Math.max(4, Math.min(b.y, win.h - h0 - 4)), maxHeight: win.h - 8,
+    };
+  }
+  card.style.left = `${p.left}px`;
+  card.style.top = `${p.top}px`;
+  card.style.width = `${p.width}px`;
+  card.style.maxHeight = `${p.maxHeight}px`;
 }
 
 function scheduleCardHide(): void {
@@ -3407,7 +3497,7 @@ function cancelRename(): void {
 function startRename(nodeId: string): void {
   cancelRename();
   const node = currentTbScene?.nodes.find((n) => n.id === nodeId);
-  const target = node ? tbRenameTarget(node) : null;
+  const target = node ? renameTarget(state.config, node) : null;
   const title = canvas.querySelector<SVGGraphicsElement>(
     `.tbnode[data-id="${CSS.escape(nodeId)}"] .tb-name`
   );
@@ -4946,7 +5036,7 @@ function nodeToolsFor(id: string): NodeTool[] {
     return [];
   }
   // a composition's top wires no collector (the host would refuse it): the
-  // tool is not drawn there — the Properties panel says why
+  // tool is not drawn there — the Actions section says why
   const coverage = compositionForbids(state.config, "coverage") === null;
   const scoreboard = vipForbids(state.config, "analysis.scoreboards") === null;
   if (n.kind === "tbagent") {
@@ -5046,7 +5136,8 @@ function renderNodeTools(): void {
   positionNodeTools();
 }
 
-/** above the node's top-right corner; below it when there is no room above */
+/** above the node's top-right corner, below it when there is no room above; whole
+ *  inside the canvas (a box near the left edge is narrower than the strip) */
 function positionNodeTools(): void {
   if (!nodeTools) {
     return;
@@ -5060,8 +5151,10 @@ function positionNodeTools(): void {
   }
   const r = g.getBoundingClientRect();
   const cb = canvas.getBoundingClientRect();
+  nodeTools.hidden = cb.width === 0; // no diagram on screen (a capture of the panel alone)
   const top = r.top - 26 >= cb.top ? r.top - 26 : r.bottom + 4;
-  nodeTools.style.left = `${r.right}px`;
+  const w = nodeTools.offsetWidth;
+  nodeTools.style.left = `${Math.max(cb.left + 4, Math.min(r.right, cb.right - 4) - w)}px`;
   nodeTools.style.top = `${top}px`;
 }
 
@@ -6007,6 +6100,17 @@ function applyFilterEdges(): void {
     g.classList.toggle("f-hide", fx === "hide");
     g.classList.toggle("f-dim", fx === "dim");
   });
+  // a junction dot stays only while the wires still drawn branch there
+  canvas.querySelectorAll<SVGElement>(".junction[data-edges]").forEach((dot) => {
+    const wires = (JSON.parse(dot.dataset.edges ?? "[]") as string[])
+      .map((id) => currentWires?.geoms.get(id))
+      .filter((w) => w !== undefined);
+    const fx = wires.map((w) => (res ? edgeEffect(res, w.edge.source, w.edge.target) : null));
+    const left = forksOf(wires.filter((_, i) => fx[i] !== "hide"));
+    const at = left.some((f) => String(f.x) === dot.getAttribute("cx") && String(f.y) === dot.getAttribute("cy"));
+    dot.classList.toggle("f-hide", fx.includes("hide") && !at);
+    dot.classList.toggle("f-dim", fx.every((e) => e !== null));
+  });
 }
 
 /** applies the view's rules to what is drawn, and says so in the header */
@@ -6788,7 +6892,7 @@ function openFind(): void {
 // actions that are LEGAL right now, recent ones first (GLSP's command palette,
 // Figma's quick actions): the selected element's own actions (the context
 // menu's items, the "+" tools, the inline widgets' steps, the generation card),
-// the Properties panel's enabled buttons (rendered into a detached element so
+// the side bar's Actions list, the Properties panel's enabled buttons (rendered into a detached element so
 // the enabling rules stay in ONE place — the panel's), the applicable proposals
 // of the assistance strip, and the view/config commands. Every row runs exactly
 // what its surface would (the same host action, the same confirmations); the
@@ -6816,16 +6920,15 @@ function inspectorButtons(): { group: string; label: string; run: () => void }[]
     return [];
   }
   const out: { group: string; label: string; run: () => void }[] = [];
-  let group = "Actions";
-  root.querySelectorAll<HTMLElement>("h3, .sec-head, button.btn").forEach((el) => {
+  let group = "Properties";
+  root.querySelectorAll<HTMLElement>("h3, button.btn, button.act").forEach((el) => {
     if (el.tagName === "H3") {
       group = el.textContent?.trim() || group;
-    } else if (el.classList.contains("sec-head")) {
-      group = el.lastElementChild?.textContent?.trim() || group;
     } else if (!(el as HTMLButtonElement).disabled) {
-      const label = el.textContent?.trim();
+      // (a "+" or a "×" of the property tree says in words what it does)
+      const label = el.getAttribute("aria-label") ?? el.textContent?.trim();
       if (label) {
-        out.push({ group, label, run: () => el.click() });
+        out.push({ group: el.dataset.group || group, label, run: () => el.click() });
       }
     }
   });
@@ -6857,7 +6960,7 @@ function paletteItems(): PaletteItem[] {
       }
     }
     if (state.mode === "tb") {
-      // the "+" tools are NOT added: the panel's add buttons below carry the
+      // the "+" tools are NOT added: the Actions rows below carry the
       // same preselected actions ("Scoreboard from cmd") — one row per action
       const node = currentTbScene?.nodes.find((n) => n.id === selId);
       for (const w of node?.widgets ?? []) {
@@ -6948,6 +7051,16 @@ function paletteItems(): PaletteItem[] {
           );
         }
       }
+    }
+  }
+  // the side bar's Actions section: the rows that can be pressed now
+  const actions = actionList(actionInput());
+  for (const g of [...actions.gestures, ...(actions.openTb ? [actions.openTb] : [])]) {
+    add("Actions", g.label, () => doMove(g.move));
+  }
+  for (const r of [...actions.available, actions.remove, actions.generate]) {
+    if (r && !r.blocked) {
+      add("Actions", r.label, () => postAction(r.action, r.args));
     }
   }
   for (const b of inspectorButtons()) {
@@ -7288,7 +7401,7 @@ window.addEventListener("keydown", (e) => {
       state.selection.size === 1
         ? currentTbScene?.nodes.find((n) => state.selection.has(n.id))
         : undefined;
-    if (node && tbRenameTarget(node)) {
+    if (node && renameTarget(state.config, node)) {
       e.preventDefault();
       startRename(node.id);
     }
@@ -7299,7 +7412,7 @@ window.addEventListener("keydown", (e) => {
   // the TB view; RTL has no deletion (the nodes come from the design, not from the config)
   if ((key === "delete" || key === "backspace") && state.mode === "tb") {
     const node = currentTbScene?.nodes.find((n) => state.selection.has(n.id));
-    const target = node ? tbDeleteTarget(node) : null;
+    const target = node ? deleteTarget(state.config, node) : null;
     if (target) {
       e.preventDefault();
       postAction("deleteComponent", { kind: target.kind, name: target.name });
@@ -7634,7 +7747,7 @@ function rtlMenuItemsFor(t: Element): { items: CtxItem[]; selectId: string | nul
 }
 
 // Right-click on a component in the verification (TB) view: Open / Flip / Delete.
-// The actions are the SAME as in the inspector and on the Delete key — `tbDeleteTarget`
+// The actions are the SAME as in the inspector and on the Delete key — `deleteTarget`
 // remains the single source of id->name resolution, and the modal confirmation is the host's.
 canvas.addEventListener("contextmenu", (e) => {
   // docs/04 level 3 — a wire with a hand-placed route: back to automatic.
@@ -7737,10 +7850,10 @@ function tbMenuItems(id: string): CtxItem[] {
       });
     }
     items.push(...problemItems(id)); // docs/08 R3: the problems + repairs
-    if (tbRenameTarget(node)) {
+    if (renameTarget(state.config, node)) {
       items.push({ label: "Rename… (F2)", action: () => startRename(id) });
     }
-    const dt = tbDeleteTarget(node);
+    const dt = deleteTarget(state.config, node);
     if (dt) {
       items.push({
         label: dt.label,
@@ -7811,6 +7924,8 @@ window.addEventListener("blur", () => {
 // ------------------------------------------------------------- inspector
 
 const inspector = document.getElementById("inspector") as HTMLElement;
+/** the harness only, like `#inspector`: in VS Code it is a section of the side bar */
+const actionsPanel = document.getElementById("actions");
 
 function postAction(action: ActionKind, args: Record<string, unknown>): void {
   post({
@@ -8348,17 +8463,27 @@ async function renderTb(refit: boolean): Promise<void> {
   // foo` a string — and a throw here used to leave the previous diagram on
   // screen with no banner, gestures acting on boxes the file no longer has.
   // The host names the entry in `parseError` when it can; this is the wall for
-  // any shape it does not check.
+  // any shape it does not check. What CAN be read is still drawn: one broken
+  // section used to take the whole diagram away.
   let scene: ReturnType<typeof buildTbScene> = null;
   let unreadable = false;
+  let config = state.config;
+  const build = (focus: string): ReturnType<typeof buildTbScene> =>
+    buildTbScene(config, focus, state.configPath, state.resolved, childConfigs);
   try {
-    scene = buildTbScene(state.config, state.tbFocus, state.configPath, state.resolved, childConfigs);
+    try {
+      scene = build(state.tbFocus);
+    } catch {
+      unreadable = true;
+      config = readableConfig(state.config);
+      scene = build(state.tbFocus);
+    }
     if (!scene && state.tbFocus !== "") {
       // the focus level disappeared (config changed): it falls onto the root and
       // notifies the host, so that the reveal from the tree does not stay on the old level
       state.tbFocus = "";
       post({ v: 1, type: "tb/focus", focus: "", select: null });
-      scene = buildTbScene(state.config, "", state.configPath, state.resolved, childConfigs);
+      scene = build("");
     }
   } catch {
     scene = null;
@@ -8406,11 +8531,14 @@ async function renderTb(refit: boolean): Promise<void> {
     return;
   }
   renderTbHeader(scene);
-  if (configError) {
+  if (configError || unreadable) {
     // docs/08 R8 — the YAML is broken but part of it reads: the diagram shows
     // that part, and says it is not the whole file
     showBanner(
-      configErrorText("the diagram shows only what could be read."),
+      configError
+        ? configErrorText("the diagram shows only what could be read.")
+        : "The configuration has an entry the diagram cannot read (an empty " +
+            "list item?) — the diagram shows only what could be read.",
       [OPEN_AS_TEXT],
       true
     );
@@ -8472,6 +8600,9 @@ async function renderTb(refit: boolean): Promise<void> {
   if (gen !== renderGen) {
     return; // a newer render has started in the meantime
   }
+  const elkX = new Map(
+    [...layout.nodes, ...layout.boundary].map(([id, p]) => [id, p.x] as const)
+  );
   // the seeds are forced exactly (interactive ELK can move them slightly);
   // the ports are relative, so the anchors follow the forced position
   for (const [id, s] of seeds) {
@@ -8501,6 +8632,7 @@ async function renderTb(refit: boolean): Promise<void> {
   // its input port on the wire's end, the box to the right of it. Consumed
   // once; another level or a stale point (a question cancelled) expires it
   let dropped = false;
+  let droppedId: string | undefined;
   if (
     pendingDrop &&
     (pendingDrop.key !== key || Date.now() - pendingDrop.at > DROP_TTL)
@@ -8522,7 +8654,18 @@ async function renderTb(refit: boolean): Promise<void> {
       seeds.delete(fresh.node.id);
       pendingDrop = undefined;
       dropped = true;
+      droppedId = fresh.node.id;
     }
+  }
+  // on an arranged level ELK cannot make room for a new element: every other one
+  // is pinned, so it is placed among them here, never over one
+  if (seeds.size) {
+    placeNew(
+      layout,
+      scene.edges,
+      new Set([...seeds.keys(), ...(droppedId ? [droppedId] : [])]),
+      elkX
+    );
   }
   // D21: in an arranged view (has seeds), the elements WITHOUT a seed —
   // new from editing the config, left over from a partial sidecar — are

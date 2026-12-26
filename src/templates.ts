@@ -28,11 +28,10 @@ import {
   subenvName,
 } from "./compose";
 import {
-  CLOCK_QUALIFIER_RE,
   CLOCK_RE,
   DIR_SUFFIX_RE,
+  isClockPort,
   isResetPort,
-  RESET_RE,
   resetIsActiveLow,
   SV_IDENT_RE,
   SV_KEYWORDS,
@@ -98,16 +97,10 @@ export const configFileOf = (module: string): string => `${module}.quickuvm.yaml
 
 // ------------------------------------------------------------ shared pieces
 
-const oneBitIn = (p: Port): boolean => p.dir === "in" && p.width === 1;
 /** a reset by name (`isResetPort`, shared with the overlay) */
 export const isResetPin = (p: Port): boolean => isResetPort(p);
-/** a clock by name — not a reset, and not a clock's enable / gate / select
- *  (`clk_en_i` is a data pin; `CLOCK_QUALIFIER_RE`) */
-export const isClockPin = (p: Port): boolean =>
-  oneBitIn(p) &&
-  CLOCK_RE.test(p.name) &&
-  !RESET_RE.test(p.name) &&
-  !CLOCK_QUALIFIER_RE.test(p.name);
+/** a clock by name (`isClockPort`, shared with the clock-port check) */
+export const isClockPin = (p: Port): boolean => isClockPort(p);
 
 /** a port an agent can carry as it is: sized, not `ref`, not an unpacked array
  *  (the interactive flow ASKS about those; a template does not guess) */

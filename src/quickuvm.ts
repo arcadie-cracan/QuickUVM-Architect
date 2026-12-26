@@ -1467,6 +1467,33 @@ export function unlistedDutClock(
   return listed.length && !listed.includes(port) ? { port, listed } : null;
 }
 
+/**
+ * The DUT ports quick-uvm connects the clocks to — its own `dut_clock_ports`
+ * (1.9.0): under a LIST a port of each domain's name; for a single clock
+ * `dut.clock`, which next to a LIST of resets gives way to the clock's `name`
+ * while it is the default. None on a combinational DUT, unless the DUT drives
+ * one of the clocks; none where there is no DUT to connect (a VIP, a selftest, a
+ * composition's top, whose blocks have their own).
+ */
+export function dutClockPorts(config: QuvmConfig | null | undefined): string[] {
+  const dut = config?.dut as { clock?: unknown; combinational?: unknown } | null | undefined;
+  if (!config || !dut || typeof dut !== "object" || (config.kind ?? "bench") !== "bench" || isComposition(config)) {
+    return [];
+  }
+  const list = Array.isArray(config.clock);
+  const clocks = mappings<{ name?: unknown; source?: unknown }>(list ? config.clock : [config.clock]);
+  if (yes(dut.combinational) && !clocks.some((c) => c.source === "dut")) {
+    return [];
+  }
+  const text = (v: unknown): v is string => typeof v === "string" && v !== "";
+  if (list && clocks.length) {
+    return clocks.map((c) => c.name).filter(text);
+  }
+  const port = text(dut.clock) ? dut.clock : "clk";
+  const name = clocks[0]?.name;
+  return [port === "clk" && Array.isArray(config.reset) && config.reset.length && text(name) ? name : port];
+}
+
 /** the reset a subsystem top generates for its boundary agents (quick-uvm
  *  1.8.0, QuickUVM#145: `ProjectConfig.BOUNDARY_RESET`) */
 export const BOUNDARY_RESET = "rst_n";
@@ -2207,4 +2234,121 @@ export function scoreboardNodeIds(config: QuvmConfig): (ScoreboardNode | null)[]
     usedSb.add(id);
     return { id, cross: false };
   });
+}
+
+/**
+ * What in the configuration names the port `port` of `agent`, as the user reads it
+ * (docs/09): while there is any, the port cannot be deleted — quick-uvm refuses a
+ * key that names a port the agent does not have. Nothing is cascaded: what a
+ * constraint or a match key should say without the port is the user's to decide.
+ */
+export function portUsers(config: QuvmConfig | undefined, agent: string, port: string): string[] {
+  const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+  const obj = (v: unknown): Record<string, unknown> =>
+    v && typeof v === "object" ? (v as Record<string, unknown>) : {};
+  const word = new RegExp(`(?<![A-Za-z0-9_$])${port.replace(/\$/g, "\\$&")}(?![A-Za-z0-9_$])`);
+  const names = (v: unknown): boolean =>
+    typeof v === "string"
+      ? word.test(v)
+      : v !== null && typeof v === "object"
+        ? Object.entries(v).some(([k, x]) => (!Array.isArray(v) && word.test(k)) || names(x))
+        : false;
+  const users: string[] = [];
+  const add = (text: string): void => {
+    if (!users.includes(text)) {
+      users.push(text);
+    }
+  };
+  const a = obj(list(config?.agents).find((x) => obj(x).name === agent));
+  for (const [key, v] of Object.entries(a)) {
+    if (["name", "interface", "sequence_item", "from_vip", "clock", "reset"].includes(key)) {
+      continue; // names of other things
+    }
+    if (key === "ports") {
+      for (const p of Object.values(obj(v)).flatMap(list).map(obj)) {
+        const { name, ...rest } = p;
+        if (name !== port && names({ constraint: rest.constraint })) {
+          add(`the constraint of ${String(name)}`);
+        }
+      }
+    } else if (key === "sequences") {
+      for (const s of list(v).map(obj)) {
+        if (s.field === port) {
+          add(`the sequence ${String(s.name)}`);
+        }
+      }
+    } else if (names(v)) {
+      add(`\`${key}\` of the agent`);
+    }
+  }
+  const analysis = obj(config?.analysis);
+  for (const s of list(analysis.scoreboards).map(obj)) {
+    if (
+      ((s.source === agent || s.monitor === agent) && s.match_key === port) ||
+      (s.source === agent && obj(s.window).boundary === port)
+    ) {
+      add(`the scoreboard ${String(s.name ?? "sbd")}`);
+    }
+  }
+  for (const c of list(analysis.coverage).map(obj)) {
+    if (c.agent === agent && list(c.coverpoints).some((p) => obj(p).field === port)) {
+      add(`a coverpoint of ${agent}_cov`);
+    }
+  }
+  if (names(list(config?.connections).flatMap((c) => Object.values(obj(c))).filter((e) => e === `${agent}.${port}`))) {
+    add("a connection");
+  }
+  return users;
+}
+
+/**
+ * What the diagram can draw of a configuration that has a SHAPE no reader can
+ * walk (docs/08 R8) — `subenvs: 5`, a bare `-` under `agents:`, `inputs: 5` in
+ * an agent: a section that must be a list and is not one is left out, and so is
+ * an entry that is not a mapping. Everything else is the configuration's own,
+ * untouched. The scene builder throws on the shapes this removes, and one of
+ * them in one section used to clear the whole diagram while the banner's other
+ * half ("only what could be read") was never reached.
+ */
+export function readableConfig(config: QuvmConfig): QuvmConfig {
+  type Obj = Record<string, unknown>;
+  const isObj = (v: unknown): v is Obj => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+  const entries = (o: Obj, key: string, each: (e: Obj) => Obj = (e) => e): Obj => {
+    if (o[key] === undefined || o[key] === null) {
+      return o;
+    }
+    const { [key]: value, ...rest } = o;
+    return Array.isArray(value) ? { ...o, [key]: value.filter(isObj).map(each) } : rest;
+  };
+  /** a key that must be a mapping: left out when it is something else */
+  const mapping = (o: Obj, key: string, each: (e: Obj) => Obj = (e) => e): Obj => {
+    if (o[key] === undefined || o[key] === null) {
+      return o;
+    }
+    const { [key]: value, ...rest } = o;
+    return isObj(value) ? { ...o, [key]: each(value) } : rest;
+  };
+  let c: Obj = isObj(config) ? (config as Obj) : {};
+  for (const key of ["project", "dut"]) {
+    c = mapping(c, key);
+  }
+  c = entries(c, "agents", (a) =>
+    entries(
+      mapping(a, "ports", (p) => ["inputs", "outputs", "inouts"].reduce((o, k) => entries(o, k), p)),
+      "sequences"
+    )
+  );
+  c = entries(c, "virtual_sequences", (v) => entries(v, "body"));
+  for (const key of ["subenvs", "connections", "probes", "tests"]) {
+    c = entries(c, key);
+  }
+  // `analysis` itself is kept whatever it is: absent and present are two
+  // different benches (the implicit mode), and the scene reads it by that
+  if (isObj(c.analysis)) {
+    c = mapping(c, "analysis", (a) => {
+      const { coverage, ...rest } = a;
+      return entries(coverage === undefined || Array.isArray(coverage) ? a : rest, "scoreboards");
+    });
+  }
+  return c as QuvmConfig;
 }

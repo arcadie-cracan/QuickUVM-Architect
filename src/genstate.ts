@@ -10,6 +10,7 @@
 // `<dut>_scoreboard.svh`). We never re-derive the element->file map from filenames.
 
 import type { QuvmConfig } from "./quickuvm";
+import { sequencesOf } from "./sequences";
 
 export interface ManifestFile {
   file: string;
@@ -38,8 +39,8 @@ export interface Manifest {
  *   - `vseq:<name>`       -> `vsqr`           (all vseqs share the one vsqr node)
  *   - `aggregate` / `test:` / `register_model` / `vip` -> null
  *     (whole-config files, or elements with no dedicated TB node yet)
- * `cov:<agent>` is deliberately not mapped: `<agent>_cov.svh` is emitted
- * unconditionally and lives under `agent:<name>`, so it is a weak proxy (docs/07).
+ * No owner maps to `cov:<agent>`: `<agent>_cov.svh` is emitted with the agent and
+ * listed under it. `classify` reads the collector's own state off that one file.
  */
 export function ownerToNodeId(owner: string): string | null {
   if (owner.startsWith("agent:")) return owner;
@@ -61,34 +62,43 @@ export interface ElementStates {
   /** on disk, but with no generated file behind it. Badge U — git's "untracked":
    *  it exists, and the tool has no record of it. */
   missing: Set<string>;
-  /** generated from an OLDER version of the config — the code is behind what the
-   *  config now says. Badge M, git's "modified". */
+  /** a generation would change its files: the code is behind what the config now
+   *  says (or a generated part was edited by hand). Badge M, git's "modified". */
   stale: Set<string>;
 }
 
 /**
  * Classify each decoratable element as `missing` (some owned file absent),
- * `stale` (all present, but generated from a different config content) or
+ * `stale` (all present, but a generation would change one) or
  * up-to-date (in neither set). Missing wins when several owners collapse onto one
  * node (vseq → vsqr).
  *
  * `declared` lists the OWNERS the in-memory config declares (see `declaredElements`).
- * `present` is the set of filenames that exist in the output dir. `generatedHash`
- * maps an element id to the config HASH it was last generated from (recorded by the
- * extension when it generates); `configHash` is the config's current hash.
+ * `present` is the set of filenames that exist in the output dir. `changed` is what
+ * the GENERATOR says a run would change there (`changedFiles`, from `quick-uvm
+ * status`): the files on disk against the files of the saved configuration. Until
+ * Dec 2026 the extension remembered the configuration's hash at each of its own
+ * generations instead, and an element with no record was silently not `stale` — a
+ * bench generated in a terminal, on another computer or before the record existed
+ * never got a badge, and nothing said why (the validation: four rounds of "I
+ * changed it, I saved it, no badge"). It also marked every element for any edit;
+ * this marks the ones whose files change.
  *
- * Staleness is content-based ON PURPOSE. File mtimes cannot express it: quick-uvm
- * deliberately does NOT rewrite a file whose content is unchanged (that is what keeps
- * downstream builds from recompiling), so after a regeneration the mtimes of unchanged
- * files stay old — an mtime heuristic would latch "stale" forever. An element with no
- * recorded hash is NOT claimed stale (we cannot know), so the badge never lies.
+ * The files no box owns (packages, filelists, tests, tb_top) are the ENVIRONMENT's:
+ * the id `env`, so an edit of a test alone is not without a trace.
+ *
+ * The blocks INSIDE an agent (`agent:x:u.driver`) and its collector have the state of
+ * their own files: an edited sequence marks the sequencer it runs on, not the driver
+ * and the monitor (the validation asked why). `sequences` are the library sequences'
+ * `<agent>/<name>` (`librarySequenceKeys`). What belongs to no block — the interface,
+ * the item, the agent class — marks the agent alone.
  */
 export function classify(
   manifest: Manifest,
   present: ReadonlySet<string>,
-  generatedHash: ReadonlyMap<string, string>,
-  configHash: string,
-  declared: readonly string[] = []
+  changed: ReadonlySet<string>,
+  declared: readonly string[] = [],
+  sequences: ReadonlySet<string> = new Set()
 ): ElementStates {
   const unsaved = new Set<string>();
   const missing = new Set<string>();
@@ -99,15 +109,21 @@ export function classify(
   const knownOwners = new Set<string>();
   for (const el of manifest.elements) {
     const nodeId = ownerToNodeId(el.owner);
-    if (nodeId === null) continue;
-    knownOwners.add(el.owner);
     const files = el.files.map((f) => f.file);
+    if (nodeId === null) {
+      // nothing generated at all is every element's own `missing`; a file short in
+      // a bench that exists is one the next run adds
+      if (present.size && files.some((f) => !present.has(f) || changed.has(f))) {
+        stale.add("env");
+      }
+      continue;
+    }
+    knownOwners.add(el.owner);
     if (files.some((f) => !present.has(f))) {
       missing.add(nodeId);
       continue;
     }
-    const was = generatedHash.get(nodeId);
-    if (was !== undefined && was !== configHash) {
+    if (files.some((f) => changed.has(f))) {
       stale.add(nodeId);
     }
   }
@@ -122,6 +138,26 @@ export function classify(
       unsaved.add(nodeId);
     }
   }
+  for (const el of manifest.elements) {
+    if (!el.owner.startsWith("agent:")) continue;
+    const name = el.owner.slice("agent:".length);
+    for (const { file } of el.files) {
+      const part = agentPart(name, file, sequences);
+      if (part && !present.has(file)) {
+        missing.add(part);
+      } else if (part && changed.has(file)) {
+        stale.add(part);
+      }
+    }
+  }
+  for (const id of [...unsaved]) {
+    if (id.startsWith("agent:")) {
+      unsaved.add(`cov:${id.slice("agent:".length)}`);
+      for (const unit of ["sequencer", "driver", "monitor"]) {
+        unsaved.add(`${id}:u.${unit}`);
+      }
+    }
+  }
   // precedence, most urgent first: unsaved > missing > stale. They collapse onto one
   // node (all vseqs share `vsqr`), so a node in two sets shows the more urgent one.
   for (const id of unsaved) {
@@ -132,6 +168,85 @@ export function classify(
     stale.delete(id);
   }
   return { unsaved, missing, stale };
+}
+
+/** the diagram's block that one of an agent's files is about; null = the whole agent */
+function agentPart(agent: string, file: string, sequences: ReadonlySet<string>): string | null {
+  const stem = file.replace(/^.*[\\/]/, "").replace(/\.svh$/, "");
+  if (stem === `${agent}_cov`) {
+    return `cov:${agent}`;
+  }
+  if (stem === `${agent}_driver` || stem === `${agent}_monitor`) {
+    return `agent:${agent}:u.${stem.slice(agent.length + 1)}`;
+  }
+  return stem === `${agent}_sequencer` || stem === `${agent}_seq` || sequences.has(`${agent}/${stem}`)
+    ? `agent:${agent}:u.sequencer`
+    : null;
+}
+
+/** `<agent>/<sequence>` for every library sequence (for `classify`) */
+export function librarySequenceKeys(cfg: QuvmConfig): Set<string> {
+  const agents: unknown = cfg.agents;
+  return new Set(
+    (Array.isArray(agents) ? agents : []).flatMap((a: { name?: unknown } | null) =>
+      sequencesOf(a).map((s) => `${String(a?.name)}/${String(s.name)}`)
+    )
+  );
+}
+
+/**
+ * The files `quick-uvm status` says the next generation would CHANGE. Its output is
+ * a file name indented by two spaces, then one `- note` per finding. What the user
+ * wrote in a marked section is reported too and is NOT a difference to act on — the
+ * next run keeps it — and neither is the user's own design in the stub's place.
+ */
+export function changedFiles(statusOutput: string): Set<string> {
+  const out = new Set<string>();
+  let file: string | null = null;
+  for (const line of statusOutput.split(/\r?\n/)) {
+    const note = /^\s+- (.*)$/.exec(line);
+    if (!note) {
+      file = /^ {2}(\S.*)$/.exec(line)?.[1].trim() ?? null;
+    } else if (
+      file &&
+      /regen will overwrite|regen will refresh|content has changed since|will be LOST/.test(note[1])
+    ) {
+      out.add(file);
+    }
+  }
+  return out;
+}
+
+export type GenKind = "unsaved" | "missing" | "stale";
+
+/**
+ * What a BOX of the verification diagram shows of these states, on whichever level
+ * it is drawn. The states are kept per element (`agent:x`, `sb:x`, …), and only the
+ * Env level draws those elements themselves: the level above has one box for all of
+ * them, the level below the parts of one. Without this the two were bare, and a
+ * click on an agent in Verification Hierarchy — which opens its inside — took the
+ * user from the badge to a level where there was none (validation, Dec 2026).
+ * `subject` = whose state it is: the element's id, or `env` for the most urgent one
+ * in the environment; null = nothing to show.
+ */
+export function boxGenState(
+  boxId: string,
+  focus: string,
+  states: { [K in GenKind]: ReadonlySet<string> }
+): { kind: GenKind; subject: string } | null {
+  const kinds: GenKind[] = ["unsaved", "missing", "stale"]; // most urgent first
+  if (boxId === "env") {
+    const kind = kinds.find((k) => states[k].size > 0);
+    return kind ? { kind, subject: "env" } : null;
+  }
+  const subject =
+    boxId.startsWith("u.") && focus.startsWith("agent:")
+      ? `${focus}:${boxId}`
+      : boxId.startsWith("xsb:")
+        ? `sb:${boxId.slice("xsb:".length)}`
+        : boxId;
+  const kind = kinds.find((k) => states[k].has(subject));
+  return kind ? { kind, subject } : null;
 }
 
 /**

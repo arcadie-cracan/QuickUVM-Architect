@@ -25,11 +25,12 @@
 //   generator would refuse is a problem to see, not to hide), in bold when its
 //   value differs from the generator's default, with a reset that deletes the key;
 //   the relevant rows the YAML does not declare come next ("Common") with the
-//   default as a dimmed placeholder, never written; the rare ones last ("All").
+//   default as a dimmed placeholder, never written; the rare ones last (the panel
+//   offers them in "+ add property…", docs/09).
 //   Android's Declared / Common / All attributes, Qt's bold-and-reset.
 
 import type { ModuleDef } from "./model";
-import type { QuvmAgent, QuvmConfig, QuvmPort, QuvmScoreboard } from "./quickuvm";
+import type { QuvmAgent, QuvmConfig, QuvmPort, QuvmScoreboard, QuvmSequence } from "./quickuvm";
 
 /**
  * The pin identities the inspector reasons about: a name and whether it is an
@@ -524,3 +525,45 @@ export function rtlActionTarget(
   }
   return viewId;
 }
+
+/** what a folded entry of a list says about itself (docs/09): what it IS, then only
+ *  what differs from the ordinary */
+export function portSummary(kind: "in" | "out" | "inout", p: QuvmPort): string {
+  const r = p as { constraint?: unknown; enum?: unknown; open_drain?: unknown; pullup?: unknown };
+  const bits = p.packed_dims
+    ? "packed"
+    : p.struct
+      ? "struct"
+      : p.type
+        ? String(p.type)
+        : p.width_param
+          ? `${p.width_param} bits`
+          : `${p.width ?? 1} bit${(p.width ?? 1) === 1 ? "" : "s"}`;
+  return [
+    kind,
+    bits,
+    r.enum && "enum",
+    r.constraint && "constraint",
+    kind !== "out" && p.randomize === false && "not random",
+    r.open_drain && "open drain",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+export function sequenceSummary(s: QuvmSequence): string {
+  const kind = s.kind ?? "random";
+  const n = kind === "nested" ? (Array.isArray(s.steps) ? s.steps.length : 0) : (s.count ?? 100);
+  const what = kind === "nested" ? "step" : "item";
+  return [kind, kind === "incrementing" && s.field, `${n} ${what}${n === 1 ? "" : "s"}`]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/** the rare settings of `register_model:`; the panel has a row of its own for the rest */
+export const REGISTER_MODEL_SPEC: FieldSpec = {
+  rows: ["adapter", "map", "use_predictor", "reg_test"],
+  defaults: { adapter: "reg_adapter", map: "default_map", use_predictor: true, reg_test: true },
+  required: [],
+  elsewhere: ["package", "block", "bus_agent", "backdoor_root", "csr_tests", "coverage", "reg_test_door"],
+};

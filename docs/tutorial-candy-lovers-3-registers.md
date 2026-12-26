@@ -98,9 +98,9 @@ imports `uvm_pkg` — and must not be parsed as part of the design.
 
 ## 2. Publish accesses, not clocks
 
-Press **"Open verification view"**, double-click **Env**, select the agent
-**bus**. In **Agent properties** open the group **All** (the keys used less
-often) and, in the list **Emit when** — it offers the agent's one-bit ports —
+In Actions, press **"Open verification view"**; double-click **Env**, select the agent
+**bus**. In Properties, choose **Emit when** in **"+ add property…"** (the keys used less
+often) and, in its list — it offers the agent's one-bit ports —
 choose **`req`**.
 
 <!-- listing: agent -->
@@ -134,10 +134,10 @@ see an "access" on idle clocks too. With it, `bus_monitor.svh` publishes
 *Original: post 9.*
 
 Click an empty spot of the canvas: with nothing selected, Properties shows the
-bench, at any level of the verification view. Under **Bench:
-jelly_bean_reg_taster**, the section
-**Register model** says "no register model (RAL)" (RAL: UVM's register
-abstraction layer). Press **"Add register model…"**:
+bench, at any level of the verification view (its header says
+**jelly_bean_reg_taster**, **Testbench**). The line
+**Register model** (UVM's register abstraction layer, RAL) says "none". Press
+its **+**:
 
 1. RAL package → **`taster_reg_pkg`**
 2. `uvm_reg_block` class → **`taster_reg_block`** (the row **Reg block**
@@ -153,7 +153,7 @@ register_model:
   bus_agent: bus
 ```
 
-![The Register model section after the gesture: the package, the block and the bus agent, with the rows for the built-in register tests, register coverage and the back door.](tutorial-shots/candy/3-03-register-model.png)
+![The register model after the gesture: the package, the block and the bus agent, with the rows for the built-in register tests, register coverage and the back door.](tutorial-shots/candy/3-03-register-model.png)
 
 Those two names are a promise: a package called `taster_reg_pkg` with a class
 `taster_reg_block` will be compiled with the bench. It exists —
@@ -183,7 +183,7 @@ door** (the original's posts 24, 29 and 30).
 
 ## 4. The scoreboard
 
-At the **Env** level, **"Scoreboard"** → name **`taste_sb`**. As in part 1, the
+At the **Env** level, **"Add scoreboard"** → name **`taste_sb`**. As in part 1, the
 gesture also declares the coverage collector QuickUVM had inferred on `bus` (and
 the strip that offers to "Write analysis" is left alone).
 
@@ -207,7 +207,7 @@ makes.
 
 ## 5. A test for the register sequence
 
-Nothing selected → open the section **Tests** → **"Add test…"** → **`recipe_reg_test`**.
+Nothing selected → the **+** of **Tests** → **`recipe_reg_test`**.
 
 <!-- listing: final -->
 ```yaml

@@ -20,7 +20,7 @@ with a reset on a composition) and the manifests of D2.1. 1.9.0 refuses what
 (the row of a test that runs a library sequence is closed), the version lines and
 part D's older generator (D5 installs 1.8.0 aside now); the benches of these
 steps generate byte for byte what 1.8.0 wrote.
-None of it was re-run in VS Code. What
+What
 the pull requests asked to check and no longer exists is left out: the check
 of what a regeneration leaves behind (removed with D29), the
 `boundary-clock-undriven` error (D29), the composition walls of what 1.3.0 left
@@ -28,8 +28,31 @@ out (D29), and the `constraint-semicolon` and `sb-source-not-first` findings
 with their repairs (D31). Where a step checks that one of them is gone, it says
 so.
 
+**Walked in a real window, 24–26 Dec 2026.** A script drove VS Code (the server
+build, in a browser, with real mouse and key events) through the steps of
+A2.7 to part D on copies of the example projects, with quick-uvm 1.9.0, and
+compared what the window showed with the texts below: they match, except where
+a step was corrected here. A1 to A2.6 were walked by hand in the same build. Not walked: A3.2 (optional), and anything only a
+person can judge — whether a text is clear, whether a gesture is comfortable.
+A desktop VS Code window was not used. In D5 quick-uvm 1.8.0 was installed
+from the local clone's tag, not over the network. The walk found, and this
+branch fixed:
+
+- one broken section (`subenvs: 5`) cleared the whole verification diagram
+  under a banner that promised "what could be read" (A2.14);
+- a module's `localparam`s were listed as an instance's parameters, and "Create
+  subenv" would have written an integer one as `params:` (B4.2);
+- a flipped boundary flag could not be dragged by its middle: its own wire ran
+  over it and took the press (C4.2);
+- *Verification Hierarchy* had no DUT row on a subsystem with agents of its
+  own, although the diagram draws the DUT there;
+- on a first start the Signals section took most of the side bar and left
+  Properties a strip; a control reached with Tab could stay under the panel's
+  sticky header; the note under a replica count gave one reason for every
+  refusal.
+
 **How to read it.** Every step says what to do and what to expect. The
-expected texts were *computed*, not observed in VS Code: the messages are
+expected texts were *computed* before the walk: the messages are
 quoted from the source (`vscode.l10n.t` strings, the status texts, the panel's
 notes) with the fixture's names filled in; what a gesture writes comes from
 running the pure modules (`src/yamlops.ts`, `src/configcheck.ts`, …) on the
@@ -111,7 +134,7 @@ decision D28, the walls and findings around it) and what #104 changed (quick-uvm
 1.6.0 became the minimum: the `constraint-semicolon` and `sb-source-not-first`
 findings are gone; the C predictor's 64-bit limit is read on the scoreboard's
 SOURCE agent; names that differ only by letter case are an error everywhere).
-None of it has been walked in a VS Code window.
+It was walked with the rest (see the top).
 
 The steps follow the tutorials (`docs/tutorial-candy-lovers-1-taster.md`, `-2-`,
 `-3-`) and only add what to check; "Part 1, step 3" means that step of that
@@ -138,7 +161,7 @@ Launch **"Run the extension (candy 1: jelly_bean_taster) ->
 docs/tutorial-candy-lovers-1-taster.md"**. Walk part 1, steps 1–3 first (DUT,
 agent `jb`, the enumerations and constraints).
 
-- [ ] **A1.1 The Constraint field drops the closing `;`.** In part 1, step 3
+- [x] **A1.1 The Constraint field drops the closing `;`.** In part 1, step 3
   (item 2), type the `flavor` constraint as `flavor != NO_FLAVOR;` (with a
   semicolon) and press Enter. Expect the field to show `flavor != NO_FLAVOR`
   and the YAML `constraint: flavor != NO_FLAVOR`, exactly as in the step's
@@ -147,13 +170,13 @@ agent `jb`, the enumerations and constraints).
   tooltip reads "A constraint expression on this field. No closing semicolon is
   needed: the generator ends the statement, and the field drops one that adds
   nothing."
-- [ ] **A1.2 …but keeps the `;` a constraint set needs** (#104). Under `sour
-  (in)` → **All** → Constraint, type `sour -> {sugar_free};`. Expect the field
+- [x] **A1.2 …but keeps the `;` a constraint set needs** (#104). Under `sour
+  (in)` → **+ add property…** → Constraint, type `sour -> {sugar_free};`. Expect the field
   to keep the text **with** its `;`, and the YAML to read
   `- { name: sour, constraint: "sour -> {sugar_free};" }`. Then press the
   row's ⟲: the key goes and the file is the step-3 text again (the `item`
   listing has no constraint on `sour`).
-- [ ] **A1.3 The name box of "Add sequence…"** (part 1, step 4.1). Expect an
+- [x] **A1.3 The name box of a new sequence** (part 1, step 4.1). Expect an
   input box titled **"New sequence of agent jb"**, prefilled `jb_burst`. Type
   each name below and read the validation line (nothing is accepted):
   - `jb_driver` → `"jb_driver" is a class QuickUVM generates for agent "jb"`
@@ -166,7 +189,7 @@ agent `jb`, the enumerations and constraints).
     SystemVerilog identifier`
 
   Then type `one_bean`.
-- [ ] **A1.4 Kind and count.** A QuickPick titled **"Sequence one_bean: kind"**
+- [x] **A1.4 Kind and count.** A QuickPick titled **"Sequence one_bean: kind"**
   lists six entries, each with a detail line: Random ("N randomized items —
   complete as generated"), Incrementing ("steps one plain field 0, 1, 2, … —
   complete as generated"), Directed ("a skeleton: you write its body in the
@@ -176,29 +199,29 @@ agent `jb`, the enumerations and constraints).
   sequences, started in order"). Pick Random: an input box **"Sequence
   one_bean: number of items"** prefilled `100`. Type `0` → "an integer >= 1";
   type `1`. YAML: `- { name: one_bean, count: 1 }`.
-- [ ] **A1.5 The second sequence.** Step 4.2 (`same_flavor_run`, Directed, 4).
+- [x] **A1.5 The second sequence.** Step 4.2 (`same_flavor_run`, Directed, 4).
   In the name box, `one_bean` and `One_Bean` are both refused with `agent "jb"
   already has a sequence "one_bean" — every sequence is a class of its own,
   whatever agent runs it`. In Properties the new entry shows Kind "Directed
   (you write the body)" and the note `a skeleton — its body is yours to write,
   in same_flavor_run.svh (the "body" section)`.
-- [ ] **A1.6 The nested sequence.** Step 4.3 (`gift_box`, Nested). No count is
+- [x] **A1.6 The nested sequence.** Step 4.3 (`gift_box`, Nested). No count is
   asked. A multi-select QuickPick titled **"Sequence gift_box: the sequences it
-  starts, in this order"** with the placeholder "to start one twice, or in
-  another order, edit Steps in the Properties panel afterwards" lists
+  starts, in this order"** with the placeholder "to repeat or
+  reorder: edit Steps in Properties afterwards" lists
   `one_bean` and `same_flavor_run`, both ticked. Untick `one_bean`, confirm;
-  then step 4.4 (the Steps field). The `sequences` listing of step 4 matches,
+  then step 4.4 (the Steps list). The `sequences` listing of step 4 matches,
   and the section header reads **Sequences (3)**, with the line
   `jb_seq — the default sequence, always generated` above the entries.
-- [ ] **A1.7 A kind change that is cancelled.** On `one_bean`, set Kind to
+- [x] **A1.7 A kind change that is cancelled.** On `one_bean`, set Kind to
   "Incrementing (steps one field)". A QuickPick **"Sequence one_bean: the field
   it steps"** offers `sugar_free` and `sour` (the ports with an enum or a
   constraint are not offered). Press Escape: nothing is written and the Kind
   select shows **Random** again. In `one_bean`'s Items field type `0` and leave
   the field: nothing is written and the field shows `1` again.
-- [ ] **A1.8 Steps 5–7**, as written (scoreboard, coverage model, `gift_box_test`
+- [x] **A1.8 Steps 5–7**, as written (scoreboard, coverage model, `gift_box_test`
   with Sequence `jb.gift_box`). The `final` listing of step 7 matches.
-- [ ] **A1.9 The Items notes** (Tests section, nothing selected). Under
+- [x] **A1.9 The Items notes** (Tests section, nothing selected). Under
   `jelly_bean_taster_test`: Items empty with placeholder `100`, and **no**
   note (since quick-uvm 1.7.0 each test's count is its own). Under
   `gift_box_test`: Items empty, **greyed out**, with **no** placeholder, the note
@@ -213,13 +236,13 @@ agent `jb`, the enumerations and constraints).
     num_items from "gift_box_test""). Clear the field: the key is gone, the row is closed again.
   - type `20` in `jelly_bean_taster_test`'s Items → still no note under it,
     and `gift_box_test`'s note does not change. Clear it again.
-- [ ] **A1.10 Removing a sequence asks, and names the cascade.** "Delete
+- [x] **A1.10 Removing a sequence asks, and names the cascade.** "Delete
   sequence same_flavor_run". A modal asks "Remove the sequence same_flavor_run
   of agent jb?" with the detail lines "Nested sequences left without a step,
   removed too: gift_box.", "Tests that go back to the default sequence:
   gift_box_test." and "Changes: jelly_bean_taster.quickuvm.yaml (+31 -33)", and
   the buttons **Remove** and **Preview changes**. Cancel: nothing is written.
-- [ ] **A1.11 A gesture elsewhere that breaks a test's sequence**
+- [x] **A1.11 A gesture elsewhere that breaks a test's sequence**
   (`sequence-unusable`). On the agent `jb`, set Role to "Passive (monitors
   only)". Expect an error in Problems: `Test "gift_box_test" runs sequence
   "gift_box" of agent "jb": a passive agent builds no sequencer — quick-uvm
@@ -229,7 +252,7 @@ agent `jb`, the enumerations and constraints).
   "gift_box_test"**; the Sequences section shows "a passive agent builds no
   sequencer — nothing can run these". Undo the Role change (Ctrl+Z in the
   YAML): the error goes.
-- [ ] **A1.12 A hand-typed constraint `;` is no longer reported** (#104, D31).
+- [x] **A1.12 A hand-typed constraint `;` is no longer reported** (#104, D31).
   In the YAML text, change `constraint: flavor != NO_FLAVOR` to
   `constraint: flavor != NO_FLAVOR;`. Expect **nothing** in Problems for the
   file and no badge on `jb` or on the `flavor` pin (the `constraint-semicolon`
@@ -238,7 +261,7 @@ agent `jb`, the enumerations and constraints).
   succeeds ("QuickUVM Architect: testbench generated in
   …\examples-candy\taster\tb."; the output channel ends with `27 created, 0
   updated, 0 unchanged.`). Remove the `;` again.
-- [ ] **A1.13 A test named like a sequence, letter case apart.** Tests → "Add
+- [x] **A1.13 A test named like a sequence, letter case apart.** Tests → "Add
   test…" (input box "New test", prefilled `jelly_bean_taster_test`): `one_bean`
   is refused with "a sequence has this name — a test and a sequence are both
   classes". Now type `One_Bean`: refused with the same message — the two names
@@ -247,7 +270,7 @@ agent `jb`, the enumerations and constraints).
   'One_Bean.svh' …"). (Until the fix of Dec 2026 `One_Bean` was accepted and
   the generation refused — write down
   whether you consider it a finding.) Delete the test `One_Bean`.
-- [ ] **A1.14 "Design" returns to "ports only"** (#88 item 6). In Design
+- [x] **A1.14 "Design" returns to "ports only"** (#88 item 6). In Design
   Hierarchy click the name **`jelly_bean_taster`** (under "top module"): the
   header ends with "· ports only — internal functionality is not
   represented", and the ports are flags around an empty interior. (a) Press the
@@ -256,7 +279,7 @@ agent `jb`, the enumerations and constraints).
   `jb`), then **Design** in the diagram's header: again "ports only". (c)
   Control: from "top module" (the symbol), Testbench → Design returns to the
   symbol.
-- [ ] **A1.15 Step 10, and the 64-bit wall on the source agent.** Set
+- [x] **A1.15 Step 10, and the 64-bit wall on the source agent.** Set
   `taste_sb`'s Predictor to "C (DPI bridge)" (step 10's listing matches). Then
   `jb` → Ports → `flavor (in)` → Width: type `65`. Expect the error "QuickUVM
   Architect: scoreboard "taste_sb" predicts in C: the C bridge passes each
@@ -270,18 +293,18 @@ agent `jb`, the enumerations and constraints).
 Launch **"Run the extension (candy 2: jelly_bean_taster_subsystem) ->
 docs/tutorial-candy-lovers-2-subsystem.md"**.
 
-- [ ] **A2.1 The proposal strip** (part 2, step 2). After "Set as DUT" the
+- [x] **A2.1 The proposal strip** (part 2, step 2). After "Set as DUT" the
   strip offers `Agent "jb1" from 4 pins jb1_*` and `Agent "jb2" from 4 pins
   jb2_*` (each leaves out `jbN_sugar_free`). After dismissing it and creating
   `jb1` from the five pins, it comes back with `Agent "jb2" from 4 pins jb2_*`
   alone — as the step says.
-- [ ] **A2.2 One namespace for the sequences** (step 3). On `jb1`, "Add
+- [x] **A2.2 One namespace for the sequences** (step 3). On `jb1`, "Add
   sequence…" is prefilled `jb1_burst`. After `two_beans` exists on `jb1`, the
   name box on `jb2` refuses `two_beans` and `Two_Beans` with `agent "jb1"
   already has a sequence "two_beans" — every sequence is a class of its own,
   whatever agent runs it`, and `jb2_seq` with `"jb2_seq" is the default
   sequence QuickUVM generates for agent "jb2"`. Finish step 3 as written.
-- [ ] **A2.3 The virtual-sequence flow** (step 4). An input box "Virtual
+- [x] **A2.3 The virtual-sequence flow** (step 4). An input box "Virtual
   sequence name" prefilled `vseq`; a multi-select "Virtual sequence: agents to
   coordinate" with `jb1` and `jb2` ticked; "Virtual sequence: run mode" with
   "Sequential" and "Parallel (fork…join)"; then "Virtual sequence recipe_vseq:
@@ -289,32 +312,32 @@ docs/tutorial-candy-lovers-2-subsystem.md"**.
   default sequence") and `two_beans`, and the same for `jb2` with
   `three_beans`. Add `recipe_test` with Vseq `recipe_vseq`; the two `vseq`
   listings match.
-- [ ] **A2.4 The Items notes here.** `jelly_bean_taster_subsystem_test`:
+- [x] **A2.4 The Items notes here.** `jelly_bean_taster_subsystem_test`:
   placeholder `100`, no note (its count is its own). `recipe_test`: Items
   empty, greyed out, with **no** placeholder and the note "not used — this
   test's virtual sequence (the Vseq row) runs library sequences only, not the
   default ones" (`recipe_vseq` starts `two_beans` and `three_beans`).
   Compare with figure `2-03`.
-- [ ] **A2.5 The Predictor row with two scoreboards** (end of step 5). Select
-  `taste2_sb` → **All**: Predictor disabled, and the note under it reads "C is
+- [x] **A2.5 The Predictor row with two scoreboards** (end of step 5). Select
+  `taste2_sb` → **+ add property…** → Predictor: disabled, and the note under it reads "C is
   not available here: a C predictor needs the bench's only scoreboard — with
   several, QuickUVM writes one SystemVerilog predict() per scoreboard".
-- [ ] **A2.6 Step 7.** "Generate testbench" succeeds (the output channel ends
+- [x] **A2.6 Step 7.** "Generate testbench" succeeds (the output channel ends
   with `42 created, 0 updated, 0 unchanged.`); the
   `final` listing matches. Copy the YAML aside now (see "Before this part").
 
 The experiments below start from that file each time.
 
-- [ ] **A2.7 The Enum field refuses a shared value name** (#88 item 4). `jb1`
-  → `jb1_flavor (in)` → All → Enum: `NO_FLAVOR=0, APPLE=1, BLUEBERRY=2,
+- [x] **A2.7 The Enum field refuses a shared value name** (#88 item 4). `jb1`
+  → `jb1_flavor` → **+ add property…** → Enum opens an input box
+  ("Enumeration of jb1_flavor: names to add"): `NO_FLAVOR=0, APPLE=1, BLUEBERRY=2,
   BUBBLE_GUM=3, CHOCOLATE=4` — written. Then `jb2` → `jb2_flavor (in)` → Enum,
   the same text. Expect the error "QuickUVM Architect: enum value "NO_FLAVOR"
   is already a value of port "jb1_flavor" of agent "jb1" — both enumerations
   are generated into one package, where a value name can exist once (quick-uvm
   refuses the configuration). Give it another name, for example
-  JB2_NO_FLAVOR"; nothing is written. (The field keeps the typed text — known
-  and left in #88, not a finding.) `JB2_NONE=0, JB2_APPLE=1` is written.
-- [ ] **A2.8 `enum-clash` typed by hand.** With `jb1_flavor`'s enum of A2.7 in
+  JB2_NO_FLAVOR"; nothing is written. `JB2_NONE=0, JB2_APPLE=1` is written.
+- [x] **A2.8 `enum-clash` typed by hand.** With `jb1_flavor`'s enum of A2.7 in
   place, edit the YAML: `- { name: jb2_flavor, width: 3, enum: { APPLE: 1,
   CHOCOLATE: 4 } }`. Expect an **error** in Problems on `{ APPLE: 1,
   CHOCOLATE: 4 }`: "The enum of port "jb2_flavor" (agent "jb2") declares APPLE,
@@ -330,10 +353,10 @@ The experiments below start from that file each time.
   config: enum value name 'APPLE' is declared twice in one package: by agent
   'jb1', port 'jb1_flavor' (`jb1_flavor_e`) and by agent 'jb2', port
   'jb2_flavor' (`jb2_flavor_e`). …"; `tb/` is unchanged.
-- [ ] **A2.9 Labels that are YAML 1.1 booleans.** `jb1_sour` → Enum `OFF=0,
+- [x] **A2.9 Labels that are YAML 1.1 booleans.** `jb1_sour` → Enum `OFF=0,
   ON=1`: the YAML reads `- { name: jb1_sour, enum: { "OFF": 0, "ON": 1 } }`
   (quoted).
-- [ ] **A2.10 `agent-name-shared` and its fix** (#88 item 9). In the YAML change
+- [x] **A2.10 `agent-name-shared` and its fix** (#88 item 9). In the YAML change
   `jb2`'s `interface: jb2_if` to `interface: jb1_if`. Expect an error in
   Problems on `jb1_if`: "Agents "jb1" and "jb2" both name the interface
   "jb1_if": the two would be one generated file, jb1_if.sv, and quick-uvm
@@ -349,7 +372,7 @@ The experiments below start from that file each time.
   now. If the bench was already generated, review it after the next
   generation: …". The same with `sequence_item: jb1_seq_item` on `jb2`: the
   message names "the sequence item "jb1_seq_item"" and "jb1_seq_item.svh".
-- [ ] **A2.11 The case-only spelling is an error.** Change `jb2`'s interface to
+- [x] **A2.11 The case-only spelling is an error.** Change `jb2`'s interface to
   `JB1_if`. Expect an **error** (on every platform since #104): "Agents "jb1"
   and "jb2" name the interface "jb1_if" and "JB1_if", which differ only by
   letter case: where the file system ignores case (Windows, macOS) the two
@@ -360,12 +383,12 @@ The experiments below start from that file each time.
   before the fix fails; quick-uvm's line in Problems: "Invalid config: Two
   generated files are named 'jb1_if.sv' and 'JB1_if.sv' — one file wherever
   letter case is not told apart (Windows, macOS): …".
-- [ ] **A2.12 Renaming onto a name that differs by case.** In the verification
+- [x] **A2.12 Renaming onto a name that differs by case.** In the verification
   view (Env level) press F2 on `jb2` and type `JB1`. Expect the error
   "QuickUVM Architect: agent "jb1" exists, and "JB1" differs from it only by
   letter case — where the file system ignores case (Windows, macOS) their
   generated files are the same files"; the box keeps the name `jb2`.
-- [ ] **A2.13 The C predictor's 64-bit limit is the SOURCE agent's** (#104).
+- [x] **A2.13 The C predictor's 64-bit limit is the SOURCE agent's** (#104).
   Delete `taste1_sb` (Delete key on its box → modal "Delete scoreboard
   "taste1_sb"?", "Changes: jelly_bean_taster_subsystem.quickuvm.yaml (+0 -1)",
   **Delete**). Select `taste2_sb` → All: the Predictor row is enabled now; set
@@ -391,12 +414,13 @@ The experiments below start from that file each time.
     width of "jb1_flavor" to 3**): the note goes and C can be chosen again.
 
   Restore the saved YAML.
-- [ ] **A2.14 A file being typed** (#88 item 7). Open the configuration as text
+- [x] **A2.14 A file being typed** (#88 item 7). Open the configuration as text
   (header **YAML**, or "Open as text") and keep the diagram visible. Append
   `subenvs: 5` as the last line: the diagram shows the banner "The
   configuration cannot be read (line N): subenvs must be a list — the diagram
   shows only what could be read." (N = the line you typed it on; 57 on the
-  saved file) and Problems has nothing for the file. Now also change `jb2`'s
+  saved file), the blocks **stay drawn** (without the section that could not be
+  read), and Problems has nothing for the file. Now also change `jb2`'s
   interface to `jb1_if`: the `agent-name-shared` error of A2.10 **appears** —
   Problems keeps updating. Add a line with a bare `-` right under `agents:`:
   the banner now says "(line 20): agents: entry 1 is empty" and the error
@@ -405,7 +429,7 @@ The experiments below start from that file each time.
   ("Flow sequence in block collection must be sufficiently indented and end
   with a ]"). Throughout, the **QuickUVM Architect** output channel gets no
   `[config] the model<->YAML checks failed` line. Restore the saved YAML.
-- [ ] **A2.15 A composed flat block warns instead** (#88 item 10, lowest
+- [x] **A2.15 A composed flat block warns instead** (#88 item 10, lowest
   priority). Create and **save**
   `examples-candy/subsystem/parent.quickuvm.yaml`:
 
@@ -436,7 +460,7 @@ The experiments below start from that file each time.
 Launch **"Run the extension (candy 3: jelly_bean_reg_taster) ->
 docs/tutorial-candy-lovers-3-registers.md"**.
 
-- [ ] **A3.1 `quickuvm.sourceGlob` keeps the RAL package out.** The
+- [x] **A3.1 `quickuvm.sourceGlob` keeps the RAL package out.** The
   **QuickUVM Architect** output channel shows `[filelist] glob "*.sv": 1 files
   -> …` and `[backend] model OK in … ms: 1 instances, 0 views, 0 errors`.
   Design Hierarchy has one module, `jelly_bean_reg_taster`; Problems has
@@ -447,14 +471,14 @@ docs/tutorial-candy-lovers-3-registers.md"**.
   window: Problems lists slang errors on `ral/taster_reg_pkg.sv`, the first
   "unknown package 'uvm_pkg'", and the output channel says `[backend] exited
   with code 1; model kept`. Revert and reload.
-- [ ] **A3.3 The register-model flow** (part 3, step 3). "Add register model…":
+- [x] **A3.3 The register-model flow** (part 3, step 3). The **+** of Register model:
   an input box "Register model: RAL package" with the prompt "the external RAL
   package (user-provided input — QuickUVM consumes it, it does not generate
   it)", prefilled `jelly_bean_reg_taster_ral_pkg`; then "Register model:
   uvm_reg_block class" ("the register block class inside that package"),
   prefilled `jelly_bean_reg_taster_reg_block`. Type the tutorial's names; the
   bus agent is not asked. The `ral` listing matches.
-- [ ] **A3.4 Steps 4–5.** The listings match; the Tests section shows no note
+- [x] **A3.4 Steps 4–5.** The listings match; the Tests section shows no note
   under either Items row (each test's count is its own). "Generate testbench"
   succeeds, and Problems is empty for the configuration.
 
@@ -502,7 +526,7 @@ Nothing of what quick-uvm 1.4.0+ removed is checked here. The `boundary-clock-un
 - Run `python -m pip show quick-uvm`. It must say `Version: 1.9.0` or later. An older generator is refused by "Generate testbench".
 - Launch **"Run the extension (candy 2: jelly_bean_taster_subsystem) -> docs/tutorial-candy-lovers-2-subsystem.md"**. Every step of this part runs in that window. The design is `jelly_bean_taster_subsystem`: two clocked `jelly_bean_taster` blocks, `u_taster1` and `u_taster2`.
 - `examples-candy/subsystem/` must hold no `*.quickuvm.yaml` and no `tb/` (both are git-ignored).
-- The configuration's editing controls (Width, Replicas, Mode, Layout, Auto vseq, the Tests rows, "Create subenv"…) are in the **Properties** view of the side bar, and they follow the diagram **panel**. Open the verification view from *Verification Hierarchy*, not from the file's own diagram editor.
+- The configuration's editing controls (Width, Replicas, Mode, Layout, Auto vseq, the Tests rows, …) are in the **Properties** view of the side bar and the buttons ("Create subenv"…) in the **Actions** view above it; both follow the diagram **panel**. Open the verification view from *Verification Hierarchy*, not from the file's own diagram editor.
 - To read or edit the YAML, use the **"Open Configuration as Text"** button in the title bar of the file's diagram editor.
 - The commands below write the configuration with **LF** line endings. A CRLF copy (the r24 setup's plain extraction produces one on a Windows checkout) used to make every gesture rewrite the whole file; that is fixed (the document's header), so either works now. Before running a command that writes the file, make sure the file is saved in VS Code.
 
@@ -529,25 +553,25 @@ This writes the tutorial bench exactly as part 2 of "Candy Lovers" ends:
 
 ### B1. The early refusal on a tutorial bench (#90)
 
-- [ ] **B1.1 Create subenv names everything at once.**
+- [x] **B1.1 Create subenv names everything at once.**
   1. In *Design Hierarchy*, click `jelly_bean_taster_subsystem` to open its schematic.
   2. Ctrl+click the two blocks `u_taster1` and `u_taster2`.
-  3. In Properties, press **"Create subenv (2)"**.
+  3. In Actions, press **"Create subenv (2)"**.
 
   An error message appears at once, with no QuickPick first:
   `QuickUVM Architect: QuickUVM generates no composition (subenvs) on a bench with coverage on jb1, jb2 (a composition's top wires no collector: coverage belongs to the blocks); the single-stream scoreboard "taste1_sb" (a composition's scoreboard compares two streams: give it a monitor); the single-stream scoreboard "taste2_sb" (a composition's scoreboard compares two streams: give it a monitor)`
 
   Nothing is written: no `jelly_bean_taster.quickuvm.yaml` appears and the top is unchanged.
-- [ ] **B1.2 The other way in.**
+- [x] **B1.2 The other way in.**
   1. In *Design Hierarchy*, click `u_taster1` (a leaf, so its inside view opens).
   2. Press **"Compose into parent bench"**.
 
   The same error appears, word for word, and nothing is created.
-- [ ] **B1.3 Nothing to wire yet.**
+- [x] **B1.3 Nothing to wire yet.**
   1. Go back to the schematic of `jelly_bean_taster_subsystem`.
-  2. With nothing selected, press **"Wire connections from design"**.
+  2. With nothing selected, open **Currently unavailable** in Actions.
 
-  An information message says `QuickUVM Architect: compose blocks as subenvs first (Create subenv).`
+  "Wire connections from design" is listed there, with `compose the blocks first (Create subenv)`.
 
 ### B2. The C predictor's walls, from outside the scoreboard (#89, D31)
 
@@ -559,7 +583,7 @@ Set-Analysis "analysis:`n  scoreboards:`n    - { name: taste1_sb, source: jb1, r
 
 This shape is legal. It is the bench's only scoreboard, single-stream, with source `jb1`. quick-uvm 1.6.0 generates it, with `jelly_bean_taster_subsystem_reference_model.c`. Problems shows nothing.
 
-- [ ] **B2.1 A field of the source agent over 64 bits.**
+- [x] **B2.1 A field of the source agent over 64 bits.**
   1. In the verification view (Env level), select **`jb1`**.
   2. In Properties › **Ports (5)** › `jb1_flavor (in)`, set **Width** to `65` and press Enter.
 
@@ -567,11 +591,11 @@ This shape is legal. It is the bench's only scoreboard, single-stream, with sour
   `QuickUVM Architect: scoreboard "taste1_sb" predicts in C: the C bridge passes each field of the scoreboard's source agent ("jb1") as a scalar of at most 64 bits — "jb1_flavor" is 65 bits — set its predictor back to SystemVerilog first`
 
   The YAML is unchanged, and the Width field shows **3** again, not 65.
-- [ ] **B2.2 The same field width on the other agent is legal.** Since D31 the wall applies to the scoreboard's *source* agent only.
+- [x] **B2.2 The same field width on the other agent is legal.** Since D31 the wall applies to the scoreboard's *source* agent only.
   1. Select **`jb2`** and set `jb2_flavor`'s Width to `65`.
 
   The edit is written (`- { name: jb2_flavor, width: 65 }`) with no error. Problems shows only the design check: `Width of "jb2_flavor" is 65 in YAML, but 3 in the design` (a warning). quick-uvm 1.6.0 generates this bench, `.c` file included.
-- [ ] **B2.3 Moving the source onto the wide agent.**
+- [x] **B2.3 Moving the source onto the wide agent.**
   1. Select the scoreboard **`taste1_sb`**.
   2. Set its **Source** to `jb2`.
 
@@ -580,15 +604,9 @@ This shape is legal. It is the bench's only scoreboard, single-stream, with sour
 
   The Source select shows `jb1` again.
   3. Then set `jb2_flavor`'s Width back to `3`. The warning goes, and the file is again exactly what the Set-Analysis command above wrote.
-- [ ] **B2.4 Replicas.**
-  1. Select `jb1`, open its **All** section, set **Replicas** to `2` and press Enter.
-
-  An error message says:
-  `QuickUVM Architect: scoreboard "taste1_sb" predicts in C: a bench with a replicated or multi-instance agent predicts in SystemVerilog, per instance — set its predictor back to SystemVerilog first`
-
-  The field is empty again (no `replicas` key), and the YAML is unchanged.
-  2. Do the same on `jb2`. You get the same message: the wall is about the whole bench, so it covers any agent.
-- [ ] **B2.5 Create subenv under a C scoreboard.** Repeat B1.1. The error is now:
+- [x] **B2.4 Replicas.** Select `jb1`, then `jb2`: **Replicas** in **+ add property…** is disabled on both, with the note
+  `Replicas: not on this bench — the replicated agent must be the bench's only agent` (the replicas rules are asked before the C predictor's). The mutation's own refusal, `scoreboard "taste1_sb" predicts in C: a bench with a replicated or multi-instance agent predicts in SystemVerilog, per instance — …`, is what a C bench with ONE agent gets.
+- [x] **B2.5 Create subenv under a C scoreboard.** Repeat B1.1. The error is now:
   `QuickUVM Architect: QuickUVM generates no composition (subenvs) on a bench with the single-stream scoreboard "taste1_sb" (a composition's scoreboard compares two streams: give it a monitor); scoreboard "taste1_sb" with a C predictor (a composition's scoreboard is in-order and predicts in SystemVerilog)`
 
   This is the composition's refusal. The C predictor's own message cannot be reached here: a C scoreboard is always single-stream, so the early composition check answers first. Nothing is created.
@@ -597,17 +615,17 @@ This shape is legal. It is the bench's only scoreboard, single-stream, with sour
 
 Go back to the tutorial bench: run `Write-TutorialBench`.
 
-- [ ] **B3.1 Packaged: the Replicas field says why it is off.**
+- [x] **B3.1 Packaged: the Replicas field says why it is off.**
   1. In the verification view, with nothing selected, open Properties › **Identity** and set **Layout** to "Packaged (per-agent packages)". `layout: packaged` is written, with no message.
-  2. Select `jb1` and open **All**.
+  2. Select `jb1` and choose **Replicas** in **+ add property…**.
 
   **Replicas** is disabled, and the note under it says:
   `Replicas: not on a packaged bench — the packaged env does not carry the per-replica components: switch the layout to flat first`
-- [ ] **B3.2 By hand.** In the YAML, add `    replicas: 2` under `  - name: jb1`.
+- [x] **B3.2 By hand.** In the YAML, add `    replicas: 2` under `  - name: jb1`.
   - Problems shows an error on that line: `Agent "jb1" has `replicas` / `instances` on a packaged bench: the packaged env package does not carry the per-replica components. quick-uvm refuses it. Switch the layout to flat, or take the replicas away.`
   - The `jb1` box carries an error badge with: `agent "jb1" is replicated on a packaged bench — the packaged env does not carry the per-replica components: quick-uvm refuses it; switch the layout to flat`
   - The Replicas field is now enabled and shows `2`, so you can take it back.
-- [ ] **B3.3 The repair is never refused.**
+- [x] **B3.3 The repair is never refused.**
   1. In **Identity**, set Layout to "Flat (one tb package)". The `layout` line is removed and the error goes.
   2. Open the Layout select again. "Packaged" is now disabled, with the note:
      ``agent `replicas` require the flat layout (jb1) — the packaged env does not carry the per-replica components``
@@ -624,12 +642,12 @@ Remove the analysis section. The bench is then step 4's (agents, sequences, virt
 Set-Analysis ""
 ```
 
-- [ ] **B4.1 Before.** At the Env level, the virtual sequencer box lists **sequences: recipe_vseq** only. The diagram may also draw the inferred `sbd` and `jb1_cov` ghosts: there is no `analysis:` key, so quick-uvm infers them.
-- [ ] **B4.2 The block list.** Select `u_taster1` and `u_taster2` in the schematic again, then press **"Create subenv (2)"**. A multi-select QuickPick opens:
+- [x] **B4.1 Before.** At the Env level, the virtual sequencer box lists **sequences: recipe_vseq** only. The diagram may also draw the inferred `sbd` and `jb1_cov` ghosts: there is no `analysis:` key, so quick-uvm infers them.
+- [x] **B4.2 The block list.** Select `u_taster1` and `u_taster2` in the schematic again, then press **"Create subenv (2)"**. A multi-select QuickPick opens:
   - Title: "Create subenvs in jelly_bean_taster_subsystem".
   - Placeholder: "Confirm the subenvs to add (docs/03); params require the block agent to declare `parameters:`".
   - Two items, both checked: `u_taster1` and `u_taster2`. Each has the description `jelly_bean_taster → jelly_bean_taster.quickuvm.yaml` and the detail `new config (clock: clk, reset: rst_n)`.
-- [ ] **B4.3 The multi-file preview** (`quickuvm.previewEdits` at its default, `ask`). Press Enter.
+- [x] **B4.3 The multi-file preview** (`quickuvm.previewEdits` at its default, `ask`). Press Enter.
   1. A modal warning asks:
      `Create 2 subenv(s) in jelly_bean_taster_subsystem.quickuvm.yaml, with 1 new block config(s)?`
      Its detail is:
@@ -639,10 +657,10 @@ Set-Analysis ""
      - `jelly_bean_taster.quickuvm.yaml (new file) ↔ Create subenvs in jelly_bean_taster_subsystem`, against an empty left side. This tab is on top.
      - `jelly_bean_taster_subsystem.quickuvm.yaml ↔ Create subenvs in jelly_bean_taster_subsystem`.
   3. A QuickPick stays open over the tabs. Its title is the question, its placeholder is the "Changes: …" line, and it offers "Create" and "Cancel".
-- [ ] **B4.4 Cancel.** Press Escape. Both tabs close, `jelly_bean_taster.quickuvm.yaml` was not created, and the top is unchanged.
-- [ ] **B4.5 Create.** Repeat B4.2–B4.3 and press **Create** in the modal. The information message says:
+- [x] **B4.4 Cancel.** Press Escape. Both tabs close, `jelly_bean_taster.quickuvm.yaml` was not created, and the top is unchanged.
+- [x] **B4.5 Create.** Repeat B4.2–B4.3 and press **Create** in the modal. The information message says:
   `QuickUVM Architect: 2 subenv(s) added (the top is now a combinational shell — a composition instantiates the blocks' DUTs, not its own; 1 new block config(s) — configure their agents next (recursive flow, docs/03)).`
-- [ ] **B4.6 The shell.** In the YAML:
+- [x] **B4.6 The shell.** In the YAML:
   - `dut:` reads `name: jelly_bean_taster_subsystem`, `clock: clk`, `reset: ""`, `combinational: true`.
   - The top-level `reset:` mapping (`external: true`) is gone.
   - At the end: `layout: packaged` and `subenvs:` with `u_taster1` and `u_taster2`, both `config: jelly_bean_taster.quickuvm.yaml`.
@@ -655,18 +673,18 @@ Set-Analysis ""
   - no agents.
 
   It does **not** become the active configuration. *Verification Hierarchy* still shows the subsystem.
-- [ ] **B4.7 The verification view.**
+- [x] **B4.7 The verification view.**
   - The root level draws DUT and Env. A top with agents of its own still draws its DUT.
   - The Env level draws `jb1`, `jb2`, the virtual sequencer, and two «subenv» boxes `u_taster1` / `u_taster2`, each reading `config: jelly_bean_taster.quickuvm.yaml`.
   - The inferred ghosts are gone: a composition infers nothing.
-- [ ] **B4.8 A block needs an agent.**
+- [x] **B4.8 A block needs an agent.**
   1. Save the top (Ctrl+S). quick-uvm reads the disk.
   2. Press **"Generate testbench"**. No unmapped-port modal: on a composition's top the `rst_n` pin has the reset role (the top generates `rst_n` for its boundary agents, since the tasters are clocked with a reset; the design view draws it as a reset pin), and `jb1` / `jb2` claim the rest. (Before, a modal said `1 unmapped port (rst_n)`, and "Agent from selection" could put `rst_n` into an agent — which quick-uvm 1.8.0 refuses.)
 
   It fails with:
   `QuickUVM Architect: quick-uvm failed (code 1) — details in the Problems panel and in the QuickUVM Architect output channel.`
   quick-uvm's text includes `At least one agent must be defined.`, which comes from the block's skeleton.
-- [ ] **B4.9 It generates.** Give the block the agent that "Agent from selection" on its five pins would write:
+- [x] **B4.9 It generates.** Give the block the agent that "Agent from selection" on its five pins would write:
 
   ```powershell
   $agent = "agents:`n  - name: taster`n    interface: taster_if`n    sequence_item: taster_seq_item`n    ports:`n      inputs:`n        - { name: flavor, width: 3 }`n        - { name: color, width: 2 }`n        - { name: sugar_free }`n        - { name: sour }`n      outputs:`n        - { name: taste, width: 2, randomize: false }`n"
@@ -677,20 +695,20 @@ Set-Analysis ""
   - `jelly_bean_taster_subsystem_vseq.svh`
   - `jelly_bean_taster_subsystem_base_vseq.svh`
   - `recipe_vseq.svh`
-- [ ] **B4.9a The top's reset (quick-uvm 1.8.0).** In the subsystem's symbol ("top module"), the `rst_n` pin is drawn as a reset pin, not as an unmapped one, and an agent made with "Agent from selection" from pins that include it leaves it out (`rst_n (role reset)` among the skipped ports). The *Signals* view: **Resets › `rst_n`** — "active low, generated by the testbench top for its boundary agents — released once the clocked blocks are out of their resets", with `jb1` and `jb2` under it. They cannot be dragged from there; drag `jb1` from the **Clocks** group onto `rst_n` instead: refused, "a composition's boundary reset is the top's: an agent takes a block's reset with `block:`". Then add `{ name: rst_n }` to `jb1`'s `inputs` by hand and save: Problems shows an error on that port — "quick-uvm refuses this composition: the boundary agent "jb1" has a port named "rst_n", the name of the reset the top generates for its boundary agents …" — and `rst_n` turns to `jb1`'s colour in the symbol. Undo the edit (Ctrl+Z, save): the error goes.
-- [ ] **B4.10 Wiring finds nothing here.** In the subsystem's schematic, press **"Wire connections from design"**. The message is `QuickUVM Architect: no inter-block connections found among the composed blocks.` The two tasters share only `clk` and `rst_n`, which are ports of the top.
+- [x] **B4.9a The top's reset (quick-uvm 1.8.0).** In the subsystem's symbol ("top module"), the `rst_n` pin is drawn as a reset pin, not as an unmapped one, and an agent made with "Agent from selection" from pins that include it leaves it out (`rst_n (role reset)` among the skipped ports). The *Signals* view: **Resets › `rst_n`** — "active low, generated by the testbench top for its boundary agents — released once the clocked blocks are out of their resets", with `jb1` and `jb2` under it. They cannot be dragged from there; drag `jb1` from the **Clocks** group onto `rst_n` instead: refused, "a composition's boundary reset is the top's: an agent takes a block's reset with `block:`". Then add `{ name: rst_n }` to `jb1`'s `inputs` by hand and save: Problems shows an error on that port — "quick-uvm refuses this composition: the boundary agent "jb1" has a port named "rst_n", the name of the reset the top generates for its boundary agents …" — and `rst_n` turns to `jb1`'s colour in the symbol. Undo the edit (Ctrl+Z, save): the error goes.
+- [x] **B4.10 Wiring finds nothing here.** In the subsystem's schematic, press **"Wire connections from design"**. The message is `QuickUVM Architect: no inter-block connections found among the composed blocks.` The two tasters share only `clk` and `rst_n`, which are ports of the top.
 
 ### B5. The composition's virtual sequencer (#91)
 
 At the Env level of the composed bench:
 
-- [ ] **B5.1 `<top>_vseq` first.** The «vsqr» box lists **sequences: jelly_bean_taster_subsystem_vseq, recipe_vseq**. It has a port for each of `jb1` and `jb2`. Before B4 it listed `recipe_vseq` alone.
-- [ ] **B5.2 Sequential.** In Properties › Identity, set **Auto mode** to "Sequential".
+- [x] **B5.1 `<top>_vseq` first.** The «vsqr» box lists **sequences: jelly_bean_taster_subsystem_vseq, recipe_vseq**. It has a port for each of `jb1` and `jb2`. Before B4 it listed `recipe_vseq` alone.
+- [x] **B5.2 Sequential.** In Properties › Identity, set **Auto mode** to "Sequential".
   - The YAML gains `auto_vseq_mode: sequential`.
   - The first line of the box becomes `jelly_bean_taster_subsystem_vseq (sequential)`.
 
   Set it back to "Parallel". The key goes.
-- [ ] **B5.3 Off.** Set **Auto vseq** to "Off". This is allowed here, because `jb1` and `jb2` are active and send.
+- [x] **B5.3 Off.** Set **Auto vseq** to "Off". This is allowed here, because `jb1` and `jb2` are active and send.
   - The YAML gains `auto_virtual_sequences: false`.
   - The box lists only `recipe_vseq`, which still drives both agents.
 
@@ -700,27 +718,27 @@ At the Env level of the composed bench:
 
 The choices are disabled and the value a control already shows is not. Each reason is written under its row.
 
-- [ ] **B6.1 Bench sections** (verification view, nothing selected):
-  - **Register model**: "Add register model…" is disabled.
+- [x] **B6.1 Bench sections** (verification view, nothing selected):
+  - **Register model**: the **+** is disabled.
     `Register model: not on a composition (a bench with subenvs) — it belongs to a block's configuration`
-  - **Regression**: "Add regression" is disabled.
+  - **Regression**: the **+** is disabled.
     `Regression: not on a composition (a bench with subenvs) — QuickUVM generates no regression for a composition`
-  - **Clocks**: "Add clock domain…" is disabled.
+  - **Clocks**: the **+** is disabled.
     `Clock domains: not on a composition (a bench with subenvs) — each composed block carries its own clock`
   - **Resets**: only `no reset port on the DUT`, with no button.
   - **Identity**: in Layout, "Flat (one tb package)" is disabled.
     `` `subenvs` require the packaged layout (each child block is a reusable env package) ``
-  - **Add component**: "Coverage collector" is disabled.
-    `Coverage collector: not on a composition (a bench with subenvs) — a composition's top wires no collector: coverage belongs to the blocks`
-- [ ] **B6.2 An agent** (select `jb1`):
+  - **Actions**: "Add coverage collector" is under **Currently unavailable**.
+    `not on a composition (a bench with subenvs) — a composition's top wires no collector: coverage belongs to the blocks`
+- [x] **B6.2 An agent** (select `jb1`):
   - In the Mode select, "Responder (answers the DUT)" is disabled.
     `Responder: not on a composition (a bench with subenvs) — a responder belongs to a block's configuration`
-  - Under **All**, Replicas is disabled.
+  - Chosen in **+ add property…**, Replicas is disabled.
     `Replicas: not on a composition (a bench with subenvs) — no replicas on a composition's top`
-- [ ] **B6.3 The canvas.**
+- [x] **B6.3 The canvas.**
   - The selected `jb1` box offers only **"+ scoreboard"**, not "+ coverage".
   - Drag from `jb1`'s analysis port into empty canvas. The menu offers "Scoreboard fed by jb1" and no "Coverage on jb1".
-- [ ] **B6.4 The Scoreboard flow.** Press "+ scoreboard", or Properties › "Scoreboard from jb1".
+- [x] **B6.4 The Scoreboard flow.** Press "+ scoreboard", or Actions › "Add scoreboard from jb1".
   1. The monitor QuickPick opens. Title: "Scoreboard — compare the prediction from “jb1” AGAINST?". Placeholder: "the agent whose observed stream is compared (a composition's scoreboard has two streams)".
   2. Check the items:
      - There is **no** "None — single-stream" item.
@@ -730,36 +748,36 @@ The choices are disabled and the value a control already shows is not. Each reas
   4. Accept the name `sbd`.
 
   The YAML gains `analysis: {scoreboards: [{name: sbd, source: jb1, monitor: jb2}]}` (block style). quick-uvm 1.6.0 generates this bench.
-- [ ] **B6.5 The scoreboard's properties** (select `sbd`). The note reads:
+- [x] **B6.5 The scoreboard's properties** (select `sbd`). The note reads:
   `On a composition (a bench with subenvs) a scoreboard compares two streams, in order, and predicts in SystemVerilog — the other choices are not offered.`
   - In Monitor, "None (single-stream)" is disabled, and there is no ⟲ on the row.
   - In Match, "Out of order" is disabled.
-  - Under **All**, Max latency is disabled. The Predictor's "C" choice is disabled, with the note:
+  - Chosen in **+ add property…**, Max latency is disabled. The Predictor's "C" choice is disabled, with the note:
     `C is not available here: a two-stream scoreboard predicts in SystemVerilog (the C bridge handles one transaction type)`
   - The `sbd` box draws no `match` / `latency` pills.
-- [ ] **B6.6 What is no longer walled** (gone since quick-uvm 1.4.0):
-  - "Virtual sequence" and "VIP agent (by reference)…" under Add component are **enabled**.
+- [x] **B6.6 What is no longer walled** (gone since quick-uvm 1.4.0):
+  - "Add virtual sequence" and "Add VIP agent (by reference)…" are among the **available** actions.
   - In **Tests**, each test's Vseq row offers `— none —`, `recipe_vseq` and `jelly_bean_taster_subsystem_vseq`. The Sequence row offers `jb1.two_beans` and `jb2.three_beans`, all enabled.
   - Above them is the note:
     `Vseq / Sequence: on a composition a test that names its own virtual sequence or sequence runs only that — the composed blocks get no stimulus; `jelly_bean_taster_subsystem_vseq` is what runs them`
   - Auto vseq "Off" and Auto mode "Sequential" are enabled.
-- [ ] **B6.7 The matrix.** Press Ctrl+Space and choose **"Matrix: agents × scoreboards / coverage"**. In the table:
-  - The `covered` cells of `jb1` and `jb2` are disabled. Their tooltip is the coverage reason of B6.1, without the "Coverage collector: " label.
+- [x] **B6.7 The matrix.** Press Ctrl+Space and choose **"Matrix: agents × scoreboards / coverage"**. In the table:
+  - The `covered` cells of `jb1` and `jb2` are disabled. Their tooltip is the coverage reason of B6.1, word for word.
   - The block rows' `covered` cells say "a composed block's coverage belongs to its own configuration".
   - `jb2`'s **monitor** cell (on) is disabled:
     `not on a composition (a bench with subenvs) — a composition's scoreboard compares two streams: give it a monitor (click another agent to move the monitor)`
   - There is **no** "Read-only: implicit mode…" note. Before B6.4 this top had no `analysis:` key, and the matrix opened then (try it before B6.4) shows the same: the composition's reasons on the `covered` cells, not implicit mode's.
-- [ ] **B6.8 Create probe.** In the subsystem's schematic, click the `jb1_taste` wire. In the **Net** section, "Create probe" is disabled.
-  `Probe: not on a composition (a bench with subenvs) — a probe's path is relative to one DUT, and a composition has one per block: probe the block's own configuration`
+- [x] **B6.8 Create probe.** In the subsystem's schematic, click the `jb1_taste` wire. In Actions, "Create probe" is under **Currently unavailable**.
+  `not on a composition (a bench with subenvs) — a probe's path is relative to one DUT, and a composition has one per block: probe the block's own configuration`
 
 ### B7. "Set as DUT" on the composed top (#90)
 
-- [ ] **B7.1 An intact shell.**
+- [x] **B7.1 An intact shell.**
   1. In the subsystem's schematic, with nothing selected, press **"Set as DUT"**.
   2. The QuickPick "Set as DUT: jelly_bean_taster_subsystem" offers `Clock: clk` ("heuristic — uncheck if this is not the clock") and `Reset: rst_n (active on 0)`, both checked. Press Enter.
 
   Expected: nothing is written, and an information message says `QuickUVM Architect: “jelly_bean_taster_subsystem” is the top of a composition — it stays a combinational shell (no clock or reset of its own: the blocks carry theirs).` (Until the fix of Dec 2026 no message appeared on an intact shell.)
-- [ ] **B7.2 A shell broken by hand.** In the YAML, replace the two lines `  reset: ""` / `  combinational: true` under `dut:` with:
+- [x] **B7.2 A shell broken by hand.** In the YAML, replace the two lines `  reset: ""` / `  combinational: true` under `dut:` with:
 
   ```yaml
     reset: rst_n
@@ -774,29 +792,29 @@ The choices are disabled and the value a control already shows is not. Each reas
 
 ### B8. An idle composition keeps its tests' choices (#94)
 
-- [ ] **B8.1 A composition without boundary agents.** Delete `jb1`, then `jb2`: select each, press Delete and confirm the modal. The cascade removes:
+- [x] **B8.1 A composition without boundary agents.** Delete `jb1`, then `jb2`: select each, press Delete and confirm the modal. The cascade removes:
   - `sbd`;
   - the steps of `recipe_vseq`, then `recipe_vseq` itself;
   - `recipe_test`'s `vseq:`.
 
   The root level now draws only Env, with no DUT. The Env level draws the two «subenv» boxes and **no** virtual sequencer.
-- [ ] **B8.2 Auto vseq "Off" is not offered.** In Identity, Auto vseq "Off" is disabled, with the note:
+- [x] **B8.2 Auto vseq "Off" is not offered.** In Identity, Auto vseq "Off" is disabled, with the note:
   `Auto vseq: not on this composition — with `auto_virtual_sequences: false` a test that names no `vseq:` / `sequence:` starts the first boundary agent's default sequence, and this top has no active one: name `vseq: <top>_vseq` on the test, or leave the automatic sequence on`
-- [ ] **B8.3 Name the top's sequence, then turn the automatic one off.**
+- [x] **B8.3 Name the top's sequence, then turn the automatic one off.**
   1. In **Tests**, press "Delete recipe_test".
   2. Set `jelly_bean_taster_subsystem_test`'s **Vseq** to `jelly_bean_taster_subsystem_vseq`. The Auto vseq note goes and "Off" is enabled.
   3. Choose **Off**.
 
   The YAML has `- { name: jelly_bean_taster_subsystem_test, vseq: jelly_bean_taster_subsystem_vseq }` and, at the end, `auto_virtual_sequences: false`. Problems is empty. quick-uvm 1.6.0 generates this bench.
-- [ ] **B8.4 "— none —" is kept from the test.** The test's Vseq select still shows `jelly_bean_taster_subsystem_vseq`, but its `— none —` option is **disabled**. The note under the row says:
+- [x] **B8.4 "— none —" is kept from the test.** The test's Vseq select still shows `jelly_bean_taster_subsystem_vseq`, but its `— none —` option is **disabled**. The note under the row says:
   `— none —: not on this composition — with `auto_virtual_sequences: false` a test that names no `vseq:` / `sequence:` starts the first boundary agent's default sequence, and this top has no active one: name `vseq: <top>_vseq` on the test, or leave the automatic sequence on`
-- [ ] **B8.5 By hand, the finding.** In the YAML, delete `, vseq: jelly_bean_taster_subsystem_vseq` from the test.
+- [x] **B8.5 By hand, the finding.** In the YAML, delete `, vseq: jelly_bean_taster_subsystem_vseq` from the test.
   - Problems shows an error on `auto_virtual_sequences`: `quick-uvm refuses this composition: `auto_virtual_sequences: false` leaves jelly_bean_taster_subsystem_test with nothing to start — a test that names no `vseq:` / `sequence:` starts the first boundary agent's default sequence, and this top has no active one. Name the top's own virtual sequence on the test (`vseq: <top>_vseq`, the composed blocks' stimulus), or leave the automatic sequence on.`
   - The Env box carries the error badge.
   - quick-uvm refuses the file: ``leaves test ['jelly_bean_taster_subsystem_test'] with nothing to start``.
 
   Undo.
-- [ ] **B8.6 The Sequence row too** (only reachable by hand). Replace `vseq: jelly_bean_taster_subsystem_vseq` with `sequence: { agent: x, name: y }`.
+- [x] **B8.6 The Sequence row too** (only reachable by hand). Replace `vseq: jelly_bean_taster_subsystem_vseq` with `sequence: { agent: x, name: y }`.
   - The test's **Sequence** row shows `x.y (not available)`.
   - Its `— the default sequence —` option is disabled, with the note `— the default sequence —: not on this composition — …`, followed by the same reason as B8.4.
   - Problems also reports `Test "jelly_bean_taster_subsystem_test" runs sequence "y" of agent "x": the agent does not exist in this configuration — quick-uvm refuses it`. This is expected: no real agent can be named here, because a composition without a boundary agent that sends has no library to choose from.
@@ -807,7 +825,7 @@ The choices are disabled and the value a control already shows is not. Each reas
 
 The finding is reported on the **active** configuration only, so make the block active for this step.
 
-- [ ] **B9.1 The composed-block error.**
+- [x] **B9.1 The composed-block error.**
   1. Run the command "QuickUVM Architect: Choose Active Config" and pick `jelly_bean_taster.quickuvm.yaml`.
   2. Open the block's YAML and add `    replicas: 2` under `  - name: taster`.
 
@@ -815,7 +833,7 @@ The finding is reported on the **active** configuration only, so make the block 
   `Agent "taster" has `replicas` / `instances`, and another bench composes this block: a composition carries one interface per block agent, whatever the block's own layout. quick-uvm refuses the parent. Take the replicas away, or do not compose this block.`
 
   For reference: alone, the flat block generates (27 files). quick-uvm 1.6.0 refuses the parent: ``block 'u_taster1_jelly_bean_taster' uses agent `replicas`/`instances`, which a composition does not carry yet``.
-- [ ] **B9.2 Back.** Delete the line, then make the subsystem the active configuration again with "Choose Active Config". With the subsystem active, nothing reports the replicated block: the error lives on the block's own file only (see "Known gaps"). Try it before deleting the line if you want to confirm it.
+- [x] **B9.2 Back.** Delete the line, then make the subsystem the active configuration again with "Choose Active Config". With the subsystem active, nothing reports the replicated block: the error lives on the block's own file only (see "Known gaps"). Try it before deleting the line if you want to confirm it.
 
 ### Cleaning up
 
@@ -870,7 +888,7 @@ How each part of the behaviour was computed:
 
 ## Part C — Five small fixes: the first `analysis:` entry (#84), the short forms of `analysis:` (#95), the reset rules (#94), boundary-flag alignment (#99), the Properties side bar's actions (#83)
 
-None of these was walked in a VS Code window: each PR was checked by its
+None of these had been walked when this was written: each PR was checked by its
 suites, by `test:e2e` against the generator, and (#99) in
 `scripts/harness.html`, but the host glue — the modals, the messages, the
 Problems entries, the side bar's routing — runs only in VS Code.
@@ -898,7 +916,7 @@ undoes *layout* moves, not YAML edits.
 
 Launch **"Run the extension (tutorial: yapp_buffer) -> docs/tutorial-yapp-buffer.md"**.
 
-- [ ] **C1.1 The bench of step 3.** Follow `docs/tutorial-yapp-buffer.md`
+- [x] **C1.1 The bench of step 3.** Follow `docs/tutorial-yapp-buffer.md`
   steps 1–3 (Set as DUT, agents `cmd` and `rsp` from the pin selections). Open
   the YAML as text beside: it is the step-9 listing **without** the four
   `analysis:` lines at the end. **Problems** has nothing from
@@ -908,10 +926,10 @@ Launch **"Run the extension (tutorial: yapp_buffer) -> docs/tutorial-yapp-buffer
   quick-uvm infers (`quick-uvm resolve`: implicit mode, `sbd` on `cmd`,
   coverage on `cmd`).
 
-- [ ] **C1.2 (optional) The unknown set is asked about, with its reason.** Add
+- [x] **C1.2 (optional) The unknown set is asked about, with its reason.** Add
   one line at the end of the YAML by hand: `foo: 1` (do not fix anything else).
-  Architect itself reports nothing for it. Press **"Coverage collector"** (the
-  inspector's *Add component* section at the Env level) → the QuickPick
+  Architect itself reports nothing for it. Press **"Add coverage collector"** (in
+  Actions, nothing selected) → the QuickPick
   "Coverage collector — which agent's transactions?" lists `cmd` and `rsp`;
   pick **`rsp`**. The status bar shows "QuickUVM Architect: asking quick-uvm
   what this bench infers…" for about a second, then a **modal** warning:
@@ -931,8 +949,8 @@ Launch **"Run the extension (tutorial: yapp_buffer) -> docs/tutorial-yapp-buffer
   heading — the field's name, not the reason. Note it as a finding if you agree
   it should say more.)*
 
-- [ ] **C1.3 (optional) A first coverage on the OTHER agent keeps both.**
-  Press **"Coverage collector"**, pick **`rsp`**. No modal this time. The YAML
+- [x] **C1.3 (optional) A first coverage on the OTHER agent keeps both.**
+  Press **"Add coverage collector"**, pick **`rsp`**. No modal this time. The YAML
   gains at the end:
 
   ```yaml
@@ -942,15 +960,17 @@ Launch **"Run the extension (tutorial: yapp_buffer) -> docs/tutorial-yapp-buffer
       - { name: sbd, source: cmd }
   ```
 
-  and an information message says: "QuickUVM Architect: \`analysis:\` is now
-  declared — kept from what quick-uvm inferred: scoreboard sbd, coverage on
-  cmd." In the Env, `sbd` and `cmd_cov` are now **solid** boxes and `rsp_cov`
+  and an information message says: "QuickUVM Architect: Also written to
+  the configuration: scoreboard sbd, coverage on cmd. Until now quick-uvm added
+  this on its own; from the first entry under \`analysis:\` on, it generates only
+  what is listed there. Delete what you do not want." In the Env, `sbd` and `cmd_cov` are now **solid** boxes and `rsp_cov`
   is new. **Undo** (Ctrl+Z in the YAML: one undo step removes all four lines).
 
-- [ ] **C1.4 (optional) A scoreboard on another source keeps the inferred one
-  beside it.** Press **"Scoreboard"**: Source → `rsp`; Monitor → **"None —
+- [x] **C1.4 (optional) A scoreboard on another source keeps the inferred one
+  beside it.** Press **"Add scoreboard"**: Source → `rsp`; Monitor → **"None —
   single-stream"**. The name box ("Scoreboard name") proposes **`sbd2`** (the
-  kept `sbd` has the name). Accept it. The YAML gains:
+  kept `sbd` has the name), and says under it what "Will also be written to the
+  configuration": scoreboard sbd, coverage on cmd. Accept it. The YAML gains:
 
   ```yaml
   analysis:
@@ -960,14 +980,13 @@ Launch **"Run the extension (tutorial: yapp_buffer) -> docs/tutorial-yapp-buffer
     coverage: [ cmd ]
   ```
 
-  and the message: "QuickUVM Architect: \`analysis:\` is now declared — kept
-  from what quick-uvm inferred: scoreboard sbd, coverage on cmd; with two
+  and the message of C1.3 with one more sentence: "With two
   scoreboards quick-uvm names the generated files after each — code you wrote
   in the single scoreboard's files stays in the old files." (The new entry is
   written FIRST.) **Undo.**
 
-- [ ] **C1.5 Step 5: the scoreboard replaces `sbd` and keeps the collector.**
-  Now do the tutorial's step 5 exactly: **"Scoreboard"** → Source `cmd` (both
+- [x] **C1.5 Step 5: the scoreboard replaces `sbd` and keeps the collector.**
+  Now do the tutorial's step 5 exactly: **"Add scoreboard"** → Source `cmd` (both
   agents are described "active agent — drives + monitors") → Monitor `rsp`
   (the list also offers "None — single-stream") → "Out of order (keyed pool — a
   reordering DUT)" → Match key `out_addr` → the name box proposes **`sbd`**
@@ -981,14 +1000,13 @@ Launch **"Run the extension (tutorial: yapp_buffer) -> docs/tutorial-yapp-buffer
       coverage: [ cmd ]
     ```
 
-  - The message: "QuickUVM Architect: \`analysis:\` is now declared — kept from
-    what quick-uvm inferred: coverage on cmd; the inferred scoreboard sbd is
-    replaced by scoreboard pkt_sb (the same source agent)."
+  - The message of C1.3, for "coverage on cmd", then: "The inferred scoreboard sbd
+    is replaced by scoreboard pkt_sb (the same source agent)."
   - The Env shows `pkt_sb` and a solid `cmd_cov`; no dashed box is left (even
     before you save). Problems stays empty.
 
-- [ ] **C1.6 Step 6: "Coverage collector" adds `rsp` without asking.** Press
-  **"Coverage collector"**: no QuickPick (only `rsp` is left), no modal, no
+- [x] **C1.6 Step 6: "Coverage collector" adds `rsp` without asking.** Press
+  **"Add coverage collector"**: no QuickPick (only `rsp` is left), no modal, no
   message. The last line becomes `  coverage: [ cmd, rsp ]` and an `rsp_cov`
   box appears. **Undo** — the file must be the listing again for C2–C4. Save.
 
@@ -998,7 +1016,7 @@ Same window. In the YAML, replace the four `analysis:` lines at the end with
 the one line given in each step (the rest of the file is the listing). After
 each step, put the listing's four lines back (Ctrl+Z or paste).
 
-- [ ] **C2.1 `analysis: ""` is reported.** Type `analysis: ""`.
+- [x] **C2.1 `analysis: ""` is reported.** Type `analysis: ""`.
   - **Problems** (source `quickuvm/config`, an **error**, on the `""` at line
     39): "\`analysis:\` is an empty string (\"\"), not a mapping: quick-uvm
     refuses the configuration. Write it as a mapping — \`analysis: {}\` declares
@@ -1012,8 +1030,8 @@ each step, put the listing's four lines back (Ctrl+Z or paste).
     item. No quick fix in Problems either.
   - No dashed boxes in the Env.
 
-- [ ] **C2.2 "Coverage collector" writes a mapping over it.** Still with
-  `analysis: ""`: **"Coverage collector"** → the QuickPick offers `cmd` and
+- [x] **C2.2 "Coverage collector" writes a mapping over it.** Still with
+  `analysis: ""`: **"Add coverage collector"** → the QuickPick offers `cmd` and
   `rsp` → pick `cmd`. No modal, no "kept …" message (quick-uvm infers nothing
   from a file it refuses). The line becomes:
 
@@ -1024,10 +1042,10 @@ each step, put the listing's four lines back (Ctrl+Z or paste).
 
   and the Problems entry and the Env badge go. Restore the listing.
 
-- [ ] **C2.3 `analysis: []`, then "Scoreboard".** Type `analysis: []`.
+- [x] **C2.3 `analysis: []`, then "Scoreboard".** Type `analysis: []`.
   Problems: the same error with "is an empty list ([]), not a mapping"; the Env
   badge says "analysis: is an empty list ([]), not a mapping — …". Press
-  **"Scoreboard"** → `cmd` → `rsp` → "In order (FIFO pair)" → name `sbd`
+  **"Add scoreboard"** → `cmd` → `rsp` → "In order (FIFO pair)" → name `sbd`
   (the default). The line becomes:
 
   ```yaml
@@ -1038,7 +1056,7 @@ each step, put the listing's four lines back (Ctrl+Z or paste).
 
   No "kept …" message; the error goes. Restore the listing.
 
-- [ ] **C2.4 `analysis: [cmd]` is refused, never overwritten.** Type
+- [x] **C2.4 `analysis: [cmd]` is refused, never overwritten.** Type
   `analysis: [cmd]`. Problems: the error with "is a list, not a mapping"; Env
   badge "analysis: is a list, not a mapping — …". Press **"Coverage
   collector"** → pick `rsp` → an **error** notification: "QuickUVM Architect:
@@ -1055,7 +1073,7 @@ selected → Properties), the **Signals** section of the side bar (expand it),
 and the badges/Problems. Each step changes the YAML by hand; restore the listing
 after it (Ctrl+Z).
 
-- [ ] **C3.1 The listing (`external: true`).**
+- [x] **C3.1 The listing (`external: true`).**
   - Resets: a group `rst_n`, **Polarity** "Active low", **Driven by** "The
     testbench top (generated reset)". Open the select: "An agent (the port is
     one of its ports)" is **disabled**, its tooltip "no agent declares "rst_n" —
@@ -1064,13 +1082,13 @@ after it (Ctrl+Z).
     `cmd` and `rsp` under it (and `Clocks › clk — 10 ns` with both agents).
   - Problems: nothing from `quickuvm/config`.
 
-- [ ] **C3.2 `external` unset is not an error.** Delete the two lines
+- [x] **C3.2 `external` unset is not an error.** Delete the two lines
   `reset:` / `  external: true`. Everything in C3.1 stays the same — Driven by
   "The testbench top", the same disabled option, the same Signals label, **no**
   Problems entry and no badge (quick-uvm 1.6.0 generates this shape, byte for
   byte the `external: true` bench). Undo.
 
-- [ ] **C3.3 An explicit `external: false` nobody backs.** Change
+- [x] **C3.3 An explicit `external: false` nobody backs.** Change
   `external: true` to `external: false`.
   - Problems — an **error** on the `rst_n` of `dut.reset` (line 15): "Reset
     "rst_n" is driven by nobody: \`reset: {external: false}\` says an agent
@@ -1091,7 +1109,7 @@ after it (Ctrl+Z).
     "rst_n" (reset: {external: true})"): the file is the listing again, and the
     error, both badges and the note go.
 
-- [ ] **C3.4 The same repair from the badge and from the row.** Write
+- [x] **C3.4 The same repair from the badge and from the row.** Write
   `external: false` again; press the Env badge → "Fix: Let the testbench top
   drive …" → `external: true` is back. Once more `external: false`; this time
   choose **"The testbench top (generated reset)"** in the Driven by select → the
@@ -1101,7 +1119,7 @@ after it (Ctrl+Z).
   "dut.reset 'rst_n' is driven by nobody: \`reset: {external: false}\` says an
   agent drives it, but no agent declares it as a port — …".)
 
-- [ ] **C3.5 A `reset_port` agent.** Delete the lines `reset:` /
+- [x] **C3.5 A `reset_port` agent.** Delete the lines `reset:` /
   `  external: true`, and add under the `rsp` agent (after
   `sequence_item: rsp_seq_item`) the line `    reset_port: out_ready`.
   - Problems — an error on `dut.reset`'s `rst_n`: "dut.reset names "rst_n",
@@ -1122,7 +1140,7 @@ after it (Ctrl+Z).
     says "no reset port on the DUT". Undo back to the listing (check that
     `reset_port` is gone and `reset: {external: true}` is back).
 
-- [ ] **C3.6 `reset_port` next to `external: true`.** From the listing, add
+- [x] **C3.6 `reset_port` next to `external: true`.** From the listing, add
   only the `    reset_port: out_ready` line under `rsp`. quick-uvm 1.6.0
   refuses the file ("agent 'rsp': reset_port is an AGENT-DRIVEN reset and
   cannot be combined with \`reset: {external: true}\` …"), and Problems says
@@ -1136,7 +1154,7 @@ after it (Ctrl+Z).
   Driven by and Signals still say the top drives the reset (they read
   `external`). (Until the fix of Dec 2026, nothing was reported.) Undo.
 
-- [ ] **C3.7 A `dut.reset` the DUT does not have.** Change `dut.reset: rst_n`
+- [x] **C3.7 A `dut.reset` the DUT does not have.** Change `dut.reset: rst_n`
   to `reset: rst` (line 15), keeping `external: true`.
   - Problems — an error on `rst`: "dut.reset names "rst", which is not a port
     of the DUT — the bench cannot connect it (tb_top would, and the bench would
@@ -1162,7 +1180,7 @@ monitor and three flags — `sqr` on the west (an input: its wire leaves from it
 monitor with one wire at each tip, and `ap` on the east (its wire arrives at its
 **left** end, the base).
 
-- [ ] **C4.1 By the anchor.** Drag `ap` slowly toward the west until its left
+- [x] **C4.1 By the anchor.** Drag `ap` slowly toward the west until its left
   end comes near the vertical through `sqr`'s right end. Expect: within a few
   screen pixels it **jumps** so that its left end (base) sits exactly on that
   vertical — not its centre, not its right end — and a **dashed blue** guide
@@ -1171,39 +1189,40 @@ monitor with one wire at each tip, and `ap` on the east (its wire arrives at its
   wire points). The guide disappears on release. *(Harness check of the PR:
   `ap` dropped at raw x 61 landed with its base on `sqr`'s tip, x 56, not on
   the grid's 64.)*
-- [ ] **C4.2 A flipped flag aligns by its flipped anchor.** Select `ap`, press
-  **H** (a local flip: the wire now leaves from its right end). Drag it again
+- [x] **C4.2 A flipped flag aligns by its flipped anchor.** Select `ap`, press
+  **H** (a local flip: the wire now arrives at its right end, behind the flag —
+  the flag can still be dragged by its middle). Drag it again
   near the same column: now its **right** end snaps onto the guide. Press H
   again to unflip, then **⟲** ("Re-arrange all") to restore the layout.
-- [ ] **C4.3 Blocks are unchanged.** Drag the `driver` block near the
+- [x] **C4.3 Blocks are unchanged.** Drag the `driver` block near the
   `monitor` column: it still aligns by its **ports** (the points where its
   wires attach), the guide through them. ⟲ afterwards.
 
 ---
 
-### C5. The Properties side bar's actions know their view (#83) — `examples/`
+### C5. The side bar's actions know their view (#83) — `examples/`
 
 Launch **"Run the extension (examples/: demo_top regression design)"** (with
 no `*.quickuvm.yaml` in `examples/`). Every button below is pressed in the
-**Properties** section of the side bar, never in the tree's context menu. Before
+**Actions** section of the side bar, never in the tree's context menu. Before
 the fix, each of them answered "QuickUVM Architect: open the symbol view of an
 instance first." (Create probe: "QuickUVM Architect: select a net in the
 schematic view first."; Compose into parent: nothing at all). "Set as DUT" from
 the side bar was already confirmed; C5.4 checks the *target*.
 
-- [ ] **C5.1 "New testbench…" on the view.** In *Design Hierarchy* click
+- [x] **C5.1 "New testbench…" on the view.** In *Design Hierarchy* click
   **`demo_top`**: its schematic (`u_soc`, `bus_i`). Nothing selected. Press
   **"New testbench…"**: the QuickPick is titled **"New testbench for
   demo_top"** (three entries, all "not for this module", as in step A1.2 of `docs/validation-r24-r25.md`).
   Escape.
-- [ ] **C5.2 … on the one selected block.** Click the **`u_soc`** block once:
+- [x] **C5.2 … on the one selected block.** Click the **`u_soc`** block once:
   *Design Hierarchy* highlights `u_soc` and Properties shows a *Selection*
   section headed `u_soc`. **"New testbench…"** → **"New testbench for
   soc_top"**. Escape.
-- [ ] **C5.3 Fallbacks to the view.** Click the interface instance **`bus_i`**
+- [x] **C5.3 Fallbacks to the view.** Click the interface instance **`bus_i`**
   → "New testbench…" → "New testbench for demo_top". Ctrl+click `u_soc` too
   (two blocks) → again "New testbench for demo_top". Escape each time.
-- [ ] **C5.4 "Set as DUT" on the selected block.** Click only `u_soc`, press
+- [x] **C5.4 "Set as DUT" on the selected block.** Click only `u_soc`, press
   **"Set as DUT"**: the QuickPick "Set as DUT: soc_top" (not demo_top) with two
   checked items — "Clock: clk" ("heuristic — uncheck if this is not the clock")
   and "Reset: rst_n (active on 0)" ("driven by the testbench top (reset:
@@ -1230,22 +1249,21 @@ the side bar was already confirmed; C5.4 checks the *target*.
     external: true
   ```
 
-- [ ] **C5.5 "Create probe".** Double-click `u_soc` → its schematic. Click the
+- [x] **C5.5 "Create probe".** Double-click `u_soc` → its schematic. Click the
   wire of net **`sum`** (from `u_add`'s `dout` to the `sum` flag): Properties
-  shows the Net section. Press **"Create probe"** → an input box "Probe name"
+  shows the Net section. In Actions, press **"Create probe"** → an input box "Probe name"
   with the value `sum` and the prompt "XMR path, relative to the DUT instance:
   sum" (no width box: 8 bits are derived). Enter → the QuickPick "Probe:
   functional coverage" with "Observe only", "Also collect functional coverage",
   "Real-valued (SVA-only, no coverage)". **Escape**: nothing is written (a probe
   would block C5.8 — a composition cannot have one).
-- [ ] **C5.6 "Compose into parent bench" from `u_soc`.** Still in `u_soc`'s
+- [x] **C5.6 "Compose into parent bench" from `u_soc`.** Still in `u_soc`'s
   schematic, press **"Compose into parent bench"** → a warning:
   "QuickUVM Architect: the parent bench "demo_top" has only 1 composable
   block(s) — a subsystem needs at least 2 subenvs."
-- [ ] **C5.7 "Wire connections from design" before any subenv.** Press it
-  (enabled: the DUT `soc_top` is this view's module) → "QuickUVM Architect:
-  compose blocks as subenvs first (Create subenv)."
-- [ ] **C5.8 "Create subenv".** Ctrl+click **`u_add`** and **`u_inv`** → the
+- [x] **C5.7 "Wire connections from design" before any subenv.** It is under
+  **Currently unavailable**: "compose the blocks first (Create subenv)".
+- [x] **C5.8 "Create subenv".** Ctrl+click **`u_add`** and **`u_inv`** → the
   button reads **"Create subenv (2)"**; press it → the QuickPick "Create
   subenvs in soc_top", both checked: `u_add` "adder → adder.quickuvm.yaml" and
   `u_inv` "inverter → inverter.quickuvm.yaml", each with the detail "new config
@@ -1276,14 +1294,14 @@ the side bar was already confirmed; C5.4 checks the *target*.
   `inverter.quickuvm.yaml` exist with `dut: {name: …, clock: clk, reset: "",
   combinational: true}`. The active configuration is still `soc_top` (the
   verification view draws two `sub:` boxes). "Create probe" on a net is now
-  disabled, with the note "Probe: not on a composition (a bench with subenvs) —
+  under **Currently unavailable**, with "not on a composition (a bench with subenvs) —
   a probe's path is relative to one DUT, and a composition has one per block:
   probe the block's own configuration".
-- [ ] **C5.9 "Wire connections from design" on the composition.** Back in
+- [x] **C5.9 "Wire connections from design" on the composition.** Back in
   `u_soc`'s schematic, press it → "QuickUVM Architect: no inter-block
   connections found among the composed blocks." (`u_add` and `u_inv` share only
   `din`, which comes from the boundary.)
-- [ ] **C5.10 "Compose into parent bench" from a leaf.** Double-click `u_add`
+- [x] **C5.10 "Compose into parent bench" from a leaf.** Double-click `u_add`
   → its inside view ("ports only"). Press **"Compose into parent bench"** → the
   QuickPick "Create subenvs in soc_top" lists only the three generate members
   `g_ch_0_u_ch`, `g_ch_1_u_ch`, `g_ch_2_u_ch` ("chan → chan.quickuvm.yaml",
@@ -1297,18 +1315,18 @@ Input flags (`clk`, `rst_n`, `din`) are on the west — their wire leaves from
 the **right** end (the tip); output flags (`sum`, `inv`, `ch_out`) on the east —
 their wire arrives at the **left** end (the base). `din` is wider than `clk`.
 
-- [ ] **C6.1 Inputs by their tips.** Drag `clk` horizontally until its right
+- [x] **C6.1 Inputs by their tips.** Drag `clk` horizontally until its right
   end comes near the vertical through `din`'s right end. It snaps there — the
   two **tips** on one vertical, their left ends and centres not (the widths
   differ) — with a dashed blue guide through the tips while dragging. *(Harness
   check of the PR: `clk`, 40 wide, snapped onto `din`'s tip, 72 wide, at
   x = 120.)*
-- [ ] **C6.2 Outputs by their bases.** Drag `sum` near `ch_out`'s column: the
+- [x] **C6.2 Outputs by their bases.** Drag `sum` near `ch_out`'s column: the
   **left** ends line up, guide through them.
-- [ ] **C6.3 Blocks by their pin tips.** Drag `u_inv` a little off and back
+- [x] **C6.3 Blocks by their pin tips.** Drag `u_inv` a little off and back
   toward `u_add`'s column: it snaps so its pin ends line up with `u_add`'s
   (harness: dropped at x 261, it snapped back to 256), not by the block edges.
-- [ ] **C6.4 Restore.** ⟲ ("Re-arrange all") puts the automatic layout back.
+- [x] **C6.4 Restore.** ⟲ ("Re-arrange all") puts the automatic layout back.
 
 ### Cleaning up
 
@@ -1359,7 +1377,7 @@ per-element generate too) refuses to run it after asking its version again; an
 UNKNOWN version is judged as the minimum and not refused. "Add VIP agent"
 refuses a VIP that disagrees with the bench's reset (four kinds) before the
 agent is written, and every supported quick-uvm refuses the same shapes at `generate`
-whichever way they were written. None of this has been run in a VS Code window.
+whichever way they were written. 
 
 **Before you start (this part)**
 
@@ -1383,7 +1401,7 @@ whichever way they were written. None of this has been run in a VS Code window.
 Launch **"Run the extension (examples/: demo_top regression design)"** (a
 fresh window: the probe runs when the extension activates).
 
-- [ ] **D1.1 The probe.** Open the Output panel, channel **QuickUVM
+- [x] **D1.1 The probe.** Open the Output panel, channel **QuickUVM
   Architect**. Among the first lines: `[resolve] quick-uvm 1.9.0`. No warning
   notification about the quick-uvm version. (Where the `quick-uvm` launcher is
   not on the PATH — as on this machine — the probe goes through the fallback
@@ -1439,7 +1457,7 @@ foreach ($k in "rst", "norst", "arst") {
 Select-String -Path examples\tb\vip\*\io_if.sv -Pattern '^interface'
 ```
 
-- [ ] **D2.1 They generate.** Each of the three runs ends with `12 created,
+- [x] **D2.1 They generate.** Each of the three runs ends with `12 created,
   0 updated, 0 unchanged.` and writes an `iovip.qvip` manifest. The last line
   prints the three interface headers:
   - `examples\tb\vip\arst\io_if.sv:14:interface io_if (input clk, input arst_n);`
@@ -1455,7 +1473,7 @@ Select-String -Path examples\tb\vip\*\io_if.sv -Pattern '^interface'
 
 Continue in the same window.
 
-- [ ] **D3.1 The consumer.** *Design Hierarchy* → right-click **`u_soc`** →
+- [x] **D3.1 The consumer.** *Design Hierarchy* → right-click **`u_soc`** →
   **Set as DUT**. The QuickPick "Set as DUT: soc_top" has two checked rows:
   `Clock: clk` ("heuristic — uncheck if this is not the clock") and `Reset:
   rst_n (active on 0)` ("driven by the testbench top (reset: {external:
@@ -1472,9 +1490,9 @@ Continue in the same window.
   ```
 
   Problems shows nothing for it.
-- [ ] **D3.2 `takes-none`.** Open the verification view (**Open Verification
-  View**, or a click in *Verification Hierarchy*). In **Properties → Add
-  component** press **VIP agent (by reference)…**. The open dialog is titled
+- [x] **D3.2 `takes-none`.** Open the verification view (**Open Verification
+  View**, or a click in *Verification Hierarchy*). In **Actions**
+  press **Add VIP agent (by reference)…**. The open dialog is titled
   "Consume a VIP agent", its button is "Use VIP" and its filter "QuickUVM VIP
   manifest". Pick `examples\tb\vip\norst\iovip.qvip`. No agent QuickPick (the
   manifest ships one agent), and an error notification:
@@ -1486,7 +1504,7 @@ Continue in the same window.
   > configuration), or give this bench no reset.
 
   The YAML is unchanged (no `agents:`, no `layout:`).
-- [ ] **D3.3 `name-differs`.** The same button, pick
+- [x] **D3.3 `name-differs`.** The same button, pick
   `examples\tb\vip\arst\iovip.qvip`:
 
   > QuickUVM Architect: the VIP agent io takes the reset arst_n, and this
@@ -1495,7 +1513,7 @@ Continue in the same window.
   > generate the VIP with `dut.reset: rst_n`.
 
   The YAML is unchanged.
-- [ ] **D3.4 Accepted: a top-driven reset and a VIP that takes it.** The same
+- [x] **D3.4 Accepted: a top-driven reset and a VIP that takes it.** The same
   button, pick `examples\tb\vip\rst\iovip.qvip`. No message; the YAML gains
   (unsaved)
 
@@ -1509,17 +1527,17 @@ Continue in the same window.
   addVipAgent io from tb/vip/rst/iovip.qvip`. The diagram draws the agent `io`,
   with **no ● badge** even while the file is unsaved (an agent consumed by
   reference has no file in this bench — #91's third commit).
-- [ ] **D3.5 The name comes first.** Press the button again and pick the same
+- [x] **D3.5 The name comes first.** Press the button again and pick the same
   `rst` manifest: a warning "QuickUVM Architect: this bench already has an
   agent named io." — and nothing else.
-- [ ] **D3.6 It generates.** **Properties → Actions → Generate testbench**. A
+- [x] **D3.6 It generates.** **Actions → Generate testbench**. A
   modal asks "QuickUVM Architect: 4 unmapped ports (din, sum, inv, ch_out).
   Generate anyway?" (an agent by reference claims no pin of the design) →
   **Generate**. The file is saved, the Output channel shows `16 created, 0
   updated, 0 unchanged.`, and the notification "QuickUVM Architect: testbench
   generated in …\examples\tb." appears. `examples\tb\tb_top.sv` has
   `io_if io_if_inst (.clk(clk), .rst_n(rst_n));`.
-- [ ] **D3.7 `composition` (from "Create subenv").** Since quick-uvm 1.8.0 a
+- [x] **D3.7 `composition` (from "Create subenv").** Since quick-uvm 1.8.0 a
   composition's top drives a VIP's reset at the level its manifest states, so
   only a VIP whose manifest does not say it (generated before 1.8.0) is
   refused. Make the `rst` VIP look older — take its `reset_active_low` line
@@ -1531,7 +1549,7 @@ Continue in the same window.
   ```
 
   Open the schematic of `u_soc` (click it in *Design Hierarchy*), click the
-  block **`u_add`**, and press **Create subenv (1)** in Properties. An error
+  block **`u_add`**, and press **Create subenv (1)** in Actions. An error
   notification, before any block list or file:
 
   > QuickUVM Architect: the VIP agent io takes a reset (rst_n), and the VIP's
@@ -1569,8 +1587,8 @@ dut:
 '@
 ```
 
-- [ ] **D3.8 `needs-reset`.** Run the block above; Problems stays empty.
-  Then **VIP agent (by reference)…** → `examples\tb\vip\rst\iovip.qvip`:
+- [x] **D3.8 `needs-reset`.** Run the block above; Problems stays empty.
+  Then **Add VIP agent (by reference)…** → `examples\tb\vip\rst\iovip.qvip`:
 
   > QuickUVM Architect: the VIP agent io takes a reset (rst_n), and this bench
   > has no top-driven reset to connect to it — the port would float and every
@@ -1578,13 +1596,13 @@ dut:
   > {external: true}`, or generate the VIP without a reset.
 
   The YAML is unchanged.
-- [ ] **D3.9 Accepted: no reset and a VIP that takes none.** The same button
+- [x] **D3.9 Accepted: no reset and a VIP that takes none.** The same button
   → `examples\tb\vip\norst\iovip.qvip`: no message, the YAML gains `layout:
   packaged` and `- { name: io, from_vip: tb/vip/norst/iovip.qvip }`. **Generate
   testbench**: the modal now lists 5 unmapped ports (rst_n, din, sum, inv,
   ch_out) → **Generate** → exit 0, `0 created, 4 updated, 12 unchanged.`, and
   `tb_top.sv` has `io_if io_if_inst (clk);`.
-- [ ] **D3.10 No per-element generate on an agent by reference.** In
+- [x] **D3.10 No per-element generate on an agent by reference.** In
   *Verification Hierarchy* right-click the agent **`io`**: the menu offers
   neither "Regenerate This Item" nor "Open Generated Code" — the agent owns no
   file in this bench — and its row has no inline generate button. The other
@@ -1597,12 +1615,12 @@ dut:
 "Set as DUT", the reset gestures and a hand edit are not guarded (the manifest
 is another file); since D30 the generator refuses the shape at `generate`.
 
-- [ ] **D4.1 "Set as DUT" on the consumer.** With the bench of D3.9 (no reset,
+- [x] **D4.1 "Set as DUT" on the consumer.** With the bench of D3.9 (no reset,
   the reset-less VIP), right-click **`u_soc`** → **Set as DUT** again and accept
   the same two rows. No refusal, no message: the YAML now has `reset: rst_n`
   under `dut` (plain — the quotes of the `""` it replaced went with it) and, after
   the agent, `reset:` / `external: true`. Problems stays empty.
-- [ ] **D4.2 The generator's refusal.** **Generate testbench** → the modal
+- [x] **D4.2 The generator's refusal.** **Generate testbench** → the modal
   (4 unmapped ports: din, sum, inv, ch_out) → **Generate**. An error
   notification "QuickUVM Architect: quick-uvm failed (code 1) — details in
   the Problems panel and in the QuickUVM Architect output channel."; Problems
@@ -1666,11 +1684,11 @@ analysis:
 '@
 ```
 
-- [ ] **D5.0 A bench with an element of its own.** Run the block above, still
+- [x] **D5.0 A bench with an element of its own.** Run the block above, still
   on quick-uvm 1.9.0; Problems stays empty. **Generate testbench** → the
   modal (4 unmapped ports) → **Generate** → exit 0, `0 created, 5 updated, 11 unchanged.` *Verification
   Hierarchy* lists `sbd` under the environment.
-- [ ] **D5.1 Install 1.8.0 aside.** In a terminal (needs git and the network):
+- [x] **D5.1 Install 1.8.0 aside.** In a terminal (needs git and the network):
 
   ```powershell
   $venv = "$env:TEMP\quvm-1.8.0"
@@ -1682,7 +1700,7 @@ analysis:
 
   `--version` prints `quick-uvm, version 1.8.0`; the last line is the path to
   paste below.
-- [ ] **D5.2 The warning.** Open the file `soc_top.quickuvm.yaml` from the
+- [x] **D5.2 The warning.** Open the file `soc_top.quickuvm.yaml` from the
   Explorer too (the per-file diagram editor) and leave it open. **Preferences:
   Open Workspace Settings (JSON)** and add the line in one paste (typing it in
   the Settings UI would probe every half-typed path) — the file already holds
@@ -1704,11 +1722,11 @@ analysis:
   changes on them: the version reaches each webview (`config/full.generator`),
   but no rule depends on it above the minimum today — this is a smoke check,
   the re-post itself cannot be seen.
-- [ ] **D5.3 The rest still works.** Problems still shows nothing for
+- [x] **D5.3 The rest still works.** Problems still shows nothing for
   `soc_top.quickuvm.yaml`, the verification view still draws `io` and `sbd`,
-  and **VIP agent (by reference)…** with the `norst` manifest still answers
+  and **Add VIP agent (by reference)…** with the `norst` manifest still answers
   D3.5's "already has an agent named io".
-- [ ] **D5.4 "Generate testbench" is refused.** Note the modification time of
+- [x] **D5.4 "Generate testbench" is refused.** Note the modification time of
   `examples\tb\tb_top.sv` (`(Get-Item examples\tb\tb_top.sv).LastWriteTime`),
   then **Generate testbench**. No unmapped-ports modal (the refusal comes
   first); an error notification:
@@ -1719,15 +1737,15 @@ analysis:
   The modification time is unchanged, no `[generate]` line is logged, the
   diagram's generate status does not turn to "failed" (nothing ran), and the
   warning of D5.2 does not come again.
-- [ ] **D5.5 The per-element generate is refused too.** *Verification
+- [x] **D5.5 The per-element generate is refused too.** *Verification
   Hierarchy* → right-click **`sbd`** → **Regenerate This Item**: the same
   error notification as D5.4; nothing written.
-- [ ] **D5.6 Once per version.** Remove the `quickuvm.quickUvm` line and save:
+- [x] **D5.6 Once per version.** Remove the `quickuvm.quickUvm` line and save:
   the Output channel adds `[resolve] quick-uvm 1.9.0`, no notification. Put the
   line back and save: only `[resolve] quick-uvm 1.8.0` — no "is older" line and
   no warning notification this time (1.8.0 was already said). **Generate
   testbench** is still refused with D5.4's error.
-- [ ] **D5.7 Upgraded in a terminal: asked again, not refused.** Without
+- [x] **D5.7 Upgraded in a terminal: asked again, not refused.** Without
   touching the setting:
 
   ```powershell
@@ -1740,7 +1758,7 @@ analysis:
 
 ### D6. An unknown version
 
-- [ ] **D6.1 A generator that does not say its version.** Set
+- [x] **D6.1 A generator that does not say its version.** Set
   `"quickuvm.quickUvm": "python"` in the same workspace settings file (a comma
   after the entry before it) — a command that starts, and answers
   `--version` with a Python version. The Output channel adds:
@@ -1752,7 +1770,7 @@ analysis:
   (the number is that of the `python` on your PATH). No notification: an
   unknown version is judged as the minimum, and the Python version is not
   taken for quick-uvm's.
-- [ ] **D6.2 Not refused.** **Generate testbench**: no refusal; the
+- [x] **D6.2 Not refused.** **Generate testbench**: no refusal; the
   unmapped-ports modal → **Generate**; the command runs, and fails on its own:
   the Output channel logs `[generate] python generate -c …\examples\soc_top.quickuvm.yaml -o tb`
   and Python's "`…\python.exe: can't open file 'C:\\Projects\\QuickUVM
@@ -1761,7 +1779,7 @@ analysis:
   the Problems panel and in the QuickUVM Architect output channel.", and
   Problems carries Python's line. After the run the probe logs the "version is
   unknown" line of D6.1 again.
-- [ ] **D6.3 Back to the installed one.** Remove the `quickuvm.quickUvm` line
+- [x] **D6.3 Back to the installed one.** Remove the `quickuvm.quickUvm` line
   and save: `[resolve] quick-uvm 1.9.0`, no notification.
 
 ### Cleaning up (part D)

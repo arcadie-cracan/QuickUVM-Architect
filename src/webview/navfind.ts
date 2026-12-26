@@ -327,3 +327,49 @@ export function titleUpscale(
   }
   return { scale, dy: box.h / 2 - (title.y + title.h / 2) };
 }
+
+const CARD_GAP = 8;
+const CARD_EDGE = 4;
+/** narrower than this the card's YAML cannot be read: it goes under or over the box */
+const CARD_MIN_W = 240;
+const CARD_MIN_H = 140;
+
+/**
+ * Where the hover card of a box goes (docs/08 R15): beside it, narrowed when that is
+ * what the window leaves, else under or over it, shortened (it scrolls) — but NEVER
+ * on the box. A card that covers its box takes the pointer off it: the box reads as
+ * left, its "+" buttons go, and the box cannot be reached. `null` = no room at all.
+ * `tools` is the "+" strip, which may be wider than the box it stands on.
+ */
+export function placeCard(
+  box: Rect,
+  tools: Rect | null,
+  size: { w: number; h: number },
+  win: { w: number; h: number }
+): { left: number; top: number; width: number; maxHeight: number } | null {
+  const above = tools && tools.y < box.y ? tools : null;
+  const right = win.w - CARD_EDGE - (box.x + box.w + CARD_GAP);
+  const left = box.x - CARD_GAP - CARD_EDGE;
+  const toRight = right >= size.w || (left < size.w && right >= left);
+  const room = toRight ? right : left;
+  if (room >= Math.min(size.w, CARD_MIN_W)) {
+    const width = Math.min(size.w, room);
+    const x = toRight ? box.x + box.w + CARD_GAP : box.x - CARD_GAP - width;
+    const under = above && above.x < x + width && above.x + above.w > x;
+    const lowest = under ? Math.max(CARD_EDGE, above.y + above.h + CARD_EDGE) : CARD_EDGE;
+    const top = Math.max(lowest, Math.min(box.y, win.h - size.h - CARD_EDGE));
+    return { left: x, top, width, maxHeight: win.h - CARD_EDGE - top };
+  }
+  const width = Math.min(size.w, win.w - 2 * CARD_EDGE);
+  const x = Math.max(CARD_EDGE, Math.min(box.x, win.w - CARD_EDGE - width));
+  const bottom = Math.max(box.y + box.h, tools && !above ? tools.y + tools.h : 0) + CARD_GAP;
+  const ceiling = Math.min(box.y, above?.y ?? box.y) - CARD_GAP;
+  const below = win.h - CARD_EDGE - bottom;
+  const over = ceiling - CARD_EDGE;
+  const down = below >= size.h || (over < size.h && below >= over);
+  const tall = down ? below : over;
+  if (tall < Math.min(size.h, CARD_MIN_H)) {
+    return null;
+  }
+  return { left: x, top: down ? bottom : ceiling - Math.min(size.h, tall), width, maxHeight: tall };
+}

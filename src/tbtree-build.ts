@@ -47,7 +47,9 @@ export function buildVTree(config: QuvmConfig, configPath: string | null): VTree
   const agents = (config.agents ?? []).filter((a) => a.name);
   const subenvs = (config.subenvs ?? []).filter((s) => s.name);
   const dutName = config.dut?.name;
-  const hasDut = Boolean(dutName) && subenvs.length === 0;
+  // the diagram's rule (`buildTbScene`): a subsystem with agents of its own
+  // (boundary agents) still verifies its DUT directly, and draws it
+  const hasDut = Boolean(dutName) && (subenvs.length === 0 || agents.length > 0);
   if (!dutName && agents.length === 0 && subenvs.length === 0) {
     return { roots: [], byFocus, byIdent };
   }

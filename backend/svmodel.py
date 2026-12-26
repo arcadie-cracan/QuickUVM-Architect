@@ -134,8 +134,12 @@ class Extractor:
         body = inst.body
         hpath = f"{path}.{inst.name}" if path else inst.name
         entry = {"path": hpath, "module": body.definition.name,
+                 # the ones an instantiation can set: a `localparam` (and a body
+                 # `parameter` next to a `#(...)` list, which the LRM makes local)
+                 # is the module's own constant — "Create subenv" writes the
+                 # integer ones of this list as the subenv's `params:`
                  "params": {m.name: str(m.value) for m in body
-                            if m.kind == SK.Parameter},
+                            if m.kind == SK.Parameter and not m.isLocalParam},
                  "loc": self.loc(inst)}
         if inst.isInterface:
             entry["iface"] = self.iface_detail(inst)

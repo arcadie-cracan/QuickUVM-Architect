@@ -63,27 +63,39 @@
           "id": "quickuvm.hierarchy",
           "name": "%view.hierarchy.name%",
           "icon": "media/icon.svg",
-          "contextualTitle": "%view.hierarchy.contextualTitle%"
+          "contextualTitle": "%view.hierarchy.contextualTitle%",
+          "initialSize": 2
         },
         {
           "id": "quickuvm.verification",
           "name": "%view.verification.name%",
           "icon": "media/icon.svg",
-          "contextualTitle": "%view.verification.contextualTitle%"
+          "contextualTitle": "%view.verification.contextualTitle%",
+          "initialSize": 2
         },
         {
           "id": "quickuvm.signals",
           "name": "%view.signals.name%",
           "icon": "media/icon.svg",
           "contextualTitle": "%view.signals.contextualTitle%",
+          "initialSize": 1,
           "visibility": "collapsed"
+        },
+        {
+          "id": "quickuvm.actions",
+          "name": "%view.actions.name%",
+          "type": "webview",
+          "icon": "media/icon.svg",
+          "contextualTitle": "%view.actions.contextualTitle%",
+          "initialSize": 3
         },
         {
           "id": "quickuvm.properties",
           "name": "%view.properties.name%",
           "type": "webview",
           "icon": "media/icon.svg",
-          "contextualTitle": "%view.properties.contextualTitle%"
+          "contextualTitle": "%view.properties.contextualTitle%",
+          "initialSize": 4
         }
       ]
     },
@@ -421,7 +433,7 @@
       "view/title": [
         {
           "command": "quickuvm.generate",
-          "when": "view == quickuvm.properties",
+          "when": "view == quickuvm.actions",
           "group": "navigation"
         },
         {
@@ -599,6 +611,7 @@
     "sim:candy": "node scripts/candy-sim.mjs",
     "vscode:prepublish": "npm run build",
     "test:tbtree": "node scripts/test-tbtree.mjs",
+    "test:actionlist": "node scripts/test-actionlist.mjs",
     "test:navfind": "node scripts/test-navfind.mjs",
     "test:textedit": "node scripts/test-textedit.mjs",
     "test:yamlmap": "node scripts/test-yamlmap.mjs",
