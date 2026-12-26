@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <!-- the extension's icon (media/icon.png is this, rendered at 256 px): the design block
+       of the activity-bar icon, wired to an agent and a scoreboard -->
+  <rect width="256" height="256" rx="44" fill="#1e2430"/>
+  <g stroke-width="10">
+    <path d="M30 88h26M30 128h26M30 168h26" stroke="#8fa3bf"/>
+    <rect x="56" y="56" width="72" height="144" rx="10" stroke="#3794ff" fill="#25344d"/>
+    <path d="M128 92h40M128 164h40" stroke="#d18616"/>
+    <rect x="168" y="62" width="58" height="60" rx="10" stroke="#89d185" fill="#26392f"/>
+    <rect x="168" y="134" width="58" height="60" rx="10" stroke="#d18616" fill="#3d301e"/>
+  </g>
+  <circle cx="92" cy="128" r="14" stroke="#3794ff" stroke-width="10"/>
+</svg>

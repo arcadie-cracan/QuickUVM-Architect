@@ -262,6 +262,13 @@ body.sidebar #inspector .subject {
   background: var(--vscode-button-hoverBackground);
 }
 
+/* its own hover colour: on the main button's blue, the secondary text of a light
+   theme is black */
+#inspector .btn.secondary:hover:not(:disabled),
+#actions .btn.secondary:hover:not(:disabled) {
+  background: var(--vscode-button-secondaryHoverBackground, var(--vscode-button-hoverBackground));
+}
+
 #inspector .btn:disabled,
 #actions .btn:disabled {
   opacity: 0.45;

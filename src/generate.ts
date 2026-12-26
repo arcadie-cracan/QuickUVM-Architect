@@ -7,6 +7,7 @@ import { spawn } from "child_process";
 import * as path from "path";
 import * as vscode from "vscode";
 import { ConfigService } from "./config";
+import { cannotStartPython, offerInstall } from "./install";
 import { GenerateStatus } from "./protocol";
 import { MIN_GENERATOR, generatorBelowMinimum, generatorVersion } from "./quickuvm";
 
@@ -58,6 +59,25 @@ export class Generator {
         MIN_GENERATOR
       )
     );
+    return true;
+  }
+
+  /** quick-uvm did not run at all: its command is not found, and the Python tried
+   *  after it either does not start or does not have the package */
+  private notInstalled(
+    r: { enoent: boolean; err: string },
+    cfg: vscode.WorkspaceConfiguration
+  ): boolean {
+    const python = cfg.get<string>("python", "python");
+    if (r.enoent) {
+      cannotStartPython(python);
+    } else if (offerInstall(r.err, python, () => void this.reprobe?.(), true)) {
+      this.log.appendLine(r.err.trimEnd());
+    } else {
+      return false;
+    }
+    // the status chip also shows the launch failure (EN message — docs/05)
+    this.setStatus(false, -1, "quick-uvm is not installed");
     return true;
   }
 
@@ -128,16 +148,9 @@ export class Generator {
       const shim = "from quick_uvm.cli import main; main()";
       this.log.appendLine(`[generate] fallback: ${python} -c "${shim}" …`);
       r = await run(python, ["-c", shim, ...args], cwd);
-      if (r.enoent) {
-        // the status chip also shows the launch failure (EN message — docs/05)
-        this.setStatus(false, -1, "quick-uvm not found (pip install quick-uvm)");
-        void vscode.window.showErrorMessage(
-          vscode.l10n.t(
-            "QuickUVM Architect: cannot run quick-uvm — install it (pip install quick-uvm) or set quickuvm.quickUvm."
-          )
-        );
-        return false;
-      }
+    }
+    if (this.notInstalled(r, cfg)) {
+      return false;
     }
 
     if (r.out.trim()) {
@@ -205,13 +218,7 @@ export class Generator {
     ];
     this.log.appendLine(`[generate-item] ${label}: ${files.length} file(s)`);
     const r = await invokeQuickUvm(args, cwd, cfg);
-    if (r.enoent) {
-      this.setStatus(false, -1, "quick-uvm not found (pip install quick-uvm)");
-      void vscode.window.showErrorMessage(
-        vscode.l10n.t(
-          "QuickUVM Architect: cannot run quick-uvm — install it (pip install quick-uvm) or set quickuvm.quickUvm."
-        )
-      );
+    if (this.notInstalled(r, cfg)) {
       return false;
     }
     if (r.out.trim()) {

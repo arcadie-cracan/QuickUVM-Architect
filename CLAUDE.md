@@ -84,7 +84,7 @@ them without a new reason.
 ## How to run and test the backend
 
 ```bash
-pip install pyslang
+pip install -r backend/requirements.txt
 cd examples
 python3 ../backend/svmodel.py adder.sv inverter.sv chan.sv soc_top.sv \
         --top demo_top -o model.json
@@ -157,6 +157,9 @@ npm run test:filters     # per-view filter rules (docs/08 R23): matching, first-
 npm run test:proposals   # designer assistance (docs/08 R12): interfaces/pin groups without an agent, unwired subsystems, inferred ghosts
 npm run test:preview     # the diff preview (docs/08 R19): the +/- line summary of a gesture, the files that change
 npm run test:trace       # diagram <-> generated code (docs/08 R20): file owner, identifier pattern, lit lines, lenses, report
+npm run test:requirements # the Python packages asked for: which is missing, the pip command, no `pip install quick-uvm` anywhere (it is not on PyPI)
+npm run test:package     # what goes into the .vsix: the closed list `files`, the icon, the changelog's version, the licences
+npm run package          # quickuvm-architect-<version>.vsix (README = the user's page; CONTRIBUTING.md = the developer's)
 npm run test:l10n        # every l10n.t string of the host has its Romanian translation, placeholders kept; package.nls keys in both languages
 npm run test:e2e         # yamlops -> real quick-uvm generate + the elaboration lint of every generated top (needs quick-uvm)
 npm run shots            # the tutorials' figures: the real webview, captured (docs/tutorial-shots/); `-- --arrange` to place the blocks by hand first
@@ -2799,6 +2802,16 @@ designs — do not reintroduce the name collision.
   (`src/webview/main.ts`), its value through `drawstate.ts` (`test:drawstate`) — a
   new toggle is a `DrawValue` kind, never a mirror write and a `post` of its own.
   Several blocks at once are ONE step. The filter rules are left out on purpose.
+- **What is published is a closed list** (`files` in `package.json`, `test:package`;
+  Dec 2026): with the old `.vscodeignore`, the first package would have carried every
+  local, untracked file — the session notes included. A file opened at run time is added
+  there. **quick-uvm is not on PyPI**: no text may say `pip install quick-uvm` (whoever
+  registers the name would be installed); the one command is `PIP_SPEC`
+  (`src/requirements.ts`, `test:requirements`), behind the "Install" button of
+  `src/install.ts`. **pyslang 11 and 12** are both supported: slang 12 declares a net
+  for `input logic clk`, so a kind test on a symbol names both kinds. The first steps
+  of the README were walked in a VS Code with nothing installed — do it again after
+  changing them.
 - **One signal is one shared PIN, not one `net`** (`forksOf` / `drawForks`,
   `src/webview/schematic.ts`, `test:router`): both view families draw their
   junction dots through it; the verification view had none.

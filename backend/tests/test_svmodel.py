@@ -183,6 +183,23 @@ def test_an_instance_lists_only_the_parameters_it_can_set(tmp_path):
     assert inst(m, "top.v")["params"] == {"P": "5"}
 
 
+def test_the_signals_of_an_interface_are_its_variables_and_its_nets(tmp_path):
+    """slang 12 declares a net for `input logic clk` where slang 11 had a variable:
+    the clock disappeared from the interface there, and a `wire` on both."""
+    src = tmp_path / "i.sv"
+    src.write_text(
+        "interface bus (input logic clk);\n"
+        "  wire sda; logic [5:0] addr;\n"
+        "  modport slave (input clk, addr, inout sda);\n"
+        "endinterface\n"
+        "module top (input logic c); bus b (.clk(c)); endmodule\n")
+    r = subprocess.run(
+        [sys.executable, str(ROOT / "backend" / "svmodel.py"), str(src), "--top", "top"],
+        capture_output=True, text=True, check=True)
+    sigs = inst(json.loads(r.stdout), "top.b")["iface"]["signals"]
+    assert [(s["name"], s["width"]) for s in sigs] == [("clk", 1), ("sda", 1), ("addr", 6)]
+
+
 def test_cli_writes_the_same_model(tmp_path, examples_dir):
     """The CLI (the path the extension uses) produces the same JSON."""
     out = tmp_path / "model.json"

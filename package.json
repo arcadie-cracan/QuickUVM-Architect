@@ -13,6 +13,31 @@
   "bugs": {
     "url": "https://github.com/arcadie-cracan/QuickUVM-Architect/issues"
   },
+  "icon": "media/icon.png",
+  "galleryBanner": {
+    "color": "#1e1e1e",
+    "theme": "dark"
+  },
+  "files": [
+    "dist/*.js",
+    "media/icon.svg",
+    "media/icon.png",
+    "media/webview.css",
+    "l10n/*.json",
+    "package.nls*.json",
+    "backend/svmodel.py",
+    "backend/requirements.txt",
+    "LICENSE",
+    "CHANGELOG.md",
+    "THIRD-PARTY-NOTICES.txt"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "%capabilities.untrusted%"
+    },
+    "virtualWorkspaces": false
+  },
   "engines": {
     "vscode": "^1.90.0"
   },
@@ -609,7 +634,8 @@
     "test:configcheck": "node scripts/test-configcheck.mjs",
     "test:e2e": "node scripts/e2e-quickuvm.mjs",
     "sim:candy": "node scripts/candy-sim.mjs",
-    "vscode:prepublish": "npm run build",
+    "vscode:prepublish": "npm run typecheck && npm run build",
+    "package": "npx --yes @vscode/vsce@3.9.2 package",
     "test:tbtree": "node scripts/test-tbtree.mjs",
     "test:actionlist": "node scripts/test-actionlist.mjs",
     "test:navfind": "node scripts/test-navfind.mjs",
@@ -629,7 +655,9 @@
     "test:proposals": "node scripts/test-proposals.mjs",
     "test:preview": "node scripts/test-preview.mjs",
     "test:trace": "node scripts/test-trace.mjs",
-    "test:l10n": "node scripts/test-l10n.mjs"
+    "test:l10n": "node scripts/test-l10n.mjs",
+    "test:requirements": "node scripts/test-requirements.mjs",
+    "test:package": "node scripts/test-package.mjs"
   },
   "devDependencies": {
     "@types/node": "^20.14.0",
