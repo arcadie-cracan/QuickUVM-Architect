@@ -11,6 +11,7 @@
 
 import type { QuvmConfig } from "./quickuvm";
 import { sequencesOf } from "./sequences";
+import { testsOf } from "./teststart";
 
 export interface ManifestFile {
   file: string;
@@ -37,7 +38,8 @@ export interface Manifest {
  *   - `scoreboard:<name>` -> `sb:<name>`      (the diagram/tree uses the `sb:` prefix)
  *   - `probes`            -> `probes`
  *   - `vseq:<name>`       -> `vsqr`           (all vseqs share the one vsqr node)
- *   - `aggregate` / `test:` / `register_model` / `vip` -> null
+ *   - `test:<name>`       -> itself          (the frame and the row, D37)
+ *   - `aggregate` / `register_model` / `vip` -> null
  *     (whole-config files, or elements with no dedicated TB node yet)
  * No owner maps to `cov:<agent>`: `<agent>_cov.svh` is emitted with the agent and
  * listed under it. `classify` reads the collector's own state off that one file.
@@ -47,6 +49,7 @@ export function ownerToNodeId(owner: string): string | null {
   if (owner.startsWith("scoreboard:")) return "sb:" + owner.slice("scoreboard:".length);
   if (owner === "probes") return "probes";
   if (owner.startsWith("vseq:")) return "vsqr";
+  if (owner.startsWith("test:")) return owner; // the frame at the testbench level (D37)
   return null;
 }
 
@@ -236,7 +239,8 @@ export function boxGenState(
 ): { kind: GenKind; subject: string } | null {
   const kinds: GenKind[] = ["unsaved", "missing", "stale"]; // most urgent first
   if (boxId === "env") {
-    const kind = kinds.find((k) => states[k].size > 0);
+    // a test is not in the environment: its frame has its own badge
+    const kind = kinds.find((k) => [...states[k]].some((id) => !id.startsWith("test:")));
     return kind ? { kind, subject: "env" } : null;
   }
   const subject =
@@ -247,6 +251,26 @@ export function boxGenState(
         : boxId;
   const kind = kinds.find((k) => states[k].has(subject));
   return kind ? { kind, subject } : null;
+}
+
+/**
+ * A composition's manifest lists its tests' files under `aggregate`; a flat bench's
+ * gives each its owner. Given one here, so that a test's badge, its lens and
+ * "Regenerate This Item" are its own on both (D37).
+ */
+export function withTestOwners(manifest: Manifest, tests: readonly string[]): Manifest {
+  const mine = new Map(tests.map((t) => [`${t}.svh`, `test:${t}`]));
+  const elements = manifest.elements.flatMap((e) => {
+    if (e.owner !== "aggregate") {
+      return [e];
+    }
+    const own = e.files.filter((x) => mine.has(x.file));
+    return [
+      { ...e, files: e.files.filter((x) => !mine.has(x.file)) },
+      ...own.map((x) => ({ ...e, owner: mine.get(x.file) as string, files: [x] })),
+    ];
+  });
+  return { ...manifest, elements };
 }
 
 /**
@@ -290,6 +314,9 @@ export function declaredElements(cfg: QuvmConfig): string[] {
       )
     : cfg.auto_virtual_sequences !== false &&
       named.filter((a) => a.active !== false).length >= 2;
+  if (named.length || composed) {
+    out.push(...testsOf(cfg).map((t) => `test:${t.name}`));
+  }
   if (composed) {
     // a composition's own `<top>_vseq` is under `aggregate`; a declared virtual
     // sequence is an owner of its own

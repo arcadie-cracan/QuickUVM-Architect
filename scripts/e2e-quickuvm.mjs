@@ -4115,4 +4115,142 @@ endpackage
   console.log(`  ok    status: quick-uvm ${GEN} names the files a generation would change, not the user's marked sections, and nothing after the generation`);
 }
 
+// --- scenario 29 (Dec 2026, D37): WHAT A TEST STARTS. The tree and the diagram say it
+// (`testStart`, src/teststart.ts); here each shape is generated and read back.
+{
+  const outfile = join(outDir, "teststart-29.mjs");
+  await esbuild.build({ entryPoints: ["src/teststart.ts"], outfile, bundle: true, format: "esm", platform: "node", logLevel: "silent" });
+  const { testsOf, testStart, sequencerOf, vipKey } = await import(pathToFileURL(outfile));
+  /** [class, where] of every sequence a class starts, in order */
+  const started = (sv) => {
+    const made = new Map([...sv.matchAll(/(\w+)\s*=\s*(\w+)(?:\s*#\([^;]*?\))?::type_id::create/g)].map((m) => [m[1], m[2]]));
+    return [...sv.matchAll(/(\w+)\.start\(\s*([\w.[\]]+)/g)].map((m) => [made.get(m[1]), m[2]]);
+  };
+  let compared = 0;
+  const vips = {};
+  const check = (what, text, blocks = {}) => {
+    const ws = mkdtempSync(join(tmpdir(), "quickuvm-e2e-start-"));
+    writeFileSync(join(ws, "b.quickuvm.yaml"), text);
+    const parsed = {};
+    for (const [name, t] of Object.entries(blocks)) {
+      writeFileSync(join(ws, `${name}.quickuvm.yaml`), t);
+      parsed[name] = ops.parseQuvm(t);
+    }
+    const r = quickUvm(["generate", "-c", join(ws, "b.quickuvm.yaml"), "-o", join(ws, "tb")], ws);
+    assert.equal(r.status, 0, `${what}:\n${(r.stdout + r.stderr).slice(-900)}`);
+    const files = listFiles(join(ws, "tb"));
+    const read = (n) => stripComments(readFileSync(files.find((f) => basename(f) === n) ?? "", "utf8"));
+    const cfg = ops.parseQuvm(text);
+    const children = Object.fromEntries((cfg.subenvs ?? []).map((s) => [s.name, parsed[s.config.replace(".quickuvm.yaml", "")]]));
+    Object.assign(children, vips);
+    for (const t of testsOf(cfg)) {
+      const s = testStart(cfg, t.test, children);
+      const sv = read(`${t.name}.svh`);
+      const got = started(sv);
+      const label = `${what}, ${t.name}`;
+      compared += 1;
+      if (s.waits) {
+        assert.deepEqual(got, [], label);
+        assert.match(sv, new RegExp(`repeat \\(${s.waits.periods}\\)`), label);
+        continue;
+      }
+      if (s.on.kind === "instances") {
+        assert.ok(got.length > 1 && got.every(([c]) => c === s.sequence), `${label}: ${got}`);
+        continue;
+      }
+      assert.deepEqual(got, [[s.sequence, `e.${sequencerOf(s).replace(/\.sqr$/, "_agnt.sqr")}`]], label);
+      if (s.on.kind !== "vsqr") {
+        continue;
+      }
+      const vs = read(`${s.sequence}.svh`);
+      assert.deepEqual(
+        started(vs).map(([c, at]) => [c, at.replace(/^p_sequencer\./, "").replace(/_v?sqr$/, "")]),
+        // a block's sequencer is `<subenv>_<agent>`, a nested composition's `<subenv>`
+        s.steps.map((x) => {
+          const agent = (children[x.target]?.agents ?? []).find((a) => x.block && x.sequence.endsWith(`${a.name}_seq`))?.name;
+          return [x.sequence, agent ? `${x.target}_${x.sequence.replace(/_seq$/, "")}` : x.target];
+        }),
+        `${label}: ${s.sequence}`
+      );
+      assert.equal(/\bfork\b/.test(vs), s.parallel, `${label}: ${s.sequence} in parallel`);
+    }
+  };
+  const agent = (t, n) => ops.createAgent(t, { name: n, inputs: [{ name: `${n}_x`, width: 4 }], outputs: [{ name: `${n}_y`, width: 1 }] });
+  const edit = (t, fn) => {
+    const d = parseYaml(t);
+    fn(d);
+    return stringifyYaml(d);
+  };
+  const top = ops.setDut(ops.newConfigText("boxes"), { module: "boxes", clock: "clk", reset: "rst_n", resetActiveLow: true, combinational: false });
+  const one = agent(top, "a");
+  const two = agent(one, "b");
+  check("one agent", ops.addTest(one, "more"));
+  check("the default test", edit(one, (d) => { delete d.tests; }));
+  check("two agents", two);
+  check("two agents, one after another", edit(two, (d) => { d.auto_vseq_mode = "sequential"; }));
+  check("no automatic virtual sequence", edit(two, (d) => { d.auto_virtual_sequences = false; }));
+  check("the first agent passive", ops.setAgentActive(two, "a", false));
+  check("every agent passive", edit(ops.setAgentActive(one, "a", false), (d) => { d.tests = [{ name: "t", num_items: 33 }]; }));
+  check("a responder next to an agent that sends", edit(two, (d) => { Object.assign(d.agents[0], { mode: "responder", request_valid: "a_y" }); }));
+  check("a responder only", edit(one, (d) => { Object.assign(d.agents[0], { mode: "responder", request_valid: "a_y" }); }));
+  const lib = ops.addAgentSequence(ops.addAgentSequence(two, "b", { name: "few", kind: "random" }), "b", { name: "box", kind: "nested", steps: ["few", "few"] });
+  check("library and virtual sequences", edit(lib, (d) => {
+    d.virtual_sequences = [
+      { name: "v1", body: [{ agent: "b", sequence: "few" }, { agent: "a", sequence: "a_seq" }] },
+      { name: "v2", mode: "parallel", body: [{ agent: "a", sequence: "a_seq" }, { agent: "b", sequence: "b_seq" }] },
+    ];
+    d.tests = [
+      { name: "t0" },
+      { name: "t1", vseq: "v1" },
+      { name: "t2", vseq: "v2" },
+      { name: "t3", sequence: { agent: "b", name: "box" } },
+      { name: "t4", sequence: { agent: "b", name: "few", count: 3 } },
+    ];
+  }));
+  check("the automatic virtual sequence by name", edit(two, (d) => { d.tests = [{ name: "t", vseq: "boxes_vseq" }]; }));
+  check("a replicated agent", edit(one, (d) => { d.agents[0].replicas = 3; }));
+  // a composition: two blocks (one with a responder), a boundary agent
+  const block = (n, more = (t) => t) =>
+    more(agent(ops.setDut(ops.newConfigText(n), { module: n, clock: "clk", reset: "rst_n", resetActiveLow: true, combinational: false }), `${n}_a`));
+  const blocks = {
+    p: block("p", (t) => edit(agent(t, "p_r"), (d) => { Object.assign(d.agents[1], { mode: "responder", request_valid: "p_r_y" }); })),
+    q: block("q"),
+  };
+  const comp = ops.createSubenvs(top, [
+    { name: "u_p", config: "p.quickuvm.yaml", params: {} },
+    { name: "u_q", config: "q.quickuvm.yaml", params: {} },
+  ]);
+  check("a composition", comp, blocks);
+  const bounded = agent(comp, "c");
+  check("a composition with a boundary agent", bounded, blocks);
+  check("... one after another", edit(bounded, (d) => { d.auto_vseq_mode = "sequential"; }), blocks);
+  check("one block composed twice", ops.createSubenvs(top, [
+    { name: "u_1", config: "q.quickuvm.yaml", params: {} },
+    { name: "u_2", config: "q.quickuvm.yaml", params: {} },
+  ]), blocks);
+  check("blocks with a namespace", edit(comp, (d) => { d.subenvs[0].namespace = "lo"; d.subenvs[1].namespace = true; }), blocks);
+  check("a composition without tests:", edit(comp, (d) => { delete d.tests; }), blocks);
+  check("... without the automatic virtual sequence", edit(bounded, (d) => { d.auto_virtual_sequences = false; }), blocks);
+  // a VIP's agent sends, watches or answers as its manifest says
+  for (const [role, more] of [["sends", {}], ["watches", { active: false }], ["answers", { mode: "responder", request_valid: "v_y" }]]) {
+    const src = edit(agent(ops.newConfigText("vipsrc"), "v"), (d) => {
+      Object.assign(d.agents[0], more);
+      Object.assign(d, { kind: "vip", layout: "packaged" });
+      for (const k of ["tests", "dut", "analysis", "clock", "reset"]) delete d[k];
+    });
+    const ws = mkdtempSync(join(tmpdir(), "quickuvm-e2e-startvip-"));
+    writeFileSync(join(ws, "v.quickuvm.yaml"), src);
+    const r = quickUvm(["generate", "-c", join(ws, "v.quickuvm.yaml"), "-o", join(ws, "vip")], ws);
+    assert.equal(r.status, 0, (r.stdout + r.stderr).slice(-900));
+    const manifest = listFiles(ws).find((f) => f.endsWith(".qvip"));
+    const own = ops.vipAgentConfig(readFileSync(manifest, "utf8"), "v");
+    const noReset = ops.setDut(ops.newConfigText("boxes"), { module: "boxes", clock: "clk", reset: null, resetActiveLow: true, combinational: false });
+    const from = (t) => edit(t, (d) => { d.layout = "packaged"; d.agents = [{ name: "v", from_vip: manifest.replaceAll("\\", "/") }, ...(d.agents ?? [])]; });
+    vips[vipKey("v")] = { agents: [own] };
+    check(`a VIP agent that ${role}`, from(noReset));
+    check(`a VIP agent that ${role}, next to another`, from(agent(noReset, "b")));
+  }
+  console.log(`  ok    what a test starts: ${compared} generated tests of 23 benches start what the tree and the diagram say (quick-uvm ${GEN})`);
+}
+
 console.log("the end-to-end flow (yamlops -> quick-uvm generate) is green");

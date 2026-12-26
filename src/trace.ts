@@ -130,6 +130,8 @@ export function tracePattern(manifest: Manifest, nodeId: string): RegExp | null 
     }
   } else if (nodeId === "probes") {
     words.push("probe", ...stemsOf(manifest, "probes"));
+  } else if (nodeId.startsWith("test:")) {
+    words.push(nodeId.slice("test:".length));
   } else if (nodeId.startsWith("sub:")) {
     words.push(nodeId.slice("sub:".length));
   } else {
@@ -230,8 +232,8 @@ export interface TraceLens {
  * element — the agent's `<a>_cov` file is its coverage collector, a node of
  * its own); an AGGREGATE file gets one per element at the first line that
  * mentions it (the coverage collectors included); a file the manifest does not
- * list, or an owner the diagram does not draw (`test:`, `vip`,
- * `register_model`), gets none.
+ * list, or an owner the diagram does not draw (`vip`, `register_model`), gets
+ * none.
  */
 export function traceLenses(
   manifest: Manifest,

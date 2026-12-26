@@ -93,7 +93,7 @@ function covAgentOf(doc: Document, node: unknown): string | undefined {
 
 /**
  * The TB element whose YAML entry contains `offset`, or null (a comment, a key
- * the view does not draw, `clock:`, `tests:` …). Nested positions resolve to
+ * the view does not draw, `clock:`, `regress:` …). Nested positions resolve to
  * the owning element: a port inside `agents[i].ports` is still `agent:<name>`.
  */
 export function elementAtOffset(text: string, offset: number): YamlElement | null {
@@ -150,6 +150,14 @@ export function elementAtOffset(text: string, offset: number): YamlElement | nul
         }
         return null;
       }
+      case "tests":
+        for (const it of seqItems(p.value)) {
+          const name = nameOf(it.node);
+          if (name && contains(it.span, offset)) {
+            return { id: `test:${name}`, focus: "" };
+          }
+        }
+        return null;
       case "subenvs":
         for (const it of seqItems(p.value)) {
           const name = nameOf(it.node);
@@ -228,6 +236,9 @@ export function elementRange(text: string, id: string): YamlSpan | null {
   if (kind === "agent") {
     // `agent:<name>:u.driver` (an agent-internal leaf) belongs to the agent
     return itemNamed(top("agents")?.value, nameOf, name.split(":")[0]);
+  }
+  if (kind === "test") {
+    return itemNamed(top("tests")?.value, nameOf, name);
   }
   if (kind === "sub") {
     return itemNamed(top("subenvs")?.value, nameOf, name);

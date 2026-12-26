@@ -24,8 +24,10 @@ import {
   Manifest,
   primaryFile,
   scopedFilesFor,
+  withTestOwners,
 } from "./genstate";
 import { ownedFilesFor } from "./genstate";
+import { testsOf } from "./teststart";
 import type { QuvmConfig } from "./quickuvm";
 
 export class GenStateService implements vscode.Disposable {
@@ -160,7 +162,7 @@ export class GenStateService implements vscode.Disposable {
       return;
     }
     try {
-      this.manifest = JSON.parse(r.out) as Manifest;
+      this.manifest = withTestOwners(JSON.parse(r.out) as Manifest, testsOf(config).map((t) => t.name));
     } catch (e) {
       this.log.appendLine(`[genstate] could not parse manifest JSON: ${String(e)}`);
       this.manifest = undefined;

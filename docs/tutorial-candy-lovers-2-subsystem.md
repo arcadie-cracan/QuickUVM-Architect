@@ -206,6 +206,16 @@ one in a test's row clears the other.
 > the default sequence of the first agent only. Give it a virtual sequence of its
 > own if both streams should move in it.
 
+The diagram shows the difference. Click **`recipe_test`** in **Verification
+Hierarchy**, under **Tests**:
+
+![The testbench root with recipe_test: the frame of the test around the Env, recipe_vseq started on the virtual sequencer, both agents in bold.](tutorial-shots/candy/2-04-test-in-diagram.png)
+
+`recipe_vseq` starts on the virtual sequencer, and both agents are in bold in the
+Env's list: both get stimulus. Now choose `jelly_bean_taster_subsystem_test` with the
+arrow on the frame's tab: `jb1_seq` starts on `jb1.sqr`, and `jb2` is grey, listed under
+"no stimulus".
+
 ---
 
 ## 5. A scoreboard and a collector for each stream

@@ -1932,6 +1932,7 @@ text.split-sign {
 #canvas[data-lod="low"] .tb-comp-title,
 #canvas[data-lod="low"] .tb-sep,
 #canvas[data-lod="low"] .tb-stereotype,
+#canvas[data-lod="low"] .test-note,
 #canvas[data-lod="low"] .tb-pin,
 #canvas[data-lod="low"] .tb-widget {
   display: none;
@@ -2080,6 +2081,47 @@ text.split-sign {
   stroke-width: 2;
 }
 .frame.selected .frame-tab { stroke: var(--vscode-focusBorder); stroke-width: 1; }
+/* the test on screen (D37): a frame around the environment it builds and the
+   sequence it starts. Like a user's frame, only its tab takes the press */
+.test-box {
+  fill: color-mix(in srgb, var(--vscode-charts-yellow, #cca700) 5%, transparent);
+  stroke: var(--vscode-charts-yellow, #cca700);
+  stroke-width: 1.2;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+.test-tab .tb-box {
+  fill: color-mix(in srgb, var(--vscode-charts-yellow, #cca700) 22%, var(--vscode-editor-background));
+  stroke: var(--vscode-charts-yellow, #cca700);
+  cursor: grab;
+}
+.test-title,
+.test-pick-mark {
+  font-size: 12px;
+  fill: var(--vscode-foreground);
+  pointer-events: none;
+}
+.test-title { font-weight: 600; }
+.test-kind { font-size: 9.5px; font-weight: 400; font-style: italic; }
+.test-pick-mark { text-anchor: middle; }
+.test-pick-hit { fill: transparent; cursor: pointer; }
+.test-pick:hover .test-pick-hit { fill: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.3)); }
+.test-note {
+  font-size: 11px;
+  font-style: italic;
+  fill: var(--vscode-descriptionForeground, var(--vscode-foreground));
+  pointer-events: none;
+}
+/* quick-uvm's default test: generated, not in the file — dashed like a ghost */
+.inferred .test-box,
+.test-tab.inferred .tb-box { stroke-dasharray: 6 4; }
+.test-back.selected .test-box,
+.test-tab.selected .tb-box { stroke: var(--vscode-focusBorder); stroke-width: 2; }
+/* what the shown test starts, and who gets nothing from it */
+.tbnode.tb-seq .tb-box { stroke: var(--vscode-charts-yellow, #cca700); }
+.tb-edge.stimulus .tb-edge-line { stroke: var(--vscode-charts-yellow, #cca700); stroke-width: 2; }
+.tb-comp.lit { font-weight: 600; opacity: 1; }
+.tb-comp.idle { opacity: 0.45; }
 /* a note without a tint is the classic yellow */
 .note-box {
   fill: color-mix(

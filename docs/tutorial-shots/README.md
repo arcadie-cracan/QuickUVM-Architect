@@ -57,7 +57,7 @@ automatic layout. Edit it by arranging, not by hand.
 | `7-properties-agent.png`    | Properties — agent selected: Declared / Common / More options, per-port fields (Step 4) |
 | `4-schematic-agent.png`     | Verification View — inside the agent: sequencer · driver · monitor (Step 4) |
 | `1-properties-panel.png`    | Actions and Properties, nothing selected — what can be added, Generate, the bench sections (Step 5) |
-| `2-schematic-top.png`       | Verification View — testbench top: DUT ↔ Env through `pkt_if` (Step 6) |
+| `2-schematic-top.png`       | Verification View — testbench top: DUT ↔ Env through `pkt_if`, the test around the Env (Step 6) |
 | `3-schematic-env.png`       | Verification View — inside the Env: agent · scoreboard · coverage (Step 6) |
 | `contact-sheet.png`         | all eight, labelled, stacked |
 
@@ -68,7 +68,7 @@ automatic layout. Edit it by arranging, not by hand.
 | `yapp-buffer/01-set-as-dut.png`          | the symbol after "Set as DUT", with the proposal strip (step 1) |
 | `yapp-buffer/02-select-cmd-pins.png`     | the four command pins selected: "Agent from selection (4)" (step 2) |
 | `yapp-buffer/03-agents-mapped.png`       | both agents: every data pin in its agent's colour (step 3) |
-| `yapp-buffer/04-testbench-root.png`      | the testbench root: DUT and Env (step 4) |
+| `yapp-buffer/04-testbench-root.png`      | the testbench root: DUT, and the Env in the frame of the test (step 4) |
 | `yapp-buffer/05-env.png`                 | inside the Env: agents, scoreboard, collector (steps 5–6) |
 | `yapp-buffer/06-scoreboard-selected.png` | the scoreboard selected: its editor and its pills (step 5) |
 | `yapp-buffer/07-results.png`             | a real regression's results on the blocks (step 10) |

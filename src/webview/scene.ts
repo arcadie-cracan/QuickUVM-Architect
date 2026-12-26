@@ -28,6 +28,10 @@ export type SceneNodeKind =
   // internals (sequencer/driver/monitor)
   | "tbtb"
   | "tbenv"
+  // the sequence the shown test starts, and the test itself (a frame, not a
+  // block of the layout: a kind only for the side bar)
+  | "tbseq"
+  | "tbtest"
   | "tbunit";
 
 export interface ScenePin {

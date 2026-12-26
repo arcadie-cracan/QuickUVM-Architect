@@ -67,7 +67,7 @@ test("testbench level (focus=''): DUT + Env, Env with a drill", () => {
   assert.equal(s.focus, "");
   assert.deepEqual(s.breadcrumb, [{ label: "demo (tb)", focus: "" }]);
   const ids = s.nodes.map((n) => n.id).sort();
-  assert.deepEqual(ids, ["dut", "env"]);
+  assert.deepEqual(ids, ["dut", "env", "stimulus"]);
   assert.equal(nodeById(s, "env").drill, "env");
   assert.equal(nodeById(s, "dut").drill, null);
   // env <-> dut interface, per agent
@@ -225,7 +225,7 @@ test("subenv with an ABSOLUTE config: the drill carries the absolute path as it 
     "",
     null
   );
-  assert.deepEqual(topS.nodes.map((n) => n.id), ["env"]);
+  assert.deepEqual(topS.nodes.map((n) => n.id), ["env", "stimulus"]);
 });
 
 test("hybrid bench (DUT + agents + subenvs): the DUT is drawn + the env<->dut interface", () => {
@@ -238,7 +238,7 @@ test("hybrid bench (DUT + agents + subenvs): the DUT is drawn + the env<->dut in
     subenvs: [{ name: "u_ch0", config: "chan.yaml" }, { name: "u_ch1", config: "chan.yaml" }],
   };
   const top = buildTbScene(cfg, "", "demo.quickuvm.yaml");
-  assert.deepEqual(top.nodes.map((n) => n.id).sort(), ["dut", "env"]);
+  assert.deepEqual(top.nodes.map((n) => n.id).sort(), ["dut", "env", "stimulus"]);
   assert.equal(nodeById(top, "dut").label, "soc_top");
   // Env lists both the agents and the sub-envs
   const env = nodeById(top, "env");
@@ -438,7 +438,7 @@ test("ghost: a live `analysis:` key kills the ghosts even if resolve is stale", 
 
 test("ghost: ghosts live at the Env level only, not at the testbench root", () => {
   const s = buildTbScene(IMPLICIT, "", null, RESOLVED_IMPLICIT);
-  assert.deepEqual(s.nodes.map((n) => n.id).sort(), ["dut", "env"]);
+  assert.deepEqual(s.nodes.map((n) => n.id).sort(), ["dut", "env", "stimulus"]);
 });
 
 // --- R2 (docs/08): the canonical UVM TLM glyphs on the ports ---------------
@@ -705,6 +705,40 @@ test("a broken section leaves the rest of the diagram drawn (docs/08 R8)", () =>
   assert.ok(threw > 0, "the builder itself throws on some of them: the rule is needed");
   // a bare `-` before the first agent, the common one: both agents stay
   assert.deepEqual(ids({ ...good, agents: [null, ...good.agents] }, "env"), whole);
+});
+
+test("the test on screen (D37): a frame around the Env, its sequence wired in, who gets nothing", () => {
+  const cfg = {
+    dut: { name: "d" },
+    agents: [{ name: "a" }, { name: "b" }, { name: "p", active: false }],
+    virtual_sequences: [{ name: "v", mode: "parallel", body: [{ agent: "a", sequence: "a_seq" }] }],
+    tests: [{ name: "t1", num_items: 1 }, { name: "t2", vseq: "v" }],
+  };
+  const at = (test, c = cfg) => buildTbScene(c, "", "x", null, undefined, test);
+  const first = at(null);
+  assert.deepEqual([first.test.id, first.test.names, first.test.members], ["test:t1", ["t1", "t2"], ["env", "stimulus"]]);
+  const seq = nodeById(first, "stimulus");
+  assert.deepEqual([seq.label, seq.stereotype, seq.compartments[0].items], ["a_seq", "«uvm_sequence»", ["1 item"]]);
+  assert.deepEqual(first.edges.filter((e) => e.source === "stimulus").map((e) => [e.id, e.targetPort]), [["e:stimulus", "env.start"]]);
+  const env = nodeById(first, "env");
+  assert.equal(env.ports.find((p) => p.id === "env.start").label, "a.sqr");
+  assert.deepEqual(env.compartments[0].marks, ["lit", "idle", "idle"]);
+  assert.deepEqual(seq.compartments.at(-1).items, ["b", "p (watches)"]);
+  // the other test: the same ids (the user's places hold), another content; the Env's
+  // lines keep their text, so its box keeps its size
+  const second = at("t2");
+  assert.deepEqual(second.nodes.map((n) => n.id), first.nodes.map((n) => n.id));
+  assert.deepEqual([nodeById(second, "stimulus").label, nodeById(second, "stimulus").compartments[0].items], ["v", ["a: a_seq"]]);
+  assert.deepEqual(nodeById(second, "env").compartments.map((c) => c.items), env.compartments.map((c) => c.items));
+  assert.equal(at("gone").test.name, "t1");
+  // a test that starts nothing: no block, a note
+  const waits = at(null, { dut: { name: "d" }, agents: [{ name: "p", active: false }] });
+  assert.deepEqual([waits.test.members, waits.test.inferred, nodeById(waits, "stimulus")], [["env"], true, undefined]);
+  assert.match(waits.test.note, /only watch.*100 clock periods/);
+  // no test is generated, or not this level: nothing
+  assert.equal(at(null, { ...cfg, kind: "vip" }).test, null);
+  assert.equal(at(null, { ...cfg, tests: [] }).test, null);
+  assert.equal(buildTbScene(cfg, "env", "x", null, undefined, "t1").test, undefined);
 });
 
 console.log(`\ntest-tbscene: ${passed} tests passed.`);

@@ -138,6 +138,7 @@ export function decosFromFindings(
         const by = f.params.by === "sequence" ? "it runs a library sequence" : "its virtual sequence runs library sequences only";
         out.push({
           scope: "env",
+          tests: [test],
           severity: f.severity,
           message: text(
             `test "${test}": num_items counts the default sequences, and the test starts none (${by}) — quick-uvm refuses ${f.params.composed ? "this block as a bench of its own" : "it"}`
@@ -281,10 +282,11 @@ export function decosFromFindings(
                     args: { name: owner, field: "sequence", value: "" },
                   },
                 ];
+        const about = what === "test" && owner ? { tests: [owner] } : {};
         out.push(
           why === "unknown-agent" || !agent
-            ? { scope: "env", severity: f.severity, message: msg, fixes }
-            : { scope: "agent", agent, severity: f.severity, message: msg, fixes }
+            ? { scope: "env", ...about, severity: f.severity, message: msg, fixes }
+            : { scope: "agent", agent, ...about, severity: f.severity, message: msg, fixes }
         );
         break;
       }
@@ -411,7 +413,8 @@ export function decosFromFindings(
               ? `quick-uvm refuses this composition: the virtual sequence "${names}" is named like another generated file — give it a name of its own`
               : `quick-uvm refuses this composition: the top's clock is in ${top} and its clocked blocks' in ${blocks} — give the top its clock in ${blocks}`
         );
-        out.push({ scope: "env", severity: f.severity, message: msg, fixes: [] });
+        const about = what === "idle" ? { tests: names.split(", ") } : {};
+        out.push({ scope: "env", ...about, severity: f.severity, message: msg, fixes: [] });
         break;
       }
       case "reset-undriven": {
@@ -546,6 +549,11 @@ export function statusIdsTb(
     if (d.scope === "port") {
       continue; // the DUT ports have no element of their own in the TB view
     }
+    for (const t of ("tests" in d && d.tests) || []) {
+      if (presentIds.has(`test:${t}`)) {
+        addTo(out, `test:${t}`, d.severity, d.message, d.fixes);
+      }
+    }
     if (d.scope === "env") {
       if (presentIds.has("env")) {
         addTo(out, "env", d.severity, d.message, d.fixes);
@@ -583,6 +591,9 @@ export function statusIdsTree(decos: StatusDeco[]): Map<string, ElementStatus> {
   for (const d of decos) {
     if (d.scope === "port") {
       continue;
+    }
+    for (const t of ("tests" in d && d.tests) || []) {
+      addTo(out, `test:${t}`, d.severity, d.message, d.fixes);
     }
     if (d.scope === "env") {
       addTo(out, "env", d.severity, d.message, d.fixes);

@@ -25,6 +25,8 @@ import {
 import type { QuvmAgent, QuvmConfig, QuvmScoreboard } from "../quickuvm";
 import { inferredComponents } from "../resolved";
 import type { ResolvedConfig } from "../resolved";
+import { sequencerOf, shownTest, testsOf, testStart } from "../teststart";
+import type { TestStart } from "../teststart";
 
 // quick-uvm >= 1.0.0: the cross-block scoreboards NO longer have their own key
 // `subenv_scoreboards` — they are `analysis.scoreboards` entries with
@@ -65,6 +67,8 @@ import type { SceneNodeKind } from "./scene";
 export interface TbCompartment {
   title?: string;
   items: string[];
+  /** per line: `lit` = the shown test gives it stimulus, `idle` = it does not */
+  marks?: ("lit" | "idle" | null)[];
 }
 
 /** port on a TB block's boundary */
@@ -181,7 +185,33 @@ export interface TbScene {
   nodes: TbNode[];
   boundary: TbBoundary[];
   edges: TbEdge[];
+  /** the testbench level: the test on screen (null = the bench has none) */
+  test?: TbTest | null;
 }
+
+/**
+ * The test shown at the testbench level: a FRAME around the environment it builds
+ * and the sequence it starts (UVM creates it with `run_test`, next to the modules:
+ * it holds the Env, not the DUT). One at a time, as one runs per simulation.
+ * It is not a node: it has no place of its own, its box is its members' (D26).
+ */
+export interface TbTest {
+  id: string;
+  name: string;
+  /** quick-uvm's default `test1`: the file declares no test */
+  inferred: boolean;
+  /** what is around: node ids */
+  members: string[];
+  /** every test of the bench, for the selector */
+  names: string[];
+  /** a test that starts no sequence says so in the frame */
+  note: string | null;
+}
+
+/** the node of the sequence the shown test starts. ONE id for every test, so that
+ *  its place (and its wire's) is the user's whichever test is on screen */
+export const STIMULUS_ID = "stimulus";
+export const testId = (name: string): string => `test:${name}`;
 
 // ------------------------------------------------------------- helpers
 
@@ -380,7 +410,9 @@ export function buildTbScene(
   resolved?: ResolvedConfig | null,
   /** docs/08 R11/R18 — the composed children's configs by subenv name: their
    *  agents' ports become the `sub:` boxes' ports (the wire's endpoints) */
-  children?: Readonly<Record<string, QuvmConfig>>
+  children?: Readonly<Record<string, QuvmConfig>>,
+  /** the test to show at the testbench level (else the first one) */
+  test?: string | null
 ): TbScene | null {
   const viewId = `tb:${configPath ?? ""}`;
   const agents = (config.agents ?? []).filter((a) => a.name);
@@ -399,9 +431,10 @@ export function buildTbScene(
     return null;
   }
 
-  let level: { nodes: TbNode[]; boundary: TbBoundary[]; edges: TbEdge[] } | null;
+  let level: Pick<TbScene, "nodes" | "boundary" | "edges" | "test"> | null;
   if (focus === "") {
     level = levelTop(config, hasDut, dutName, agents, subenvs);
+    addTest(level, config, children, test);
   } else if (focus === "env") {
     level = levelEnv(config, hasDut, agents, subenvs, resolved, children);
   } else if (focus.startsWith("agent:")) {
@@ -545,6 +578,99 @@ function levelTop(
     }
   }
   return { nodes, boundary: [], edges };
+}
+
+/**
+ * The test on screen, added to the testbench level: the sequence it starts as a
+ * block wired into the Env, and the Env's own lines marked by who gets stimulus.
+ */
+function addTest(
+  level: Pick<TbScene, "nodes" | "edges" | "test">,
+  config: QuvmConfig,
+  children: Readonly<Record<string, QuvmConfig>> | undefined,
+  wanted: string | null | undefined
+): void {
+  const env = level.nodes.find((n) => n.id === "env");
+  const shown = env ? shownTest(config, wanted) : null;
+  level.test = null;
+  if (!env || !shown) {
+    return;
+  }
+  const s = testStart(config, shown.test, children);
+  level.test = {
+    id: testId(shown.name),
+    name: shown.name,
+    inferred: shown.inferred,
+    members: s.on ? ["env", STIMULUS_ID] : ["env"],
+    names: testsOf(config).map((t) => t.name),
+    note: s.waits
+      ? `starts no sequence: ${s.waits.why === "passive" ? "the agents only watch" : "the agents only answer"} ` +
+        `(${s.waits.periods} clock periods)`
+      : null,
+  };
+  const idle = new Set(s.idle.map((x) => x.name));
+  for (const c of env.compartments) {
+    const names =
+      c.title === "agents" ? config.agents : c.title === "sub-envs" ? config.subenvs : undefined;
+    if (names && (s.on || s.waits)) {
+      c.marks = names.filter((x) => x.name).map((x) => (idle.has(x.name as string) ? "idle" : "lit"));
+    }
+  }
+  if (!s.on) {
+    return;
+  }
+  env.ports.push(port("env", "start", "EAST", sequencerOf(s) ?? ""));
+  level.nodes.push({
+    id: STIMULUS_ID,
+    kind: "tbseq",
+    label: s.sequence ?? "default sequence",
+    stereotype: s.on.kind === "vsqr" ? "«virtual sequence»" : "«uvm_sequence»",
+    compartments: stimulusLines(s),
+    ports: [port(STIMULUS_ID, "start", "WEST", "start")],
+    drill: null,
+    tooltip: `the sequence ${shown.name} starts`,
+  });
+  level.edges.push({
+    id: "e:stimulus",
+    net: STIMULUS_ID,
+    kind: "ref",
+    source: STIMULUS_ID,
+    sourcePort: `${STIMULUS_ID}.start`,
+    target: "env",
+    targetPort: "env.start",
+  });
+}
+
+/** the lines of the started sequence: how much, or what reaches whom, and who gets
+ *  nothing (said here and not only by the grey line in the Env) */
+function stimulusLines(s: TestStart): TbCompartment[] {
+  const out: TbCompartment[] = [];
+  if (s.unknown) {
+    out.push({ items: ["not declared"] });
+  }
+  if (s.assumes.length) {
+    out.push({ items: [`if ${s.assumes.join(", ")} sends`] });
+  }
+  if (s.items !== null) {
+    out.push({ items: [`${s.items} item${s.items === 1 ? "" : "s"}${s.on?.kind === "instances" ? " per instance" : ""}`] });
+  }
+  if (s.nested.length) {
+    out.push({ title: "in order", items: s.nested });
+  }
+  if (s.on?.kind === "vsqr" && s.steps.length) {
+    out.push({
+      title: s.steps.length > 1 ? (s.parallel ? "in parallel" : "in order") : "starts",
+      items: s.steps.map((x) => `${x.target}: ${x.sequence ?? "its default sequence"}`),
+    });
+  }
+  if (s.idle.length) {
+    out.push({
+      title: "no stimulus",
+      items: s.idle.map((x) => (x.role ? `${x.name} (${x.role})` : x.name)),
+      marks: s.idle.map(() => "idle" as const),
+    });
+  }
+  return out;
 }
 
 /** the Env level: agents + analysis + vsqr + subenvs + probes; boundary = DUT interface */

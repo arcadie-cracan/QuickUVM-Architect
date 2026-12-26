@@ -36,9 +36,13 @@ export class VerificationProvider
     this.changeEmitter.fire();
   }
 
-  setConfig(config: QuvmConfig | null, configPath: string | null): void {
+  setConfig(
+    config: QuvmConfig | null,
+    configPath: string | null,
+    blocks?: Readonly<Record<string, QuvmConfig>>
+  ): void {
     const built = config
-      ? buildVTree(config, configPath)
+      ? buildVTree(config, configPath, blocks)
       : { roots: [], byFocus: new Map(), byIdent: new Map() };
     this.roots = built.roots;
     this.byFocus = built.byFocus;

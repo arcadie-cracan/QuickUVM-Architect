@@ -135,4 +135,27 @@ test("the DUT row follows the diagram: a subsystem with agents of its own has on
   assert.ok(rows({ dut: { name: "d" }, agents: [{ name: "a" }] }).includes("d"), "an ordinary bench");
 });
 
+test("the tests: a group on the testbench level, a row per test with what it starts (D37)", () => {
+  const cfg = { ...CFG, tests: [{ name: "smoke" }, { name: "long", num_items: 500 }] };
+  const t = buildVTree(cfg, "d.yaml");
+  assert.deepEqual(t.roots[0].children.map((c) => c.label), ["soc_top", "Tests", "Env"]);
+  const rows = t.roots[0].children[1].children;
+  assert.deepEqual(rows.map((r) => [r.label, r.focus, r.selectId]), [
+    ["smoke", "", "test:smoke"],
+    ["long", "", "test:long"],
+  ]);
+  assert.equal(rows[0].description, "cmd_seq on cmd.sqr");
+  assert.equal(t.byIdent.get("|test:long"), rows[1], "a selection in the diagram finds its row");
+  // no `tests:`: the generator's own, said to be the default
+  assert.equal(find(roots, (n) => n.id === "v:test:test1").description, "default, cmd_seq on cmd.sqr");
+  // an entry copied by hand, its name not changed yet: two rows, two ids
+  const twins = buildVTree({ ...CFG, tests: [{ name: "t" }, { name: "t" }] }, null).roots[0].children[1].children;
+  assert.equal(new Set(twins.map((r) => r.id)).size, 2);
+  // no test is generated: no group
+  for (const more of [{ kind: "vip" }, { tests: [] }]) {
+    assert.equal(find(buildVTree({ ...CFG, ...more }, null).roots, (n) => n.id === "v:tests"), null);
+  }
+  assert.equal(generationContext("test:smoke", { unsaved: new Set(), missing: new Set(["test:smoke"]), stale: new Set() }), "vgen-test-missing");
+});
+
 console.log(`\ntest-tbtree: ${passed} tests passed.`);

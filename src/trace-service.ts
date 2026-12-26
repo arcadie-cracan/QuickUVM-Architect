@@ -115,7 +115,7 @@ export class TraceService
       const id = l.nodeId.startsWith("sb:") && cross.has(`x${l.nodeId}`) ? `x${l.nodeId}` : l.nodeId;
       // every lens target lives at the env level (agents, their coverage, the
       // scoreboards, the vsqr, the probes); a cross-block scoreboard at the root
-      const focus = id.startsWith("xsb:") ? "" : "env";
+      const focus = /^(xsb|test):/.test(id) ? "" : "env";
       return new vscode.CodeLens(new vscode.Range(l.line, 0, l.line, 0), {
         title: l.inferred
           ? vscode.l10n.t("↖ {0} — inferred by quick-uvm, not in the YAML", l.label)

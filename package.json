@@ -637,6 +637,7 @@
     "vscode:prepublish": "npm run typecheck && npm run build",
     "package": "npx --yes @vscode/vsce@3.9.2 package",
     "test:tbtree": "node scripts/test-tbtree.mjs",
+    "test:teststart": "node scripts/test-teststart.mjs",
     "test:actionlist": "node scripts/test-actionlist.mjs",
     "test:navfind": "node scripts/test-navfind.mjs",
     "test:textedit": "node scripts/test-textedit.mjs",

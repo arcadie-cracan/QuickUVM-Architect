@@ -28,6 +28,7 @@ await esbuild.build({
 });
 const {
   boxGenState,
+  withTestOwners,
   changedFiles,
   librarySequenceKeys,
   ownerToNodeId,
@@ -68,7 +69,8 @@ test("ownerToNodeId maps the decoratable owners, null otherwise", () => {
   assert.equal(ownerToNodeId("scoreboard:sbd"), "sb:sbd"); // scoreboard -> sb prefix
   assert.equal(ownerToNodeId("probes"), "probes");
   assert.equal(ownerToNodeId("vseq:smoke"), "vsqr"); // all vseqs -> the vsqr node
-  for (const o of ["aggregate", "test:t1", "register_model", "vip"]) {
+  assert.equal(ownerToNodeId("test:t1"), "test:t1");
+  for (const o of ["aggregate", "register_model", "vip"]) {
     assert.equal(ownerToNodeId(o), null, o);
   }
 });
@@ -119,11 +121,11 @@ test("changedFiles: what the next run would change, not what the user wrote in a
 });
 
 test("classify: a file no box owns is the environment's", () => {
-  const m = manifest([el("aggregate", ["pkg.sv"]), el("test:t1", ["t1.svh"]), el("agent:cmd", ["a"])]);
+  const m = manifest([el("aggregate", ["pkg.sv"]), el("register_model", ["d_reg_test.svh"]), el("agent:cmd", ["a"])]);
   const none = classify(m, new Set(), new Set());
   assert.deepEqual([[...none.missing], [...none.stale]], [["agent:cmd"], []], "nothing generated: said by the elements");
-  assert.deepEqual([...classify(m, new Set(["pkg.sv", "t1.svh", "a"]), new Set(["t1.svh"])).stale], ["env"]);
-  assert.deepEqual([...classify(m, new Set(["pkg.sv", "a"]), new Set()).stale], ["env"], "a test added since");
+  assert.deepEqual([...classify(m, new Set(["pkg.sv", "d_reg_test.svh", "a"]), new Set(["d_reg_test.svh"])).stale], ["env"]);
+  assert.deepEqual([...classify(m, new Set(["pkg.sv", "a"]), new Set()).stale], ["env"], "a register test added since");
 });
 
 test("classify: vseqs collapse onto vsqr — missing wins over stale", () => {
@@ -134,11 +136,33 @@ test("classify: vseqs collapse onto vsqr — missing wins over stale", () => {
   assert.equal(stale.size, 0);
 });
 
+test("a test's state is its own, not the environment's (D37)", () => {
+  const m = manifest([el("agent:a", ["a_agent.svh"]), el("test:t1", ["t1.svh"]), el("test:t2", ["t2.svh"])]);
+  const s = classify(m, new Set(["a_agent.svh", "t1.svh"]), new Set(["t1.svh"]), ["agent:a", "test:t3"]);
+  assert.deepEqual([[...s.unsaved], [...s.missing], [...s.stale]], [["test:t3"], ["test:t2"], ["test:t1"]]);
+  assert.equal(boxGenState("env", "", s), null);
+  assert.deepEqual(boxGenState("test:t1", "", s), { kind: "stale", subject: "test:t1" });
+  assert.ok(declaredElements({ agents: [{ name: "a" }] }).includes("test:test1"), "the default test is a file too");
+  assert.ok(!declaredElements({ agents: [{ name: "a" }], kind: "vip" }).some((o) => o.startsWith("test:")));
+  // a composition's manifest has them under `aggregate`: each gets its owner here
+  const comp = withTestOwners(manifest([el("aggregate", ["pkg.sv", "t1.svh", "t2.svh"])]), ["t1", "t2"]);
+  assert.deepEqual(comp.elements.map((e) => [e.owner, e.files.map((x) => x.file)]), [
+    ["aggregate", ["pkg.sv"]], ["test:t1", ["t1.svh"]], ["test:t2", ["t2.svh"]],
+  ]);
+  const declares = declaredElements({ subenvs: [{ name: "u" }], tests: [{ name: "t1" }, { name: "t2" }, { name: "new" }] });
+  const c = classify(comp, new Set(["pkg.sv", "t1.svh", "t2.svh"]), new Set(["t2.svh"]), declares);
+  assert.deepEqual([[...c.unsaved], [...c.stale]], [["test:new"], ["test:t2"]]);
+  const flat = manifest([el("aggregate", ["pkg.sv"]), el("test:t1", ["t1.svh"])]);
+  assert.deepEqual(withTestOwners(flat, ["t1"]).elements, flat.elements);
+});
+
+/** the tests are asked above: every bench has one */
+const declared = (cfg) => declaredElements(cfg).filter((o) => !o.startsWith("test:"));
 test("declaredElements: mirrors the tree's nodes, from the IN-MEMORY config", () => {
-  assert.deepEqual(declaredElements({}), []);
+  assert.deepEqual(declared({}), []);
   // OWNER ids, the vocabulary the manifest speaks
   assert.deepEqual(
-    declaredElements({
+    declared({
       dut: { name: "soc" },
       agents: [{ name: "cmd" }, { name: "rsp" }, {}],
       analysis: { scoreboards: [{ name: "sbd", source: "cmd" }, { source: "rsp" }] },
@@ -148,9 +172,9 @@ test("declaredElements: mirrors the tree's nodes, from the IN-MEMORY config", ()
     ["agent:cmd", "agent:rsp", "scoreboard:sbd", "scoreboard:sbd", "probes", "vseq:soc_vseq"].sort()
   );
   // vsqr: an explicit vseq naming a real agent, else the auto vseq at >= 2 active
-  const hasVseq = (cfg) => declaredElements(cfg).some((o) => o.startsWith("vseq:"));
+  const hasVseq = (cfg) => declared(cfg).some((o) => o.startsWith("vseq:"));
   assert.deepEqual(
-    declaredElements({
+    declared({
       agents: [{ name: "cmd" }],
       virtual_sequences: [{ name: "v", body: [{ agent: "cmd", sequence: "s" }] }],
     }),
@@ -177,7 +201,7 @@ test("declaredElements: only what the manifest can ever own (1.4.0 review)", () 
       manifest(owners.map((o) => el(o, [o]))),
       new Set(owners),
       new Set(),
-      declaredElements(cfg)
+      declared(cfg)
     ).unsaved;
   // flat, automatic: the saved, generated bench has no ●
   const flat = { dut: { name: "duo" }, agents: [{ name: "a" }, { name: "b" }] };
@@ -187,7 +211,7 @@ test("declaredElements: only what the manifest can ever own (1.4.0 review)", () 
     "the automatic vseq is `vseq:<dut>_vseq` in the manifest"
   );
   assert.deepEqual(
-    declaredElements({ agents: [{ name: "a" }, { name: "b" }] }),
+    declared({ agents: [{ name: "a" }, { name: "b" }] }),
     ["agent:a", "agent:b"],
     "no DUT name: no owner to name (and no bench to generate)"
   );
@@ -200,7 +224,7 @@ test("declaredElements: only what the manifest can ever own (1.4.0 review)", () 
   try {
     for (const ver of [null, "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0"]) {
       setGeneratorVersion(ver);
-      assert.deepEqual(declaredElements(comp), [], `boundary agents are no owner (${ver})`);
+      assert.deepEqual(declared(comp), [], `boundary agents are no owner (${ver})`);
       assert.equal(
         vsqrUnsaved(comp, ["agent:prod_agent", "agent:cons_agent"]).size,
         0,
@@ -214,7 +238,7 @@ test("declaredElements: only what the manifest can ever own (1.4.0 review)", () 
     // the same on every version said, the minimum included (unknown and older are judged as the minimum)
     for (const ver of [null, "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0"]) {
       setGeneratorVersion(ver);
-      assert.deepEqual(declaredElements(withVseq), ["vseq:go"], `a declared vseq is an owner (${ver})`);
+      assert.deepEqual(declared(withVseq), ["vseq:go"], `a declared vseq is an owner (${ver})`);
     }
     assert.equal(vsqrUnsaved(withVseq, ["vseq:go"]).size, 0);
     assert.deepEqual([...vsqrUnsaved(withVseq, [])], ["vsqr"], "…and ● until it is saved");
@@ -223,7 +247,7 @@ test("declaredElements: only what the manifest can ever own (1.4.0 review)", () 
   }
   // an agent consumed by reference: its files are the VIP's, not this bench's
   assert.deepEqual(
-    declaredElements({
+    declared({
       dut: { name: "d" },
       agents: [{ name: "io", from_vip: "vip/x.qvip" }, { name: "cmd" }],
     }).filter((o) => o.startsWith("agent:")),

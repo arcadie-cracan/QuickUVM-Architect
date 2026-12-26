@@ -343,4 +343,24 @@ test("every row that cannot be pressed has a reason, in every state; nothing is 
   }
 });
 
+test("a selected test (D37): the subject, its deletion, nothing to flip", () => {
+  const config = { ...BENCH, tests: [{ name: "smoke" }, { name: "long" }] };
+  const i = tb({ config, focus: "", select: ["test:long"] });
+  const s = subjectOf(i);
+  assert.deepEqual([s.kind, s.name, s.about, s.whole], ["Test", "long", "test long", false]);
+  assert.match(s.detail, / on /);
+  const l = actionList(i);
+  assert.deepEqual(l.remove.args, { kind: "test", name: "long" });
+  assert.deepEqual(l.gestures, []);
+  // a VIP agent's role is in its manifest, which the host sends with the blocks'
+  const v = tb({ config: { tests: [{ name: "t" }], agents: [{ name: "io", from_vip: "v.qvip" }] }, focus: "", select: ["test:t"] });
+  assert.match(subjectOf(v).detail, /if io sends/);
+  v.state.children = { "vip:io": { agents: [{ name: "io", active: false }] } };
+  assert.match(subjectOf(v).detail, /starts no sequence/);
+  // the default test has no entry to delete
+  const d = tb({ config: { ...BENCH, tests: undefined }, focus: "", select: ["test:test1"] });
+  assert.equal(actionList(d).remove, null);
+  assert.match(subjectOf(d).detail, /default/);
+});
+
 console.log(`\ntest-actionlist: ${passed} tests passed.`);

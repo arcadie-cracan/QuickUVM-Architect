@@ -39,7 +39,7 @@ import { SignalsProvider } from "./signals-view";
 import { VerificationProvider } from "./tbtree";
 import { GenStateService } from "./genstate-service";
 import { ResolveService } from "./resolve-service";
-import { MIN_GENERATOR, generatorBelowMinimum, setGeneratorVersion } from "./quickuvm";
+import { MIN_GENERATOR, generatorBelowMinimum, readableConfig, setGeneratorVersion } from "./quickuvm";
 import { inferredComponents } from "./resolved";
 import { benchNames } from "./results";
 import { ResultsService, type ResultsState } from "./results-service";
@@ -1055,7 +1055,7 @@ export function activate(context: vscode.ExtensionContext): void {
     generator.onStatus(() => {
       pushStatus();
       propsView.post({ v: 1, type: "status/decorations", ...statusSnapshot() });
-      void genState.refresh(config.configUri, config.current);
+      void genState.refresh(config.configUri, readableConfig(config.current));
       void resolve.refresh(config.configUri);
       // the generator that just ran may not be the one the rules were told about
       void resolve.probeGenerator();
@@ -1122,15 +1122,16 @@ export function activate(context: vscode.ExtensionContext): void {
     pushStatus(); // the status decorations (docs/05)
     // the verification hierarchy: the tree derived from the current configuration
     vtree.setConfig(
-      config.configUri ? config.current : null,
-      config.configUri ? vscode.workspace.asRelativePath(config.configUri) : null
+      config.configUri ? readableConfig(config.current) : null,
+      config.configUri ? vscode.workspace.asRelativePath(config.configUri) : null,
+      config.childConfigs
     );
     signals.setConfig(config.configUri ? config.current : null, config.childConfigs); // docs/08 R24
     // recompute the "not generated" decoration from the (possibly changed) config;
     // the results follow it (docs/08 R25): `genState` knows the output dir, the
     // configuration the element names — and an edit makes the results stale
     void genState
-      .refresh(config.configUri, config.current)
+      .refresh(config.configUri, readableConfig(config.current))
       .then(() => followResults())
       .catch((e) => log.appendLine(`[results] ${String(e)}`));
   });
@@ -1396,7 +1397,7 @@ export function activate(context: vscode.ExtensionContext): void {
         // on demand and retry before giving up.
         let files = genState.scopedFiles(nodeId);
         if (!files) {
-          await genState.refresh(config.configUri, config.current);
+          await genState.refresh(config.configUri, readableConfig(config.current));
           void resolve.refresh(config.configUri);
           files = genState.scopedFiles(nodeId);
         }
@@ -1425,7 +1426,7 @@ export function activate(context: vscode.ExtensionContext): void {
         const label = node.label ?? "item";
         // load the manifest on demand if it is not cached yet (as generateItem)
         if (!genState.primaryFilePath(nodeId)) {
-          await genState.refresh(config.configUri, config.current);
+          await genState.refresh(config.configUri, readableConfig(config.current));
           void resolve.refresh(config.configUri);
         }
         const primary = genState.primaryFilePath(nodeId);
