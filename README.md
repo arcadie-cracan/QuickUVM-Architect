@@ -1,141 +1,83 @@
-# QuickUVM Architect — a VSCode extension for visualizing SystemVerilog designs and graphically designing QuickUVM environments
+# QuickUVM Architect
 
-A VSCode extension that displays interactive diagrams of a SystemVerilog design
-(the symbol view and the schematic view) and lets you define, by selecting and
-drawing directly on the diagram, the YAML configuration for
-[QuickUVM](https://github.com/arcadie-cracan/QuickUVM), the generator of UVM
-verification environments — up to the graphical editing of the testbench
-architecture (the verification view, phase 3b).
+See a SystemVerilog design as an interactive diagram, and build its UVM testbench by
+drawing on it. The extension writes the YAML configuration of
+[QuickUVM](https://github.com/arcadie-cracan/QuickUVM), the testbench generator, and
+runs it for you.
 
-The differentiator from the existing tools (TerosHDL, svls, verible-verilog-ls):
-the **interactive diagram → verification configuration** loop, which exists in
-no open-source tool; visualization is not the goal, but the specification
-mechanism.
+![The environment of a testbench: two agents, a virtual sequencer, two scoreboards and two coverage collectors](docs/tutorial-shots/candy/2-02-env.png)
 
-## The name
+## What it does
 
-Name displayed in the Marketplace: **QuickUVM Architect — SystemVerilog schematic
-viewer & UVM testbench designer**; extension identifier:
-`quickuvm-architect`; the technical namespace (commands, settings, views):
-`quickuvm.*`; the command prefix in the VSCode palette: `QuickUVM Architect:`.
-The name puts the user in the role of the verification architect: they study
-the RTL structure (the symbol and schematic views) and design the architecture
-of the UVM environment (the verification view). A sub-brand of QuickUVM — the
-generator and its graphical editor, findable together. History: the project was
-called QuickXray until Jul 2026 (the X-ray metaphor covered only the
-visualization half); the renaming and the rejected alternatives:
-docs/06-plan-mvp.md, decisions D11 and D17.
+- **Shows the design.** The hierarchy, the symbol of a module and the schematic inside
+  it, from a full elaboration of your sources: parameters, `generate`, interfaces and
+  modports are resolved. Arrange the blocks and the wires as you like; the layout is
+  kept in the workspace.
+- **Builds the testbench on the diagram.** Choose the design under test, select pins or
+  an interface to make an agent, draw wires to scoreboards and coverage collectors,
+  add sequences, tests, clock and reset domains, probes, a register model, or compose
+  the benches of several blocks into a subsystem.
+- **Keeps the YAML yours.** Each gesture is a small edit of the configuration file: undo
+  works, comments stay, and you can edit the text by hand at any time.
+- **Generates and checks.** "Generate testbench" runs QuickUVM. Mismatches between the
+  design and the configuration appear on the diagram and in Problems, most with a fix.
+  After a regression, the results are shown on the blocks.
 
-## The architecture in brief
-
-```
-Bender (file list + defines)
-   └─> semantic backend: pyslang/slang (full elaboration)
-          └─> JSON project model  (schema/project-model.schema.json)
-                 └─> TypeScript extension host (tree view, commands, diagnostics)
-                        └─> webview: SVG diagram over an ELK layout
-                               └─> selection -> QuickUVM YAML edit (source of truth)
-                                      └─> quick-uvm generate (VSCode task)
-```
-
-The design decisions and their motivations are in `docs/` (start with
-`docs/01-arhitectura.md`); the journal of the decisions already taken is in
-`docs/06-plan-mvp.md`.
-
-## Current state
-
-**Phase 0 (backend validation) — closed**: `backend/svmodel.py` is a
-working extractor that produces the complete project model — an elaborated
-hierarchy with stable IDs, ports with numeric widths (unpacked arrays included),
-per-instance parameters, interfaces with modports, connectivity with normalized
-expressions and per-net fan-out. Validated on `examples/` (a design derived from
-the QuickUVM examples `soc` and `channels`, extended with generate, parameters
-and an interface with a modport) and covered by pytest tests (`backend/tests/`).
-
-**Phase 1 (extension skeleton + read-only symbol view) — closed**:
-a TypeScript extension with the backend started as a child process (debounce on
-save, slang diagnostics in Problems, the last valid model kept on errors), a
-hierarchy tree view with the effective parameters, a webview with the symbol
-view (ELK layout, inputs left / outputs right / clock-reset bottom-left, widths
-and multiplicities on the pin, hatched interfaces, pan/zoom, selection,
-jump-to-source from a pin) and a file list from Bender with a `.f`/glob
-fallback. The closure criterion was validated interactively on a real Bender
-project (common_cells, `examples-bender/`): the hierarchy, the symbol view,
-jump-to-source from a pin.
-
-**Phase 2 (QuickUVM configuration — the core of the value) — closed**: a
-configuration overlay derived from the YAML (colours + shapes on the agents'
-pins, clock/reset roles, the N/M coverage indicator), the actions "Set as DUT"
-(heuristics confirmed explicitly), "Create Agent from Selection" (with the
-DUT→agent perspective inversion from docs/03), "Agent from interface"
-(expanding the modport), "Ignore port" (persisted in
-`x_quickuvm_architect.ignored_ports`) — all as surgical YAML edits through
-`WorkspaceEdit` (the `yaml` library; comments and foreign fields are
-preserved); model↔YAML validations as diagnostics (orphaned port, diverging
-width with a quick-fix, a pin claimed by two agents); a side inspector in the
-webview; the "Generate Testbench" command with the quick-uvm errors in
-Problems. The DUT→agent→generated testbench flow is validated programmatically
-against the real quick-uvm (`npm run test:e2e`) and ticked interactively in the
-Extension Development Host.
-
-## Quickstart
-
-The backend alone (phase 0):
-
-```bash
-pip install pyslang            # slang 11 with the Python API
-cd examples
-python3 ../backend/svmodel.py adder.sv inverter.sv chan.sv soc_top.sv \
-        --top demo_top -o model.json
-```
-
-`model.json` is exactly the structure the webview consumes; a generated copy
-is included in `examples/model.json`.
-
-The extension (phase 1):
-
-```bash
-npm install
-npm run build                  # dist/extension.js + dist/webview.js
-python -m pip install -r backend/requirements-dev.txt
-python -m pytest backend/tests # 14 tests on the extractor
-```
-
-Then F5 in VSCode (the configuration "Run the extension (examples/: demo_top
-regression design)"): an Extension Development Host opens on `examples/`, with
-`quickuvm.top=demo_top` preset; the view "QuickUVM Architect → Design
-Hierarchy" shows the tree: a click on the "top module" root opens the symbol
-of the top, a click on an instance opens its schematic (a leaf: its ports,
-from the inside), a double-click on a pin jumps to the port's declaration.
-
-For validation on a real Bender project there is the launch configuration
-"Run the extension (Bender: common_cells)", which opens the clone in
-`examples-bender/common_cells` (preset top `cdc_fifo_gray`; details and how to
-recreate the clone: `examples-bender/README.md`).
-
-## Repository structure
-
-| Path | Contents |
-|---|---|
-| `backend/svmodel.py` | the model extractor (pyslang), a CLI compatible with `.f` lists from Bender |
-| `backend/tests/` | the extractor's pytest tests (the CLAUDE.md criteria, snapshot, schema validation) |
-| `src/` | the TypeScript extension: `extension.ts` (orchestration), `backend.ts` (child process + diagnostics), `filelist.ts` (Bender/.f/glob), `tree.ts` (the hierarchy), `panel.ts` (webview), `model.ts`/`protocol.ts` (the contract), `webview/main.ts` (the ELK+SVG diagram) |
-| `media/` | webview styles (VSCode theme variables) and the icon |
-| `schema/project-model.schema.json` | the JSON schema of the project model — the backend↔UI contract |
-| `docs/01-arhitectura.md` | the general architecture and the responsibilities of the components |
-| `docs/02-model-de-proiect.md` | the project model: semantics, stable IDs, edge cases |
-| `docs/03-mapare-quickuvm.md` | the formal mapping model → QuickUVM YAML |
-| `docs/04-layout-si-rutare.md` | the layout strategy (ELK + user-owned positions), the sidecar format, the hierarchy of routing overrides |
-| `docs/05-ui-si-protocol.md` | the views, the configuration UI flows, the extension↔webview message protocol |
-| `docs/06-plan-mvp.md` | the phased plan, risks, the decision journal |
-| `docs/07-plan-post-mvp.md` | post-MVP plan: generation feedback loop, schema parity, the inference gap |
-| `docs/08-ux-inspiration.md` | UX research synthesis: the tools we can learn from, the directness diagnosis, 25 prioritized recommendations |
-| `examples/` | the test design + the generated `model.json` |
-| `CLAUDE.md` | conventions and context for the working sessions with Claude Code |
+![The symbol view of a module](docs/tutorial-shots/5-rtl-symbol.png)
 
 ## Requirements
 
-- Python ≥ 3.10, `pyslang` ≥ 11 (phases 0–1)
-- Node.js ≥ 20 + `@types/vscode` (phases 1+, the extension skeleton)
-- optional: `bender` for file lists; `quick-uvm` **≥ 1.9.0** for generation (an older one is
-  refused at "Generate testbench", with a warning when the extension starts — decisions D29–D34)
+- VS Code 1.90 or newer, and a trusted folder (the extension runs the Python named in
+  the settings).
+- Python 3.10 or newer, with two packages:
+
+  ```
+  python -m pip install "pyslang>=11.0,<13"
+  python -m pip install "https://github.com/arcadie-cracan/QuickUVM/archive/refs/tags/v1.9.0.zip"
+  ```
+
+  `pyslang` reads the SystemVerilog sources. `quick-uvm` **1.9.0 or newer** generates
+  the testbench; the design views work without it. It is not on PyPI, so install it from
+  its release, as above. If one of them is missing, the extension says so and offers to
+  install it.
+- If Python is not started by `python` (often `python3` on Linux and macOS), or the
+  packages are in a virtual environment, set `quickuvm.python` to it.
+- Optional: [Bender](https://github.com/pulp-platform/bender), for projects that use it.
+- To run the generated testbench, a simulator with UVM.
+
+The extension is developed and tested on Windows.
+
+## First steps
+
+1. Open the folder with your SystemVerilog sources and choose **QuickUVM Architect** in
+   the activity bar. The sources are taken from `Bender.yml`, from the file list named
+   in `quickuvm.fileList`, or from all the `.sv` files of the folder.
+2. In **Design Hierarchy**, press **Set Top Module** and type the name of the top.
+3. Click the top module in the tree, then **Set as DUT** in **Actions**. This creates
+   `<module>.quickuvm.yaml`.
+4. Select pins in the diagram (a box around them, or Ctrl and a click) and press **Agent from
+   selection**. **Verification Hierarchy** and the **Testbench** button show the bench
+   as it grows.
+5. Press **Generate testbench**. The files go to `tb/`.
+
+Longer walks, with a design to try them on:
+[a one-slot packet buffer](https://github.com/arcadie-cracan/QuickUVM-Architect/blob/main/docs/tutorial-yapp-buffer.md)
+and
+[the "Candy Lovers" series](https://github.com/arcadie-cracan/QuickUVM-Architect/blob/main/docs/tutorial-candy-lovers.md),
+from one agent to a register model.
+
+## Good to know
+
+- The layout is kept in `.vscode/quickuvm-architect.yaml`: commit it to share your
+  arrangement.
+- Generating again keeps the code you wrote between the `pragma quickuvm custom` lines.
+- The extension reads the configuration and the generated files. It does not run a
+  simulator.
+- All the settings are under `quickuvm.` in the VS Code settings.
+
+## More
+
+[Changes](CHANGELOG.md) ·
+[Issues](https://github.com/arcadie-cracan/QuickUVM-Architect/issues) ·
+[Working on the extension](CONTRIBUTING.md) · MIT licence; the licences of the bundled
+libraries are in `THIRD-PARTY-NOTICES.txt`.

@@ -23,14 +23,14 @@ what stays yours to write.
 The steps are walked in an **Extension Development Host**: a second VS Code
 window in which the extension runs from its sources. To get one, clone this
 repository, run `npm install` and `npm run build` in it, install the design
-parser (`pip install pyslang`) and install `quick-uvm` from its own repository
+parser (`python -m pip install -r backend/requirements.txt`) and install `quick-uvm` from its own repository
 ([QuickUVM](https://github.com/arcadie-cracan/QuickUVM): clone it and run
 `pip install .` there — the README's [Requirements](../README.md#requirements)
 say which version is needed), then open this repository's folder in VS Code. Each part then names a launch configuration:
 choose it in **Run and Debug** and press F5. The new window opens on that
 part's folder under `examples-candy/`, with the top module already set (the
-folder's `.vscode/settings.json`). The README's
-[Quickstart](../README.md#quickstart) has the commands of this repository;
+folder's `.vscode/settings.json`).
+[CONTRIBUTING.md](../CONTRIBUTING.md#build-and-run) has the commands of this repository;
 [setup-windows.md](setup-windows.md) has the whole setup on Windows.
 
 Two conventions hold in all three parts. A **YAML listing** under a step shows

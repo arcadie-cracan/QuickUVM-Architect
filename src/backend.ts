@@ -7,6 +7,7 @@ import { ChildProcess, spawn } from "child_process";
 import * as path from "path";
 import * as vscode from "vscode";
 import { resolveFileList } from "./filelist";
+import { cannotStartPython, offerInstall, toolFound } from "./install";
 import { ProjectModel, validateModel } from "./model";
 
 /** a slang diagnostic line: file:line:column: severity: message */
@@ -116,12 +117,7 @@ export class Backend implements vscode.Disposable {
     proc.stderr.on("data", (d: Buffer) => (err += d.toString("utf8")));
     proc.on("error", (e) => {
       this.log.appendLine(`[backend] failed to start: ${String(e)}`);
-      void vscode.window.showErrorMessage(
-        vscode.l10n.t(
-          'QuickUVM Architect: cannot start "{0}" — check the quickuvm.python setting.',
-          python
-        )
-      );
+      cannotStartPython(python);
       this.proc = undefined;
     });
     proc.on("close", (code) => {
@@ -131,6 +127,7 @@ export class Backend implements vscode.Disposable {
         this.log.appendLine(err.trimEnd());
       }
       if (code === 0) {
+        toolFound("pyslang");
         try {
           const model = validateModel(JSON.parse(out));
           this.log.appendLine(
@@ -145,6 +142,9 @@ export class Backend implements vscode.Disposable {
         }
       } else {
         this.log.appendLine(`[backend] exited with code ${code}; model kept`);
+        if (offerInstall(err, python, () => this.schedule(0))) {
+          return; // nothing was compiled: "errors in the sources" would be false
+        }
         this.staleEmitter.fire(Math.max(errors, 1));
       }
       if (this.rerunAfter) {

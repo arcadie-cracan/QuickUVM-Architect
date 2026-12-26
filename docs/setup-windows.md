@@ -60,7 +60,7 @@ py -3 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -U pip
 pip install -e ".[dev]"                     # quick-uvm CLI + pytest / ruff / mypy
-pip install "pyslang>=11.0,<12"             # the extension's SV parser (prebuilt wheel)
+pip install "pyslang>=11.0,<13"             # the extension's SV parser (prebuilt wheel)
 ```
 
 Verify both entry points:

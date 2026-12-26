@@ -80,7 +80,9 @@ class Extractor:
         """Signals + modports of an elaborated interface instance."""
         sigs, mps = [], {}
         for m in inst.body:
-            if m.kind == SK.Variable:
+            # a net too: `wire sda`, and, since slang 12, the net an
+            # `input logic clk` port declares (slang 11 calls it a variable)
+            if m.kind in (SK.Variable, SK.Net):
                 sigs.append({"name": m.name, **type_info(m.type)})
             elif m.kind == SK.Modport:
                 mps[m.name] = {p.name: norm_dir(p.direction) for p in m}

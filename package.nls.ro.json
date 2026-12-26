@@ -1,4 +1,5 @@
 {
+  "capabilities.untrusted": "Extensia rulează comanda Python și quick-uvm numite în setările spațiului de lucru, deci pornește doar într-un folder de încredere.",
   "cmd.chooseConfig": "Alege configurația activă",
   "cmd.cleanOrphans": "Curăță override-urile orfane de layout",
   "cmd.createAgentFromSelection": "Creează agent din selecție",

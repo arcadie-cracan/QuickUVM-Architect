@@ -1,4 +1,5 @@
 {
+  "capabilities.untrusted": "The extension runs the Python command and quick-uvm that the workspace settings name, so it starts only in a trusted folder.",
   "cmd.chooseConfig": "Choose Active Config",
   "cmd.cleanOrphans": "Clean Orphaned Layout Overrides",
   "cmd.createAgentFromSelection": "Create Agent from Selection",
