@@ -764,6 +764,9 @@ export function activate(context: vscode.ExtensionContext): void {
       case "relay/netRender":
         DiagramPanel.current?.postRelay({ v: 1, type: "relay/netRender", net: m.net });
         break;
+      case "relay/undo":
+        DiagramPanel.current?.postRelay({ v: 1, type: "relay/undo", redo: m.redo });
+        break;
       case "relay/resetRoute":
         DiagramPanel.current?.postRelay({ v: 1, type: "relay/resetRoute", net: m.net });
         break;
