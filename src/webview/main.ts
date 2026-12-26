@@ -124,6 +124,15 @@ import {
   type PinLink,
 } from "./arrange";
 import {
+  drawMessage,
+  readDraw,
+  sameDraw,
+  undoableOnSymbol,
+  writeDraw,
+  type DrawValue,
+  type NetSuggestion,
+} from "./drawstate";
+import {
   findMatches,
   lodFor,
   NavHistory,
@@ -792,6 +801,9 @@ window.addEventListener("message", (e: MessageEvent) => {
     case "relay/netRender":
       toggleNetRender(m.net);
       break;
+    case "relay/undo":
+      undoLayout(m.redo);
+      break;
     case "relay/resetRoute": {
       // docs/04 level 3 — the sidebar's "Reset route" on the selected net
       const edge = currentScene?.edges.find((e) => e.net === m.net);
@@ -1080,54 +1092,71 @@ function navigateTo(path: string, mode?: ViewMode): void {
   void render(true);
 }
 
-function toggleFold(foldId: string): void {
-  const viewId = state.viewId ?? "";
-  const s = expandedFor(viewId);
-  const collapsed = s.delete(foldId); // was expanded -> folds back
-  if (!collapsed) {
-    s.add(foldId);
+// The toggles of how a view is DRAWN (drawstate.ts): a flip, a collapsed block, an
+// expanded generate group, a net's rendering, the hidden pins. One path for all of
+// them: the value before goes into the layout history (one step per gesture,
+// whatever the number of blocks), the new one into the mirror and to the host.
+
+const netSuggestion =
+  (viewId: string): NetSuggestion =>
+  (net) =>
+    state.model?.views[viewId]?.nets.find((n) => n.name === net)?.render ?? "wire";
+
+function drawNow(key: string, vals: readonly DrawValue[]): DrawValue[] {
+  return vals.map((v) => readDraw(sidecar.views[key], v, netSuggestion(key)));
+}
+
+function storeDraw(key: string, vals: readonly DrawValue[]): void {
+  const view = (sidecar.views[key] ??= {});
+  for (const v of vals) {
+    writeDraw(view, v, netSuggestion(key));
+    if (v.kind === "fold") {
+      if (v.expanded) {
+        expandedFor(key).add(v.id);
+      } else {
+        expandedFor(key).delete(v.id);
+      }
+    }
+    post(drawMessage(key, v));
   }
-  // local mirror + persistence in the sidecar (docs/04)
-  const n = sidecarNode(viewId, foldId);
-  if (collapsed) {
-    delete n.collapsed;
-  } else {
-    n.collapsed = false;
+}
+
+function changeDrawing(key: string, vals: readonly DrawValue[]): void {
+  if (!vals.length) {
+    return;
   }
-  post({ v: 1, type: "fold/toggled", viewId, foldId, collapsed });
+  pushStep(null, undefined, drawNow(key, vals));
+  storeDraw(key, vals);
   void render();
 }
 
-/** flipping a block (docs/04): H = the west<->east sides, V = the order
- *  of the pins on each side; persisted in the sidecar through node/flipped */
-/** level 4 (docs/04): toggles a net between wire and label; a choice
- *  equal to the model's suggestion deletes the override (the host does the same) */
+/** a generate group of a design view expanded into its members, or folded back */
+function toggleFold(foldId: string): void {
+  const viewId = state.viewId;
+  if (!viewId) {
+    return;
+  }
+  changeDrawing(viewId, [
+    { kind: "fold", id: foldId, expanded: !expandedFor(viewId).has(foldId) },
+  ]);
+}
+
 /** the net a selected pin/flag belongs to (pure resolution in scene.ts, shared with
  *  the sidebar inspector so both agree on what the Net section is about) */
 function netOfPin(id: string): string | null {
   return currentScene ? sceneNetOfPin(currentScene, id) : null;
 }
 
+/** level 4 (docs/04): toggles a net between wire and label; a choice
+ *  equal to the model's suggestion deletes the override (the host does the same) */
 function toggleNetRender(net: string): void {
   const viewId = state.viewId;
   if (!viewId || !state.model) {
     return;
   }
-  const suggestion =
-    state.model.views[viewId]?.nets.find((n) => n.name === net)?.render ??
-    "wire";
-  const view = (sidecar.views[viewId] ??= {});
-  const current = view.nets?.[net]?.render ?? suggestion;
-  const next = current === "wire" ? "label" : "wire";
-  if (next === suggestion) {
-    if (view.nets) {
-      delete view.nets[net];
-    }
-  } else {
-    (view.nets ??= {})[net] = { render: next };
-  }
-  post({ v: 1, type: "net/render", viewId, net, render: next });
-  void render();
+  const now = readDraw(sidecar.views[viewId], { kind: "net", net, render: "wire" }, netSuggestion(viewId));
+  const wire = now.kind === "net" && now.render === "wire";
+  changeDrawing(viewId, [{ kind: "net", net, render: wire ? "label" : "wire" }]);
 }
 
 /** docs/08 R18 — a TB block collapsed to its header (title + ports), persisted
@@ -1137,13 +1166,19 @@ function isCollapsed(nodeId: string): boolean {
   return Boolean(key && sidecar.views[key]?.nodes?.[nodeId]?.collapsed === true);
 }
 
+/** has the view positions of its own? (all or none, D21; without them ELK places it) */
+function isArranged(key: string): boolean {
+  return Object.values(sidecar.views[key]?.nodes ?? {}).some(
+    (o) => o.x !== undefined && o.y !== undefined
+  );
+}
+
 /** docs/08 R18 — a view toggle (collapse, hidden pins) must not re-lay out the
  *  whole view: without seeds the next render is a full ELK pass and every box
  *  jumps (the row's own risk, reproduced at the review). An un-seeded view is
  *  pinned first — the same D21 total snapshot the first drag makes. */
 function pinViewIfUnseeded(key: string): void {
-  const nodes = sidecar.views[key]?.nodes ?? {};
-  if (Object.values(nodes).some((o) => o.x !== undefined && o.y !== undefined)) {
+  if (isArranged(key)) {
     return;
   }
   const all = capturePositions();
@@ -1158,25 +1193,22 @@ function pinViewIfUnseeded(key: string): void {
   post({ v: 1, type: "layout/snapshot", viewId: key, nodes: all });
 }
 
-function toggleCollapse(nodeId: string): void {
+/** the given blocks collapsed / expanded, each to its other state: one gesture */
+function toggleCollapse(...nodeIds: string[]): void {
   const key = layoutKey();
   if (!key || state.mode !== "tb") {
     return;
   }
-  const node = currentTbScene?.nodes.find((x) => x.id === nodeId);
-  if (!node || !canCollapse(node)) {
-    return; // a header-only box has nothing to collapse (the menu agrees)
+  // (a header-only box has nothing to collapse: the menu agrees)
+  const ids = nodeIds.filter((id) => {
+    const node = currentTbScene?.nodes.find((x) => x.id === id);
+    return node && canCollapse(node);
+  });
+  if (!ids.length) {
+    return;
   }
   pinViewIfUnseeded(key);
-  const n = sidecarNode(key, nodeId);
-  const collapsed = n.collapsed !== true;
-  if (collapsed) {
-    n.collapsed = true;
-  } else {
-    delete n.collapsed;
-  }
-  post({ v: 1, type: "node/collapsed", viewId: key, nodeId, collapsed });
-  void render();
+  changeDrawing(key, ids.map((id) => ({ kind: "collapse", id, on: !isCollapsed(id) })));
 }
 
 /** docs/08 R18 — the nc / ignored pins of an RTL view hidden: a view-level
@@ -1192,43 +1224,20 @@ function toggleHidePins(): void {
     return;
   }
   pinViewIfUnseeded(viewId);
-  const view = (sidecar.views[viewId] ??= {});
-  const hidden = !view.hidePins;
-  if (hidden) {
-    view.hidePins = true;
-  } else {
-    delete view.hidePins;
-  }
-  post({ v: 1, type: "view/pins", viewId, hidden });
-  void render();
+  changeDrawing(viewId, [{ kind: "pins", hidden: !sidecar.views[viewId]?.hidePins }]);
 }
 
+/** flipping a block (docs/04): H = the west<->east sides, V = the order
+ *  of the pins on each side; persisted in the sidecar through node/flipped */
 function toggleFlip(nodeId: string, axis: "h" | "v"): void {
   const key = layoutKey(); // viewId in RTL, tb:<config>|<focus> in TB
   if (!key || state.mode === "symbol") {
     return;
   }
-  const n = sidecarNode(key, nodeId);
-  if (axis === "h") {
-    if (n.flipH) {
-      delete n.flipH;
-    } else {
-      n.flipH = true;
-    }
-  } else if (n.flipV) {
-    delete n.flipV;
-  } else {
-    n.flipV = true;
-  }
-  post({
-    v: 1,
-    type: "node/flipped",
-    viewId: key,
-    nodeId,
-    flipH: Boolean(n.flipH),
-    flipV: Boolean(n.flipV),
-  });
-  void render();
+  const n = sidecar.views[key]?.nodes?.[nodeId];
+  const h = Boolean(n?.flipH) !== (axis === "h");
+  const v = Boolean(n?.flipV) !== (axis === "v");
+  changeDrawing(key, [{ kind: "flip", id: nodeId, h, v }]);
 }
 
 /** the decoration of a pin, derived from the overlay (agent, role, ignored) */
@@ -2872,20 +2881,21 @@ function dragEachPos(cb: (id: string, x: number, y: number) => void): void {
   }
 }
 
-// -------------------------------------------- undo/redo of positions (docs/04)
+// ---------------------------------- undo/redo of the layout gestures (docs/04)
 
-/** the session's POSITIONS history, per layout key (RTL: viewId; TB:
- *  `tb:<config>|<focus>`): Ctrl+Z/Ctrl+Y undo/redo the block moves
- *  and the ⟲ re-arrangements. Only positions (not flip/fold) and only session —
- *  each applied step is persisted normally through `layout/snapshot`, like any
- *  position gesture (the sidecar remains the persisted source) */
+/** the session's LAYOUT history, per layout key (RTL: viewId; TB:
+ *  `tb:<config>|<focus>`): Ctrl+Z/Ctrl+Y undo/redo every gesture that changes the
+ *  drawing and not the YAML — the moves, the ⟲ re-arrangements, the annotations,
+ *  the hand-routed wires, the toggles of drawstate.ts. Only session: each applied
+ *  step is persisted with the gesture's own message (the sidecar remains the
+ *  persisted source) */
 type PosMap = Record<string, { x: number; y: number }>;
-/** one step of the history: the positions AND the secondary notation (docs/08
- *  R21) of the view at that moment — a frame deleted or a note's text changed
- *  comes back with the same Ctrl+Z as a move */
+/** one step of the history: the positions, the secondary notation (docs/08 R21)
+ *  and the drawing toggles of the view at that moment — a frame deleted, a note's
+ *  text or a flip comes back with the same Ctrl+Z as a move */
 interface LayoutSnap {
-  /** null = an annotation-only step: undoing it restores no position (and so
-   *  does not PIN an un-arranged view, nor cost a layout pass) */
+  /** null = a step that moved nothing: undoing it restores no position (and so
+   *  does not PIN an un-arranged view) */
   pos: PosMap | null;
   annot: ViewAnnotations;
   /** docs/04 level 3 — the routes of the edges this step changed, as they
@@ -2893,6 +2903,14 @@ interface LayoutSnap {
    *  back with the same Ctrl+Z. null = the step changed no route — a block move
    *  must not carry (and later write back) the routes of its moment */
   routes: Record<string, string | null> | null;
+  /** the toggles this step changed (a flip, a collapsed block, …), as they were
+   *  before it; null = none. Like the routes: only its own */
+  draw: DrawValue[] | null;
+  /** where ELK had put the blocks of an un-arranged view before a toggle, which
+   *  lays it out anew. Used only if the view has been arranged since (a drag after
+   *  the flip pinned the flip's layout): undone on a view still un-arranged, ELK
+   *  gives the same positions again, and nothing is pinned */
+  elk: PosMap | null;
 }
 const posHistory = new Map<string, { undo: LayoutSnap[]; redo: LayoutSnap[] }>();
 const POS_HISTORY_MAX = 50;
@@ -2910,24 +2928,34 @@ function capturePositions(): PosMap | null {
   return count ? nodes : null;
 }
 
-/** pushes the state BEFORE a position gesture; a new gesture clears the redo.
- *  `routeIds`: the edges whose hand-placed routes the gesture also changes (⟲) */
-function pushPosUndo(before: PosMap | null, routeIds?: readonly string[]): void {
+/** pushes the state BEFORE a gesture as one step; a new gesture clears the redo.
+ *  `pos`: null when it moves nothing. `routeIds`: the edges whose hand-placed routes
+ *  it also changes. `draw`: the toggles it changes, with their values before it */
+function pushStep(pos: PosMap | null, routeIds?: readonly string[], draw?: DrawValue[]): void {
   const key = layoutKey();
-  if (!key || !before) {
+  if (!key) {
     return;
   }
   const h = posHistory.get(key) ?? { undo: [], redo: [] };
   h.undo.push({
-    pos: before,
+    pos,
     annot: viewAnnots(),
     routes: routeIds?.length ? routePatchOf(key, routeIds) : null,
+    draw: draw?.length ? draw : null,
+    elk: draw?.length && !isArranged(key) ? capturePositions() : null,
   });
   if (h.undo.length > POS_HISTORY_MAX) {
     h.undo.shift();
   }
   h.redo.length = 0;
   posHistory.set(key, h);
+}
+
+/** the step of a position gesture (nothing without a layout) */
+function pushPosUndo(before: PosMap | null, routeIds?: readonly string[]): void {
+  if (before) {
+    pushStep(before, routeIds);
+  }
 }
 
 /** applies a snapshot: sidecar mirror + persistence + re-render (the total
@@ -2942,45 +2970,41 @@ function applyPositions(key: string, nodes: PosMap): void {
   void render(false);
 }
 
-/** pushes the secondary notation BEFORE an annotation-only gesture (a colour,
- *  a frame, a note's text) — or, with `routeIds`, the routes of those edges
- *  before a wire gesture (docs/04 level 3): one history step, no positions in it */
+/** the step of an annotation-only gesture (a colour, a frame, a note's text) — or,
+ *  with `routeIds`, of a wire gesture (docs/04 level 3): no positions in it */
 function pushAnnotUndo(routeIds?: readonly string[]): void {
-  const key = layoutKey();
-  if (!key) {
-    return;
-  }
-  const h = posHistory.get(key) ?? { undo: [], redo: [] };
-  h.undo.push({
-    pos: null,
-    annot: viewAnnots(),
-    routes: routeIds?.length ? routePatchOf(key, routeIds) : null,
-  });
-  if (h.undo.length > POS_HISTORY_MAX) {
-    h.undo.shift();
-  }
-  h.redo.length = 0;
-  posHistory.set(key, h);
+  pushStep(null, routeIds);
 }
 
-function undoPositions(redo: boolean): void {
+function undoLayout(redo: boolean): void {
   const key = layoutKey();
   const h = key ? posHistory.get(key) : undefined;
-  if (!key || !h) {
+  const steps = redo ? h?.redo : h?.undo;
+  const snap = steps?.[steps.length - 1];
+  if (!key || !h || !steps || !snap) {
     return;
   }
-  const snap = (redo ? h.redo : h.undo).pop();
-  if (!snap) {
-    return;
+  if (state.mode === "symbol" && !undoableOnSymbol(snap)) {
+    return; // a step of the schematic, which is not on screen
   }
+  steps.pop();
+  const elk = isArranged(key) ? snap.elk : null;
   // the step taken back is recorded the way it was taken: with positions only
   // if it had any
   (redo ? h.undo : h.redo).push({
     pos: snap.pos ? capturePositions() : null,
+    elk: snap.elk ? capturePositions() : null,
     annot: viewAnnots(),
     // the same edges, as they are now: what the opposite step goes back to
     routes: snap.routes ? routePatchOf(key, Object.keys(snap.routes)) : null,
+    draw: snap.draw ? drawNow(key, snap.draw) : null,
   });
+  const drawBack = snap.draw ?? [];
+  const drawn = drawNow(key, drawBack);
+  const drawChanged = drawBack.some((v, i) => !sameDraw(v, drawn[i]));
+  if (drawChanged) {
+    storeDraw(key, drawBack);
+  }
   const annotChanged = !sameAnnotations(viewAnnots(), snap.annot);
   if (annotChanged) {
     storeAnnots(key, snap.annot); // before the render that draws them
@@ -2993,8 +3017,11 @@ function undoPositions(redo: boolean): void {
   if (back && routesChanged) {
     storeRoutes(key, back);
   }
-  if (snap.pos) {
-    applyPositions(key, snap.pos);
+  const pos = snap.pos ?? elk;
+  if (pos) {
+    applyPositions(key, pos);
+  } else if (drawChanged) {
+    void render(); // the box itself changes: the sizes, the pins, the wires
   } else if (annotChanged || routesChanged) {
     if (routesChanged) {
       dragReroute();
@@ -7301,12 +7328,12 @@ window.addEventListener("keydown", (e) => {
     }
   }
   const key = e.key.toLowerCase();
-  // undo/redo of POSITIONS (docs/04): Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y —
+  // undo/redo of the LAYOUT gestures (docs/04): Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y —
   // before the bail on modifiers
   if ((e.ctrlKey || e.metaKey) && !e.altKey) {
     if (key === "z" || key === "y") {
       e.preventDefault();
-      undoPositions(key === "y" || e.shiftKey);
+      undoLayout(key === "y" || e.shiftKey);
       return;
     }
   }
@@ -7484,11 +7511,8 @@ window.addEventListener("keydown", (e) => {
   // FIRST/LAST_SEPARATE. V makes no sense on a flag (a single connection).
   // C: the selected TB blocks collapsed to their header / expanded (docs/08 R18)
   if (key === "c" && state.mode === "tb") {
-    for (const n of currentTbScene?.nodes ?? []) {
-      if (state.selection.has(n.id) && canCollapse(n)) {
-        toggleCollapse(n.id);
-      }
-    }
+    const picked = (currentTbScene?.nodes ?? []).filter((n) => state.selection.has(n.id));
+    toggleCollapse(...picked.map((n) => n.id));
     return;
   }
   if (key === "h" || key === "v") {

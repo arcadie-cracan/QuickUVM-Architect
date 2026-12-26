@@ -174,12 +174,39 @@ function render(): void {
     isCollapsed: (id) => sidecar.views[level]?.nodes?.[id]?.collapsed === true,
   };
   if (actionsRoot) {
-    renderActions({ root: actionsRoot, ...input, postAction, move: relayMove, vscode });
+    renderActions({
+      root: actionsRoot,
+      ...input,
+      postAction: (action, args) => {
+        drewLast = false;
+        postAction(action, args);
+      },
+      move: (m) => {
+        drewLast = DRAWS.has(m.do);
+        relayMove(m);
+      },
+      vscode,
+    });
   }
   if (inspectorRoot) {
     renderProperties(inspectorRoot, tbScene, scene, pins, netOfPin);
   }
 }
+
+/** the moves that are steps of the diagram's layout history */
+const DRAWS = new Set<Move["do"]>(["flip", "collapse", "fold", "netRender", "resetRoute"]);
+/** was the last button pressed in Actions one of them? The press leaves the keyboard
+ *  in the side bar, where the diagram does not hear Ctrl+Z: it is relayed. After an
+ *  action on the configuration it is not — it would undo an older, unrelated gesture */
+let drewLast = false;
+
+window.addEventListener("keydown", (e) => {
+  const key = e.key.toLowerCase();
+  if (drewLast && (e.ctrlKey || e.metaKey) && !e.altKey && (key === "z" || key === "y")) {
+    e.preventDefault();
+    post({ v: 1, type: "relay/undo", redo: key === "y" || e.shiftKey });
+  }
+});
 
 /** The drawing gestures need a canvas this view does not have, so they are relayed:
  *  the host forwards each to the panel, which applies it as if it were its own. With

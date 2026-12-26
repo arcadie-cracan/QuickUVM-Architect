@@ -145,6 +145,7 @@ npm run test:textedit    # the MINIMAL edit between two YAML texts + the span to
 npm run test:yamlmap     # YAML caret -> TB element and element -> YAML span (docs/08 R4)
 npm run test:wiring      # the temporary-wire rules (docs/08 R10/R11): origins, legality, drop outcomes
 npm run test:arrange     # selection / arrangement geometry (docs/08 R7): marquee modifiers, lasso rules, align, distribute, straighten
+npm run test:drawstate   # the drawing toggles (flip, collapse, generate group, net as wire / label, hidden pins): read, written, taken back by Ctrl+Z, mirror = file
 npm run test:wireroute   # hand-routed wires (docs/04 level 3, D27): the skeleton anchored to the pins, freeze, grab / drag / jog, validity and dormancy, wire groups, the router's fixed routes
 npm run test:annotations # secondary notation (docs/08 R21): frames as member lists, notes, colours, the drop-into-frame test, note wrapping
 npm run test:overlay     # the design views' configuration overlay: claimed pins (inouts included), roles, boundary coverage
@@ -1307,7 +1308,9 @@ designs — do not reintroduce the name collision.
   field that adds. Rules: `put(…)`, never `ctx.root.append`: the rows go into the
   entry being drawn. The single properties go through `fields(scope, rows, groups,
   row)`, which draws each row ASIDE first to learn its label: a `row` callback must
-  have no effect besides `put`. The value column is aligned by `--d`, the depth. An
+  have no effect besides `put`. A row just asked for with "+ add property…" is marked
+  (`.asked`) until it has a value: unmarked, among the others in its fixed place, the
+  user could not tell what the choice had added (Dec 2026). The value column is aligned by `--d`, the depth. An
   entry's `id` is its open state, its focus key (`data-path`, `controlKeys`) and
   what "just added" is judged by: unique in the panel, never a position; rows
   without a name of their own (steps, enumeration values) have `#<index>` as
@@ -2791,6 +2794,11 @@ designs — do not reintroduce the name collision.
   in a real window, by the user's own steps, before the first fix, not after the
   second; test a gesture through the way the user presses (`test:genstate` activates
   the whole extension over a stub of `vscode` and sends the button's message).
+- **Every gesture that changes the drawing and not the YAML is a step of Ctrl+Z**
+  (Dec 2026, the validation): a toggle goes through `changeDrawing`
+  (`src/webview/main.ts`), its value through `drawstate.ts` (`test:drawstate`) — a
+  new toggle is a `DrawValue` kind, never a mirror write and a `post` of its own.
+  Several blocks at once are ONE step. The filter rules are left out on purpose.
 - **One signal is one shared PIN, not one `net`** (`forksOf` / `drawForks`,
   `src/webview/schematic.ts`, `test:router`): both view families draw their
   junction dots through it; the verification view had none.

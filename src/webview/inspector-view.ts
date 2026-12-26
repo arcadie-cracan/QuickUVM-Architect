@@ -379,6 +379,24 @@ function fields(
     if (first) {
       first.dataset.field = key;
     }
+    // asked for and still empty: it stands in its fixed place among the others, so it
+    // says which one it is and that nothing is written, and it can be taken away
+    const fresh = first !== null && !f.declared && asked.has(key) && !ctx.allOpen;
+    if (fresh) {
+      first.classList.add("asked");
+      const mine = ctx;
+      first.append(
+        actButton("×", "act-del", {
+          label: `Take "${label ?? id}" away (nothing is written yet)`,
+          run: () => {
+            asked.delete(key);
+            focusNext = `${scope}/+`;
+            renderInspector(mine);
+          },
+        })
+      );
+      first.after(h("div", "note asked", "not set yet: the generator's default applies"));
+    }
     put(...drawn.childNodes);
   }
   for (const o of groups.other) {
@@ -408,6 +426,7 @@ function fields(
     "Optional settings that are not in the YAML: the generator's default applies. Choose one to set it.";
   const r = h("div", "prop-row");
   r.dataset.key = "+";
+  r.dataset.field = `${scope}/+`;
   r.append(sel);
   put(r);
 }

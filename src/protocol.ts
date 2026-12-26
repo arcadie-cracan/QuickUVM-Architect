@@ -521,6 +521,8 @@ export type HostMessage =
   | { v: 1; type: "relay/flip"; nodeId: string; axis: "h" | "v" }
   | { v: 1; type: "relay/fold"; foldId: string }
   | { v: 1; type: "relay/netRender"; net: string }
+  // Ctrl+Z / Ctrl+Y pressed in the Actions section right after a drawing gesture
+  | { v: 1; type: "relay/undo"; redo: boolean }
   // docs/04 level 3 (D27) — "Reset route" on the selected net
   | { v: 1; type: "relay/resetRoute"; net: string }
   | { v: 1; type: "relay/selectPins"; names: string[] }
@@ -618,6 +620,8 @@ export type WebviewMessage =
   | { v: 1; type: "relay/flip"; nodeId: string; axis: "h" | "v" }
   | { v: 1; type: "relay/fold"; foldId: string }
   | { v: 1; type: "relay/netRender"; net: string }
+  // Ctrl+Z / Ctrl+Y pressed in the Actions section right after a drawing gesture
+  | { v: 1; type: "relay/undo"; redo: boolean }
   // docs/04 level 3 (D27) — "Reset route" on the selected net
   | { v: 1; type: "relay/resetRoute"; net: string }
   | { v: 1; type: "relay/selectPins"; names: string[] }

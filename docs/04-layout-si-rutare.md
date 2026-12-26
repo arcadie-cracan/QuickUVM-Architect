@@ -451,12 +451,19 @@ any neighbour, not only to siblings. The guides are cleared at drag-end. The
 group moves with the primary node (the relative offsets are kept).
 `nodeAlignPts`/`nodePortPoints` in `main.ts` extract the points (RTL: the ends
 from `pinTipOffsets`; TB: `TbPlaced.ports`, without stubs).
-**Ctrl+Z / Ctrl+Shift+Z (or Ctrl+Y)** = undo/redo of **positions** (from the
-validation of the quick wins, Jul 2026): a session history per layout key
-(RTL per view, TB per level) that undoes the moves of blocks/flags and the ⟲
-re-arrangements — each applied step is persisted normally through
-`layout/snapshot` (the sidecar stays the persisted source; the flip and the
-folds do not enter the history). **The arrow keys** scroll the viewport (pan
+**Ctrl+Z / Ctrl+Shift+Z (or Ctrl+Y)** = undo/redo of the **layout gestures** (the
+positions from the validation of the quick wins, Jul 2026): a session history per
+layout key (RTL per view, TB per level). Every gesture that changes the drawing and
+not the YAML is one step: the moves of blocks/flags, the ⟲ re-arrangements, the
+annotations, the hand-routed wires, and — since Dec 2026 — the toggles of
+`src/webview/drawstate.ts` (`test:drawstate`): the flip, a collapsed block, an
+expanded generate group, a net as wire or label, the hidden pins. The toggles were
+left out at first; Ctrl+Z after a flip then jumped over it and undid the move before
+it (found by the user at the validation). Each applied step is persisted with the
+gesture's own message (the sidecar stays the persisted source). The filter rules are
+not in the history (they have their own editor). The symbol shares the history of the
+same instance's schematic and takes back only the hidden pins, the one toggle it
+draws. **The arrow keys** scroll the viewport (pan
 from the keyboard, the user's request, Jul 2026): the scroll convention (down
 = see the content below), a larger step with Shift, held down = continuous
 scrolling; the camera becomes the user's and is saved as with the mouse pan
