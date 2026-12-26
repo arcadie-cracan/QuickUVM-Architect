@@ -158,7 +158,7 @@ You see the root of the testbench: **DUT** (`yapp_buffer`) + **Env**, with one
 interface per agent between them. Double-click **Env** to go down to the level
 of the agents.
 
-![The testbench root: the yapp_buffer DUT (clock clk, reset rst_n) and the Env block listing its two agents, joined by the cmd_if and rsp_if interfaces.](tutorial-shots/yapp-buffer/04-testbench-root.png)
+![The testbench root: the yapp_buffer DUT (clock clk, reset rst_n) and, in the frame of the test, the Env block listing its two agents, joined by the cmd_if and rsp_if interfaces.](tutorial-shots/yapp-buffer/04-testbench-root.png)
 
 ---
 

@@ -464,10 +464,10 @@
         <p>That is exactly what you get if you run this walkthrough against <code>QuickUVM/examples/yapp</code>: that directory <b>ships a complete generated testbench</b> in <code>gen/</code>, and its <code>outputDir</code> points there (it must — the same setting is what keeps the DUT stub in <code>gen/</code> from shadowing <code>rtl/yapp_router.sv</code>). Every element is already present, so nothing badges.</p>
         <p>To see the states, work in your <b>own folder</b> as this walkthrough assumes — just the RTL from Step 1, nothing generated yet — or delete <code>gen/</code> in the example (<code>quick-uvm generate -c yapp.yaml -o gen</code> puts it back).</p>
       </div>
-      <p>The same testbench, drawn as a schematic — right-click <code>yapp_router</code> in <b>Design Hierarchy</b> → <span class="menu">Open Verification View</span> (or the button of the same name in <b>Properties</b>). At the top level it is the DUT wired to the Env through the <code>pkt_if</code> interface:</p>
+      <p>The same testbench, drawn as a schematic — right-click <code>yapp_router</code> in <b>Design Hierarchy</b> → <span class="menu">Open Verification View</span> (or the button of the same name in <b>Properties</b>). At the top level it is the DUT wired to the Env through the <code>pkt_if</code> interface. The frame around the Env is the test, <code>yapp_router_test</code>, with the sequence it starts:</p>
       <div class="ui">
         <div class="cap"><span class="dot"></span>Verification View — testbench top<span class="live">live capture</span></div>
-        <img class="shotimg" alt="The real QuickUVM Architect verification schematic at the testbench top: the yapp_router DUT connected through the pkt_if interface to the Env, which lists its pkt agent and its sbd scoreboard and pkt coverage under analysis." src="tutorial-shots/2-schematic-top.png">
+        <img class="shotimg" alt="The real QuickUVM Architect verification schematic at the testbench top: the yapp_router DUT connected through the pkt_if interface to the Env, which lists its pkt agent and its sbd scoreboard and pkt coverage under analysis; around the Env, the frame of yapp_router_test with the sequence it starts, pkt_seq." src="tutorial-shots/2-schematic-top.png">
       </div>
       <p>Double-click the <b>Env</b> to drop inside it: the <code>pkt</code> agent (green) fans out through its analysis port to the <code>sbd</code> scoreboard (orange) and the <code>pkt_cov</code> coverage collector (purple).</p>
       <div class="ui">

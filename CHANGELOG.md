@@ -1,5 +1,10 @@
 # Changes
 
+## Unreleased
+
+- The tests are in Verification Hierarchy and in the diagram: the chosen test is a frame
+  around the environment, with the sequence it starts and the agents that get stimulus.
+
 ## 0.1.0 — first release
 
 - Design views: the hierarchy, the symbol and the schematic of a SystemVerilog design,

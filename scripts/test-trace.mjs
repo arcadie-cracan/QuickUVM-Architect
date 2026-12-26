@@ -204,9 +204,8 @@ test("traceLenses: an owned file gets one lens at its top, an aggregate one per 
       [16, "sb:pkt_sb"],
       [19, "cov:cmd"],
     ],
-    "sorted by line; the test owner has no node; the coverage collector is a node of its own"
+    "sorted by line; the env does not name the test; the coverage collector is a node of its own"
   );
-  assert.deepEqual(traceLenses(MANIFEST, "yapp_buffer_test.svh", "class yapp_buffer_test;", null), [], "tests are not drawn");
   assert.deepEqual(traceLenses(MANIFEST, "notes.svh", "x", null), []);
 });
 
@@ -307,6 +306,11 @@ test("review: the report lists the inferred coverage collector among the untrace
   assert.match(md, /## Inferred by quick-uvm[\s\S]*\| coverage on cmd \| ✓ `cmd_cov\.svh` \(emitted under agent cmd\) \|/);
   const declared = traceReport(MANIFEST, { ...RESOLVED_IMPLICIT, analysis: { mode: "declared", scoreboards: [], coverage: [{ agent: "cmd", origin: "declared" }] } }, null, "x.yaml");
   assert.ok(!declared.includes("coverage on cmd"), "a declared collector is the agent's row");
+});
+
+test("a test's file leads to its row and its frame (D37)", () => {
+  const [lens] = traceLenses(MANIFEST, "yapp_buffer_test.svh", "class yapp_buffer_test;", null);
+  assert.deepEqual([lens.nodeId, lens.label, lens.line], ["test:yapp_buffer_test", "test yapp_buffer_test", 0]);
 });
 
 console.log(`\ntest-trace: ${passed} tests passed.`);

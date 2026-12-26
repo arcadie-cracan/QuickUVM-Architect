@@ -466,4 +466,20 @@ test("replicas-refused and reset-port-refused: on the agent's box, no repair, th
   assert.match(decos[1].message, /agent "rsp": it drives the reset through reset_port, and reset: \{external: true\} says the testbench top drives it/);
 });
 
+test("a finding about a test marks the test too, where it is drawn (D37)", () => {
+  const decos = decosFromFindings([
+    F("items-unread", "error", { test: "smoke", by: "sequence" }),
+    F("sequence-unusable", "error", { what: "test", owner: "long", agent: "a", sequence: "s", why: "passive" }),
+  ]);
+  const at = (ids) => [...statusIdsTb(decos, new Set(ids)).keys()].sort();
+  assert.deepEqual(at(["env", "dut", "test:smoke"]), ["env", "test:smoke"]);
+  assert.deepEqual(at(["env", "test:long"]), ["env", "test:long"]);
+  assert.deepEqual([...statusIdsTree(decos).keys()].sort(), ["agent:a", "env", "test:long", "test:smoke"]);
+  // one finding, several tests: the Env has its message once
+  const idle = decosFromFindings([F("composition-refused", "error", { what: "idle", names: "t1, t2" })]);
+  const tree = statusIdsTree(idle);
+  assert.deepEqual([...tree.keys()].sort(), ["env", "test:t1", "test:t2"]);
+  assert.equal(tree.get("env").messages.length, 1);
+});
+
 console.log(`\ntest-status: ${passed} tests passed.`);

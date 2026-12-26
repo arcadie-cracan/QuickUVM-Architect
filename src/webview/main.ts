@@ -25,14 +25,15 @@ import {
   h,
   renderInspector as renderInspectorInto,
 } from "./inspector-view";
-import { actionList, deleteTarget, renameTarget, type ActionInput, type Move } from "./actionlist";
+import { actionList, deleteTarget, renameTarget, tbTargets, type ActionInput, type Move } from "./actionlist";
 import { renderActions } from "./actions-view";
 import { multiGroups } from "../inspector";
 import { SV_KEYWORDS } from "../heuristics";
 import type { State } from "./state";
 import type { TbNode, TbScene } from "./tbscene";
-import { buildTbScene, canCollapse } from "./tbscene";
-import { anchor, drawTb, drawTbEdges, layoutTb, placeNew, TbLayout } from "./tbschematic";
+import { buildTbScene, canCollapse, STIMULUS_ID, testId } from "./tbscene";
+import { anchor, drawTb, drawTbEdges, drawTestFrame, layoutTb, placeNew, placeStimulus, TbLayout, testFrame, type UserFrame } from "./tbschematic";
+import { nextShown, shownTest, testsOf, testStart, testStartLine } from "../teststart";
 import {
   dragWire,
   formatRoute,
@@ -153,13 +154,20 @@ import {
 declare function acquireVsCodeApi(): {
   postMessage(message: unknown): void;
   getState():
-    | { viewId?: string; mode?: ViewMode; openSections?: string[]; paletteRecent?: string[] }
+    | {
+        viewId?: string;
+        mode?: ViewMode;
+        openSections?: string[];
+        paletteRecent?: string[];
+        shownTests?: Record<string, string>;
+      }
     | undefined;
   setState(state: {
     viewId?: string;
     mode?: ViewMode;
     openSections?: string[];
     paletteRecent?: string[];
+    shownTests?: Record<string, string>;
   }): void;
 };
 
@@ -531,7 +539,77 @@ function persistState(): void {
     // them; re-reading here would clobber them with a stale copy
     openSections: vscode.getState()?.openSections,
     paletteRecent, // docs/08 R17: the recent actions, newest first
+    shownTests,
   });
+}
+
+/** The test drawn around the environment (D37), by configuration: what is on
+ *  SCREEN, like the camera — a bench has all its tests, one runs per simulation,
+ *  and the YAML names no current one. The scene falls back on the first. */
+const shownTests: Record<string, string> = vscode.getState()?.shownTests ?? {};
+
+/** the configuration as last read whole: what a file broken while it is typed is
+ *  compared with once it reads again (no test was "just added") */
+let lastReadable: typeof state.config = null;
+
+/** a selected test is the one shown. True = another one than before: redraw */
+function followTest(ids: Iterable<string>): boolean {
+  const id = [...ids].find((x) => x.startsWith("test:"));
+  const key = state.configPath ?? "";
+  const name = id?.slice("test:".length);
+  if (!name || shownTests[key] === name) {
+    return false;
+  }
+  shownTests[key] = name;
+  persistState();
+  return currentTbScene?.test?.name !== name;
+}
+
+/** another test on screen (the selector on the frame): it is selected too, so the
+ *  side bar and the tree say the same */
+function showTest(name: string): void {
+  state.selection = new Set([testId(name)]);
+  followTest(state.selection);
+  postSelection();
+  void render();
+}
+
+/** the block of the selected test that the drawing keys act on: its sequence */
+function testSequence(): string[] {
+  const t = currentTbScene?.test;
+  return t && state.selection.has(t.id) && t.members.includes(STIMULUS_ID) ? [STIMULUS_ID] : [];
+}
+
+/** a selected test stands for what is in its frame, for a gesture on blocks */
+function blocksOf(ids: Iterable<string>): string[] {
+  const t = state.mode === "tb" ? currentTbScene?.test : null;
+  return [...new Set([...ids].flatMap((id) => (t && id === t.id ? t.members : [id])))];
+}
+
+/** the frames the user drew on this level, for the test's frame to keep clear of */
+function userFrames(): UserFrame[] {
+  const a = viewAnnots();
+  const boxes = frameRects(a, (id) => (id.startsWith("test:") ? null : annotRectOf(id)));
+  return [...boxes].map(([id, box]) => ({ box, members: a.frames[id].members }));
+}
+
+function drawTestHere(): void {
+  if (viewport && currentTbScene && currentTbLayout) {
+    drawTestFrame(currentTbScene, currentTbLayout, viewport, annotMeasure(), userFrames());
+  }
+}
+
+/** the bench's tests, each with what it starts */
+function testMenu(): CtxItem[] {
+  const config = state.config;
+  const shown = currentTbScene?.test;
+  if (!config || !shown || shown.names.length < 2) {
+    return [];
+  }
+  return testsOf(config).map((t) => ({
+    label: `${t.name === shown.name ? "● " : ""}Show ${t.name}: ${testStartLine(testStart(config, t.test, childConfigs))}`,
+    action: () => showTest(t.name),
+  }));
 }
 
 const canvas = document.getElementById("canvas") as unknown as SVGSVGElement;
@@ -614,6 +692,9 @@ window.addEventListener("message", (e: MessageEvent) => {
     }
     case "select/reveal": {
       state.selection = new Set(m.ids);
+      if (followTest(m.ids) && state.mode === "tb") {
+        void render();
+      }
       // docs/08 R23 — what a rule hides cannot be selected (nothing on screen
       // would say what the selection is): the reveal says WHY nothing lit up
       const hidden = m.ids.filter(hiddenByFilter);
@@ -700,6 +781,7 @@ window.addEventListener("message", (e: MessageEvent) => {
     case "tb/navigate":
       state.tbFocus = m.focus;
       state.selection = new Set(m.select ? [m.select] : []);
+      followTest(state.selection);
       // said back, as `select/reveal` does: the last thing the host heard may be
       // `view/show`'s empty selection, and it passes it on to the side bar
       postSelection();
@@ -712,10 +794,35 @@ window.addEventListener("message", (e: MessageEvent) => {
       cardRequested.clear();
       // the rules of THIS generator, before anything is drawn from the config
       setGeneratorVersion(m.generator ?? null);
+      if (state.configPath === m.configPath && !m.parseError) {
+        const key = m.configPath ?? "";
+        const next = nextShown(lastReadable ?? state.config, m.config, shownTests[key] ?? null);
+        if (next && next !== shownTests[key]) {
+          shownTests[key] = next;
+          persistState();
+        }
+        // a selected test follows the one on screen (one added, renamed, removed):
+        // the side bar would go on describing a test nobody sees
+        const selected = [...state.selection].find((id) => id.startsWith("test:"));
+        const drawn = shownTest(m.config, shownTests[key] ?? null)?.name;
+        if (selected && selected !== testId(drawn ?? "")) {
+          state.selection.delete(selected);
+          if (next && drawn === next) {
+            state.selection.add(testId(next));
+          }
+          postSelection();
+        }
+      }
       state.config = m.config;
+      if (!m.parseError) {
+        lastReadable = m.config;
+      } else if (state.configPath !== m.configPath) {
+        lastReadable = null;
+      }
       configError = m.parseError ?? null; // docs/08 R8
       state.configPath = m.configPath;
       state.childAgents = m.childAgents ?? {};
+      state.children = m.children;
       childConfigs = m.children ?? {}; // docs/08 R18: the hover preview of a subenv
       subPreviewCache.clear();
       subPreviewGen++; // a layout still running describes the old children
@@ -1918,6 +2025,7 @@ function exportSvg(): void {
   clone.querySelectorAll(".status-badge").forEach((n) => n.remove());
   // docs/04 level 3 — the wide hit strokes under the wires are interaction, not drawing
   clone.querySelectorAll(".wire-hit").forEach((n) => n.remove());
+  clone.querySelectorAll(".test-pick").forEach((n) => n.remove()); // a control
   // docs/08 R25 — nor are the simulation results (they are as old as their files)
   clone.querySelectorAll(".result-badge").forEach((n) => n.remove());
   clone
@@ -2030,7 +2138,10 @@ function applyStatusBadges(): void {
   if (state.mode === "tb") {
     map = statusIdsTb(
       statusDecos,
-      new Set((currentTbScene?.nodes ?? []).map((n) => n.id))
+      new Set([
+        ...(currentTbScene?.nodes ?? []).map((n) => n.id),
+        ...(currentTbScene?.test ? [currentTbScene.test.id] : []),
+      ])
     );
   } else {
     const byPath = instModuleByPath();
@@ -2423,6 +2534,11 @@ function probeCtx(): ProbeViewCtx {
 }
 
 function applySelectionClasses(): void {
+  // the sequence a test starts is the test's: selecting the one selects the other
+  const test = state.mode === "tb" ? currentTbScene?.test : null;
+  if (test && state.selection.size === 1 && state.selection.has(STIMULUS_ID)) {
+    state.selection = new Set([test.id]);
+  }
   // docs/08 R23 — every selection path ends here (click, lasso, select-all,
   // Ctrl+F, a reveal from the tree): what a filter hides drops out of it
   for (const id of [...state.selection]) {
@@ -2449,6 +2565,8 @@ function applySelectionClasses(): void {
     g.classList.toggle("selected", state.selection.has(g.dataset.id ?? ""));
     g.classList.toggle("xprobe", probe.has(g.dataset.id ?? ""));
   });
+  const box = canvas.querySelector(".test-back");
+  box?.classList.toggle("selected", test ? state.selection.has(test.id) : false);
 }
 
 canvas.addEventListener("click", (e) => {
@@ -2475,6 +2593,10 @@ canvas.addEventListener("click", (e) => {
     }
     return;
   }
+  if ((e.target as Element).closest(".test-pick") && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+    openCtxMenu(e.clientX, e.clientY, testMenu());
+    return;
+  }
   const target = (e.target as Element).closest<SVGElement>("[data-id]");
   if (!target) {
     // Shift+click on the background / element without data-id (e.g. iface edge): cone
@@ -2487,7 +2609,11 @@ canvas.addEventListener("click", (e) => {
     }
     return;
   }
-  const id = target.dataset.id ?? "";
+  const picked = target.dataset.id ?? "";
+  // the sequence is its test's — but added to a selection of blocks it is a block
+  const test = picked === STIMULUS_ID && state.mode === "tb" ? currentTbScene?.test : null;
+  const adding = (e.ctrlKey || e.metaKey) && state.selection.size > 0;
+  const id = test && !(adding && !state.selection.has(test.id)) ? test.id : picked;
   if (e.shiftKey && state.mode === "schematic" && currentScene) {
     // the connectivity cone (docs/04, phase 4): Shift+click = everything driven
     // by the element (downstream); Shift+Alt+click = everything that drives it (upstream).
@@ -2852,6 +2978,7 @@ function dragReroute(): void {
   if (state.mode === "tb") {
     if (currentTbScene && currentTbLayout && currentTbEdgesGroup) {
       drawTbEdges(currentTbScene, currentTbLayout, currentTbEdgesGroup, wireOpts());
+      drawTestHere();
     }
     repositionCard(); // docs/08 R15: a pinned card follows its dragged box
   } else if (currentScene && currentLayout && currentEdgesGroup) {
@@ -3074,6 +3201,10 @@ function cardSubject(nodeId: string): { request: string | null; stateId: string 
   }
   if (nodeId.startsWith("xsb:")) {
     return { request: nodeId, stateId: `sb:${nodeId.slice("xsb:".length)}` };
+  }
+  if (nodeId === STIMULUS_ID && currentTbScene?.test) {
+    const { id, name } = currentTbScene.test;
+    return { request: id, stateId: id, note: `what the test ${name} starts` };
   }
   if (nodeId.startsWith("sub:")) {
     return { request: nodeId, stateId: null, note: "generated in the child bench, from its own configuration" };
@@ -4627,6 +4758,26 @@ canvas.addEventListener("pointerdown", (e) => {
       return; // a frame with nothing on screen has no tab; a press here is a click
     }
   }
+  // the tab of the shown test: what is in the test moves with it, like a frame's
+  if (e.button === 0 && draggable()) {
+    const tab = (e.target as Element).closest<SVGElement>(".test-tab");
+    if (tab) {
+      const items = (e.target as Element).closest(".test-pick")
+        ? []
+        : dragItemsFor(currentTbScene?.test?.members ?? []);
+      if (items.length) {
+        drag = {
+          items,
+          primary: items[0].nodeId,
+          startX: e.clientX,
+          startY: e.clientY,
+          moved: false,
+          before: capturePositions(),
+        };
+      }
+      return;
+    }
+  }
   // docs/04 level 3 — a press on a wire is a wire-drag candidate (a segment,
   // a corner, a junction). Shift is the cone gesture and Ctrl the selection
   // toggle: with either the press stays a click
@@ -5163,8 +5314,9 @@ function renderNodeTools(): void {
   positionNodeTools();
 }
 
-/** above the node's top-right corner, below it when there is no room above; whole
- *  inside the canvas (a box near the left edge is narrower than the strip) */
+/** above the node's top-right corner, below it when there is no room above or the tab
+ *  of the test frame is there (its selector must stay reachable); whole inside the
+ *  canvas (a box near the left edge is narrower than the strip) */
 function positionNodeTools(): void {
   if (!nodeTools) {
     return;
@@ -5179,7 +5331,9 @@ function positionNodeTools(): void {
   const r = g.getBoundingClientRect();
   const cb = canvas.getBoundingClientRect();
   nodeTools.hidden = cb.width === 0; // no diagram on screen (a capture of the panel alone)
-  const top = r.top - 26 >= cb.top ? r.top - 26 : r.bottom + 4;
+  const tab = canvas.querySelector(".test-tab")?.getBoundingClientRect();
+  const onTab = !!tab && tab.bottom > r.top - 26 && tab.top < r.top && tab.right > r.left && tab.left < r.right;
+  const top = r.top - 26 >= cb.top && !onTab ? r.top - 26 : r.bottom + 4;
   const w = nodeTools.offsetWidth;
   nodeTools.style.left = `${Math.max(cb.left + 4, Math.min(r.right, cb.right - 4) - w)}px`;
   nodeTools.style.top = `${top}px`;
@@ -5297,6 +5451,9 @@ function rectOf(id: string): Rect | null {
     if (n) {
       return { x: n.x, y: n.y, w: n.w, h: n.h };
     }
+    if (id === currentTbScene?.test?.id && currentTbLayout) {
+      return testFrame(currentTbScene, currentTbLayout, annotMeasure(), userFrames());
+    }
     const b = currentTbLayout?.boundary.get(id);
     return b ? { x: b.x, y: b.y, w: b.w, h: 16 } : null;
   }
@@ -5348,7 +5505,7 @@ function nudgeSelection(dx: number, dy: number): void {
   let moved = 0;
   // docs/08 R21 — the selected notes travel with the selected blocks
   const notePos: Record<string, { x: number; y: number }> = {};
-  for (const id of state.selection) {
+  for (const id of blocksOf(state.selection)) {
     const p = before[id];
     if (p) {
       next[id] = { x: p.x + dx, y: p.y + dy };
@@ -5460,6 +5617,9 @@ function drawAnnotationsHere(): void {
   }
   annotMeasureFn = null; // a render may follow a theme/font change
   noteRects = drawAnnotations(canvas, viewport, viewAnnots(), rectOf, annotMeasure());
+  if (state.mode === "tb") {
+    drawTestHere(); // around the user's frames
+  }
 }
 
 /**
@@ -5489,7 +5649,7 @@ function commitAnnots(next: ViewAnnotations, undo = true): boolean {
 function dragItemsFor(ids: readonly string[]): DragItem[] {
   const items: DragItem[] = [];
   const seen = new Set<string>();
-  for (const id of ids) {
+  for (const id of blocksOf(ids)) {
     if (seen.has(id)) {
       continue;
     }
@@ -5517,7 +5677,7 @@ function dragItemsFor(ids: readonly string[]): DragItem[] {
 
 /** the selected ids a frame can hold: blocks, flags and notes on screen */
 function frameableSelection(): string[] {
-  return [...state.selection].filter((id) => !isFrameId(id) && annotRectOf(id) !== null);
+  return blocksOf(state.selection).filter((id) => !isFrameId(id) && annotRectOf(id) !== null);
 }
 
 /** the selected ids a colour applies to: boxes (not flags), frames and notes */
@@ -5526,7 +5686,7 @@ function colorableSelection(): string[] {
     (state.mode === "tb" ? currentTbScene?.nodes : currentScene?.nodes)?.map((n) => n.id) ?? []
   );
   const a = viewAnnots();
-  return [...state.selection].filter(
+  return [...new Set([...state.selection].flatMap((id) => (id.startsWith("test:") ? testSequence() : [id])))].filter(
     (id) => boxes.has(id) || Boolean(a.frames[id]) || Boolean(a.notes[id])
   );
 }
@@ -5770,9 +5930,14 @@ function withAnnotBounds(b: Bounds): Bounds {
   if (!annotatable()) {
     return b;
   }
+  const test = currentTbScene?.test ? rectOf(currentTbScene.test.id) : null;
   return (
-    unionBounds([b, ...noteRects.values(), ...frameRects(viewAnnots(), annotRectOf).values()]) ??
-    b
+    unionBounds([
+      b,
+      ...noteRects.values(),
+      ...frameRects(viewAnnots(), annotRectOf).values(),
+      ...(test ? [test] : []),
+    ]) ?? b
   );
 }
 
@@ -6081,6 +6246,7 @@ const TB_KIND: Readonly<Record<string, string>> = {
   tbunit: "unit",
   tbdut: "dut",
   tbenv: "env",
+  tbseq: "sequence",
 };
 
 /** the filter rules of a view (the current one by default): a detached copy */
@@ -6176,6 +6342,10 @@ function applyFiltersHere(): void {
       g.classList.toggle("f-hide", res.hidden.has(id));
       g.classList.toggle("f-dim", res.dimmed.has(id));
     });
+  // a frame around nothing one can see goes too
+  const members = (state.mode === "tb" && currentTbScene?.test?.members) || [];
+  const bare = members.length > 0 && members.every((id) => res.hidden.has(id));
+  canvas.querySelectorAll(".test-back, .test-tab").forEach((g) => g.classList.toggle("f-hide", bare));
   applyFilterEdges();
   applyTints(canvas, viewAnnots(), res.colors);
   // a hidden block cannot stay selected: nothing on screen says what the
@@ -6579,7 +6749,7 @@ function filterMenu(id: string | null): CtxItem[] {
 /** the selected blocks/flags with their rectangles (pins and nets have none) */
 function arrangeSelection(): ArrangeItem[] {
   const out: ArrangeItem[] = [];
-  for (const id of state.selection) {
+  for (const id of blocksOf(state.selection)) {
     const r = rectOf(id);
     if (r) {
       out.push({ id, ...r });
@@ -6809,6 +6979,7 @@ function findItems(): FindItem[] {
     return [
       ...s.nodes.map((n) => ({ id: n.id, label: n.label })).filter(shown),
       ...s.boundary.map((b) => ({ id: b.id, label: b.label })).filter(shown),
+      ...(s.test ? s.test.names.map((n) => ({ id: testId(n), label: `test ${n}` })) : []),
       ...annotFindItems(),
     ];
   }
@@ -6829,6 +7000,10 @@ function closeFind(): void {
 }
 
 function selectAndCenter(id: string): void {
+  if (id.startsWith("test:") && id !== currentTbScene?.test?.id) {
+    showTest(id.slice("test:".length));
+    return;
+  }
   state.selection = new Set([id]);
   applySelectionClasses();
   postSelection();
@@ -7411,7 +7586,7 @@ window.addEventListener("keydown", (e) => {
   if (key === "i" && state.mode === "tb" && !e.ctrlKey && !e.metaKey && !e.altKey) {
     const node =
       state.selection.size === 1
-        ? currentTbScene?.nodes.find((n) => state.selection.has(n.id))
+        ? currentTbScene?.nodes.find((n) => state.selection.has(n.id) || testSequence().includes(n.id))
         : undefined;
     if (card && cardPinned) {
       closeCard();
@@ -7438,8 +7613,9 @@ window.addEventListener("keydown", (e) => {
   // Delete button in the inspector (host: modal confirmation + cascade to the agent). Only in
   // the TB view; RTL has no deletion (the nodes come from the design, not from the config)
   if ((key === "delete" || key === "backspace") && state.mode === "tb") {
-    const node = currentTbScene?.nodes.find((n) => state.selection.has(n.id));
-    const target = node ? deleteTarget(state.config, node) : null;
+    // (inside an agent `tbTargets` answers with the agent, which has no box there)
+    const { nodes, inside } = tbTargets({ state, tbScene: currentTbScene });
+    const target = nodes.length && !inside ? deleteTarget(state.config, nodes[0]) : null;
     if (target) {
       e.preventDefault();
       postAction("deleteComponent", { kind: target.kind, name: target.name });
@@ -7512,7 +7688,7 @@ window.addEventListener("keydown", (e) => {
   // C: the selected TB blocks collapsed to their header / expanded (docs/08 R18)
   if (key === "c" && state.mode === "tb") {
     const picked = (currentTbScene?.nodes ?? []).filter((n) => state.selection.has(n.id));
-    toggleCollapse(...picked.map((n) => n.id));
+    toggleCollapse(...picked.map((n) => n.id), ...testSequence());
     return;
   }
   if (key === "h" || key === "v") {
@@ -7520,7 +7696,7 @@ window.addEventListener("keydown", (e) => {
     if (state.mode === "schematic") {
       nodeId = currentScene?.nodes.find((n) => state.selection.has(n.id))?.id;
     } else if (state.mode === "tb") {
-      nodeId = currentTbScene?.nodes.find((n) => state.selection.has(n.id))?.id;
+      nodeId = currentTbScene?.nodes.find((n) => state.selection.has(n.id))?.id ?? testSequence()[0];
       if (!nodeId && key === "h") {
         nodeId = currentTbScene?.boundary.find((b) =>
           state.selection.has(b.id)
@@ -7819,7 +7995,7 @@ canvas.addEventListener("contextmenu", (e) => {
     rtlContextMenu(e); // RTL views: Go to source / Open / fold / flip
     return;
   }
-  const el = (e.target as Element).closest<SVGElement>(".tbnode, .tb-bport");
+  const el = (e.target as Element).closest<SVGElement>(".tbnode, .tb-bport, .test-tab");
   const id = el?.dataset.id;
   if (!el || !id) {
     closeCtxMenu();
@@ -7855,6 +8031,30 @@ function tbMenuItems(id: string): CtxItem[] {
   const wired = currentTbScene?.edges.find((e) => e.net === id);
   if (wired) {
     items.push(...wireMenuItems(wired.id));
+  }
+  const test = currentTbScene?.test;
+  if (test && (id === test.id || id === STIMULUS_ID)) {
+    items.push(...testMenu());
+    if (id === test.id) {
+      // the sequence's box is selected with its test: its gestures are here
+      if (test.members.includes(STIMULUS_ID)) {
+        items.push(
+          { label: "Flip the sequence horizontally (H)", action: () => toggleFlip(STIMULUS_ID, "h") },
+          { label: "Collapse / expand the sequence (C)", action: () => toggleCollapse(STIMULUS_ID) }
+        );
+      }
+      items.push(...problemItems(id));
+      const [own] = tbTargets({ state, tbScene: currentTbScene }).nodes;
+      const dt = own ? deleteTarget(state.config, own) : null;
+      if (dt) {
+        items.push({
+          label: dt.label,
+          danger: true,
+          action: () => postAction("deleteComponent", { kind: dt.kind, name: dt.name }),
+        });
+      }
+      return items;
+    }
   }
   const node = currentTbScene?.nodes.find((n) => n.id === id);
   if (node) {
@@ -8493,7 +8693,10 @@ async function renderTb(refit: boolean): Promise<void> {
   let unreadable = false;
   let config = state.config;
   const build = (focus: string): ReturnType<typeof buildTbScene> =>
-    buildTbScene(config, focus, state.configPath, state.resolved, childConfigs);
+    buildTbScene(
+      config, focus, state.configPath, state.resolved, childConfigs,
+      shownTests[state.configPath ?? ""]
+    );
   try {
     try {
       scene = build(state.tbFocus);
@@ -8684,10 +8887,13 @@ async function renderTb(refit: boolean): Promise<void> {
   // on an arranged level ELK cannot make room for a new element: every other one
   // is pinned, so it is placed among them here, never over one
   if (seeds.size) {
+    if (!seeds.has(STIMULUS_ID)) {
+      placeStimulus(layout);
+    }
     placeNew(
       layout,
       scene.edges,
-      new Set([...seeds.keys(), ...(droppedId ? [droppedId] : [])]),
+      new Set([...seeds.keys(), STIMULUS_ID, ...(droppedId ? [droppedId] : [])]),
       elkX
     );
   }

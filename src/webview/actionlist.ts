@@ -13,7 +13,8 @@ import { rtlActionTarget } from "../inspector";
 import { compositionForbids, scoreboardNodeIds, vipForbids, vseqForbids } from "../quickuvm";
 import { hasSchematic, type SchematicScene } from "./scene";
 import type { State } from "./state";
-import { canCollapse, type TbScene } from "./tbscene";
+import { testsOf, testStart, testStartLine } from "../teststart";
+import { canCollapse, testId, type TbScene } from "./tbscene";
 
 export interface ActionRow {
   id: string;
@@ -64,7 +65,7 @@ export interface ActionList {
 export interface ActionInput {
   state: Pick<
     State,
-    "mode" | "viewId" | "selection" | "model" | "overlay" | "config"
+    "mode" | "viewId" | "selection" | "model" | "overlay" | "config" | "children"
   >;
   tbScene: TbScene | null | undefined;
   scene: SchematicScene | null | undefined;
@@ -136,6 +137,9 @@ export function deleteTarget(
   }
   if (node.kind === "tbagent") {
     return { kind: "agent", name: node.label, label: "Delete agent…" };
+  }
+  if (node.kind === "tbtest") {
+    return { kind: "test", name: node.label, label: "Delete test" };
   }
   return null;
 }
@@ -332,6 +336,8 @@ const TB_KIND: Partial<Record<TbScene["nodes"][number]["kind"], string>> = {
   tbsubenv: "Composed block",
   tbenv: "Environment",
   tbunit: "Agent component",
+  tbseq: "Sequence",
+  tbtest: "Test",
 };
 const FLAG_DIR = {
   in: "input, from the level above",
@@ -345,6 +351,9 @@ const FLAG_DIR = {
  * Verification Hierarchy opens its inside and selects nothing (there is no box of
  * it on that level), and the panel then described the testbench. `inside` says it
  * has no box here: nothing to flip or collapse.
+ *
+ * A selected TEST is one too (D37). It is a frame, not a block of the scene, and it
+ * is found in the configuration: the side bar need not know which test is drawn.
  */
 export function tbTargets(
   i: Pick<ActionInput, "state" | "tbScene">
@@ -352,6 +361,16 @@ export function tbTargets(
   const { selection, config } = i.state;
   const nodes = (i.tbScene?.nodes ?? []).filter((n) => selection.has(n.id));
   const focus = i.tbScene?.breadcrumb.at(-1)?.focus ?? "";
+  if (i.tbScene && focus === "") {
+    for (const t of testsOf(config)) {
+      if (selection.has(testId(t.name))) {
+        nodes.push({
+          id: testId(t.name), kind: "tbtest", label: t.name, stereotype: "«uvm_test»",
+          compartments: [], ports: [], drill: null, tooltip: "", inferred: t.inferred,
+        });
+      }
+    }
+  }
   if (nodes.length || !focus.startsWith("agent:") || i.tbScene?.boundary.some((b) => selection.has(b.id))) {
     return { nodes, inside: false };
   }
@@ -365,6 +384,12 @@ export function tbTargets(
     nodes: [{ id: focus, kind: "tbagent", label: name, stereotype, compartments: [], ports: [], drill: null, tooltip: "" }],
     inside: true,
   };
+}
+
+/** what the test starts, in one line */
+function testLine({ config, children }: ActionInput["state"], name: string): string | undefined {
+  const t = config && testsOf(config).find((x) => x.name === name);
+  return (t && testStartLine(testStart(config, t.test, children))) || undefined;
 }
 
 function tbSubject(i: ActionInput & { state: { configPath?: string | null } }): Subject {
@@ -383,10 +408,16 @@ function tbSubject(i: ActionInput & { state: { configPath?: string | null } }): 
     const n = nodes[0];
     const kind = TB_KIND[n.kind] ?? "Component";
     // the stereotype where it says more than the kind ("active agent")
-    const more = n.kind === "tbagent" ? n.stereotype?.replace(/[«»]/g, "") : undefined;
+    const more =
+      n.kind === "tbagent"
+        ? n.stereotype?.replace(/[«»]/g, "")
+        : n.kind === "tbtest"
+          ? testLine(i.state, n.label)
+          : undefined;
     const same = n.label.toLowerCase() === kind.toLowerCase();
     return {
-      kind, name: n.label, detail: n.inferred ? "inferred — not in the configuration" : more,
+      kind, name: n.label,
+      detail: !n.inferred ? more : n.kind === "tbtest" ? "quick-uvm's default test" : "inferred — not in the configuration",
       where: level, about: same ? n.label : `${kind === "DUT" ? kind : kind.toLowerCase()} ${n.label}`,
       whole: false,
     };

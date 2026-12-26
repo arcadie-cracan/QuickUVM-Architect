@@ -142,4 +142,12 @@ test("docs/08 R15: entryText restores the list dash and dedents the continuation
   assert.equal(entryText(text, block), "virtual_sequences:\n  - { name: smoke }", "a top-level block stays as written");
 });
 
+test("a test (D37): its entry both ways, on the testbench level", () => {
+  const text = "agents:\n  - name: a\ntests:\n  - name: smoke\n    num_items: 5\n  - { name: long }\n";
+  assert.deepEqual(elementAtOffset(text, text.indexOf("num_items")), { id: "test:smoke", focus: "" });
+  const span = elementRange(text, "test:long");
+  assert.equal(text.slice(span.start, span.end), "{ name: long }");
+  assert.equal(elementRange(text, "test:test1"), null, "the default test has no entry");
+});
+
 console.log(`\ntest-yamlmap: ${passed} tests passed.`);

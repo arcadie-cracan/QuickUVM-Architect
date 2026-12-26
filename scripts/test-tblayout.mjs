@@ -35,7 +35,7 @@ await esbuild.build({
   },
 });
 const { buildTbScene } = await import(pathToFileURL(join(dir, "scene.mjs")));
-const { layoutTb, anchor, placeNew } = await import(pathToFileURL(join(dir, "tb.mjs")));
+const { layoutTb, anchor, placeNew, placeStimulus, testFrame } = await import(pathToFileURL(join(dir, "tb.mjs")));
 const require = createRequire(import.meta.url);
 const ELK = require("elkjs/lib/elk.bundled.js");
 const elk = new ELK();
@@ -260,6 +260,61 @@ await test("several new elements at once, and an agent with its flag, find free 
   // seeds of elements that are gone say nothing about where the others are
   const gone = await render(BENCH(STEPS[2]), { "sb:old": [5000, 5000] });
   assert.deepEqual(clashes(gone.l), []);
+});
+
+await test("the frame of the shown test holds the Env and the sequence, never the DUT (D37)", async () => {
+  const cfg = { ...CFG, tests: [{ name: "smoke" }, { name: "other" }] };
+  const scene = buildTbScene(cfg, "", "d.yaml");
+  const l = await layoutTb(elk, scene, measure);
+  const inside = (id) => {
+    const f = testFrame(scene, l, measure);
+    const n = l.nodes.get(id);
+    return n.x < f.x + f.w && n.x + n.w > f.x && n.y < f.y + f.h && n.y + n.h > f.y;
+  };
+  assert.deepEqual(["dut", "env", "stimulus"].map(inside), [false, true, true], "ELK's own layout");
+  // an arranged level from before the tests were drawn, with the DUT on every side
+  const [env, dut] = ["env", "dut"].map((id) => l.nodes.get(id));
+  Object.assign(env, { x: 400, y: 400 });
+  for (const [x, y] of [[40, 400], [400 + env.w + 80, 400], [400 + env.w + 80, 320], [400, 40], [400, 1000]]) {
+    Object.assign(dut, { x, y });
+    placeStimulus(l);
+    assert.deepEqual(["dut", "env", "stimulus"].map(inside), [false, true, true], `DUT at ${x},${y}`);
+    const s = l.nodes.get("stimulus");
+    assert.ok(s.x % 8 === 0 && s.y % 8 === 0 && (s.x >= env.x + env.w || s.y >= env.y + env.h), "beside the Env, on the grid");
+  }
+  // a sequence taller than the Env, the DUT under it: not on the DUT either
+  for (const [x, y] of [[200, 160], [200, 136], [440, 40], [0, 8]]) {
+    Object.assign(env, { x: 200, y: 8, h: 80 });
+    Object.assign(dut, { x, y });
+    const s = l.nodes.get("stimulus");
+    const was = s.h;
+    s.h = 168;
+    placeStimulus(l);
+    const over = s.x < dut.x + dut.w && dut.x < s.x + s.w && s.y < dut.y + dut.h && dut.y < s.y + s.h;
+    assert.ok(!over, `the sequence covers the DUT at ${x},${y}`);
+    s.h = was;
+  }
+  // the frame is as wide as its own texts
+  const waits = buildTbScene({ dut: { name: "d" }, agents: [{ name: "a", active: false }] }, "", "d.yaml");
+  const f = testFrame(waits, await layoutTb(elk, waits, measure), measure);
+  assert.ok(f.w >= measure(waits.test.note) && f.w >= f.tab);
+  assert.equal(f.note.length, 1);
+  // ... but not over the DUT: the note wraps, a long name is cut
+  const near = await layoutTb(elk, waits, measure);
+  Object.assign(near.nodes.get("env"), { x: 8, y: 8 });
+  Object.assign(near.nodes.get("dut"), { x: 8 + near.nodes.get("env").w + 48, y: 8 });
+  const long = { ...waits, test: { ...waits.test, name: "a_name_of_seventy_characters_".repeat(3) } };
+  const n = testFrame(long, near, measure);
+  assert.ok(n.x + n.w <= near.nodes.get("dut").x && n.tab <= n.w && n.note.length > 1 && n.name.endsWith("…"), JSON.stringify(n));
+  assert.ok(n.h > near.nodes.get("env").h + n.note.length * 16);
+  // a frame the user drew around the Env stays inside, its tab in view; one around
+  // the DUT and the Env has its own tab clear of this one
+  const box = { x: env.x - 16, y: env.y - 40, w: env.w + 32, h: env.h + 56 };
+  const plain = testFrame(scene, l, measure);
+  const holds = testFrame(scene, l, measure, [{ box, members: ["env"] }]);
+  assert.ok(holds.x < box.x && holds.y + 24 <= box.y && holds.x + holds.w > box.x + box.w);
+  const same = testFrame(scene, l, measure, [{ box: { ...plain }, members: ["env", "dut"] }]);
+  assert.ok(same.y + 24 <= plain.y);
 });
 
 console.log(`\ntest-tblayout: ${passed} tests passed.`);

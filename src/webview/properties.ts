@@ -277,6 +277,7 @@ window.addEventListener("message", (event: MessageEvent<HostMessage>) => {
       state.config = m.config;
       state.configPath = m.configPath;
       state.childAgents = m.childAgents ?? {};
+      state.children = m.children;
       state.resolved = m.resolved ?? null;
       break;
     case "overlay/config":

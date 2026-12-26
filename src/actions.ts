@@ -1971,6 +1971,9 @@ export class Actions {
     if (!name) {
       return;
     }
+    if (kind === "test") {
+      return this.removeTest(name, cfg); // its own question: the last test is special
+    }
     let label: string;
     let detail: string | undefined;
     let mutate: (t: string) => string;

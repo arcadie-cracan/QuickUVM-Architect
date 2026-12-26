@@ -347,6 +347,10 @@ const add = (name, built, shot) => {
       file: `${dir}1-07-tests.png`, w: PANEL_W, h: 2400, query: "only=inspector", trim: true,
       about: "part 1, step 7 — the Tests section: the gift-box test runs a library sequence",
     });
+    add("candy-test-shown", T({ name: "shown", mode: "tb", focus: "", select: ["test:gift_box_test"] }, st.final), {
+      file: `${dir}1-08-test-in-diagram.png`, w: 900, h: 420, query: "only=canvas", arrange: true,
+      about: "part 1, step 7 — the gift-box test around the Env, with the sequence it starts",
+    });
   }
 
   // part 2 — the subsystem
@@ -379,6 +383,10 @@ const add = (name, built, shot) => {
     add("candy2-tests", tests, {
       file: `${dir}2-03-tests.png`, w: PANEL_W, h: 2400, query: "only=inspector", trim: true,
       about: "part 2, step 4 — the Tests section: the recipe test runs the virtual sequence",
+    });
+    add("candy2-test-shown", S({ name: "shown", mode: "tb", focus: "", select: ["test:recipe_test"] }, st.final), {
+      file: `${dir}2-04-test-in-diagram.png`, w: 900, h: 460, query: "only=canvas", arrange: true,
+      about: "part 2, step 4 — the recipe test around the Env: its virtual sequence and the agents it reaches",
     });
   }
 
@@ -577,7 +585,7 @@ if (ARRANGE) {
     console.log(`  ok    ${s.file}  (${basename(s.scene)})`);
     done++;
   }
-  if (!ONLY && shots.some((s) => !s.file.includes("/"))) {
+  if ((!ONLY || "contact-sheet.png".includes(ONLY)) && shots.some((s) => !s.file.includes("/"))) {
     const sheet = join(SHOTS, "contact-sheet.png");
     await snap(`http://localhost:${PORT}/__contact`, sheet, 900, 9000);
     spawnSync("python", ["-c", TRIM, sheet], { env, encoding: "utf8" });

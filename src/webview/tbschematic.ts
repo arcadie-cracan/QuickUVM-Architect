@@ -9,6 +9,7 @@ import type { ElkNode } from "elkjs/lib/elk.bundled.js";
 import { Rect, route, RouteRequest } from "./router";
 import { drawForks } from "./schematic";
 import { el } from "./svg";
+import { wrapText } from "./annotations";
 import {
   badWires,
   placeManual,
@@ -19,6 +20,7 @@ import {
   type WireOpts,
   type WireRect,
 } from "./wireroute";
+import { STIMULUS_ID } from "./tbscene";
 import type {
   PortGlyph,
   TbBoundary,
@@ -349,6 +351,7 @@ const CLASS: Record<string, string> = {
   tbvsqr: "tb-vsqr",
   tbsubenv: "tb-subenv",
   tbprobe: "tb-probe",
+  tbseq: "tb-seq",
 };
 
 /** the air kept around an element placed automatically on an arranged level */
@@ -432,6 +435,190 @@ export function placeNew(
 }
 
 const snap = (v: number): number => Math.round(v / 8) * 8;
+
+// ------------------------------------------------- the frame of the shown test
+
+/** the frame's margins: the title band above, a line for the note below */
+const TEST_PAD = 16;
+const TEST_TITLE_H = 24;
+const TEST_NOTE_H = 16;
+const TEST_TAB_PAD = 10;
+/** the selector at the end of the tab, there when the bench has several tests */
+const TEST_PICK_W = 20;
+
+/** the frames the user drew (docs/08 R21), which the test's keeps clear of */
+export interface UserFrame {
+  box: { x: number; y: number; w: number; h: number };
+  members: readonly string[];
+}
+
+export interface TestFrame {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** the tab's width, and its texts as they fit there */
+  tab: number;
+  name: string;
+  kind: string;
+  note: string[];
+}
+
+/**
+ * The frame around the test's members. Its texts may widen it, but not over the
+ * DUT, which the test does not contain: there the note wraps and the name is cut. A
+ * frame the user drew around the same blocks stays inside it, and another one whose
+ * tab would be under this one's is left visible.
+ */
+export function testFrame(
+  scene: TbScene,
+  layout: TbLayout,
+  measure: (t: string) => number,
+  frames: readonly UserFrame[] = []
+): TestFrame | null {
+  const t = scene.test;
+  const members = new Set(t?.members ?? []);
+  const boxes: UserFrame["box"][] = [...members].flatMap((id) => layout.nodes.get(id) ?? []);
+  if (!t || !boxes.length) {
+    return null;
+  }
+  for (const f of frames) {
+    if (f.members.every((m) => members.has(m))) {
+      boxes.push(f.box);
+    }
+  }
+  const x = Math.min(...boxes.map((b) => b.x)) - TEST_PAD;
+  let y = Math.min(...boxes.map((b) => b.y)) - TEST_PAD - TEST_TITLE_H;
+  const right = Math.max(...boxes.map((b) => b.x + b.w)) + TEST_PAD;
+  const bottom = Math.max(...boxes.map((b) => b.y + b.h)) + TEST_PAD;
+  const least = right - x;
+
+  const dut = layout.nodes.get("dut");
+  const beside = dut && dut.x >= right - TEST_PAD && dut.y < bottom + 3 * TEST_NOTE_H && dut.y + dut.h > y;
+  const most = beside ? Math.max(least, dut.x - 8 - x) : Infinity;
+  const extra = 2 * TEST_TAB_PAD + (t.names.length > 1 ? TEST_PICK_W : 0);
+  let kind = testKind(t);
+  const tabOf = (name: string): number => measure(kind ? `${name}  ${kind}` : name) + extra;
+  const w = Math.min(
+    most,
+    Math.max(least, tabOf(t.name) + TEST_PAD, t.note ? measure(t.note) + 2 * TEST_TAB_PAD : 0)
+  );
+  let name = t.name;
+  if (tabOf(name) > w) {
+    kind = ""; // what it is goes before a letter of its name does
+  }
+  for (let n = name.length - 1; n > 3 && tabOf(name) > w; n--) {
+    name = `${t.name.slice(0, n)}…`;
+  }
+  const tab = tabOf(name);
+  for (const f of [...frames].sort((a, b) => b.box.y - a.box.y)) {
+    const b = f.box;
+    if (b.x < x + tab && b.x + b.w > x && b.y < y + TEST_TITLE_H && b.y + TEST_TITLE_H > y) {
+      y = b.y - TEST_TITLE_H - 4;
+    }
+  }
+  const note = t.note ? wrapText(t.note, w - 2 * TEST_TAB_PAD, measure) : [];
+  return { x, y, w, h: bottom - y + note.length * TEST_NOTE_H, tab, name, kind, note };
+}
+
+/** what the tab says after the name */
+const testKind = (t: NonNullable<TbScene["test"]>): string =>
+  t.inferred ? "«uvm_test», the default" : "«uvm_test»";
+
+/**
+ * Draws the test on screen: its box behind the blocks (it takes no press, so a
+ * lasso can start inside), its title tab above them. The tab selects the test and
+ * drags what is in it, like a frame's (docs/08 R21); its end opens the selector.
+ * Called again while the blocks move: the same test is only moved, so its badges and
+ * its selection stay on it.
+ */
+export function drawTestFrame(
+  scene: TbScene,
+  layout: TbLayout,
+  viewport: SVGGElement,
+  measure: (t: string) => number,
+  frames: readonly UserFrame[] = []
+): void {
+  const oldBack = viewport.querySelector<SVGGElement>(":scope > .test-back");
+  let tab = viewport.querySelector<SVGGElement>(":scope > .test-tab");
+  const t = scene.test;
+  const f = testFrame(scene, layout, measure, frames);
+  oldBack?.remove();
+  if (!t || !f) {
+    tab?.remove();
+    return;
+  }
+  const at = `translate(${f.x},${f.y})`;
+  const rect = (cls: string, w: number, h: number): SVGElement =>
+    el("rect", { class: cls, x: "0", y: "0", width: String(w), height: String(h), rx: "4" });
+  const inferred = t.inferred ? " inferred" : "";
+  // no `data-id`: the tab is the one element of the test (badges, selection, find)
+  const back = el("g", { class: oldBack?.getAttribute("class") ?? "", transform: at });
+  back.classList.add("test-back");
+  back.classList.toggle("inferred", t.inferred);
+  back.append(rect("test-box", f.w, f.h));
+  f.note.forEach((line, i) => {
+    const y = String(f.h - 8 - (f.note.length - 1 - i) * TEST_NOTE_H);
+    back.append(el("text", { class: "test-note", x: String(TEST_TAB_PAD), y }, line));
+  });
+  viewport.insertBefore(back, viewport.firstChild);
+
+  if (tab?.dataset.id !== t.id) {
+    tab?.remove();
+    tab = el("g", { class: `test-tab${inferred}` });
+    tab.dataset.id = t.id;
+    const title = el("text", { class: "test-title", x: String(TEST_TAB_PAD), y: "16" });
+    title.append(el("tspan", { class: "test-name" }), el("tspan", { class: "test-kind", dx: "8" }));
+    tab.append(rect("tb-box", f.tab, TEST_TITLE_H), title, el("title", {}, t.name));
+    if (t.names.length > 1) {
+      const pick = el("g", { class: "test-pick" });
+      pick.append(
+        rect("test-pick-hit", TEST_PICK_W, TEST_TITLE_H),
+        el("text", { class: "test-pick-mark", x: String(TEST_PICK_W / 2 - 2), y: "16" }, "▾"),
+        el("title", {}, `Show another test (${t.names.length} in this testbench)`)
+      );
+      tab.append(pick);
+    }
+    viewport.append(tab);
+  }
+  tab.setAttribute("transform", at);
+  tab.querySelector(".tb-box")?.setAttribute("width", String(f.tab));
+  tab.querySelector(".test-pick")?.setAttribute("transform", `translate(${f.tab - TEST_PICK_W},0)`);
+  for (const [part, s] of [[".test-name", f.name], [".test-kind", f.kind]]) {
+    const e = tab.querySelector(part);
+    if (e) {
+      e.textContent = s;
+    }
+  }
+}
+
+/** between the Env and the sequence: the labels of both ends of the wire */
+const STIMULUS_GAP = 96;
+
+/**
+ * Places the started sequence on an arranged level that has no place for it yet:
+ * right of the Env, on its row, else under it, above it or left of it — the first
+ * place where the frame around the two does not take the DUT in.
+ */
+export function placeStimulus(layout: TbLayout): void {
+  const [env, seq, dut] = ["env", STIMULUS_ID, "dut"].map((id) => layout.nodes.get(id));
+  if (!env || !seq) {
+    return;
+  }
+  const places = [
+    { x: env.x + env.w + STIMULUS_GAP, y: env.y },
+    { x: env.x, y: env.y + env.h + 2 * PLACE_PAD },
+    { x: env.x, y: env.y - seq.h - 2 * PLACE_PAD },
+    { x: env.x - seq.w - STIMULUS_GAP, y: env.y },
+  ].map((p) => ({ x: snap(p.x), y: snap(p.y) }));
+  const clear = ({ x, y }: { x: number; y: number }): boolean =>
+    !dut ||
+    dut.x >= Math.max(env.x + env.w, x + seq.w) + TEST_PAD ||
+    dut.x + dut.w <= Math.min(env.x, x) ||
+    dut.y >= Math.max(env.y + env.h, y + seq.h) + TEST_PAD ||
+    dut.y + dut.h <= Math.min(env.y, y) - TEST_PAD - TEST_TITLE_H;
+  Object.assign(seq, places.find(clear) ?? places[0]);
+}
 
 export function drawTb(
   scene: TbScene,
@@ -523,10 +710,13 @@ function drawBox(p: TbPlaced): SVGGElement {
         el("text", { class: "tb-comp-title", x: "6", y: String(y) }, c.title)
       );
     }
-    for (const it of c.items) {
+    c.items.forEach((it, i) => {
       y += LINE_H;
-      g.append(el("text", { class: "tb-comp", x: "8", y: String(y) }, it));
-    }
+      const mark = c.marks?.[i];
+      g.append(
+        el("text", { class: `tb-comp${mark ? ` ${mark}` : ""}`, x: "8", y: String(y) }, it)
+      );
+    });
     y += 2;
   }
   if (n.widgets?.length && !n.inferred && !p.collapsed) {
@@ -869,7 +1059,7 @@ export function drawTbEdges(
     const why = placed.dormant.get(e.id);
     const edge = el("g", {
       class:
-        `tb-edge ${e.kind}${e.inferred ? " ghost" : ""}` +
+        `tb-edge ${e.kind}${e.inferred ? " ghost" : ""}${e.source === STIMULUS_ID ? " stimulus" : ""}` +
         (hand ? (hand.state === "ok" ? " manual" : " manual wire-bad") : why ? " dormant" : ""),
     });
     if (e.net) {

@@ -23,7 +23,8 @@ import { gestureChange } from "./textedit";
 import { overlayOf } from "./overlay";
 import { QuvmConfig } from "./quickuvm";
 import { docParseError, parseQuvm, type QuvmParseError } from "./yamlops";
-import { isComposedChild, newConfigText, topConfigPaths } from "./yamlops";
+import { isComposedChild, newConfigText, topConfigPaths, vipAgentConfig } from "./yamlops";
+import { vipKey } from "./teststart";
 import { enumClashes, replicatedAgents } from "./quickuvm";
 import { refusedItems } from "./sequences";
 
@@ -156,7 +157,7 @@ export class ConfigService implements vscode.Disposable {
   childAgents: Record<string, string[]> = {};
   /** docs/08 R18 — the composed children's parsed configs, by subenv name (the
    *  hover preview of a `sub:` box); read with the agent names, one parse */
-  childConfigs: Record<string, QuvmConfig> = {};
+  childConfigs: Record<string, QuvmConfig> = {}; // and, by `vipKey`, the VIP agents' own
 
   constructor(
     private readonly log: vscode.OutputChannel,
@@ -570,6 +571,25 @@ export class ConfigService implements vscode.Disposable {
         } catch {
           // missing/unparseable child: no endpoints from it (see the doc comment)
         }
+      }
+    }
+    // an agent of a VIP is configured in the VIP's manifest: whether it sends, and
+    // its sequences (what a test starts, D37)
+    const agents: unknown = this.current.agents;
+    for (const a of Array.isArray(agents) ? agents : []) {
+      if (!this.uri || typeof a?.name !== "string" || typeof a.from_vip !== "string" || !a.from_vip) {
+        continue;
+      }
+      try {
+        const at = path.isAbsolute(a.from_vip)
+          ? vscode.Uri.file(a.from_vip)
+          : vscode.Uri.joinPath(this.uri, "..", a.from_vip);
+        const own = vipAgentConfig(Buffer.from(await vscode.workspace.fs.readFile(at)).toString("utf8"), a.name);
+        if (own) {
+          nextCfg[vipKey(a.name)] = { agents: [own] };
+        }
+      } catch {
+        // no manifest there: the rules say what they assume
       }
     }
     this.childAgents = next;

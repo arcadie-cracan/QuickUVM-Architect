@@ -1274,7 +1274,35 @@ function tbClockDomains(cfg: QuvmConfig): void {
  * default `test1` (writing `tests: []` instead is accepted and yields a bench with
  * nothing to run — verified against the generator).
  */
-function tbTestsEditor(cfg: QuvmConfig): void {
+/** One test, selected in the tree or by its frame (D37): its own properties, and
+ *  what is behind them in the generated code. */
+function tbTestPanel(cfg: QuvmConfig, test: TbScene["nodes"][number]): void {
+  if (test.inferred) {
+    put(
+      h(
+        "p",
+        "prop-explain",
+        `The configuration declares no test, so quick-uvm generates ${test.label}. ` +
+          "Add a test to choose what runs: it takes the place of this one."
+      )
+    );
+    put(button("Add test…", true, () => ctx.postAction("addTest", {}), true));
+  } else {
+    tbTestsEditor(cfg, test.label);
+  }
+  const base = `${cfg.dut?.name ?? cfg.project?.name ?? "dut"}_base_test`;
+  put(
+    h(
+      "div",
+      "note",
+      `${test.label} extends ${base}, which builds the environment; ${test.label} starts the stimulus. ` +
+        `Which test runs is chosen at simulation: +UVM_TESTNAME=${test.label}`
+    )
+  );
+}
+
+/** the tests of the bench, or the rows of one of them (`only`) */
+function tbTestsEditor(cfg: QuvmConfig, only?: string): void {
   const tests = cfg.tests ?? [];
   if (!tests.length) {
     put(h("div", "dim", "no tests declared — QuickUVM generates the default test1"));
@@ -1312,6 +1340,12 @@ function tbTestsEditor(cfg: QuvmConfig): void {
     }
     const send = (field: string, value: string): void =>
       ctx.postAction("editTest", { name, field, value });
+    if (only !== undefined) {
+      if (name === only) {
+        test(t, index, name, send);
+      }
+      return;
+    }
     const runs = t.sequence?.name ? `${t.sequence.agent ?? "?"}.${t.sequence.name}` : t.vseq;
     node(
       {
@@ -1323,7 +1357,9 @@ function tbTestsEditor(cfg: QuvmConfig): void {
       () => test(t, index, name, send)
     );
   });
-  compositionNote("Tests", vipForbids(cfg, "tests"));
+  if (only === undefined) {
+    compositionNote("Tests", vipForbids(cfg, "tests"));
+  }
 
   function test(
     t: (typeof tests)[number],
@@ -3067,7 +3103,9 @@ export function renderInspector(c: InspectorCtx): void {
       // switch is the part users cannot guess: declaring ONE analysis component makes
       // the generator stop inferring the OTHER, so writing a scoreboard silently
       // costs the coverage collector you were getting for free.
-      if (selNode.inferred) {
+      if (selNode.kind === "tbtest" && ctx.state.config) {
+        tbTestPanel(ctx.state.config, selNode);
+      } else if (selNode.inferred) {
         tbGhostExplainer(selNode);
       } else if (selNode.kind === "tbsb" && selNode.id.startsWith("sb:")) {
         const sb = ctx.state.config?.analysis?.scoreboards?.find(

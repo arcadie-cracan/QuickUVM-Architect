@@ -1,6 +1,6 @@
 // The pure construction of the verification tree (no `vscode`), testable in
 // Node (scripts/test-tbtree.mjs). Reflects the level hierarchy of the TB
-// diagram (D24): Testbench > {DUT, Env > {agents > {sequencer/driver/monitor},
+// diagram (D24): Testbench > {DUT, Tests, Env > {agents > {sequencer/driver/monitor},
 // scoreboards, coverage, vsqr, subenvs, probes}}. Each node carries `focus`
 // (the level that opens on click) + `selectId` (the block to select in that
 // level), plus identity ids `<focus>|<blocId>` for reverse reveal
@@ -9,6 +9,7 @@
 import { coveredAgent } from "./coverage";
 import { scoreboardNodeIds } from "./quickuvm";
 import type { QuvmConfig } from "./quickuvm";
+import { testsOf, testStart, testStartLine } from "./teststart";
 
 /** The agents with a coverage collector, from entries in EITHER form (a bare name or
  *  a rich `{agent, coverpoints…}` mapping — docs/07 P3b). */
@@ -40,7 +41,12 @@ export interface VTree {
   byIdent: Map<string, VNode>;
 }
 
-export function buildVTree(config: QuvmConfig, configPath: string | null): VTree {
+export function buildVTree(
+  config: QuvmConfig,
+  configPath: string | null,
+  /** the composed blocks' configurations, by subenv name: what a test starts there */
+  blocks?: Readonly<Record<string, QuvmConfig>>
+): VTree {
   void configPath;
   const byFocus = new Map<string, VNode>();
   const byIdent = new Map<string, VNode>();
@@ -102,6 +108,27 @@ export function buildVTree(config: QuvmConfig, configPath: string | null): VTree
     (config.analysis?.scoreboards?.length ?? 0) +
     coveredAgentNames(config).length;
   const hasEnv = agents.length > 0 || subenvs.length > 0 || analysisCount > 0;
+  // the tests (D37): a click shows that one around the Env, on the testbench level
+  const tests = agents.length || subenvs.length ? testsOf(config) : [];
+  if (tests.length) {
+    const group = mk("v:tests", "Tests", "run-all", "", null, tb, {
+      description: tests.length > 1 ? String(tests.length) : undefined,
+    });
+    tb.children.push(group);
+    for (const [i, t] of tests.entries()) {
+      const id = `test:${t.name}`;
+      // an entry copied by hand, its name not changed yet: two rows need two ids
+      const twin = tests.findIndex((o) => o.name === t.name) < i ? `#${i + 1}` : "";
+      const starts = testStartLine(testStart(config, t.test, blocks));
+      group.children.push(
+        mk(`v:${id}${twin}`, t.name, "play", "", id, group, {
+          description: [t.inferred ? "default" : "", starts].filter(Boolean).join(", "),
+          identFocus: "",
+          identId: id,
+        })
+      );
+    }
+  }
   if (hasEnv) {
     const env = mk("v:env", "Env", "symbol-namespace", "env", null, tb, {
       description: "verification environment",
@@ -271,6 +298,8 @@ export function generationContext(
     ? "agent"
     : /^sb:/.test(elementId)
       ? "sb"
+      : /^test:/.test(elementId)
+        ? "test"
       : elementId === "probes"
         ? "probes"
         : elementId === "vsqr"

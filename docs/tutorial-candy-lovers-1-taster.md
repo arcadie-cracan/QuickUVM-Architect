@@ -180,7 +180,8 @@ and a constraint block. In QuickUVM the transaction is the agent's ports; the
 enumerations and the constraints are properties of each port.
 
 1. In Actions, press **"Open verification view"**. The testbench root shows
-   the **DUT** and the **Env**; double-click **Env**, then click the agent **jb**.
+   the **DUT** and the **Env**, with the bench's test as a frame around the Env
+   (step 7 comes back to it); double-click **Env**, then click the agent **jb**.
 2. Properties lists the agent's **Ports (5)**, one line each. Click **`flavor`**
    to open it, then choose twice in **"+ add property…"**:
    - **Enum**, and in the box that opens:
@@ -401,6 +402,17 @@ The bench now has two tests: `jelly_bean_taster_test` runs the default sequence
 `jb_seq` (a hundred random beans), `gift_box_test` runs the gift box. Each is a
 class in a file of its name; both raise and drop the objection around their
 sequence, which is all the original's test does in its run phase.
+
+3. Click **`gift_box_test`** in **Verification Hierarchy**, under **Tests**.
+
+![The testbench root with gift_box_test: a frame around the Env, the sequence gift_box beside it, started on the agent's sequencer, and the DUT outside the frame.](tutorial-shots/candy/1-08-test-in-diagram.png)
+
+The diagram draws the test as a frame around the **Env**, because the test is what
+creates the environment; the DUT is a module, outside it. Inside the frame is the
+sequence the test starts, with an arrow to the sequencer it runs on. The arrow on the
+frame's tab changes to the other test, which starts `jb_seq` on the same sequencer.
+One test runs in a simulation (step 8 says how it is chosen), so one is drawn; which
+one you look at changes nothing in the configuration.
 
 A test's **Items** is the number of beans `jb_seq` sends when that test runs
 it: `jelly_bean_taster_test` leaves it empty, so a hundred. The row of

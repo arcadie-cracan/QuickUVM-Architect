@@ -128,6 +128,7 @@ npm run test:scene       # the schematic view's scene (Node, no DOM)
 npm run test:tbscene     # the level-based scene of the verification view (phase 3b)
 npm run test:tblayout    # the TB layout: the sides of the ports, flip, seeds
 npm run test:tbtree      # the verification hierarchy tree (phase 3b, Node)
+npm run test:teststart   # what a test starts (D37): the sequence, its sequencer, who gets no stimulus; the test shown after an edit
 npm run test:yamlops     # the pure YAML mutations (+ topConfigPaths/isComposedChild)
 npm run test:filelist    # the slang paths/lists: .f quoting, the outputDir exclusion, loc.file
 npm run test:heuristics  # the name heuristics: clock/reset/active-low (_ni/_bi)
@@ -2846,6 +2847,28 @@ designs — do not reintroduce the name collision.
   must leave out `[data-edge]` — the "U" badge of `jb` was drawn a second time at
   the start of its wire — and a corner badge sits on the block's own rectangle
   (`badgeBox`), not on the group, whose extent includes the port labels.
+- **The tests in the tree and in the diagram** (D37, Dec 2026): `testStart`
+  (`src/teststart.ts`) is the ONE place that knows what a test starts; the tree's
+  description, the frame, the stimulus block, Properties and the menu all ask it, and
+  scenario 29 of `test:e2e` compares it with the generated classes. It copies the
+  precedence of `test.svh.j2` / `subsystem_test_start`: when the generator changes it,
+  that scenario fails first. Rules: the shown test is display state (`shownTests` in the
+  webview, by configuration), never a YAML key; the frame is DERIVED from the Env and
+  the sequence (`testFrame`), so a new gesture on it moves its members; `.test-back`
+  has no `data-id` (it would get a second badge), `.test-tab` has it; the stimulus has
+  ONE id whatever the sequence, or each test would lose the user's arrangement; on an
+  arranged level it is placed by `placeStimulus`, beside the Env, never by ELK, and so
+  that the frame does not cover the DUT. Every message that can change the shown test
+  must move a selected test with it (`config/full` did not: the diagram drew the new
+  test and Properties described the old one, seen only in a real window). A
+  composition's manifest has the tests under `aggregate`: `withTestOwners` gives each
+  its owner where the manifest is read, or a test there has no badge, no lens and no
+  "Regenerate". From the review: a VIP agent's role is in its MANIFEST (`vipKey` in
+  `childConfigs`; unread, `assumes` says so), a block composed twice has its name before
+  its classes' (`blockPrefix`), the tab of a frame of the user's around the Env lay
+  under the test's (`testFrame` takes the user's frames), and a `test:` id is no block:
+  a gesture on blocks goes through `blocksOf`, or it moves nothing and writes the id
+  into the sidecar.
 - **What a walk of the checklist in a REAL window found** (Dec 2026,
   `docs/validation-2026-12.md`): six defects no suite could show. (1) "The diagram
   shows only what could be read" was a promise nobody kept: a section of the wrong
