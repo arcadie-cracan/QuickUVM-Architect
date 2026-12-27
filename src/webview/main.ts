@@ -4758,10 +4758,10 @@ canvas.addEventListener("pointerdown", (e) => {
       return; // a frame with nothing on screen has no tab; a press here is a click
     }
   }
-  // the tab of the shown test: what is in the test moves with it, like a frame's
+  // the title of the shown test: what is in the test moves with it, like a frame's
   if (e.button === 0 && draggable()) {
-    const tab = (e.target as Element).closest<SVGElement>(".test-tab");
-    if (tab) {
+    const head = (e.target as Element).closest<SVGElement>(".test-head");
+    if (head) {
       const items = (e.target as Element).closest(".test-pick")
         ? []
         : dragItemsFor(currentTbScene?.test?.members ?? []);
@@ -5314,8 +5314,8 @@ function renderNodeTools(): void {
   positionNodeTools();
 }
 
-/** above the node's top-right corner, below it when there is no room above or the tab
- *  of the test frame is there (its selector must stay reachable); whole inside the
+/** above the node's top-right corner, below it when there is no room above or the
+ *  selector of the test's title is there (it must stay reachable); whole inside the
  *  canvas (a box near the left edge is narrower than the strip) */
 function positionNodeTools(): void {
   if (!nodeTools) {
@@ -5331,11 +5331,12 @@ function positionNodeTools(): void {
   const r = g.getBoundingClientRect();
   const cb = canvas.getBoundingClientRect();
   nodeTools.hidden = cb.width === 0; // no diagram on screen (a capture of the panel alone)
-  const tab = canvas.querySelector(".test-tab")?.getBoundingClientRect();
-  const onTab = !!tab && tab.bottom > r.top - 26 && tab.top < r.top && tab.right > r.left && tab.left < r.right;
-  const top = r.top - 26 >= cb.top && !onTab ? r.top - 26 : r.bottom + 4;
   const w = nodeTools.offsetWidth;
-  nodeTools.style.left = `${Math.max(cb.left + 4, Math.min(r.right, cb.right - 4) - w)}px`;
+  const left = Math.max(cb.left + 4, Math.min(r.right, cb.right - 4) - w);
+  const pick = canvas.querySelector(".test-pick")?.getBoundingClientRect();
+  const onPick = !!pick && pick.bottom > r.top - 26 && pick.top < r.top && pick.right > left && pick.left < left + w;
+  const top = r.top - 26 >= cb.top && !onPick ? r.top - 26 : r.bottom + 4;
+  nodeTools.style.left = `${left}px`;
   nodeTools.style.top = `${top}px`;
 }
 
@@ -6345,7 +6346,7 @@ function applyFiltersHere(): void {
   // a frame around nothing one can see goes too
   const members = (state.mode === "tb" && currentTbScene?.test?.members) || [];
   const bare = members.length > 0 && members.every((id) => res.hidden.has(id));
-  canvas.querySelectorAll(".test-back, .test-tab").forEach((g) => g.classList.toggle("f-hide", bare));
+  canvas.querySelectorAll(".test-back, .test-head").forEach((g) => g.classList.toggle("f-hide", bare));
   applyFilterEdges();
   applyTints(canvas, viewAnnots(), res.colors);
   // a hidden block cannot stay selected: nothing on screen says what the
@@ -7995,7 +7996,7 @@ canvas.addEventListener("contextmenu", (e) => {
     rtlContextMenu(e); // RTL views: Go to source / Open / fold / flip
     return;
   }
-  const el = (e.target as Element).closest<SVGElement>(".tbnode, .tb-bport, .test-tab");
+  const el = (e.target as Element).closest<SVGElement>(".tbnode, .tb-bport, .test-head");
   const id = el?.dataset.id;
   if (!el || !id) {
     closeCtxMenu();

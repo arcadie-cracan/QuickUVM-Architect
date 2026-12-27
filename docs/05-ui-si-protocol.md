@@ -88,8 +88,9 @@ confirmation) adds its messages here as well, at implementation time.
   and a dashed arrow to the sequencer it starts it on. In the Env's list the agents
   that get stimulus are in bold, the others are grey, and the sequence's block names
   them ("no stimulus"). A test that starts nothing (every agent passive, or
-  responders only) has a note in place of the sequence. The arrow on the frame's
-  tab lists the bench's tests; a click on a row of the tree shows that one. The one
+  responders only) has a note in place of the sequence. The frame has a
+  block's title (the name, `«uvm_test»` under it, centred: the test is a component,
+  a user's frame has a tab). The arrow after the name lists the bench's tests; a click on a row of the tree shows that one. The one
   on screen is kept in the webview's state (`shownTests`, by configuration): the YAML
   has no current test, one runs per simulation (`+UVM_TESTNAME`). A test just added
   or renamed becomes the one shown (`nextShown`). Without `tests:` the frame is
@@ -102,7 +103,7 @@ confirmation) adds its messages here as well, at implementation time.
   into `config/full.children` under `vip:<agent>`, and where it is not read (the
   file's own editor) the line says "if io sends". The frame is derived (`testFrame`),
   never stored: it holds the frames the user drew around the same blocks, and does
-  not widen over the DUT for its texts (the note wraps, a long name is cut). Its tab
+  not widen over the DUT for its texts (the note wraps, a long name is cut). Its title
   drags the Env and the sequence together. A selected test (`test:<name>`) is a
   component like the others: Properties has its rows only, Actions deletes it, its
   badges are its own file's (on a composition too, where the manifest has it under

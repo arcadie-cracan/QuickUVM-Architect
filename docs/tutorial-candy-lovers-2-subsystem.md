@@ -213,7 +213,7 @@ Hierarchy**, under **Tests**:
 
 `recipe_vseq` starts on the virtual sequencer, and both agents are in bold in the
 Env's list: both get stimulus. Now choose `jelly_bean_taster_subsystem_test` with the
-arrow on the frame's tab: `jb1_seq` starts on `jb1.sqr`, and `jb2` is grey, listed under
+arrow next to the test's name: `jb1_seq` starts on `jb1.sqr`, and `jb2` is grey, listed under
 "no stimulus".
 
 ---

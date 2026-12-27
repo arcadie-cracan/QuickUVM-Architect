@@ -2855,7 +2855,7 @@ designs — do not reintroduce the name collision.
   that scenario fails first. Rules: the shown test is display state (`shownTests` in the
   webview, by configuration), never a YAML key; the frame is DERIVED from the Env and
   the sequence (`testFrame`), so a new gesture on it moves its members; `.test-back`
-  has no `data-id` (it would get a second badge), `.test-tab` has it; the stimulus has
+  has no `data-id` (it would get a second badge), `.test-head` has it; the stimulus has
   ONE id whatever the sequence, or each test would lose the user's arrangement; on an
   arranged level it is placed by `placeStimulus`, beside the Env, never by ELK, and so
   that the frame does not cover the DUT. Every message that can change the shown test
@@ -2866,7 +2866,7 @@ designs — do not reintroduce the name collision.
   "Regenerate". From the review: a VIP agent's role is in its MANIFEST (`vipKey` in
   `childConfigs`; unread, `assumes` says so), a block composed twice has its name before
   its classes' (`blockPrefix`), the tab of a frame of the user's around the Env lay
-  under the test's (`testFrame` takes the user's frames), and a `test:` id is no block:
+  under the test's title (`testFrame` takes the user's frames), and a `test:` id is no block:
   a gesture on blocks goes through `blocksOf`, or it moves nothing and writes the id
   into the sidecar.
 - **What a walk of the checklist in a REAL window found** (Dec 2026,

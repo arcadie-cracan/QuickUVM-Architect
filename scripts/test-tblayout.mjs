@@ -297,7 +297,7 @@ await test("the frame of the shown test holds the Env and the sequence, never th
   // the frame is as wide as its own texts
   const waits = buildTbScene({ dut: { name: "d" }, agents: [{ name: "a", active: false }] }, "", "d.yaml");
   const f = testFrame(waits, await layoutTb(elk, waits, measure), measure);
-  assert.ok(f.w >= measure(waits.test.note) && f.w >= f.tab);
+  assert.ok(f.w >= measure(waits.test.note) && f.nameEnd < f.w);
   assert.equal(f.note.length, 1);
   // ... but not over the DUT: the note wraps, a long name is cut
   const near = await layoutTb(elk, waits, measure);
@@ -305,16 +305,16 @@ await test("the frame of the shown test holds the Env and the sequence, never th
   Object.assign(near.nodes.get("dut"), { x: 8 + near.nodes.get("env").w + 48, y: 8 });
   const long = { ...waits, test: { ...waits.test, name: "a_name_of_seventy_characters_".repeat(3) } };
   const n = testFrame(long, near, measure);
-  assert.ok(n.x + n.w <= near.nodes.get("dut").x && n.tab <= n.w && n.note.length > 1 && n.name.endsWith("…"), JSON.stringify(n));
+  assert.ok(n.x + n.w <= near.nodes.get("dut").x && n.nameEnd < n.w && n.note.length > 1 && n.name.endsWith("…"), JSON.stringify(n));
   assert.ok(n.h > near.nodes.get("env").h + n.note.length * 16);
   // a frame the user drew around the Env stays inside, its tab in view; one around
   // the DUT and the Env has its own tab clear of this one
   const box = { x: env.x - 16, y: env.y - 40, w: env.w + 32, h: env.h + 56 };
   const plain = testFrame(scene, l, measure);
   const holds = testFrame(scene, l, measure, [{ box, members: ["env"] }]);
-  assert.ok(holds.x < box.x && holds.y + 24 <= box.y && holds.x + holds.w > box.x + box.w);
+  assert.ok(holds.x < box.x && holds.y + 40 <= box.y && holds.x + holds.w > box.x + box.w);
   const same = testFrame(scene, l, measure, [{ box: { ...plain }, members: ["env", "dut"] }]);
-  assert.ok(same.y + 24 <= plain.y);
+  assert.ok(same.y + 40 <= plain.y);
 });
 
 console.log(`\ntest-tblayout: ${passed} tests passed.`);

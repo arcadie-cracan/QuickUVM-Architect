@@ -438,13 +438,16 @@ const snap = (v: number): number => Math.round(v / 8) * 8;
 
 // ------------------------------------------------- the frame of the shown test
 
-/** the frame's margins: the title band above, a line for the note below */
+/** the frame's margins: the title above, as a block's (the name, the stereotype under
+ *  it), a line for the note below */
 const TEST_PAD = 16;
-const TEST_TITLE_H = 24;
+const TEST_TITLE_H = 40;
 const TEST_NOTE_H = 16;
-const TEST_TAB_PAD = 10;
-/** the selector at the end of the tab, there when the bench has several tests */
+const TEST_TEXT_PAD = 10;
+/** the selector after the name, there when the bench has several tests */
 const TEST_PICK_W = 20;
+/** the tab of a frame the user drew */
+const USER_TAB_H = 24;
 
 /** the frames the user drew (docs/08 R21), which the test's keeps clear of */
 export interface UserFrame {
@@ -457,18 +460,18 @@ export interface TestFrame {
   y: number;
   w: number;
   h: number;
-  /** the tab's width, and its texts as they fit there */
-  tab: number;
+  /** its texts, as they fit in it */
   name: string;
-  kind: string;
   note: string[];
+  /** where the name ends */
+  nameEnd: number;
 }
 
 /**
  * The frame around the test's members. Its texts may widen it, but not over the
  * DUT, which the test does not contain: there the note wraps and the name is cut. A
  * frame the user drew around the same blocks stays inside it, and another one whose
- * tab would be under this one's is left visible.
+ * tab would be under this one's title is left visible.
  */
 export function testFrame(
   scene: TbScene,
@@ -496,39 +499,40 @@ export function testFrame(
   const dut = layout.nodes.get("dut");
   const beside = dut && dut.x >= right - TEST_PAD && dut.y < bottom + 3 * TEST_NOTE_H && dut.y + dut.h > y;
   const most = beside ? Math.max(least, dut.x - 8 - x) : Infinity;
-  const extra = 2 * TEST_TAB_PAD + (t.names.length > 1 ? TEST_PICK_W : 0);
-  let kind = testKind(t);
-  const tabOf = (name: string): number => measure(kind ? `${name}  ${kind}` : name) + extra;
+  // the name is centred, so what follows it is kept free on both sides
+  const sides = 2 * (TEST_TEXT_PAD + (t.names.length > 1 ? TEST_PICK_W : 0));
   const w = Math.min(
     most,
-    Math.max(least, tabOf(t.name) + TEST_PAD, t.note ? measure(t.note) + 2 * TEST_TAB_PAD : 0)
+    Math.max(
+      least,
+      measure(t.name) + sides,
+      0.8 * measure(testKind(t)) + 2 * TEST_TEXT_PAD, // in a block's smaller type
+      t.note ? measure(t.note) + 2 * TEST_TEXT_PAD : 0
+    )
   );
   let name = t.name;
-  if (tabOf(name) > w) {
-    kind = ""; // what it is goes before a letter of its name does
-  }
-  for (let n = name.length - 1; n > 3 && tabOf(name) > w; n--) {
+  for (let n = name.length - 1; n > 3 && measure(name) + sides > w; n--) {
     name = `${t.name.slice(0, n)}…`;
   }
-  const tab = tabOf(name);
   for (const f of [...frames].sort((a, b) => b.box.y - a.box.y)) {
     const b = f.box;
-    if (b.x < x + tab && b.x + b.w > x && b.y < y + TEST_TITLE_H && b.y + TEST_TITLE_H > y) {
+    if (b.x < x + w && b.x + b.w > x && b.y < y + TEST_TITLE_H && b.y + USER_TAB_H > y) {
       y = b.y - TEST_TITLE_H - 4;
     }
   }
-  const note = t.note ? wrapText(t.note, w - 2 * TEST_TAB_PAD, measure) : [];
-  return { x, y, w, h: bottom - y + note.length * TEST_NOTE_H, tab, name, kind, note };
+  const note = t.note ? wrapText(t.note, w - 2 * TEST_TEXT_PAD, measure) : [];
+  return { x, y, w, h: bottom - y + note.length * TEST_NOTE_H, name, note, nameEnd: (w + measure(name)) / 2 };
 }
 
-/** what the tab says after the name */
+/** what the title says under the name */
 const testKind = (t: NonNullable<TbScene["test"]>): string =>
   t.inferred ? "«uvm_test», the default" : "«uvm_test»";
 
 /**
  * Draws the test on screen: its box behind the blocks (it takes no press, so a
- * lasso can start inside), its title tab above them. The tab selects the test and
- * drags what is in it, like a frame's (docs/08 R21); its end opens the selector.
+ * lasso can start inside), its title above them. The title selects the test and drags
+ * what is in it, like a frame's tab (docs/08 R21); the mark after the name opens the
+ * selector.
  * Called again while the blocks move: the same test is only moved, so its badges and
  * its selection stay on it.
  */
@@ -540,55 +544,59 @@ export function drawTestFrame(
   frames: readonly UserFrame[] = []
 ): void {
   const oldBack = viewport.querySelector<SVGGElement>(":scope > .test-back");
-  let tab = viewport.querySelector<SVGGElement>(":scope > .test-tab");
+  let head = viewport.querySelector<SVGGElement>(":scope > .test-head");
   const t = scene.test;
   const f = testFrame(scene, layout, measure, frames);
   oldBack?.remove();
   if (!t || !f) {
-    tab?.remove();
+    head?.remove();
     return;
   }
   const at = `translate(${f.x},${f.y})`;
   const rect = (cls: string, w: number, h: number): SVGElement =>
     el("rect", { class: cls, x: "0", y: "0", width: String(w), height: String(h), rx: "4" });
   const inferred = t.inferred ? " inferred" : "";
-  // no `data-id`: the tab is the one element of the test (badges, selection, find)
+  // no `data-id`: the title is the one element of the test (badges, selection, find)
   const back = el("g", { class: oldBack?.getAttribute("class") ?? "", transform: at });
   back.classList.add("test-back");
   back.classList.toggle("inferred", t.inferred);
   back.append(rect("test-box", f.w, f.h));
   f.note.forEach((line, i) => {
     const y = String(f.h - 8 - (f.note.length - 1 - i) * TEST_NOTE_H);
-    back.append(el("text", { class: "test-note", x: String(TEST_TAB_PAD), y }, line));
+    back.append(el("text", { class: "test-note", x: String(TEST_TEXT_PAD), y }, line));
   });
   viewport.insertBefore(back, viewport.firstChild);
 
-  if (tab?.dataset.id !== t.id) {
-    tab?.remove();
-    tab = el("g", { class: `test-tab${inferred}` });
-    tab.dataset.id = t.id;
-    const title = el("text", { class: "test-title", x: String(TEST_TAB_PAD), y: "16" });
-    title.append(el("tspan", { class: "test-name" }), el("tspan", { class: "test-kind", dx: "8" }));
-    tab.append(rect("tb-box", f.tab, TEST_TITLE_H), title, el("title", {}, t.name));
+  if (head?.dataset.id !== t.id) {
+    head?.remove();
+    head = el("g", { class: `test-head${inferred}` });
+    head.dataset.id = t.id;
+    head.append(
+      rect("tb-box", f.w, TEST_TITLE_H),
+      el("line", { class: "test-rule", x1: "0", y1: String(TEST_TITLE_H), y2: String(TEST_TITLE_H) }),
+      el("text", { class: "test-title", y: "17" }),
+      el("text", { class: "tb-stereotype", y: "32" }, testKind(t)),
+      el("title", {}, t.name)
+    );
     if (t.names.length > 1) {
       const pick = el("g", { class: "test-pick" });
       pick.append(
-        rect("test-pick-hit", TEST_PICK_W, TEST_TITLE_H),
-        el("text", { class: "test-pick-mark", x: String(TEST_PICK_W / 2 - 2), y: "16" }, "▾"),
+        rect("test-pick-hit", TEST_PICK_W, TEST_PICK_W),
+        el("text", { class: "test-pick-mark", x: String(TEST_PICK_W / 2), y: "14" }, "▾"),
         el("title", {}, `Show another test (${t.names.length} in this testbench)`)
       );
-      tab.append(pick);
+      head.append(pick);
     }
-    viewport.append(tab);
+    viewport.append(head);
   }
-  tab.setAttribute("transform", at);
-  tab.querySelector(".tb-box")?.setAttribute("width", String(f.tab));
-  tab.querySelector(".test-pick")?.setAttribute("transform", `translate(${f.tab - TEST_PICK_W},0)`);
-  for (const [part, s] of [[".test-name", f.name], [".test-kind", f.kind]]) {
-    const e = tab.querySelector(part);
-    if (e) {
-      e.textContent = s;
-    }
+  head.setAttribute("transform", at);
+  head.querySelector(".tb-box")?.setAttribute("width", String(f.w));
+  head.querySelector(".test-rule")?.setAttribute("x2", String(f.w));
+  head.querySelectorAll(".test-title, .tb-stereotype").forEach((e) => e.setAttribute("x", String(f.w / 2)));
+  head.querySelector(".test-pick")?.setAttribute("transform", `translate(${f.nameEnd + 2},3)`);
+  const name = head.querySelector(".test-title");
+  if (name) {
+    name.textContent = f.name;
   }
 }
 

@@ -409,8 +409,8 @@ sequence, which is all the original's test does in its run phase.
 
 The diagram draws the test as a frame around the **Env**, because the test is what
 creates the environment; the DUT is a module, outside it. Inside the frame is the
-sequence the test starts, with an arrow to the sequencer it runs on. The arrow on the
-frame's tab changes to the other test, which starts `jb_seq` on the same sequencer.
+sequence the test starts, with an arrow to the sequencer it runs on. The arrow next
+to the test's name changes to the other test, which starts `jb_seq` on the same sequencer.
 One test runs in a simulation (step 8 says how it is chosen), so one is drawn; which
 one you look at changes nothing in the configuration.
 
