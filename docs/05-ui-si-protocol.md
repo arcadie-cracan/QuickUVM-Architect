@@ -90,7 +90,9 @@ confirmation) adds its messages here as well, at implementation time.
   them ("no stimulus"). A test that starts nothing (every agent passive, or
   responders only) has a note in place of the sequence. The frame has a
   block's title (the name, `«uvm_test»` under it, centred: the test is a component,
-  a user's frame has a tab). The arrow after the name lists the bench's tests; a click on a row of the tree shows that one. The one
+  a user's frame has a tab). The interfaces' names are at the DUT's
+  end of the wires, outside the frame: `tb_top` instantiates them, not the test. The
+  arrow after the test's name lists the bench's tests; a click on a row of the tree shows that one. The one
   on screen is kept in the webview's state (`shownTests`, by configuration): the YAML
   has no current test, one runs per simulation (`+UVM_TESTNAME`). A test just added
   or renamed becomes the one shown (`nextShown`). Without `tests:` the frame is

@@ -253,6 +253,10 @@ function boundary(
  * blank the target's — the edge's arrow still shows the direction. Boundary
  * flags are untouched (they are not node ports and already name it once,
  * centered), so the Env level's `<if>` hexagon is unaffected.
+ *
+ * Between the DUT and the Env the DUT's end keeps it: an interface is instantiated in
+ * the testbench top, so its name stays outside the test drawn around the Env (D37) —
+ * at the Env's end it lay across the test's border.
  */
 function dedupeEdgeLabels(nodes: TbNode[], edges: TbEdge[]): void {
   const byId = new Map<string, TbPort>();
@@ -268,7 +272,7 @@ function dedupeEdgeLabels(nodes: TbNode[], edges: TbEdge[]): void {
     const s = byId.get(e.sourcePort);
     const t = byId.get(e.targetPort);
     if (s && t && s.label && s.label === t.label) {
-      t.label = "";
+      (e.target === "dut" ? s : t).label = "";
     }
   }
 }

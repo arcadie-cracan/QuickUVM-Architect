@@ -253,6 +253,14 @@ export async function layoutTb(
       }
     }
   }
+  // the names between the blocks of the testbench level have room: an interface's, at
+  // the DUT, before the frame of the test, a sequencer's before the sequence (D37)
+  const labelled = (id: string): string[] =>
+    scene.test ? (effNode.get(id)?.ports ?? []).map((p) => p.label).filter(Boolean) : [];
+  const gaps = [
+    ...labelled("dut").map((l) => labelRoom(l) + 8 + TEST_PAD),
+    ...labelled("env").map((l) => labelRoom(l) + labelRoom("start") + 8),
+  ].map(ceilGrid);
   const graph: ElkNode = {
     id: "root",
     layoutOptions: {
@@ -271,7 +279,7 @@ export async function layoutTb(
             "elk.layered.nodePlacement.strategy": "INTERACTIVE",
           }
         : { "elk.layered.layering.strategy": "LONGEST_PATH" }),
-      "elk.layered.spacing.nodeNodeBetweenLayers": "88",
+      "elk.layered.spacing.nodeNodeBetweenLayers": String(Math.max(88, ...gaps)),
       "elk.spacing.nodeNode": "48",
       "elk.padding": "[top=10,left=10,bottom=10,right=10]",
     },
@@ -602,6 +610,8 @@ export function drawTestFrame(
 
 /** between the Env and the sequence: the labels of both ends of the wire */
 const STIMULUS_GAP = 96;
+/** what a port's name takes beside its block (10 px, monospaced) */
+const labelRoom = (label: string): number => STUB + 2 + 6.2 * label.length;
 
 /**
  * Places the started sequence on an arranged level that has no place for it yet:
@@ -613,11 +623,13 @@ export function placeStimulus(layout: TbLayout): void {
   if (!env || !seq) {
     return;
   }
+  const sqr = env.node.ports.find((p) => p.id === "env.start")?.label ?? "";
+  const gap = Math.max(STIMULUS_GAP, ceilGrid(labelRoom(sqr) + labelRoom("start") + 8));
   const places = [
-    { x: env.x + env.w + STIMULUS_GAP, y: env.y },
+    { x: env.x + env.w + gap, y: env.y },
     { x: env.x, y: env.y + env.h + 2 * PLACE_PAD },
     { x: env.x, y: env.y - seq.h - 2 * PLACE_PAD },
-    { x: env.x - seq.w - STIMULUS_GAP, y: env.y },
+    { x: env.x - seq.w - gap, y: env.y },
   ].map((p) => ({ x: snap(p.x), y: snap(p.y) }));
   const clear = ({ x, y }: { x: number; y: number }): boolean =>
     !dut ||

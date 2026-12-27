@@ -272,6 +272,18 @@ await test("the frame of the shown test holds the Env and the sequence, never th
     return n.x < f.x + f.w && n.x + n.w > f.x && n.y < f.y + f.h && n.y + n.h > f.y;
   };
   assert.deepEqual(["dut", "env", "stimulus"].map(inside), [false, true, true], "ELK's own layout");
+  // the interfaces' names are the DUT's: outside the test, however long
+  const wide = buildTbScene({ dut: { name: "d" }, agents: [{ name: "an_agent_with_a_long_name" }] }, "", "d.yaml");
+  const wl = await layoutTb(elk, wide, measure);
+  const labels = Object.fromEntries(wide.nodes.map((n) => [n.id, n.ports.map((p) => p.label).filter(Boolean)]));
+  assert.deepEqual([labels.dut, labels.env], [["an_agent_with_a_long_name_if"], ["an_agent_with_a_long_name.sqr"]]);
+  const wd = wl.nodes.get("dut");
+  assert.ok(wd.x + wd.w + 12 + 6 * labels.dut[0].length < testFrame(wide, wl, measure).x);
+  // ... and the sequencer's name does not reach the sequence's own, placed by either
+  const gapOf = () => wl.nodes.get("stimulus").x - wl.nodes.get("env").x - wl.nodes.get("env").w;
+  assert.ok(gapOf() > 24 + 6 * (labels.env[0].length + 5));
+  placeStimulus(wl);
+  assert.ok(gapOf() > 24 + 6 * (labels.env[0].length + 5));
   // an arranged level from before the tests were drawn, with the DUT on every side
   const [env, dut] = ["env", "dut"].map((id) => l.nodes.get(id));
   Object.assign(env, { x: 400, y: 400 });

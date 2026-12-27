@@ -2866,9 +2866,10 @@ designs — do not reintroduce the name collision.
   "Regenerate". From the review: a VIP agent's role is in its MANIFEST (`vipKey` in
   `childConfigs`; unread, `assumes` says so), a block composed twice has its name before
   its classes' (`blockPrefix`), the tab of a frame of the user's around the Env lay
-  under the test's title (`testFrame` takes the user's frames), and a `test:` id is no block:
-  a gesture on blocks goes through `blocksOf`, or it moves nothing and writes the id
-  into the sidecar.
+  under the test's title (`testFrame` takes the user's frames), and a `test:` id is no
+  block: a gesture on blocks goes through `blocksOf`, or it moves nothing and writes
+  the id into the sidecar. The interfaces' names are at the DUT's end of the wires
+  (`dedupeEdgeLabels`): at the Env's they lay across the test's border.
 - **What a walk of the checklist in a REAL window found** (Dec 2026,
   `docs/validation-2026-12.md`): six defects no suite could show. (1) "The diagram
   shows only what could be read" was a promise nobody kept: a section of the wrong
