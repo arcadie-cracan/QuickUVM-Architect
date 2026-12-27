@@ -161,8 +161,9 @@ sequence"**:
    first choice is always its default sequence — `jb1_seq`, `jb2_seq`: the
    random sequence every agent gets, part 1's step 4.)
 
-Then, in Properties (nothing selected), press the **+** of **Tests**, name
-it **`recipe_test`**, and pick **`recipe_vseq`** in its **Vseq** row.
+Then go to the testbench level (the first name of the breadcrumb) and, in Properties,
+press the **+** of **Tests**, name it **`recipe_test`**, and pick **`recipe_vseq`** in
+its **Vseq** row.
 
 <!-- listing: vseq -->
 ```yaml

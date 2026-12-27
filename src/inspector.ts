@@ -489,7 +489,8 @@ export function multiGroups(
 /**
  * Is the inspector in BENCH scope? The bench-level sections (RAL, regression, tests,
  * clocks, resets, identity) belong to the bench, not to a component, so they render
- * only when no component is selected — which is exactly what selecting the
+ * only when no component is selected and the inside of none is shown (`tbTargets`) —
+ * which is exactly what selecting the
  * verification tree's root node produces (its `selectId` is null, so it reveals the
  * top level and selects nothing).
  */

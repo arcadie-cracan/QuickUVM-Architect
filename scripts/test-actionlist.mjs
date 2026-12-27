@@ -183,7 +183,7 @@ const BENCH = {
 
 test("the testbench: what can be added; the selected agent is the source", () => {
   const l = actionList(tb({ config: BENCH }));
-  assert.equal(l.about, "testbench demo");
+  assert.equal(l.about, "environment Env");
   assert.deepEqual(ids(l.available), ["addCoverage", "addScoreboard", "addVirtualSequence", "addVipAgent"]);
   assert.deepEqual(find(l, "addScoreboard").args, {});
   const s = actionList(tb({ config: BENCH, select: ["agent:cmd"] }));
@@ -220,8 +220,10 @@ test("subject: a component of the bench, with the level it is on", () => {
     return says(i);
   };
   assert.deepEqual(at("agent:cmd"), ["Agent", "cmd", "active agent", "demo (tb) › Env"]);
-  assert.deepEqual(at(null), ["Testbench", "demo", undefined, "tb/demo.quickuvm.yaml"], "a level is not a component");
-  // inside an agent the panel is about that agent (the tree's click selects nothing)
+  assert.deepEqual(at(null, { focus: "" }), ["Testbench", "demo", undefined, "tb/demo.quickuvm.yaml"]);
+  // inside the Env or an agent the panel is about it (the tree's click selects nothing)
+  assert.deepEqual(at(null), ["Environment", "Env", undefined, "demo (tb)"]);
+  assert.deepEqual(at(null), at("env", { focus: "" }));
   assert.deepEqual(at(null, { focus: "agent:cmd" }), at("agent:cmd"));
   assert.deepEqual(at("u.driver", { focus: "agent:cmd" }), ["Agent component", "driver", undefined, "demo (tb) › Env › cmd"]);
   assert.equal(at("<ap>", { focus: "agent:cmd" })[0], "Boundary port");

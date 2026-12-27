@@ -383,8 +383,9 @@ scoreboard and to the collector, and nothing else is.
 
 *Original: post 6 — `jelly_bean_test`.*
 
-Click an empty spot of the canvas, so that nothing is selected: Properties is
-headed **jelly_bean_taster**, labelled **Testbench**.
+The tests belong to the testbench, not to its Env: click **`jelly_bean_taster (tb)`**,
+the first name of the breadcrumb at the top left of the diagram. Properties is headed
+**jelly_bean_taster**, labelled **Testbench**.
 
 1. The **+** of **Tests** → name **`gift_box_test`**.
 2. The new test is open: in its **Sequence** row pick **`jb.gift_box`**.

@@ -133,8 +133,8 @@ see an "access" on idle clocks too. With it, `bus_monitor.svh` publishes
 
 *Original: post 9.*
 
-Click an empty spot of the canvas: with nothing selected, Properties shows the
-bench, at any level of the verification view (its header says
+Go to the testbench level (the first name of the breadcrumb at the top left of the
+diagram): with nothing selected there, Properties shows the bench (its header says
 **jelly_bean_reg_taster**, **Testbench**). The line
 **Register model** (UVM's register abstraction layer, RAL) says "none". Press
 its **+**:
@@ -207,7 +207,7 @@ makes.
 
 ## 5. A test for the register sequence
 
-Nothing selected → the **+** of **Tests** → **`recipe_reg_test`**.
+The testbench level, nothing selected → the **+** of **Tests** → **`recipe_reg_test`**.
 
 <!-- listing: final -->
 ```yaml
