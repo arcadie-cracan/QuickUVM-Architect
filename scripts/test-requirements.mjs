@@ -20,7 +20,7 @@ await esbuild.build({
   platform: "node",
   logLevel: "silent",
 });
-const { MIN_GENERATOR, PIP_SPEC, missingTool, pipCommand } = await import(pathToFileURL(outFile));
+const { INSTALL_GENERATOR, MIN_GENERATOR, PIP_SPEC, missingTool, pipCommand } = await import(pathToFileURL(outFile));
 
 let passed = 0;
 function test(name, fn) {
@@ -44,7 +44,17 @@ test("a missing package is told from any other failure", () => {
 
 test("the versions are the ones the repository is tested with", () => {
   assert.equal(PIP_SPEC.pyslang, readFileSync("backend/requirements.txt", "utf8").trim());
-  assert.ok(PIP_SPEC["quick-uvm"].endsWith(`/v${MIN_GENERATOR}.zip`));
+  assert.ok(PIP_SPEC["quick-uvm"].endsWith(`/v${INSTALL_GENERATOR}.zip`));
+});
+
+test("the quick-uvm that is installed is one the extension accepts, and the README says the same", () => {
+  const n = (v) => v.split(".").map(Number);
+  const [a, b] = [n(INSTALL_GENERATOR), n(MIN_GENERATOR)];
+  assert.ok(a.length === 3 && a.every(Number.isInteger), "a release, not a pre-release");
+  assert.ok((a[0] - b[0] || a[1] - b[1] || a[2] - b[2]) >= 0, `${INSTALL_GENERATOR} < ${MIN_GENERATOR}`);
+  const readme = readFileSync("README.md", "utf8");
+  assert.deepEqual(readme.match(/https:\S+QuickUVM\/archive\/[^"\s]+/g), [PIP_SPEC["quick-uvm"]]);
+  assert.ok(readme.includes(`**${MIN_GENERATOR} or newer**`));
 });
 
 test("the command as shown: a Python path with spaces is quoted", () => {

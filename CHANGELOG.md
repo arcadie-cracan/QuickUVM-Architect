@@ -3,7 +3,8 @@
 ## 0.2.0 — tests in the diagram, and your own settings
 
 **quick-uvm 1.10.0 or newer is needed** (0.1.0 worked with 1.9.0). With an older one the
-extension says so and does not generate.
+extension says so and does not generate. "Install" and the README take 1.12.0, where a
+block that is composed more than once may have its own scoreboards and coverage.
 
 - The tests are in Verification Hierarchy and in the diagram: the chosen test is a frame
   around the environment, with the sequence it starts and the agents that get stimulus.
