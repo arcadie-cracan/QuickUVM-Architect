@@ -1,0 +1,214 @@
+// Node tests for what the HOST says about a block another bench composes when one
+// of the two has probes: the real ConfigService and Actions over a stub of `vscode`
+// with files in memory (on disk, and open with unsaved edits). The pure rules are in
+// test:yamlops / test:configcheck; what they are asked with is decided here.
+//   npm run test:composed
+
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import esbuild from "esbuild";
+
+const outDir = mkdtempSync(join(tmpdir(), "quickuvm-composed-"));
+const G = (globalThis.__composed = {});
+const stub = `
+  const G = globalThis.__composed, path = require("path").posix;
+  class EventEmitter { constructor() { this.l = []; this.event = (f) => { this.l.push(f); return { dispose() {} }; }; } fire(x) { this.l.forEach((f) => f(x)); } dispose() {} }
+  const any = () => new Proxy(function () {}, {
+    get: (t, k) => (k === "then" || typeof k === "symbol" ? undefined : (t[k] ??= any())),
+    apply: () => any(), construct: () => any(), });
+  const over = (known) => new Proxy(known, { get: (t, k) => (k in t ? t[k] : typeof k === "symbol" ? undefined : (t[k] = any())) });
+  // one spelling on every platform: the service joins with the platform's own separator
+  const file = (p) => { p = p.replace(/\\\\/g, "/"); return { fsPath: p, path: p, scheme: "file", toString: () => "file://" + p }; };
+  G.file = file; G.changed = new EventEmitter(); G.closed = new EventEmitter();
+  const read = (u) => { if (!(u.path in G.disk)) throw new Error("no such file " + u.path); return G.disk[u.path]; };
+  // a document is open for the user only when the test opened it (G.open)
+  const doc = (u) => G.open[u.path] ?? { uri: u, fileName: u.fsPath, isDirty: false, eol: 1, getText: () => read(u), positionAt: (o) => o, save: async () => true };
+  G.type = (p, text) => { const u = file(p); G.open[p] = { uri: u, fileName: p, isDirty: text !== G.disk[p], eol: 1, getText: () => text, positionAt: (o) => o, save: async () => { G.disk[p] = text; return true; } }; G.changed.fire({ document: G.open[p] }); };
+  G.close = (p) => { const d = G.open[p]; delete G.open[p]; G.closed.fire(d); };
+  const say = (kind) => async (message, ...rest) => { const o = rest.find((r) => r && typeof r === "object") ?? {}; G.said.push({ kind, message, modal: !!o.modal }); return o.modal && G.answer ? rest.filter((r) => typeof r === "string")[0] : undefined; };
+  module.exports = {
+    EventEmitter, Range: class { constructor(a, b) { this.a = a; this.b = b; } }, Position: class {}, RelativePattern: class { constructor(b, p) { this.pattern = p; } },
+    Diagnostic: class { constructor(range, message, severity) { Object.assign(this, { range, message, severity }); } },
+    DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2, Hint: 3 }, EndOfLine: { LF: 1, CRLF: 2 },
+    WorkspaceEdit: class { constructor() { this.ops = []; } replace(u, r, t) { this.ops.push(["replace", u, r, t]); } createFile(u, o) { this.ops.push(["create", u, o]); } },
+    Uri: { file, joinPath: (u, ...p) => file(path.join(u.path, ...p)), parse: file },
+    l10n: { t: (s, ...a) => String(s).replace(/\\{(\\d+)\\}/g, (_, i) => a[i]) },
+    window: over({
+      showInformationMessage: say("info"), showWarningMessage: say("warning"), showErrorMessage: say("error"),
+      showInputBox: async (o) => { G.boxes.push(o.title); return o.value; },
+      showQuickPick: async (items, o) => { G.lists.push({ title: o?.title, items: items.map((i) => (typeof i === "string" ? i : { label: i.label, detail: i.detail, picked: i.picked })) }); return o?.canPickMany ? items.filter((i) => i.picked || G.tickAll) : items[0]; },
+      visibleTextEditors: [],
+    }),
+    workspace: over({
+      workspaceFolders: [{ uri: file("/ws"), name: "ws", index: 0 }],
+      get textDocuments() { return Object.values(G.open); },
+      onDidChangeTextDocument: G.changed.event, onDidCloseTextDocument: G.closed.event,
+      onDidChangeConfiguration: () => ({ dispose() {} }),
+      getConfiguration: () => ({ get: (k, d) => (k in G.settings ? G.settings[k] : d), inspect: () => undefined, update: async () => undefined }),
+      findFiles: async () => Object.keys(G.disk).filter((p) => p.endsWith(".quickuvm.yaml")).map(file),
+      openTextDocument: async (u) => { read(u); return doc(u); },
+      applyEdit: async (e) => { for (const [op, u, a, t] of e.ops) { if (op === "create") { G.disk[u.path] ??= Buffer.from(a.contents).toString("utf8"); continue; } const s = doc(u).getText(); G.type(u.path, s.slice(0, a.a) + t + s.slice(a.b)); } return true; },
+      createFileSystemWatcher: () => { const on = () => ({ dispose() {} }); return { onDidCreate: on, onDidDelete: on, onDidChange: on, dispose() {} }; },
+      fs: over({ stat: async (u) => read(u), readFile: async (u) => Buffer.from(read(u), "utf8") }),
+    }),
+  };
+  Object.setPrototypeOf(module.exports, over({}));`;
+const out = join(outDir, "host.cjs");
+await esbuild.build({
+  stdin: {
+    contents: 'export { ConfigService } from "./src/config.ts"; export { Actions } from "./src/actions.ts"; export { parseQuvm } from "./src/yamlops.ts";',
+    resolveDir: ".",
+    loader: "ts",
+  },
+  outfile: out,
+  bundle: true,
+  format: "cjs",
+  platform: "node",
+  logLevel: "silent",
+  plugins: [
+    {
+      name: "vscode-stub",
+      setup(b) {
+        b.onResolve({ filter: /^vscode$/ }, () => ({ path: "vscode", namespace: "stub" }));
+        b.onLoad({ filter: /.*/, namespace: "stub" }, () => ({ contents: stub, resolveDir: "." }));
+      },
+    },
+  ],
+});
+const { ConfigService, Actions, parseQuvm } = (await import(pathToFileURL(out))).default;
+const model = JSON.parse(readFileSync("examples/model.json", "utf8"));
+
+const SOC = `dut: { name: soc_top, clock: clk, reset: rst_n }
+reset: { external: true }
+agents:
+  - name: dp
+    interface: dp_if
+    sequence_item: dp_item
+    ports: { inputs: [ { name: din, width: 8 } ] }
+`;
+const PROBES = "probes:\n  - { name: pr, path: sum, width: 8 }\n";
+const top = (...configs) =>
+  `dut: { name: demo_top, combinational: true, reset: '' }\nlayout: packaged\nsubenvs:\n${configs.map((c, i) => `  - { name: b${i}, config: ${c} }\n`).join("")}`;
+const S = "/ws/soc_top.quickuvm.yaml";
+const T = "/ws/demo_top.quickuvm.yaml";
+
+/** a workspace with these files, `active` chosen through the setting */
+async function host(disk, active, settings = {}) {
+  Object.assign(G, { disk, open: {}, said: [], boxes: [], lists: [], answer: false, tickAll: false });
+  G.settings = { configFile: active, previewEdits: "never", ...settings };
+  let shown = [];
+  const log = { appendLine() {} };
+  const cfg = new ConfigService(log, {
+    clear: () => void (shown = []), delete: () => void (shown = []),
+    set: (_, d) => void (shown = d ?? []),
+  });
+  cfg.setModel(model);
+  await cfg.refresh();
+  return {
+    cfg,
+    actions: new Actions(() => model, cfg, log, {}),
+    problems: () => shown.map((d) => d.message).filter((m) => /probes/.test(m)),
+    settle: () => new Promise((r) => setTimeout(r, 350)), // the refresh is debounced
+  };
+}
+const written = (p) => (G.open[p]?.getText() ?? G.disk[p] ?? "").includes("probes:");
+
+let passed = 0;
+async function test(name, fn) {
+  try {
+    await fn();
+    passed++;
+    console.log(`  ok  ${name}`);
+  } catch (e) {
+    console.error(`  FAIL ${name}`);
+    throw e;
+  }
+}
+
+await test("Create probe on a composed block asks first; no answer, nothing written", async () => {
+  const h = await host({ [S]: SOC, [T]: top("soc_top.quickuvm.yaml", "x.quickuvm.yaml") }, S);
+  await h.actions.createProbe("demo_top.u_soc", "sum");
+  assert.match(G.said[0]?.message ?? "", /Another bench composes this block/);
+  assert.ok(G.said[0].modal);
+  assert.deepEqual([G.boxes, written(S)], [[], false]);
+  G.answer = true;
+  await h.actions.createProbe("demo_top.u_soc", "sum");
+  assert.ok(written(S));
+  await h.settle();
+  assert.equal(h.problems().length, 1, "and the block says it from then on");
+});
+
+await test("the parent that composes it is only in its editor (autoSaveConfig is off)", async () => {
+  const alone = "dut: { name: demo_top, combinational: true, reset: '' }\n";
+  const h = await host({ [S]: SOC + PROBES, [T]: alone }, S);
+  assert.deepEqual(h.problems(), []);
+  G.type(T, top("soc_top.quickuvm.yaml", "x.quickuvm.yaml"));
+  await h.settle();
+  assert.equal(h.problems().length, 1, "heard without saving the parent");
+  await h.actions.createProbe("demo_top.u_soc", "sum");
+  assert.match(G.said[0]?.message ?? "", /Another bench composes this block/);
+  G.close(T); // its edits thrown away
+  await h.settle();
+  assert.deepEqual(h.problems(), []);
+});
+
+await test("a half-typed `subenvs:` in some other configuration changes nothing", async () => {
+  for (const junk of ["subenvs:\n  -\n", "subenvs: 5\n", "subenvs: { a: 1 }\n"]) {
+    const h = await host({ [S]: SOC, "/ws/other.quickuvm.yaml": junk }, S);
+    await h.actions.createProbe("demo_top.u_soc", "sum");
+    assert.ok(written(S), JSON.stringify(junk));
+    assert.deepEqual(G.said.filter((m) => m.modal), []);
+  }
+});
+
+await test("an active configuration the scan does not list is composed by nobody", async () => {
+  const other = "dut: { name: z }\n";
+  const h = await host({ "/ws/bench.yaml": SOC + PROBES, [T]: other, "/ws/z.quickuvm.yaml": other }, "/ws/bench.yaml");
+  assert.deepEqual(h.problems(), []);
+  await h.actions.createProbe("demo_top.u_soc", "sum");
+  assert.deepEqual(G.said.filter((m) => m.modal), []);
+});
+
+await test("the top hears of its block's probes, whatever the block's file is called", async () => {
+  const B = "/ws/blocks/soc.yaml";
+  const h = await host({ [B]: SOC + PROBES, [T]: top("blocks/soc.yaml", "x.quickuvm.yaml") }, T);
+  assert.equal(h.problems().length, 1);
+  G.type(B, SOC);
+  await h.settle();
+  assert.deepEqual(h.problems(), []);
+  G.close(B); // not saved: the file still has them
+  await h.settle();
+  assert.equal(h.problems().length, 1);
+});
+
+await test("Create subenv: a block with probes is in the list, not ticked, and says why", async () => {
+  const A = "/ws/adder.quickuvm.yaml";
+  const h = await host({ [S]: SOC, [A]: "dut: { name: adder, combinational: true, reset: '' }\n" + PROBES }, S);
+  await h.actions.createSubenv("demo_top.u_soc", ["u_add", "u_inv"]);
+  const [add, inv] = G.lists[0].items;
+  assert.deepEqual([add.picked, inv.picked], [false, true]);
+  assert.match(add.detail, /has probes \(pr\)/);
+  assert.deepEqual((parseQuvm(G.open[S].getText()).subenvs ?? []).map((s) => s.name), ["u_inv"]);
+  // ticked by hand all the same: refused, and nothing is written
+  const g = await host({ [S]: SOC, [A]: "dut: { name: adder }\n" + PROBES }, S);
+  G.tickAll = true;
+  await g.actions.createSubenv("demo_top.u_soc", ["u_add", "u_inv"]);
+  assert.match(G.said.at(-1).message, /adder\.quickuvm\.yaml has probes \(pr\)/);
+  assert.deepEqual([Object.keys(G.open), Object.keys(G.disk).length], [[], 2]);
+});
+
+await test("Compose into parent bench: said before the parent's file exists", async () => {
+  const C = "/ws/chan.quickuvm.yaml";
+  const h = await host({ [C]: "dut: { name: chan, clock: clk, reset: rst_n }\n" + PROBES }, C);
+  G.answer = true;
+  await h.actions.composeIntoParent("demo_top.u_soc.g_ch[0].u_ch");
+  assert.match(G.said.at(-1).message, /chan\.quickuvm\.yaml has probes \(pr\)/);
+  assert.deepEqual(Object.keys(G.disk), [C]);
+  assert.equal(h.cfg.configUri.path, C, "and the block's configuration is still the active one");
+});
+
+console.log(`\ntest-composed: ${passed} tests passed.`);
+process.exit(0);

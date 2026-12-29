@@ -650,7 +650,9 @@ The choice is offered only where QuickUVM can honour it: on the bench's **only**
 scoreboard, single-stream, with fields of at most 64 bits. Elsewhere the row is
 disabled and says why (part 2's bench has two scoreboards, and shows it).
 
-Set the Predictor back to SystemVerilog to return to the listing of step 8.
+Set the Predictor back to SystemVerilog to return to the listing of step 8. After the
+next "Generate testbench", write the taste rule of step 9 in `prediction_logic` again:
+the file you deleted took it along, and the new one has the generated placeholder.
 
 ---
 
@@ -727,9 +729,8 @@ the time at which each ends and the number of transactions the scoreboard compar
 
 - **Why the section after `super.build_phase`**: the base test creates `env_cfg`
   there. Before it the handle is null, and the assignment would stop the simulation.
-  The environment does not exist yet either — UVM builds a component's children
-  after the component's own `build_phase` — so every component reads the value the
-  test left.
+  The environment is created there too, but it is not built yet — UVM runs a child's
+  `build_phase` after its parent's — so every component reads the value the test left.
 - **Why only one test is slower**: each simulation runs one test and creates its own
   configuration, with the default 0. `repeat (0)` waits for nothing.
 - **What the two logs say** (Xcelium 25.09): `jelly_bean_taster_test` ends at 1065 ns

@@ -128,6 +128,26 @@ export interface TbEditTarget {
 
 const GLOB = "**/*.quickuvm.yaml";
 
+/** The configurations of the workspace with their LIVE text: an open document's,
+ *  else the file's. `quickuvm.autoSaveConfig` is off by default, so after "Create
+ *  subenv" the parent that composes a block is only in its editor. */
+async function workspaceConfigs(found: vscode.Uri[]): Promise<{ path: string; text: string }[]> {
+  return Promise.all(
+    found.map(async (u) => {
+      const open = vscode.workspace.textDocuments.find((d) => d.uri.toString() === u.toString());
+      let text = "";
+      try {
+        text = open
+          ? open.getText()
+          : Buffer.from(await vscode.workspace.fs.readFile(u)).toString("utf8");
+      } catch {
+        // gone or unreadable: it names nothing
+      }
+      return { path: u.fsPath, text };
+    })
+  );
+}
+
 export class ConfigService implements vscode.Disposable {
   private readonly overlayEmitter = new vscode.EventEmitter<OverlayConfig | null>();
   /** the overlay re-derived after any change to the YAML or the model */
@@ -158,6 +178,12 @@ export class ConfigService implements vscode.Disposable {
   /** docs/08 R18 — the composed children's parsed configs, by subenv name (the
    *  hover preview of a `sub:` box); read with the agent names, one parse */
   childConfigs: Record<string, QuvmConfig> = {}; // and, by `vipKey`, the VIP agents' own
+  /** the blocks' configurations read for the above, whatever their names and places */
+  private childUris = new Set<string>();
+  /** did the last check ask whether another bench composes the active configuration? */
+  private askedComposed = false;
+  /** the other configurations with unsaved edits a finding may rest on */
+  private readonly dirtyOthers = new Set<string>();
 
   constructor(
     private readonly log: vscode.OutputChannel,
@@ -170,7 +196,28 @@ export class ConfigService implements vscode.Disposable {
       watcher.onDidDelete(() => void this.refresh(true)),
       watcher.onDidChange(() => this.debouncedRefresh()),
       vscode.workspace.onDidChangeTextDocument((e) => {
-        if (this.uri && e.document.uri.toString() === this.uri.toString()) {
+        const key = e.document.uri.toString();
+        if (this.uri && key === this.uri.toString()) {
+          this.debouncedRefresh();
+        } else if (
+          // a block's own configuration, which the findings of its top read
+          this.childUris.has(key) ||
+          // a bench that may start or stop composing the active block
+          (this.askedComposed && e.document.uri.path.endsWith(".quickuvm.yaml"))
+        ) {
+          if (e.document.isDirty) {
+            this.dirtyOthers.add(key);
+          } else {
+            this.dirtyOthers.delete(key);
+          }
+          this.debouncedRefresh();
+        }
+      }),
+      // closed without saving: what was read from it is no longer there. Only
+      // such a close — VS Code also closes, by itself, the documents this
+      // service opens to read, and each refresh would open them again
+      vscode.workspace.onDidCloseTextDocument((d) => {
+        if (this.dirtyOthers.delete(d.uri.toString())) {
           this.debouncedRefresh();
         }
       }),
@@ -235,14 +282,7 @@ export class ConfigService implements vscode.Disposable {
     if (found.length === 1) {
       return found[0];
     }
-    const files = await Promise.all(
-      found.map(async (u) => ({
-        path: u.fsPath,
-        text: Buffer.from(await vscode.workspace.fs.readFile(u)).toString(
-          "utf8"
-        ),
-      }))
-    );
+    const files = await workspaceConfigs(found);
     const tops = topConfigPaths(files).sort();
     const all = found.map((u) => u.fsPath).sort();
     const pick = tops[0] ?? all[0];
@@ -255,20 +295,14 @@ export class ConfigService implements vscode.Disposable {
   }
 
   /** Is the config at `uri` referenced as `subenvs[].config` by another one of
-   *  the workspace? (the pure predicate is yamlops' `isComposedChild`) */
-  private async referencedByAnotherConfig(uri: vscode.Uri): Promise<boolean> {
+   *  the workspace? Some rules are different there: its probes make quick-uvm
+   *  refuse the composition, its `num_items` is the one the parent sends, …
+   *  ONE answer for the findings and for the gestures (the pure predicate is
+   *  yamlops' `isComposedChild`: paths compared normalized, not raw `fsPath`s) */
+  async referencedByAnotherConfig(uri: vscode.Uri): Promise<boolean> {
     try {
       const found = await vscode.workspace.findFiles(GLOB, "**/node_modules/**");
-      if (found.length < 2) {
-        return false;
-      }
-      const files = await Promise.all(
-        found.map(async (u) => ({
-          path: u.fsPath,
-          text: Buffer.from(await vscode.workspace.fs.readFile(u)).toString("utf8"),
-        }))
-      );
-      return isComposedChild(files, uri.fsPath);
+      return isComposedChild(await workspaceConfigs(found), uri.fsPath);
     } catch {
       return false;
     }
@@ -491,6 +525,7 @@ export class ConfigService implements vscode.Disposable {
           (t) => refusedItems(this.current, t) !== null
         )
       ) {
+        this.askedComposed = true;
         composedChild = await this.referencedByAnotherConfig(doc.uri);
       }
       res = checkConfig(ydoc, this.current, this.model, {
@@ -552,6 +587,7 @@ export class ConfigService implements vscode.Disposable {
     const subenvs = this.current.subenvs ?? [];
     const next: Record<string, string[]> = {};
     const nextCfg: Record<string, QuvmConfig> = {};
+    const uris = new Set<string>();
     if (subenvs.length && this.uri) {
       const dir = vscode.Uri.joinPath(this.uri, "..");
       for (const sub of subenvs) {
@@ -559,9 +595,9 @@ export class ConfigService implements vscode.Disposable {
           continue;
         }
         try {
-          const child = await vscode.workspace.openTextDocument(
-            vscode.Uri.joinPath(dir, sub.config)
-          );
+          const at = vscode.Uri.joinPath(dir, sub.config);
+          uris.add(at.toString());
+          const child = await vscode.workspace.openTextDocument(at);
           const parsed = parseQuvm(child.getText());
           nextCfg[sub.name] = parsed;
           const names = (parsed.agents ?? [])
@@ -596,6 +632,7 @@ export class ConfigService implements vscode.Disposable {
     }
     this.childAgents = next;
     this.childConfigs = nextCfg;
+    this.childUris = uris;
   }
 
   private publish(
