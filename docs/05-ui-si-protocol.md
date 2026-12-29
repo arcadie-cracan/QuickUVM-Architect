@@ -88,8 +88,11 @@ confirmation) adds its messages here as well, at implementation time.
   and a dashed arrow to the sequencer it starts it on. In the Env's list the agents
   that get stimulus are in bold, the others are grey, and the sequence's block names
   them ("no stimulus"). A test that starts nothing (every agent passive, or
-  responders only) has a note in place of the sequence. The arrow on the frame's
-  tab lists the bench's tests; a click on a row of the tree shows that one. The one
+  responders only) has a note in place of the sequence. The frame has a
+  block's title (the name, `«uvm_test»` under it, centred: the test is a component,
+  a user's frame has a tab). The interfaces' names are at the DUT's
+  end of the wires, outside the frame: `tb_top` instantiates them, not the test. The
+  arrow after the test's name lists the bench's tests; a click on a row of the tree shows that one. The one
   on screen is kept in the webview's state (`shownTests`, by configuration): the YAML
   has no current test, one runs per simulation (`+UVM_TESTNAME`). A test just added
   or renamed becomes the one shown (`nextShown`). Without `tests:` the frame is
@@ -102,7 +105,7 @@ confirmation) adds its messages here as well, at implementation time.
   into `config/full.children` under `vip:<agent>`, and where it is not read (the
   file's own editor) the line says "if io sends". The frame is derived (`testFrame`),
   never stored: it holds the frames the user drew around the same blocks, and does
-  not widen over the DUT for its texts (the note wraps, a long name is cut). Its tab
+  not widen over the DUT for its texts (the note wraps, a long name is cut). Its title
   drags the Env and the sequence together. A selected test (`test:<name>`) is a
   component like the others: Properties has its rows only, Actions deletes it, its
   badges are its own file's (on a composition too, where the manifest has it under
@@ -132,8 +135,9 @@ confirmation) adds its messages here as well, at implementation time.
 - **The header of Properties** (Dec 2026): the panel starts with WHOSE properties
   it shows — its name with what it is as a label beside it, what tells it apart and where it is ("Agent
   jb, active agent, jelly_bean_taster (tb) › Env"; "Testbench jelly_bean_taster"
-  with the configuration's path when nothing is selected, except INSIDE an agent,
-  where the panel is about that agent; a module, an instance,
+  with the configuration's path when nothing is selected, except INSIDE the Env or an
+  agent, where the panel is about it: the Env's lists its components, and the bench's
+  own rows — tests, clocks, resets — are at the testbench level; a module, an instance,
   a net, the pins by name) — and the header stays in view while the rest scrolls,
   because the trees that show the selection may be folded. `subjectOf` in the pure
   `src/webview/actionlist.ts` (`test:actionlist`) is the one rule: the line above

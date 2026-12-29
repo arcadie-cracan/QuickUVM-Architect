@@ -14,7 +14,7 @@ import { compositionForbids, scoreboardNodeIds, vipForbids, vseqForbids } from "
 import { hasSchematic, type SchematicScene } from "./scene";
 import type { State } from "./state";
 import { testsOf, testStart, testStartLine } from "../teststart";
-import { canCollapse, testId, type TbScene } from "./tbscene";
+import { buildTbScene, canCollapse, testId, type TbScene } from "./tbscene";
 
 export interface ActionRow {
   id: string;
@@ -347,10 +347,10 @@ const FLAG_DIR = {
 
 /**
  * The components of the testbench the side bar is about: the selected ones, or —
- * INSIDE an agent, with nothing selected — that agent. A click on it in the
- * Verification Hierarchy opens its inside and selects nothing (there is no box of
- * it on that level), and the panel then described the testbench. `inside` says it
- * has no box here: nothing to flip or collapse.
+ * INSIDE the Env or an agent, with nothing selected — that Env or agent. A click on
+ * it in the Verification Hierarchy opens its inside and selects nothing (there is no
+ * box of it on that level), and the panel then described the testbench. `inside`
+ * says it has no box here: nothing to flip or collapse.
  *
  * A selected TEST is one too (D37). It is a frame, not a block of the scene, and it
  * is found in the configuration: the side bar need not know which test is drawn.
@@ -371,11 +371,19 @@ export function tbTargets(
       }
     }
   }
-  if (nodes.length || !focus.startsWith("agent:") || i.tbScene?.boundary.some((b) => selection.has(b.id))) {
+  if (nodes.length || !config || i.tbScene?.boundary.some((b) => selection.has(b.id))) {
+    return { nodes, inside: false };
+  }
+  if (focus === "env") {
+    // its box on the level above; an Env with nothing in it has none
+    const env = buildTbScene(config, "", null)?.nodes.filter((n) => n.kind === "tbenv") ?? [];
+    return { nodes: env, inside: env.length > 0 };
+  }
+  if (!focus.startsWith("agent:")) {
     return { nodes, inside: false };
   }
   const name = focus.slice("agent:".length);
-  const agent = config?.agents?.find((a) => a?.name === name);
+  const agent = config.agents?.find((a) => a?.name === name);
   if (!agent) {
     return { nodes, inside: false };
   }
@@ -395,7 +403,7 @@ function testLine({ config, children }: ActionInput["state"], name: string): str
 function tbSubject(i: ActionInput & { state: { configPath?: string | null } }): Subject {
   const { config, selection, configPath } = i.state;
   const { nodes, inside } = tbTargets(i);
-  // an agent seen from inside is still a component of the level above
+  // the Env or an agent seen from inside is still a component of the level above
   const level = i.tbScene?.breadcrumb.slice(0, inside ? -1 : undefined).map((c) => c.label).join(" › ");
   if (nodes.length > 1) {
     const name = plural(nodes.length, "component");

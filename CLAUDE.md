@@ -2769,9 +2769,9 @@ designs — do not reintroduce the name collision.
 - **Which object the side bar is about is ONE rule** (`subjectOf`,
   `src/webview/actionlist.ts`, `test:actionlist`): Properties' sticky header and
   the line above the actions. In the testbench WHICH components it is about is
-  `tbTargets`: the selected ones, or the agent whose INSIDE is shown with nothing
-  selected — a click on an agent in Verification Hierarchy does exactly that, and
-  the panel described the testbench. Do not filter the scene by the selection anew. A new kind of selectable thing gets its case there,
+  `tbTargets`: the selected ones, or the Env or agent whose INSIDE is shown with nothing
+  selected — a click on it in Verification Hierarchy does exactly that, and
+  the panel described the testbench (the Env was left out of the first fix). Do not filter the scene by the selection anew. A new kind of selectable thing gets its case there,
   not an `h3` in the panel. Two mix-ups it brought out: a net is selected by its
   bare name and an own pin by `<port>.x` — stripping the prefix took a wire for the
   port it is named after — and `netOfPin` answered for a BLOCK with the first of
@@ -2855,7 +2855,7 @@ designs — do not reintroduce the name collision.
   that scenario fails first. Rules: the shown test is display state (`shownTests` in the
   webview, by configuration), never a YAML key; the frame is DERIVED from the Env and
   the sequence (`testFrame`), so a new gesture on it moves its members; `.test-back`
-  has no `data-id` (it would get a second badge), `.test-tab` has it; the stimulus has
+  has no `data-id` (it would get a second badge), `.test-head` has it; the stimulus has
   ONE id whatever the sequence, or each test would lose the user's arrangement; on an
   arranged level it is placed by `placeStimulus`, beside the Env, never by ELK, and so
   that the frame does not cover the DUT. Every message that can change the shown test
@@ -2866,9 +2866,10 @@ designs — do not reintroduce the name collision.
   "Regenerate". From the review: a VIP agent's role is in its MANIFEST (`vipKey` in
   `childConfigs`; unread, `assumes` says so), a block composed twice has its name before
   its classes' (`blockPrefix`), the tab of a frame of the user's around the Env lay
-  under the test's (`testFrame` takes the user's frames), and a `test:` id is no block:
-  a gesture on blocks goes through `blocksOf`, or it moves nothing and writes the id
-  into the sidecar.
+  under the test's title (`testFrame` takes the user's frames), and a `test:` id is no
+  block: a gesture on blocks goes through `blocksOf`, or it moves nothing and writes
+  the id into the sidecar. The interfaces' names are at the DUT's end of the wires
+  (`dedupeEdgeLabels`): at the Env's they lay across the test's border.
 - **What a walk of the checklist in a REAL window found** (Dec 2026,
   `docs/validation-2026-12.md`): six defects no suite could show. (1) "The diagram
   shows only what could be read" was a promise nobody kept: a section of the wrong

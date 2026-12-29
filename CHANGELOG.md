@@ -4,6 +4,8 @@
 
 - The tests are in Verification Hierarchy and in the diagram: the chosen test is a frame
   around the environment, with the sequence it starts and the agents that get stimulus.
+- Inside the Env, Properties is about the Env and lists its components; the tests,
+  clocks and resets are at the testbench level.
 
 ## 0.1.0 — first release
 

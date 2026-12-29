@@ -70,7 +70,7 @@ import {
 } from "./actionlist";
 import { clearPanel, holdFocus, restoreFocus } from "./panelfocus";
 import type { SchematicScene } from "./scene";
-import type { TbScene } from "./tbscene";
+import { buildTbScene, type TbScene } from "./tbscene";
 import type { State } from "./state";
 
 /** Everything the inspector used to reach through module globals. */
@@ -2964,6 +2964,21 @@ function renderSubject(s: Subject): void {
 
 /** The configuration, the DUT, the agents and the port coverage: about the bench or
  *  the module on screen (and the pins that map to them), not about one component. */
+/** What the Env builds: the blocks its level draws, the inferred ones included. Each
+ *  has its own properties; the bench's (tests, clocks, resets) are the testbench's. */
+function tbEnvParts(config: QuvmConfig): void {
+  const parts = buildTbScene(config, "env", null, ctx.state.resolved)?.nodes ?? [];
+  node({ id: "env-parts", name: "Components", count: parts.length, open: true }, () => {
+    for (const n of parts) {
+      node({
+        id: `env-part:${n.id}`,
+        name: n.label,
+        text: `${n.stereotype?.replace(/[«»]/g, "") ?? ""}${n.inferred ? ", inferred" : ""}`,
+      });
+    }
+  });
+}
+
 function renderBenchContext(): void {
   const inst = ctx.state.viewId ? ctx.findInstance(ctx.state.viewId) : undefined;
   const ov = ctx.state.overlay;
@@ -3114,6 +3129,8 @@ export function renderInspector(c: InspectorCtx): void {
         if (sb?.name) {
           tbScoreboardEditor(sb);
         }
+      } else if (selNode.kind === "tbenv" && ctx.state.config) {
+        tbEnvParts(ctx.state.config);
       } else if (selNode.kind === "tbsubenv") {
         // docs/07 P5 — per-instance class namespacing (H1 reuse)
         tbSubenvEditor(selNode.label);
@@ -3135,7 +3152,7 @@ export function renderInspector(c: InspectorCtx): void {
       // checkConfig); a Fix button sends the host action a palette button would
       const st = statusIdsTb(
         ctx.state.statusDecos ?? [],
-        // `selNode` too: the agent whose inside is shown has no box on this level
+        // `selNode` too: the Env or agent whose inside is shown has no box on this level
         new Set([...(ctx.tbScene?.nodes ?? []).map((n) => n.id), selNode.id])
       ).get(selNode.id);
       if (st) {

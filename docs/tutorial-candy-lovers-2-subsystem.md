@@ -161,8 +161,9 @@ sequence"**:
    first choice is always its default sequence — `jb1_seq`, `jb2_seq`: the
    random sequence every agent gets, part 1's step 4.)
 
-Then, in Properties (nothing selected), press the **+** of **Tests**, name
-it **`recipe_test`**, and pick **`recipe_vseq`** in its **Vseq** row.
+Then go to the testbench level (the first name of the breadcrumb) and, in Properties,
+press the **+** of **Tests**, name it **`recipe_test`**, and pick **`recipe_vseq`** in
+its **Vseq** row.
 
 <!-- listing: vseq -->
 ```yaml
@@ -213,7 +214,7 @@ Hierarchy**, under **Tests**:
 
 `recipe_vseq` starts on the virtual sequencer, and both agents are in bold in the
 Env's list: both get stimulus. Now choose `jelly_bean_taster_subsystem_test` with the
-arrow on the frame's tab: `jb1_seq` starts on `jb1.sqr`, and `jb2` is grey, listed under
+arrow next to the test's name: `jb1_seq` starts on `jb1.sqr`, and `jb2` is grey, listed under
 "no stimulus".
 
 ---

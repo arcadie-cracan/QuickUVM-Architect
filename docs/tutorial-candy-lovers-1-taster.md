@@ -383,8 +383,9 @@ scoreboard and to the collector, and nothing else is.
 
 *Original: post 6 — `jelly_bean_test`.*
 
-Click an empty spot of the canvas, so that nothing is selected: Properties is
-headed **jelly_bean_taster**, labelled **Testbench**.
+The tests belong to the testbench, not to its Env: click **`jelly_bean_taster (tb)`**,
+the first name of the breadcrumb at the top left of the diagram. Properties is headed
+**jelly_bean_taster**, labelled **Testbench**.
 
 1. The **+** of **Tests** → name **`gift_box_test`**.
 2. The new test is open: in its **Sequence** row pick **`jb.gift_box`**.
@@ -409,8 +410,8 @@ sequence, which is all the original's test does in its run phase.
 
 The diagram draws the test as a frame around the **Env**, because the test is what
 creates the environment; the DUT is a module, outside it. Inside the frame is the
-sequence the test starts, with an arrow to the sequencer it runs on. The arrow on the
-frame's tab changes to the other test, which starts `jb_seq` on the same sequencer.
+sequence the test starts, with an arrow to the sequencer it runs on. The arrow next
+to the test's name changes to the other test, which starts `jb_seq` on the same sequencer.
 One test runs in a simulation (step 8 says how it is chosen), so one is drawn; which
 one you look at changes nothing in the configuration.
 
