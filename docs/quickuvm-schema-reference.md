@@ -51,7 +51,7 @@ Changes that break or invalidate an Architect assumption, most impactful first:
 | — | **Reset grammar moved**: `dut.reset_active_low` / `dut.external_reset` / top-level `resets:` are all rejected with teaching errors. New: top-level `reset:` (mapping or list), mirroring `clock:`. `dut.reset` = port name only. | Any mutation writing the old spellings now produces an invalid file. |
 | — | **Renames** (old key = teaching error): agent `trans_style`→`seq_item_style`, `transaction`→`sequence_item`, `count`→`replicas`; top-level `coverage_models`→rich `analysis.coverage` entries, `reference_model`→per-scoreboard `analysis.scoreboards[].reference_model`, `agent_refs`→`agents[]` entries with `from_vip`, `clocks`→list under `clock:`. | Full ledger in [§1.12](#internal-and-renamed-keys). |
 | **A20** | Probes + **multi-clock** now allowed (per-probe `clock:` selects the domain). Probes + `replicas` allowed. Probes + `instances:` still refused. | `proposeProbe`'s refusal list can drop the >1-clock-domain rule. |
-| **A23** | `struct` + `coverage` **no longer crashes** — generates and compiles clean (xrun, 0 errors). | The Architect workaround can be retired. |
+| **A23** | `struct` + `coverage` on an agent's port **no longer crashes** (on a probe it does — §2-A23) — generates and compiles clean (xrun, 0 errors). | The Architect workaround can be retired. |
 | **A3** | `max_latency` now works with **both** match modes (`in_order` too), not only `out_of_order` (Dec 2026: except on a bench's only scoreboard when it is single-stream, where it is dropped — §1.6). Scoreboard entries also gained `window:` and per-scoreboard `reference_model:`. | If `configcheck` replicates the old wall, relax it. |
 | **A26** | Validation stderr is now prefixed: `Error: Invalid config: N validation error(s) for ProjectConfig`. | Both grep patterns still match as substrings (they now co-occur on one line). |
 
@@ -657,7 +657,10 @@ exited 0.
 
 **A23 — FIXED.** `struct` + coverage (bare `analysis.coverage` entry over an
 agent with a struct port) generates and **compiles clean** (xrun, 0 errors).
-Probe-side struct+`coverage: true` also validates and generates.
+On a PROBE it still crashes (1.10.0, Dec 2026): `struct` with `coverage: true`
+ends `generate` in a Python traceback (`probe_monitor.svh.j2`: `'list' object has
+no attribute 'splitlines'`) and nothing is written. A struct probe without
+coverage generates, and so does an enum probe with it.
 
 **A24 — WRONG NOW (headline).** All config classes are `extra="forbid"`.
 Verbatim, top level:
@@ -838,8 +841,8 @@ generated trees on this commit.
    `src`/`dst` also accepted).
 8. **Cross-block scoreboards**: `analysis.scoreboards` with
    `<subenv>.<agent>` endpoints or bare boundary-agent names (§2-A15).
-9. **Probes**: forbidden on the composing bench (wall §1.8); child probes are
-   the A22 silent break — warn.
+9. **Probes**: forbidden on the composing bench, and a block whose
+   configuration has probes is refused too (since 1.10.0; walls §1.8, §2-A22).
 
 ---
 

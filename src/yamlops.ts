@@ -4910,18 +4910,28 @@ function normPath(p: string): string {
  * The comparison is case-insensitive (Windows); relative paths resolve against
  * the referencing file.
  */
-export function topConfigPaths(
-  files: { path: string; text: string }[]
-): string[] {
+/** The configurations the others compose (`subenvs[].config`), as normalized
+ *  paths. The files are read as they are, half-typed ones included: a bare `-`
+ *  or a `subenvs: 5` in one of them names nothing, and must not throw — the
+ *  gestures ask this before they write. */
+function referencedConfigs(files: { path: string; text: string }[]): Set<string> {
   const referenced = new Set<string>();
   for (const f of files) {
     const dir = f.path.replace(/\\/g, "/").split("/").slice(0, -1).join("/");
-    for (const s of parseQuvm(f.text).subenvs ?? []) {
-      if (typeof s.config === "string" && s.config) {
+    const subenvs: unknown = parseQuvm(f.text).subenvs;
+    for (const s of Array.isArray(subenvs) ? subenvs : []) {
+      if (typeof s?.config === "string" && s.config) {
         referenced.add(normPath(`${dir}/${s.config}`));
       }
     }
   }
+  return referenced;
+}
+
+export function topConfigPaths(
+  files: { path: string; text: string }[]
+): string[] {
+  const referenced = referencedConfigs(files);
   return files.map((f) => f.path).filter((p) => !referenced.has(normPath(p)));
 }
 
@@ -4935,12 +4945,9 @@ export function isComposedChild(
   files: { path: string; text: string }[],
   activePath: string
 ): boolean {
-  if (files.length < 2) {
-    return false;
-  }
-  return !topConfigPaths(files).some(
-    (p) => normPath(p) === normPath(activePath)
-  );
+  // asked of the REFERENCES, not of "is it no top": the active configuration may
+  // be a file the scan does not list (`quickuvm.configFile: bench.yaml`)
+  return referencedConfigs(files).has(normPath(activePath));
 }
 
 /** Adds ports to the `dut.unverified_ports` waiver (D15; quick-uvm >= 1.0.0 —

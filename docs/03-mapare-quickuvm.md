@@ -228,8 +228,9 @@ Implementation (Jul 2026, the `createSubenv` action):
   responder, replicated or parameterized agent, `kind: vip`, an agent that
   names a `reset:` (the shell declares none). Nothing is
   removed for the user (decided Nov 2026: refuse and name, not a cascade):
-  coverage and probes belong to the blocks' configurations, a scoreboard is
-  given a monitor first;
+  coverage belongs to the blocks' configurations, a probe to a separate
+  configuration of the block that no bench composes, a scoreboard is given a
+  monitor first;
 - a composition's top MAY have declared virtual sequences, a test's own
   `vseq:` / `sequence:`, `auto_virtual_sequences` / `auto_vseq_mode`, and
   `from_vip` agents: quick-uvm 1.4.0 renders each of them (QuickUVM#144), and

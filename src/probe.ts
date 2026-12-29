@@ -192,7 +192,7 @@ export function proposeProbe(
     return {
       ok: false,
       reason:
-        "QuickUVM does not support whitebox probes on a subsystem bench (a config with `subenvs`). Probe the block's own config instead.",
+        "QuickUVM does not support whitebox probes on a subsystem bench (a config with `subenvs`), nor on a block it composes. Put the probe in a separate configuration of the block, one that no bench composes.",
     };
   }
   const dutModule = config.dut?.name;

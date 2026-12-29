@@ -773,7 +773,7 @@ The choices are disabled and the value a control already shows is not. Each reas
     `not on a composition (a bench with subenvs) — a composition's scoreboard compares two streams: give it a monitor (click another agent to move the monitor)`
   - There is **no** "Read-only: implicit mode…" note. Before B6.4 this top had no `analysis:` key, and the matrix opened then (try it before B6.4) shows the same: the composition's reasons on the `covered` cells, not implicit mode's.
 - [x] **B6.8 Create probe.** In the subsystem's schematic, click the `jb1_taste` wire. In Actions, "Create probe" is under **Currently unavailable**.
-  `not on a composition (a bench with subenvs) — a probe's path is relative to one DUT, and a composition has one per block: probe the block's own configuration`
+  `not on a composition (a bench with subenvs) — a probe's path is relative to one DUT, and a composition has one per block: put the probe in a separate configuration of the block, one that no bench composes`
 
 ### B7. "Set as DUT" on the composed top (#90)
 
@@ -1301,7 +1301,7 @@ the side bar was already confirmed; C5.4 checks the *target*.
   verification view draws two `sub:` boxes). "Create probe" on a net is now
   under **Currently unavailable**, with "not on a composition (a bench with subenvs) —
   a probe's path is relative to one DUT, and a composition has one per block:
-  probe the block's own configuration".
+  put the probe in a separate configuration of the block, one that no bench composes".
 - [x] **C5.9 "Wire connections from design" on the composition.** Back in
   `u_soc`'s schematic, press it → "QuickUVM Architect: no inter-block
   connections found among the composed blocks." (`u_add` and `u_inv` share only

@@ -846,7 +846,7 @@ const COMPOSITION_WHY: Record<CompositionViolation["kind"], string> = {
   "single-stream": "a composition's scoreboard compares two streams: give it a monitor",
   option: "a composition's scoreboard is in-order and predicts in SystemVerilog",
   probe:
-    "a probe's path is relative to one DUT, and a composition has one per block: probe the block's own configuration",
+    "a probe's path is relative to one DUT, and a composition has one per block: put the probe in a separate configuration of the block, one that no bench composes",
   regress: "QuickUVM generates no regression for a composition",
   "register-model": "it belongs to a block's configuration",
   "agent-reset": "a composition's top declares no reset: its blocks carry their own",

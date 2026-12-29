@@ -480,6 +480,14 @@ test("isComposedChild: the composed child is detected (the K2 #2 warning)", () =
   assert.equal(ops.isComposedChild(files, "c:/ws/examples/CHAN.quickuvm.yaml"), true);
   // a single file: there is no one to compose it
   assert.equal(ops.isComposedChild([files[0]], files[0].path), false);
+  // a file the scan does not list (`quickuvm.configFile: bench.yaml`): composed only
+  // if one of the others names it
+  assert.equal(ops.isComposedChild(files, "C:/ws/examples/bench.yaml"), false);
+  const own = { path: "C:/ws/t.quickuvm.yaml", text: "subenvs:\n  -\n  - { name: b, config: examples/bench.yaml }\n  - 5\n" };
+  assert.equal(ops.isComposedChild([own], "C:/ws/examples/bench.yaml"), true, "the junk entries next to it name nothing");
+  for (const text of ["subenvs:\n  -\n", "subenvs: 5\n", "subenvs: { a: 1 }\n", "subenvs:\n"]) {
+    assert.deepEqual(ops.topConfigPaths([{ path: "a.yaml", text }, files[0]]), ["a.yaml", files[0].path], text);
+  }
 });
 
 test("addScoreboard: two-stream OOO, flow map, duplicate name refused", () => {

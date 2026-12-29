@@ -1127,6 +1127,8 @@ export class Actions {
     // the missing child configs: skeleton + heuristic dut, summarized in the confirmation
     const dir = vscode.Uri.joinPath(topUri, "..");
     const newConfigs = new Map<string, { uri: vscode.Uri; spec: ops.DutSpec }>();
+    // and the ones there that have probes: quick-uvm refuses to compose those
+    const probed = new Map<string, string[]>();
     for (const p of proposals) {
       if (newConfigs.has(p.module)) {
         continue;
@@ -1134,6 +1136,10 @@ export class Actions {
       const uri = vscode.Uri.joinPath(dir, p.configFile);
       try {
         await vscode.workspace.fs.stat(uri);
+        const probes = await this.probesOf(uri);
+        if (probes.length) {
+          probed.set(p.module, probes);
+        }
       } catch {
         newConfigs.set(p.module, {
           uri,
@@ -1173,12 +1179,18 @@ export class Actions {
               )
         );
       }
+      const probes = probed.get(p.module);
+      if (probes) {
+        notes.unshift(
+          vscode.l10n.t("left out: it has probes ({0}), and quick-uvm refuses to compose it", probes.join(", "))
+        );
+      }
       return {
         proposal: p,
         label: p.name,
         description: `${p.module} → ${p.configFile}`,
         detail: notes.join(" • ") || undefined,
-        picked: true,
+        picked: !probes,
       };
     });
     const picked = await vscode.window.showQuickPick(items, {
@@ -1194,26 +1206,12 @@ export class Actions {
 
     // 1. the missing child configs, only for the confirmed modules
     const chosenModules = new Set(picked.map((i) => i.proposal.module));
-    // a block configuration that is there already and has probes makes quick-uvm
-    // refuse the composition (1.10.0): said before anything is written
+    // ticked by hand although the list said why not: said again, before a block
+    // configuration or a subenv is written
     for (const m of chosenModules) {
-      if (newConfigs.has(m)) {
-        continue;
-      }
-      const file = `${m}.quickuvm.yaml`;
-      const text = await vscode.workspace.openTextDocument(vscode.Uri.joinPath(dir, file)).then(
-        (d) => d.getText(),
-        () => ""
-      );
-      const probes = ops.probeNames(ops.parseQuvm(text));
-      if (probes.length) {
-        void vscode.window.showErrorMessage(
-          vscode.l10n.t(
-            "QuickUVM Architect: {0} has probes ({1}), and quick-uvm refuses a composition whose block has probes. Keep the probes in a separate configuration of the block, and compose one without them.",
-            file,
-            probes.join(", ")
-          )
-        );
+      const probes = probed.get(m);
+      if (probes) {
+        this.refuseProbedBlock(`${m}.quickuvm.yaml`, probes);
         return;
       }
     }
@@ -3760,30 +3758,31 @@ export class Actions {
     }
   }
 
-  /**
-   * Is the config referenced as `subenvs[].config` by another? Some rules are
-   * different there: its probes make quick-uvm refuse the composition, its
-   * `num_items` is the one the parent sends, …
-   */
+  /** Is the config referenced as `subenvs[].config` by another? */
   private async isComposedChild(
     uri: vscode.Uri | undefined = this.config.configUri
   ): Promise<boolean> {
-    if (!uri) {
-      return false;
+    return uri ? this.config.referencedByAnotherConfig(uri) : false;
+  }
+
+  /** The probes of a block's configuration that is already there ([] = none, or no
+   *  such file): quick-uvm refuses to compose it (1.10.0). */
+  private async probesOf(uri: vscode.Uri): Promise<string[]> {
+    try {
+      return ops.probeNames(ops.parseQuvm((await vscode.workspace.openTextDocument(uri)).getText()));
+    } catch {
+      return [];
     }
-    const found = await vscode.workspace.findFiles(
-      "**/*.quickuvm.yaml",
-      "**/node_modules/**"
+  }
+
+  private refuseProbedBlock(file: string, probes: string[]): void {
+    void vscode.window.showErrorMessage(
+      vscode.l10n.t(
+        "QuickUVM Architect: {0} has probes ({1}), and quick-uvm refuses a composition whose block has probes. Keep the probes in a separate configuration of the block, and compose one without them.",
+        file,
+        probes.join(", ")
+      )
     );
-    const files = await Promise.all(
-      found.map(async (u) => ({
-        path: u.fsPath,
-        text: Buffer.from(await vscode.workspace.fs.readFile(u)).toString("utf8"),
-      }))
-    );
-    // the pure predicate (yamlops, tested) compares the paths normalized — includes()
-    // on the raw fsPath misses the match on case differences on Windows
-    return ops.isComposedChild(files, uri.fsPath);
   }
 
   /**
@@ -4078,6 +4077,17 @@ export class Actions {
         )
       );
       return;
+    }
+    // the block the gesture is about: known before the parent's configuration is
+    // created and made the active one
+    const own = model.instances.find((i) => i.path === viewId)?.module;
+    if (own && this.config.configUri) {
+      const file = `${own}.quickuvm.yaml`;
+      const probes = await this.probesOf(vscode.Uri.joinPath(this.config.configUri, "..", file));
+      if (probes.length) {
+        this.refuseProbedBlock(file, probes);
+        return;
+      }
     }
     // delegates to createSubenv, TARGETING the parent (ensureDut + skeleton + subenvs);
     // the user confirms the list of children in createSubenv's QuickPick

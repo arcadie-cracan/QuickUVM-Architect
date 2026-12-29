@@ -134,6 +134,7 @@ npm run test:filelist    # the slang paths/lists: .f quoting, the outputDir excl
 npm run test:heuristics  # the name heuristics: clock/reset/active-low (_ni/_bi)
 npm run test:configcheck # the pure core of the model<->YAML validations (hybrid, widths)
 npm run test:probe       # the pure module of the K2 probes (XMR path + width, on the real model)
+npm run test:composed    # the HOST's side of a block another bench composes (ConfigService + Actions over a stub of vscode, files in memory: saved and unsaved)
 npm run test:compose     # the H1 composition: connections + subenvMapping + planWireEdits
 npm run test:sidecar     # the pure mutations of the layout sidecar
 npm run test:router      # the A* grid router + the obstacles from the pin labels
@@ -976,7 +977,18 @@ designs — do not reintroduce the name collision.
   composition template leaves it out with a note. The mutations have no wall:
   neither file's text knows the other. A nested block is the generator's to
   refuse (`test:e2e` scenario 5); (3) `struct` + `coverage` used to crash
-  the generator — FIXED in 1.0 (it generates and compiles cleanly).
+  the generator — FIXED in 1.0 on an agent's port; on a PROBE 1.10.0 still
+  ends in a traceback (`probe_monitor.svh.j2`), and no gesture writes a
+  `struct` there. **Is this block composed?** has ONE answer,
+  `ConfigService.referencedByAnotherConfig` (`test:composed`): it reads the
+  LIVE text of the other configurations (after "Create subenv" the parent is
+  only in its editor), asks who REFERENCES the file (a file the scan does not
+  list was "composed" when the question was "is it no top"), and a half-typed
+  `subenvs:` in some other file names nothing — it threw, and the gesture did
+  nothing, without a word. A finding that rests on another file is computed
+  again when THAT document changes, whatever its name. The advice is always "a
+  separate configuration that no bench composes", never "probe the block's own
+  configuration": the second is what quick-uvm refuses.
 - **The width of a net is NOT in the model** and the naive derivation is
   WRONG: `ViewNet` has only `{name, endpoints, fanout, render}`. The width is
   taken ONLY from an endpoint that is **the same signal** — the own port of
