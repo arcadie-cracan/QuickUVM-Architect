@@ -124,6 +124,9 @@ export type ActionKind =
   // docs/08 R15: the element's generated code, BESIDE the diagram (`{id, label}`;
   // the host offers to generate it first when it is missing)
   | "openGeneratedCode"
+  // the configuration of an agent, of the Env or of a test, at the marked section
+  // where the user writes it (`{id, label}`); the file is opened beside, focused
+  | "openConfiguration"
   // docs/08 R20: the code view follows the selection (a host setting toggle);
   // the traceability report (a markdown document)
   | "toggleCodeFollow"

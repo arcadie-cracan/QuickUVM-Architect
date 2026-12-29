@@ -43,7 +43,7 @@ import { MIN_GENERATOR, generatorBelowMinimum, readableConfig, setGeneratorVersi
 import { inferredComponents } from "./resolved";
 import { benchNames } from "./results";
 import { ResultsService, type ResultsState } from "./results-service";
-import { ownerToNodeId } from "./genstate";
+import { ownerToNodeId, sectionStart } from "./genstate";
 import { ownerOfFile } from "./trace";
 import { FindingDecorationProvider, GenDecorationProvider } from "./tbdecorations";
 import { HierarchyProvider, InstanceNode } from "./tree";
@@ -655,6 +655,12 @@ export function activate(context: vscode.ExtensionContext): void {
             id: typeof args.id === "string" ? args.id : "",
             label: typeof args.label === "string" ? args.label : "item",
             beside: true,
+          });
+          break;
+        case "openConfiguration":
+          void vscode.commands.executeCommand("quickuvm.openConfiguration", {
+            id: typeof args.id === "string" ? args.id : "",
+            label: typeof args.label === "string" ? args.label : "item",
           });
           break;
         case "toggleCodeFollow":
@@ -1411,6 +1417,77 @@ export function activate(context: vscode.ExtensionContext): void {
           return;
         }
         await generator.generateItem(nodeId, node.label ?? "item", files);
+      }
+    ),
+
+    // The configuration of an agent, of the Env or of a test, at the marked section
+    // where the user writes it: the way of a setting from a test to the driver goes
+    // through three files, and their names were for the user to know.
+    vscode.commands.registerCommand(
+      "quickuvm.openConfiguration",
+      async (node?: { id?: string; label?: string }) => {
+        const nodeId = node?.id;
+        if (!nodeId) {
+          return;
+        }
+        const find = () => genState.configurationFile(nodeId);
+        let at = find();
+        if (!at) {
+          await genState.refresh(config.configUri, readableConfig(config.current));
+          at = find();
+        }
+        if (!at?.exists) {
+          const go = await vscode.window.showInformationMessage(
+            vscode.l10n.t(
+              "QuickUVM Architect: the configuration of {0} is in the generated testbench, and is not there yet. Generate the testbench now?",
+              node.label ?? "item"
+            ),
+            { modal: true },
+            vscode.l10n.t("Generate")
+          );
+          if (!go || !(await generator.generate())) {
+            return;
+          }
+          await genState.refresh(config.configUri, readableConfig(config.current));
+          at = find();
+        }
+        if (!at) {
+          void vscode.window.showWarningMessage(
+            vscode.l10n.t(
+              "QuickUVM Architect: could not resolve the files for this element — see the QuickUVM Architect output channel (needs quick-uvm >= 1.1.0)."
+            )
+          );
+          return;
+        }
+        const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(at.path));
+        const start = sectionStart(doc.getText(), at.section);
+        // in an empty section after the first marker: Enter opens the line to write
+        const pos = !start
+          ? new vscode.Position(0, 0)
+          : start.empty
+            ? doc.lineAt(start.line - 1).range.end
+            : new vscode.Position(start.line, 0);
+        // the next file goes where the last one is: "beside" is counted from the
+        // ACTIVE editor, which is then a generated file, and each made a new column
+        const dir = path.dirname(at.path);
+        const shown = vscode.window.visibleTextEditors.find(
+          (e) => path.dirname(e.document.uri.fsPath) === dir
+        );
+        const editor = await vscode.window.showTextDocument(doc, {
+          viewColumn: shown?.viewColumn ?? vscode.ViewColumn.Beside,
+          selection: new vscode.Range(pos, pos),
+        });
+        // a narrow editor scrolls to the caret: show the beginning of the lines
+        const home = new vscode.Position(pos.line, 0);
+        editor.revealRange(new vscode.Range(home, home), vscode.TextEditorRevealType.InCenterIfOutsideViewport);
+        if (start?.empty) {
+          vscode.window.setStatusBarMessage(
+            at.section === "config_additional"
+              ? vscode.l10n.t("QuickUVM: press Enter and change what this test needs between the two marker lines; the settings are in env_cfg.")
+              : vscode.l10n.t("QuickUVM: press Enter and declare a setting of your own between the two marker lines, with its default."),
+            15000
+          );
+        }
       }
     ),
 

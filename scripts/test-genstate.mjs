@@ -33,6 +33,8 @@ const {
   librarySequenceKeys,
   ownerToNodeId,
   classify,
+  configurationFile,
+  sectionStart,
   declaredElements,
   scopedFilesFor,
   primaryFile,
@@ -372,6 +374,33 @@ test("primaryFile: no suffix match -> first own file; unknown -> null", () => {
   assert.equal(primaryFile(m, "sb:nope"), null);
 });
 
+test("configurationFile: the agent's class, the bench's own env, the test — by the files there are", () => {
+  // a composition: the blocks' environments are beside the bench's
+  const m = manifest([
+    el("agent:a", ["a_cfg.svh", "a_agent.svh"]),
+    el("aggregate", ["acc_env_cfg.svh", "csoc_env_cfg.svh", "csoc_base_test.svh"]),
+    el("test:t", ["t.svh"]),
+  ]);
+  const VAR = "config_var_additional";
+  assert.deepEqual(configurationFile(m, "agent:a"), { file: "a_cfg.svh", section: VAR });
+  assert.deepEqual(configurationFile(m, "env"), { file: "csoc_env_cfg.svh", section: VAR });
+  assert.deepEqual(configurationFile(m, "test:t"), { file: "t.svh", section: "config_additional" });
+  for (const id of ["agent:new", "agent:a:u.driver", "sb:sbd", "cov:a", "dut"]) {
+    assert.equal(configurationFile(m, id), null, id);
+  }
+  assert.equal(configurationFile(manifest([el("agent:io", ["io_cfg.svh"])]), "env"), null, "a VIP has no environment");
+});
+
+test("sectionStart: the first line of the user's section, and whether it is empty", () => {
+  const file = (body) =>
+    ["class t;", "  // pragma quickuvm custom config_additional begin", ...body, "  // pragma quickuvm custom config_additional end", "endclass"];
+  assert.deepEqual(sectionStart(file([]).join("\n"), "config_additional"), { line: 2, empty: true });
+  assert.deepEqual(sectionStart(file(["  "]).join("\r\n"), "config_additional"), { line: 2, empty: true });
+  assert.deepEqual(sectionStart(file(["  x = 1;"]).join("\r\n"), "config_additional"), { line: 2, empty: false });
+  assert.equal(sectionStart(file([]).join("\n"), "additional"), null, "a section whose name only ends the same");
+  assert.equal(sectionStart("", "config_additional"), null);
+});
+
 test("docs/08 R15: ownedFilesFor lists an element's own files with their flags, never the aggregates", () => {
   const manifest = {
     version: "1.1.0", layout: "flat", kind: "bench", output_dir: "tb",
@@ -423,6 +452,10 @@ test("boxGenState: every level of the diagram shows the state, not only the one 
   mkdirSync(join(ws, "tb"));
   writeFileSync(yaml, text(4));
   writeFileSync(join(ws, "tb", "a_agent.svh"), text(3)); // generated once, not by this window
+  writeFileSync(
+    join(ws, "tb", "a_cfg.svh"),
+    "class a_cfg;\n  // pragma quickuvm custom config_var_additional begin\n  // pragma quickuvm custom config_var_additional end\nendclass\n"
+  );
   const fs = 'const fs = require("fs"); const made = "tb/a_agent.svh", cfg = "b.quickuvm.yaml";';
   writeFileSync(join(ws, "generate"), `${fs} fs.copyFileSync(cfg, made);`);
   writeFileSync(
@@ -434,7 +467,7 @@ test("boxGenState: every level of the diagram shows the state, not only the one 
   writeFileSync(
     join(ws, "manifest"),
     `console.log(JSON.stringify({ version: "1", layout: "flat", kind: "bench", output_dir: "tb",
-      elements: [{ owner: "agent:a", files: [{ file: "a_agent.svh", exists: true }] }] }));`
+      elements: [{ owner: "agent:a", files: [{ file: "a_agent.svh", exists: true }, { file: "a_cfg.svh", exists: true }] }] }));`
   );
   const G = (globalThis.__genflow = { ws, yaml, node: process.execPath, shown: [], views: {}, watch: [], posts: [] });
   const stub = `
@@ -447,14 +480,15 @@ test("boxGenState: every level of the diagram shows the state, not only the one 
       apply: () => any(), construct: () => any(), });
     const over = (known) => new Proxy(known, { get: (t, k) => (k in t ? t[k] : typeof k === "symbol" ? undefined : (t[k] = any())) });
     const later = () => { G.shown.push(1); return new Promise(() => {}); };
-    const doc = (u) => { const s = fs.readFileSync(u.fsPath, "utf8"); return { uri: u, fileName: u.fsPath, isDirty: false, version: 1, eol: 1, getText: () => s, positionAt: () => ({ line: 0, character: 0 }), save: async () => true }; };
+    const doc = (u) => { const s = fs.readFileSync(u.fsPath, "utf8"); return { uri: u, fileName: u.fsPath, isDirty: false, version: 1, eol: 1, getText: () => s, lineAt: (n) => ({ range: { end: { line: n } } }), positionAt: () => ({ line: 0, character: 0 }), save: async () => true }; };
     module.exports = {
       EventEmitter,
-      TreeItem: class {}, ThemeIcon: class {}, ThemeColor: class {}, Range: class {}, Position: class {}, Diagnostic: class {}, RelativePattern: class { constructor(base, pattern) { this.pattern = pattern; } },
+      TreeItem: class {}, ThemeIcon: class {}, ThemeColor: class {}, Range: class { constructor(start) { this.start = start; } }, Position: class { constructor(line) { this.line = line; } }, Diagnostic: class {}, RelativePattern: class { constructor(base, pattern) { this.pattern = pattern; } },
       Uri: { file, joinPath: (u, ...p) => file(path.join(u.fsPath, ...p)), parse: file },
       l10n: { t: (s) => s },
       commands: over({ registerCommand: (id, f) => { (G.commands ??= {})[id] = f; return { dispose() {} }; }, executeCommand: async (id, ...a) => G.commands[id]?.(...a) }),
       window: over({
+        showTextDocument: async (d, o) => { (G.opened ??= []).push([path.basename(d.fileName), o.selection.start.line]); return any(); },
         showInformationMessage: later, showWarningMessage: later, showErrorMessage: later,
         registerWebviewViewProvider: (id, p) => { G.views[id] = p; return { dispose() {} }; },
         registerCustomEditorProvider: (id, p) => { G.editor = p; return { dispose() {} }; },
@@ -553,6 +587,17 @@ test("boxGenState: every level of the diagram shows the state, not only the one 
   filePosts.length = 0;
   sendFile({ v: 1, type: "ready" });
   const opened = fileStatus();
+  // "Open the configuration" pressed in the side bar, for a file that is there and
+  // for an agent the saved bench does not have yet (it asks before generating)
+  send({ v: 1, type: "action/request", action: "openConfiguration", args: { id: "agent:a", label: "a" } });
+  await until(() => G.opened);
+  const asked = G.shown.length;
+  send({ v: 1, type: "action/request", action: "openConfiguration", args: { id: "agent:new", label: "new" } });
+  await until(() => G.shown.length > asked);
+  test("Open the configuration: the file at the user's empty section; asked first when it is not generated", () => {
+    assert.deepEqual(G.opened, [["a_cfg.svh", 1]]);
+    assert.equal(G.shown.length, asked + 1);
+  });
   test("a bench generated outside this window: behind the configuration, so M", () => {
     assert.deepEqual(unseen, ["agent:a"]);
   });

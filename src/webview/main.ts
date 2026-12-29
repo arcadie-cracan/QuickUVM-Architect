@@ -25,7 +25,7 @@ import {
   h,
   renderInspector as renderInspectorInto,
 } from "./inspector-view";
-import { actionList, deleteTarget, renameTarget, tbTargets, type ActionInput, type Move } from "./actionlist";
+import { actionList, configurationRow, deleteTarget, renameTarget, tbTargets, type ActionInput, type Move } from "./actionlist";
 import { renderActions } from "./actions-view";
 import { multiGroups } from "../inspector";
 import { SV_KEYWORDS } from "../heuristics";
@@ -8026,6 +8026,11 @@ canvas.addEventListener("contextmenu", (e) => {
 
 /** the actions of a TB element — the context menu's items, also the action
  *  palette's "Selection" group (docs/08 R17): one list, two surfaces */
+function configurationItem(node: TbScene["nodes"][number] | undefined): CtxItem[] {
+  const row = configurationRow(state.config, node);
+  return row.blocked ? [] : [{ label: row.label, action: () => postAction(row.action, row.args) }];
+}
+
 function tbMenuItems(id: string): CtxItem[] {
   const items: CtxItem[] = [];
   // docs/04 level 3 — a selected wire (its id is the net's) with a hand-placed route
@@ -8046,6 +8051,7 @@ function tbMenuItems(id: string): CtxItem[] {
       }
       items.push(...problemItems(id));
       const [own] = tbTargets({ state, tbScene: currentTbScene }).nodes;
+      items.push(...configurationItem(own));
       const dt = own ? deleteTarget(state.config, own) : null;
       if (dt) {
         items.push({
@@ -8075,6 +8081,7 @@ function tbMenuItems(id: string): CtxItem[] {
       });
     }
     items.push(...problemItems(id)); // docs/08 R3: the problems + repairs
+    items.push(...configurationItem(node));
     if (renameTarget(state.config, node)) {
       items.push({ label: "Rename… (F2)", action: () => startRename(id) });
     }
