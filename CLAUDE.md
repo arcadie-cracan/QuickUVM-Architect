@@ -2774,6 +2774,14 @@ designs — do not reintroduce the name collision.
   the previous labels. The labels say "Add …" because there is no "Add component"
   heading above them any more.
 
+- **"Open the configuration"** (Dec 2026; `configurationRow` in
+  `src/webview/actionlist.ts`, `configurationFile` / `sectionStart` in
+  `src/genstate.ts`): one rule for Actions, palette and context menu. The Env's file
+  is named after the BENCH, not `dut.name` (a selftest has none), and a composition
+  holds its blocks' `_env_cfg` files too: the name is taken from the one
+  `_base_test.svh`. The file is looked up in the manifest, so an agent not saved yet
+  is "not generated", and a per-file editor whose document is not the active
+  configuration is refused (the manifest is another bench's).
 - **The Properties panel is rebuilt under the user's hands** (Dec 2026, the
   validation): leaving a field sends the edit, `config/full` comes back a moment
   later and `renderInspector` replaces every element — the field just clicked

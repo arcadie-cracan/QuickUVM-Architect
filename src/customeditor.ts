@@ -625,6 +625,22 @@ export class QuvmConfigEditor implements vscode.CustomTextEditorProvider {
           beside: true,
         });
         break;
+      case "openConfiguration":
+        // the generated files are the ACTIVE configuration's: for another document
+        // the name could be another bench's file
+        if (target.configUri && this.cardInfo?.(target.configUri, s("id")).manifest === "inactive") {
+          void vscode.window.showWarningMessage(
+            vscode.l10n.t(
+              "QuickUVM Architect: the generated files belong to the active configuration, and this file is not it."
+            )
+          );
+          break;
+        }
+        void vscode.commands.executeCommand("quickuvm.openConfiguration", {
+          id: s("id"),
+          label: s("label") || "item",
+        });
+        break;
       case "toggleCodeFollow":
         void vscode.commands.executeCommand("quickuvm.toggleCodeFollow");
         break;

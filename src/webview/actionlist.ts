@@ -177,6 +177,37 @@ export function renameTarget(
   return null;
 }
 
+/**
+ * "Open the configuration" of ONE component: the class an agent or the Env takes its
+ * settings from, or the place where a test changes them. The one rule for the Actions
+ * row, the palette and the context menu.
+ */
+export function configurationRow(
+  config: State["config"],
+  node: TbScene["nodes"][number] | undefined
+): ActionRow {
+  // quick-uvm's own `test1` too: its file is generated like the others
+  const kind = node && ["tbagent", "tbenv", "tbtest"].includes(node.kind) ? node.kind : null;
+  const vip =
+    kind === "tbagent" && config?.agents?.some((a) => a?.name === node?.label && a?.from_vip);
+  return {
+    id: "openConfiguration",
+    label: kind === "tbtest" ? "Change the configuration in this test" : "Open the configuration",
+    blocked: !config
+      ? "set the DUT first"
+      : !kind
+        ? "select an agent, the Env or a test"
+        : vip
+          ? "this agent's configuration class is in its VIP's own folder"
+          : kind === "tbenv" && config.kind === "vip"
+            ? "a VIP is generated without an environment: select its agent"
+            : null,
+    onSelection: true,
+    action: "openConfiguration",
+    args: kind ? { id: node?.id, label: node?.label } : {},
+  };
+}
+
 const flips = (id: string): Gesture[] => [
   { id: "flip-h", label: "Flip horizontal (H)", move: { do: "flip", id, axis: "h" } },
   { id: "flip-v", label: "Flip vertical (V)", move: { do: "flip", id, axis: "v" } },
@@ -650,6 +681,7 @@ function tbActions(i: ActionInput): { rows: ActionRow[]; primary: string | null 
       action: "addScoreboard",
       args: agent ? { source: agent } : {},
     },
+    configurationRow(config, one),
     {
       id: "addVirtualSequence",
       label: "Add virtual sequence",

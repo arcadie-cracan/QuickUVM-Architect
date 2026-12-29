@@ -682,7 +682,9 @@ tests:
   - { name: slow_tasting_test }
 ```
 
-Now find these three places in `tb/`, and write one line in each:
+Now find these three places in `tb/`, and write one line in each. (With the agent or
+the test selected in the diagram, **"Open the configuration"** in **Actions** opens the
+first and the third; try to find them yourself first.)
 
 1. **`jb_cfg.svh`** — the agent's configuration. Which section is for fields of your
    own? Declare `idle_cycles` there, with the default that leaves the other tests as

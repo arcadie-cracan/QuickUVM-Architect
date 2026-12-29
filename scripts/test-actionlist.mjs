@@ -184,7 +184,7 @@ const BENCH = {
 test("the testbench: what can be added; the selected agent is the source", () => {
   const l = actionList(tb({ config: BENCH }));
   assert.equal(l.about, "environment Env");
-  assert.deepEqual(ids(l.available), ["addCoverage", "addScoreboard", "addVirtualSequence", "addVipAgent"]);
+  assert.deepEqual(ids(l.available), ["openConfiguration", "addCoverage", "addScoreboard", "addVirtualSequence", "addVipAgent"]);
   assert.deepEqual(find(l, "addScoreboard").args, {});
   const s = actionList(tb({ config: BENCH, select: ["agent:cmd"] }));
   assert.equal(s.about, "agent cmd");
@@ -196,6 +196,7 @@ test("the testbench: what can be added; the selected agent is the source", () =>
 test("the testbench: no agent, only passive agents, a composition — each with its reason", () => {
   const none = actionList(tb({ config: { ...BENCH, agents: [] } }));
   assert.deepEqual(ids(none.available), ["addVipAgent"]);
+  assert.match(find(none, "openConfiguration").blocked, /select an agent/, "an empty Env is not drawn");
   assert.match(find(none, "addCoverage").blocked, /create an agent first/);
   const passive = actionList(tb({ config: { ...BENCH, agents: [{ name: "rsp", active: false }] } }));
   assert.match(find(passive, "addVirtualSequence").blocked, /active/);
@@ -205,6 +206,24 @@ test("the testbench: no agent, only passive agents, a composition — each with 
   );
   assert.ok(find(composed, "addCoverage").blocked);
   assert.equal(find(composed, "addVirtualSequence").blocked, null);
+});
+
+test("Open the configuration: an agent, the Env, a test — and why not elsewhere", () => {
+  const row = (config, select, more) => find(actionList(tb({ config, select, ...more })), "openConfiguration");
+  const says = (r) => r.blocked ?? [r.label, r.args];
+  const open = "Open the configuration";
+  assert.deepEqual(says(row(BENCH, ["agent:cmd"])), [open, { id: "agent:cmd", label: "cmd" }]);
+  assert.deepEqual(says(row(BENCH, [], { focus: "agent:cmd" })), [open, { id: "agent:cmd", label: "cmd" }], "seen from inside");
+  assert.deepEqual(says(row(BENCH, [])), [open, { id: "env", label: "Env" }], "inside the Env");
+  const test = { focus: "" };
+  assert.deepEqual(says(row({ ...BENCH, tests: [{ name: "slow" }] }, ["test:slow"], test)), [
+    "Change the configuration in this test", { id: "test:slow", label: "slow" },
+  ]);
+  assert.equal(row(BENCH, ["test:test1"], test).blocked, null, "quick-uvm's default test has a file too");
+  assert.match(says(row(BENCH, [], test)), /select an agent, the Env or a test/);
+  assert.match(says(row(BENCH, ["agent:cmd", "agent:rsp"])), /select an agent/);
+  assert.match(says(row({ ...BENCH, agents: [{ name: "io", from_vip: "../vip" }] }, ["agent:io"])), /VIP's own folder/);
+  assert.match(says(row({ ...BENCH, kind: "vip" }, [])), /without an environment/);
 });
 
 // the header of Properties: the trees that show the selection may be folded away

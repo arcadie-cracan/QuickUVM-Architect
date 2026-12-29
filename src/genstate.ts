@@ -406,6 +406,51 @@ export function ownedFilesFor(
 }
 
 /**
+ * Where the configuration of an element is written: the file, and the marked section
+ * of it that is the user's. An agent and the environment DECLARE fields in their
+ * class; a test CHANGES them, once they exist and before the environment is built.
+ * `null` for anything else, and while no generated file has that name (the element is
+ * not saved yet; a VIP's agent has its class in the VIP's folder).
+ *
+ * The environment's file has the bench's name, which is not always `dut.name` (a
+ * selftest has none), and a composition has its blocks' files too: the name is the
+ * base test's, which every bench with an environment has once.
+ */
+export function configurationFile(
+  manifest: Manifest,
+  nodeId: string
+): { file: string; section: string } | null {
+  const [, kind, name] = /^(agent|test):([^:]+)$/.exec(nodeId) ?? [];
+  const bench = () =>
+    manifest.elements
+      .filter((el) => el.owner === "aggregate")
+      .flatMap((el) => el.files)
+      .map((f) => /^(.+)_base_test\.svh$/.exec(f.file)?.[1])
+      .find(Boolean);
+  const file =
+    nodeId === "env" ? `${bench()}_env_cfg.svh`
+    : kind === "agent" ? `${name}_cfg.svh`
+    : kind === "test" ? `${name}.svh`
+    : null;
+  return file && manifest.elements.some((el) => el.files.some((f) => f.file === file))
+    ? { file, section: kind === "test" ? "config_additional" : "config_var_additional" }
+    : null;
+}
+
+/** The first line inside a marked section (0-based) and whether nothing is written
+ *  there; `null` when the file has no such section. */
+export function sectionStart(text: string, section: string): { line: number; empty: boolean } | null {
+  const lines = text.split(/\r?\n/);
+  const mark = (edge: string) =>
+    lines.findIndex((l) => new RegExp(`^\\s*// pragma quickuvm custom ${section} ${edge}\\s*$`).test(l));
+  const begin = mark("begin");
+  const end = mark("end");
+  return begin < 0 || end < begin
+    ? null
+    : { line: begin + 1, empty: lines.slice(begin + 1, end).every((l) => !l.trim()) };
+}
+
+/**
  * docs/07 line 2 (2.3) — the representative source file to OPEN for an element:
  * the agent class / scoreboard / probe interface / virtual sequencer, chosen by
  * suffix from the element's own files (falling back to the first). `null` if the

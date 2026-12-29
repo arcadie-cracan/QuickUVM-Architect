@@ -18,6 +18,7 @@ import { invokeQuickUvm } from "./generate";
 import {
   changedFiles,
   classify,
+  configurationFile,
   declaredElements,
   ElementStates,
   librarySequenceKeys,
@@ -116,6 +117,23 @@ export class GenStateService implements vscode.Disposable {
     }
     const f = primaryFile(this.manifest, nodeId);
     return f ? path.join(this.outDirAbs, f) : null;
+  }
+
+  /** Where an element's configuration is written, and whether the file is there. */
+  configurationFile(nodeId: string): { 
+    path: string;
+    section: string;
+    exists: boolean;
+  } | null {
+    if (!this.manifest || !this.outDirAbs) {
+      return null;
+    }
+    const f = configurationFile(this.manifest, nodeId);
+    return f && {
+      path: path.join(this.outDirAbs, f.file),
+      section: f.section,
+      exists: this.present?.has(f.file) ?? false,
+    };
   }
 
   /** The config changed (or first load): re-run the manifest, then recompute. */

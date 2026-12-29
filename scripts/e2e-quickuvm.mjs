@@ -4176,12 +4176,16 @@ endpackage
   const outfile = join(outDir, "teststart-29.mjs");
   await esbuild.build({ entryPoints: ["src/teststart.ts"], outfile, bundle: true, format: "esm", platform: "node", logLevel: "silent" });
   const { testsOf, testStart, sequencerOf, vipKey } = await import(pathToFileURL(outfile));
+  const genFile = join(outDir, "genstate-29.mjs");
+  await esbuild.build({ entryPoints: ["src/genstate.ts"], outfile: genFile, bundle: true, format: "esm", platform: "node", logLevel: "silent" });
+  const { configurationFile, sectionStart } = await import(pathToFileURL(genFile));
   /** [class, where] of every sequence a class starts, in order */
   const started = (sv) => {
     const made = new Map([...sv.matchAll(/(\w+)\s*=\s*(\w+)(?:\s*#\([^;]*?\))?::type_id::create/g)].map((m) => [m[1], m[2]]));
     return [...sv.matchAll(/(\w+)\.start\(\s*([\w.[\]]+)/g)].map((m) => [made.get(m[1]), m[2]]);
   };
   let compared = 0;
+  let opened = 0;
   const vips = {};
   const check = (what, text, blocks = {}) => {
     const ws = mkdtempSync(join(tmpdir(), "quickuvm-e2e-start-"));
@@ -4198,6 +4202,23 @@ endpackage
     const cfg = ops.parseQuvm(text);
     const children = Object.fromEntries((cfg.subenvs ?? []).map((s) => [s.name, parsed[s.config.replace(".quickuvm.yaml", "")]]));
     Object.assign(children, vips);
+    // "Open the configuration": the file and the user's section of it are there, for
+    // the Env, every agent the bench generates and every test
+    const m = quickUvm(["manifest", "-c", join(ws, "b.quickuvm.yaml"), "-o", join(ws, "tb")], ws);
+    assert.equal(m.status, 0, m.stderr.slice(-600));
+    const manifest = JSON.parse(m.stdout);
+    for (const a of cfg.agents ?? []) {
+      assert.equal(configurationFile(manifest, `agent:${a.name}`) === null, Boolean(a.from_vip), `${what}: agent ${a.name}`);
+    }
+    for (const id of ["env", ...(cfg.agents ?? []).filter((a) => !a.from_vip).map((a) => `agent:${a.name}`), ...testsOf(cfg).map((t) => `test:${t.name}`)]) {
+      const at = configurationFile(manifest, id);
+      const text = at && readFileSync(join(ws, "tb", at.file), "utf8");
+      assert.ok(text && sectionStart(text, at.section)?.empty, `${what}: the configuration of ${id} (${at?.file})`);
+      if (id === "env") {
+        assert.match(text, new RegExp(`class ${cfg.dut?.name ?? cfg.project?.name}_env_cfg\\b`), what);
+      }
+      opened += 1;
+    }
     for (const t of testsOf(cfg)) {
       const s = testStart(cfg, t.test, children);
       const sv = read(`${t.name}.svh`);
@@ -4305,7 +4326,7 @@ endpackage
     check(`a VIP agent that ${role}`, from(noReset));
     check(`a VIP agent that ${role}, next to another`, from(agent(noReset, "b")));
   }
-  console.log(`  ok    what a test starts: ${compared} generated tests of 23 benches start what the tree and the diagram say (quick-uvm ${GEN})`);
+  console.log(`  ok    what a test starts: ${compared} generated tests of 23 benches start what the tree and the diagram say (quick-uvm ${GEN}); ${opened} configurations of an agent, the Env or a test are where "Open the configuration" looks`);
 }
 
 console.log("the end-to-end flow (yamlops -> quick-uvm generate) is green");
