@@ -1086,7 +1086,9 @@ confirmation) adds its messages here as well, at implementation time.
   bench — H1, an unpacked array, an interface, a port already mapped onto an
   agent, a view outside the DUT). The host asks for the name (validated against
   the reserved names: other probes, agent ports/interfaces, the clock, the
-  reset) and optionally `coverage`, then applies `addProbe`.
+  reset) and optionally `coverage`, then applies `addProbe`. On a block another
+  bench composes it asks first: quick-uvm refuses that composition from then on
+  (1.10.0), while the block's own bench takes the probe.
 - **Derived composition** (slice 3, Jul 2026): the "Wire connections from
   design" button (Actions, on a subsystem) sends `wireConnections {}`; the host
   derives `connections: [{from, to}]` from the view's inter-block nets (the
@@ -1227,9 +1229,12 @@ confirmation) adds its messages here as well, at implementation time.
    composition, where the panel's button is disabled. Not done: a cross-block
    scoreboard (`xsb:`) still has no editor and no delete in the panel.
    **The rules follow the installed generator** (Nov 2026). The minimum
-   supported quick-uvm is **1.9.0** (D34, 23 Dec 2026; it was 1.8.0 from 22 Dec
+   supported quick-uvm is **1.10.0** (D38, 29 Dec 2026; it was 1.9.0 from 23 Dec 2026, D34, 1.8.0 from 22 Dec
    2026, D33, 1.7.0 from the same day, D32, 1.6.0 from 20 Dec 2026, D31, 1.5.0 from 2 Dec 2026, D30, and
    1.4.0 from 30 Nov 2026, D29 — `MIN_GENERATOR` in `src/quickuvm.ts`). With
+   D38 a composition whose block has probes is reported (`composition-refused`
+   on the top, `probes-composed` on the block) and "Create probe" offers
+   coverage in every layout; with
    D34 the rules follow what 1.9.0 refuses ("What quick-uvm 1.9.0 refuses is
    said with the gesture", above), and the `max-latency-ignored` warning became
    the `latency-needs-monitor` error; with

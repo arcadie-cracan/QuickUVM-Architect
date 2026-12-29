@@ -3688,7 +3688,7 @@ function withGenerator(version, fn) {
 }
 
 test("generator version: read from what quick-uvm prints, compared as numbers; unknown and older are judged as the minimum", () => {
-  assert.equal(ops.MIN_GENERATOR, "1.9.0");
+  assert.equal(ops.MIN_GENERATOR, "1.10.0");
   assert.equal(ops.parseGeneratorVersion("quick-uvm, version 1.4.0"), "1.4.0");
   assert.equal(ops.parseGeneratorVersion("-c, version 1.10.2\r\n"), "1.10.2");
   assert.equal(ops.parseGeneratorVersion("1.3.0"), "1.3.0");
@@ -3698,29 +3698,29 @@ test("generator version: read from what quick-uvm prints, compared as numbers; u
   // unknown: the minimum's rules, and nothing to refuse
   assert.equal(ops.generatorVersion(), null);
   assert.equal(ops.generatorBelowMinimum(), null);
-  assert.ok(ops.generatorAtLeast(1, 0) && ops.generatorAtLeast(1, 7) && ops.generatorAtLeast(1, 9), "unknown is judged as 1.9.0");
-  assert.ok(!ops.generatorAtLeast(1, 9, 1) && !ops.generatorAtLeast(1, 10), "...and as nothing newer");
-  withGenerator("1.9.0", () => {
-    assert.equal(ops.generatorVersion(), "1.9.0");
+  assert.ok(ops.generatorAtLeast(1, 0) && ops.generatorAtLeast(1, 7) && ops.generatorAtLeast(1, 10), "unknown is judged as 1.10.0");
+  assert.ok(!ops.generatorAtLeast(1, 10, 1) && !ops.generatorAtLeast(1, 11), "...and as nothing newer");
+  withGenerator("1.10.0", () => {
+    assert.equal(ops.generatorVersion(), "1.10.0");
     assert.equal(ops.generatorBelowMinimum(), null);
-    assert.ok(ops.generatorAtLeast(1, 9) && ops.generatorAtLeast(1, 7, 9) && ops.generatorAtLeast(0, 9));
-    assert.ok(!ops.generatorAtLeast(1, 9, 1) && !ops.generatorAtLeast(1, 10) && !ops.generatorAtLeast(2, 0));
+    assert.ok(ops.generatorAtLeast(1, 10) && ops.generatorAtLeast(1, 7, 9) && ops.generatorAtLeast(0, 9));
+    assert.ok(!ops.generatorAtLeast(1, 10, 1) && !ops.generatorAtLeast(1, 11) && !ops.generatorAtLeast(2, 0));
   });
   // older — the previous minimum included: said (the host refuses to run it),
   // and judged as the minimum
-  for (const old of ["1.8.0", "1.8.9", "1.7.0", "1.6.0", "1.5.0", "1.4.0", "1.3.0", "1.2.0", "0.9.2"]) {
+  for (const old of ["1.9.0", "1.9.12", "1.8.0", "1.7.0", "1.6.0", "1.5.0", "1.4.0", "1.3.0", "1.2.0", "0.9.2"]) {
     withGenerator(old, () => {
       assert.equal(ops.generatorBelowMinimum(), old);
-      assert.ok(ops.generatorAtLeast(1, 9), old);
-      assert.ok(!ops.generatorAtLeast(1, 10), old);
+      assert.ok(ops.generatorAtLeast(1, 10), old);
+      assert.ok(!ops.generatorAtLeast(1, 11), old);
     });
   }
-  // 1.10 is after 1.9: numbers, not text
-  withGenerator("1.10.0", () => assert.ok(ops.generatorAtLeast(1, 10) && !ops.generatorBelowMinimum()));
-  withGenerator("2.0.0", () => assert.ok(ops.generatorAtLeast(1, 10)));
+  // 1.11 is after 1.9 and 1.10: numbers, not text
+  withGenerator("1.11.0", () => assert.ok(ops.generatorAtLeast(1, 11) && !ops.generatorBelowMinimum()));
+  withGenerator("2.0.0", () => assert.ok(ops.generatorAtLeast(1, 11)));
   // it says whether what is KNOWN changed — the host re-checks only then
-  assert.equal(ops.setGeneratorVersion("1.9.0"), true);
-  assert.equal(ops.setGeneratorVersion("quick-uvm, version 1.9.0"), false);
+  assert.equal(ops.setGeneratorVersion("1.10.0"), true);
+  assert.equal(ops.setGeneratorVersion("quick-uvm, version 1.10.0"), false);
   assert.equal(ops.setGeneratorVersion("garbage"), true, "unreadable is unknown");
   assert.equal(ops.setGeneratorVersion(null), false);
 });
@@ -3735,38 +3735,38 @@ test("generator version (review): strict reading — the word `version`, or the 
   assert.equal(ops.parseGeneratorVersion("v1.4.0"), "1.4.0");
   // pre-releases come BEFORE their release: they may not have the fix — one of
   // the minimum is below the minimum, one of a later release is before it
-  for (const pre of ["1.9.0rc1", "1.9.0.dev3", "1.9.0-beta", "1.9.0a1", "quick-uvm, version 1.9.0rc2"]) {
+  for (const pre of ["1.10.0rc1", "1.10.0.dev3", "1.10.0-beta", "1.10.0a1", "quick-uvm, version 1.10.0rc2"]) {
     withGenerator(pre, () => {
-      assert.ok(ops.generatorVersion().startsWith("1.9.0"), pre);
+      assert.ok(ops.generatorVersion().startsWith("1.10.0"), pre);
       assert.equal(ops.generatorBelowMinimum(), ops.generatorVersion(), pre);
     });
   }
-  for (const pre of ["1.10.0rc1", "1.10.0.dev3", "1.10.0-beta"]) {
+  for (const pre of ["1.11.0rc1", "1.11.0.dev3", "1.11.0-beta"]) {
     withGenerator(pre, () => {
       assert.equal(ops.generatorBelowMinimum(), null, pre);
-      assert.equal(ops.generatorAtLeast(1, 10), false, pre);
-      assert.equal(ops.generatorAtLeast(1, 9, 9), true, pre);
+      assert.equal(ops.generatorAtLeast(1, 11), false, pre);
+      assert.equal(ops.generatorAtLeast(1, 10, 9), true, pre);
     });
   }
   // local and post builds are the release
-  for (const rel of ["1.9.0+g12ab", "1.9.0.post1", "1.9.0"]) {
+  for (const rel of ["1.10.0+g12ab", "1.10.0.post1", "1.10.0"]) {
     withGenerator(rel, () => assert.equal(ops.generatorBelowMinimum(), null, rel));
   }
   // ...of an older release too: still below the minimum
   for (const rel of ["1.7.0+g12ab", "1.7.0.post1"]) {
     withGenerator(rel, () => assert.equal(ops.generatorBelowMinimum(), rel, rel));
   }
-  for (const rel of ["1.10.0+g12ab", "1.10.0.post1", "1.10.0"]) {
-    withGenerator(rel, () => assert.equal(ops.generatorAtLeast(1, 10), true, rel));
+  for (const rel of ["1.11.0+g12ab", "1.11.0.post1", "1.11.0"]) {
+    withGenerator(rel, () => assert.equal(ops.generatorAtLeast(1, 11), true, rel));
   }
   // the patch number counts, both ways
-  withGenerator("1.9.2", () => {
-    assert.ok(ops.generatorAtLeast(1, 9, 2) && ops.generatorAtLeast(1, 9, 1));
-    assert.ok(!ops.generatorAtLeast(1, 9, 3));
+  withGenerator("1.10.2", () => {
+    assert.ok(ops.generatorAtLeast(1, 10, 2) && ops.generatorAtLeast(1, 10, 1));
+    assert.ok(!ops.generatorAtLeast(1, 10, 3));
   });
   // a changed suffix is a changed version
-  ops.setGeneratorVersion("1.9.0rc1");
-  assert.equal(ops.setGeneratorVersion("1.9.0"), true);
+  ops.setGeneratorVersion("1.10.0rc1");
+  assert.equal(ops.setGeneratorVersion("1.10.0"), true);
   ops.setGeneratorVersion(null);
 });
 

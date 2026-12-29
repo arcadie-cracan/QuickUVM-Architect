@@ -40,7 +40,7 @@ await esbuild.build({
 });
 const ops = await import(pathToFileURL(join(outDir, "yamlops.mjs")));
 
-// The extension supports quick-uvm 1.9.0 and newer (`MIN_GENERATOR`, D34): the
+// The extension supports quick-uvm 1.10.0 and newer (`MIN_GENERATOR`, D38): the
 // facts held here are that generator's, so an older one, or one whose version
 // cannot be read, is refused rather than half-tested. The version is said to the
 // rules as the extension says it (a rule limited to the generators before a
@@ -666,6 +666,45 @@ function generate(name, yamlText, expectFiles, extraFiles = {}) {
     "it failed for a reason other than H1"
   );
   console.log("  ok    probe: H1 confirmed — probes + subenvs is refused by the generator");
+
+  // a packaged bench has its probe monitor in a package (quick-uvm 1.10.0; up to
+  // 1.9.0 nothing included it, and the gesture did not offer the coverage there)
+  const pkDir = generate("soc_top", ops.setBenchField(withCov, "layout", "packaged"), ["soc_top_probe_monitor.svh"]);
+  const pkg = listFiles(join(pkDir, "tb")).filter((f) => f.endsWith("_pkg.sv") && readFileSync(f, "utf8").includes('`include "soc_top_probe_monitor.svh"'));
+  assert.equal(pkg.length, 1, "no package of the packaged bench includes the probe monitor");
+  console.log("  ok    probe: coverage on a packaged bench — its package includes the monitor");
+
+  // a composed BLOCK with probes: refused since 1.10.0, and `probedBlocks` says
+  // so of the same benches and of no other
+  const leaf = (n, probes) => {
+    const t = ops.createAgent(
+      ops.setDut(ops.newConfigText(n), { module: n, clock: null, reset: null, resetActiveLow: true, combinational: true }),
+      { name: `${n}_a`, inputs: [{ name: "i", width: 1 }], outputs: [{ name: "o", width: 1 }] }
+    );
+    return probes ? ops.addProbe(t, { name: "st", path: "u.st", width: 1, coverage: probes === "coverage" }) : t;
+  };
+  let shell = ops.setDut(ops.newConfigText("pair"), { module: "pair", clock: null, reset: null, resetActiveLow: true, combinational: true });
+  shell = ops.createSubenvs(shell, [
+    { name: "u_p", config: "p.quickuvm.yaml", params: {} },
+    { name: "u_q", config: "q.quickuvm.yaml", params: {} },
+  ]);
+  for (const probes of [null, "plain", "coverage"]) {
+    const ws = mkdtempSync(join(tmpdir(), "quickuvm-e2e-blockprobe-"));
+    const p = leaf("p", probes);
+    writeFileSync(join(ws, "pair.quickuvm.yaml"), shell);
+    writeFileSync(join(ws, "p.quickuvm.yaml"), p);
+    writeFileSync(join(ws, "q.quickuvm.yaml"), leaf("q", null));
+    const run = quickUvm(["generate", "-c", join(ws, "pair.quickuvm.yaml"), "-o", join(ws, "tb")], ws);
+    const said = `${run.stdout ?? ""}${run.stderr ?? ""}`;
+    const rule = ops.probedBlocks(ops.parseQuvm(shell), { u_p: ops.parseQuvm(p) });
+    assert.deepEqual(rule.map((b) => b.block), probes ? ["u_p"] : [], String(probes));
+    assert.equal(run.status !== 0, rule.length > 0, `${probes}: ${said.slice(-600)}`);
+    if (probes) {
+      assert.match(said, /block 'p' declares whitebox `probes` \('st'\)/);
+      assert.ok(!existsSync(join(ws, "tb")), "a refused generation wrote something");
+    }
+  }
+  console.log("  ok    probe: a composed block with probes is refused, and `probedBlocks` says so (none, plain, with coverage)");
 }
 
 // --- scenario 6: DERIVED COMPOSITION (slice 3) — the inter-block connections
@@ -2157,7 +2196,7 @@ endpackage
 
   // ---------------------------------------------------------- part 1: the taster
   const taster = candy.tasterStages(ops, keepOf);
-  checkListings("docs/tutorial-candy-lovers-1-taster.md", taster, ["final", "cmodel"]);
+  checkListings("docs/tutorial-candy-lovers-1-taster.md", taster, ["final", "cmodel", "slow"]);
   const td = generate("candy_taster", taster.final, [
     "jb_if.sv", "jb_seq_item.svh", "jb_driver.svh", "jb_monitor.svh", "jb_agent.svh", "jb_seq.svh",
     "one_bean.svh", "same_flavor_run.svh", "gift_box.svh", "gift_box_test.svh",
@@ -2193,6 +2232,22 @@ endpackage
   const cd = generate("candy_taster_c", taster.cmodel, ["jelly_bean_taster_reference_model.c"]);
   assert.match(read(cd, "run.f"), /jelly_bean_taster_reference_model\.c/);
   console.log("  ok    candy 1: the C predictor generates its .c file and lists it in run.f");
+
+  // the exercise: what its text says of the generated files
+  const xd = generate("candy_taster_slow", taster.slow, ["slow_tasting_test.svh", "jb_cfg.svh"]);
+  assert.match(code(xd, "slow_tasting_test.svh"), /jb_seq seq;/, "the slow test starts the default sequence");
+  assert.match(read(xd, "slow_tasting_test.svh"),
+    /build_phase_additional begin[\s\S]*super\.build_phase\(phase\);[\s\S]*config_additional begin/);
+  assert.match(code(xd, "jelly_bean_taster_base_test.svh"),
+    /env_cfg = jelly_bean_taster_env_cfg::type_id::create[\s\S]*env_cfg\.jb_cfg = jb_cfg::type_id::create/);
+  assert.match(code(xd, "jb_driver.svh"), /jb_cfg cfg;/, "the driver has no `cfg`");
+  assert.match(read(xd, "jb_driver.svh"), /@vif\.cb1;\s*\/\/ pragma quickuvm custom drive_item_additional begin/,
+    "the driver's section is not after the bean's clock");
+  // it differs from step 8's bench by the third test alone
+  for (const f of ["jb_cfg.svh", "jb_driver.svh", "jelly_bean_taster_test.svh", "jelly_bean_taster_env.svh"]) {
+    assert.equal(code(xd, f), code(td, f), `${f} differs from step 8's`);
+  }
+  console.log("  ok    candy 1: the exercise's three sections are where its text says (quick-uvm " + GEN + ")");
 
   // ------------------------------------------------------- part 2: the subsystem
   const sub = candy.subsystemStages(ops, keepOf);
@@ -2256,7 +2311,7 @@ endpackage
   // makes them (no simulator in this test — docs/tutorial-candy-lovers.md
   // records the run that was done by hand).
   {
-    const dirs = { taster: td, taster_c: cd, subsystem: sd, registers: rd };
+    const dirs = { taster: td, taster_c: cd, taster_slow: xd, subsystem: sd, registers: rd };
     const taken = new Map();
     for (const bench of candy.SIM_BENCHES) {
       const tb = join(dirs[bench.name], "tb");

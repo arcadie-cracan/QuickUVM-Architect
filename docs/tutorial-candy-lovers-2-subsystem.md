@@ -271,7 +271,10 @@ The generated classes are `jb1_cfg.svh` and `jb2_cfg.svh` (the active / passive
 setting and the virtual interface of one agent) and
 `jelly_bean_taster_subsystem_env_cfg.svh`, which holds both. The base test
 creates them; the environment and the agents read them — the mechanics of the
-original's posts 13 and 18.
+original's posts 13 and 18. They also have room for settings of your own, which a
+test changes for itself:
+[part 1, step 11](tutorial-candy-lovers-1-taster.md#11-exercise-a-setting-of-your-own-changed-by-one-test)
+is an exercise on that. The same three lines work here, on `jb1_cfg` or `jb2_cfg`.
 
 One consequence is checked for you rather than left to a run: an agent made
 passive has no sequencer, so a virtual-sequence step or a test's Sequence on it

@@ -330,6 +330,15 @@ test("composition: an existing block config is never recreated — edited only t
   assert.ok(!p.children[0].text.includes("cons_a"), "no boundary agent is added to a file that exists");
 });
 
+test("composition: an existing block config with probes is left out, and said (quick-uvm 1.10.0 refuses it)", () => {
+  const three = structuredClone(SYS);
+  three.instances.push({ path: "sys.u_p2", module: "prod", params: {}, loc: null });
+  const probed = "project: {name: cons}\ndut: {name: cons, clock: clk, reset: ''}\nprobes: [{name: st, path: u.st}]\n";
+  const p = T.planTemplate(three, "sys", "composition", { existing: new Map([["cons.quickuvm.yaml", probed]]) });
+  assert.deepEqual(parseQuvm(p.text).subenvs.map((s) => s.name), ["u_p", "u_p2"]);
+  assert.ok(p.notes.some((n) => /u_c: cons\.quickuvm\.yaml has probes \(st\) — left out/.test(n)), p.notes.join("\n"));
+});
+
 test("composition: refused below two blocks; names that collide are left out, and said", () => {
   assert.match(offer(model, "demo_top", "composition").detail, /one sub-block/);
   assert.match(offer(model, "demo_top.u_soc.u_add", "composition").detail, /no sub-blocks/);

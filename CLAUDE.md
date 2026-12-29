@@ -196,10 +196,12 @@ designs — do not reintroduce the name collision.
 > (probed empirically on quick-uvm 1.0.0: verdicts A1–A26, key tables, the
 > error messages verbatim). The notes below mark locally what changed at 1.0;
 > on a conflict, the reference wins. **The minimum supported quick-uvm is
-> 1.9.0** (D34, 23 Dec 2026; it was 1.8.0 from 22 Dec 2026, D33, 1.7.0 from
+> 1.10.0** (D38, 29 Dec 2026; it was 1.9.0 from 23 Dec 2026, D34, 1.8.0 from 22 Dec 2026, D33, 1.7.0 from
 > the same day, D32, 1.6.0 from
 > 20 Dec 2026, D31, 1.5.0 from 2 Dec 2026, D30, and 1.4.0 from 30 Nov 2026,
-> D29 — `MIN_GENERATOR` in `src/quickuvm.ts`). D34 ADDED walls instead of
+> D29 — `MIN_GENERATOR` in `src/quickuvm.ts`). D38 changed what is said about
+> probes (the K2 pitfall below: covered ones are fine on a packaged bench, a
+> composed block with probes is refused). D34 ADDED walls instead of
 > removing them: 1.9.0 refuses what 1.8.0 accepted and ignored, or generated
 > broken — the pitfall "What quick-uvm 1.9.0 refuses", the last of this list.
 > D33 narrowed one wall: a VIP
@@ -961,13 +963,19 @@ designs — do not reintroduce the name collision.
   `replicas` it works). NOTE 1.0: >1 clock domain is NO longer refused — the
   probe has a `clock:` field that chooses the sampling domain.
   **The bugs of 0.9.2, re-checked on 1.0.0** (repro + xrun): (1) `layout:
-  packaged` + a probe with `coverage` → `env_pkg` does not include
-  `probe_monitor` (xmvlog *E,NOIPRT, unknown type) — STILL BROKEN, we do not
-  offer `coverage` on packaged configs; (2) a leaf block **composed as a
-  subenv** generates its probe files, but the subsystem's tb_top has no
-  `probe_if` instance, no XMR and no `config_db`, and `probe_if.sv` does not
-  enter the filelist → **exit 0, silently broken** — STILL BROKEN, the
-  extension warns (`isComposedChild`); (3) `struct` + `coverage` used to crash
+  packaged` + a probe with `coverage` → `env_pkg` did not include
+  `probe_monitor` (xmvlog *E,NOIPRT) — FIXED in 1.10.0 (compiled and
+  simulated), so the gesture offers `coverage` in every layout; (2) a leaf
+  block **composed as a subenv** generated its probe files and nothing
+  connected them, exit 0 — since 1.10.0 the COMPOSITION is refused, whatever
+  the probe asks for and the block's layout, nested too, while the block's own
+  bench generates (`probes: []` is no probe). Said on both files: `probedBlocks`
+  → `composition-refused` / `block-probes` on the top, the `probes-composed`
+  WARNING on the block; before writing, "Create probe" on a composed block asks,
+  "Create subenv" refuses an existing block configuration with probes, and the
+  composition template leaves it out with a note. The mutations have no wall:
+  neither file's text knows the other. A nested block is the generator's to
+  refuse (`test:e2e` scenario 5); (3) `struct` + `coverage` used to crash
   the generator — FIXED in 1.0 (it generates and compiles cleanly).
 - **The width of a net is NOT in the model** and the naive derivation is
   WRONG: `ViewNet` has only `{name, endpoints, fanout, render}`. The width is
@@ -2397,7 +2405,7 @@ designs — do not reintroduce the name collision.
   ("What was simulated": Xcelium 25.09, 29 Nov 2026 on quick-uvm 1.3.0 and
   again 1 Dec 2026 on the quick-uvm 1.5.0 candidate, 20 Dec 2026 on the
   1.6.0 candidate, 22 Dec 2026 on the 1.7.0 and on the 1.8.0
-  candidate and 23 Dec 2026 on the 1.9.0 candidate, nine runs, all passing; no QuickUVM release before it runs again on the candidate) —
+  candidate, 23 Dec 2026 on the 1.9.0 and 29 Dec 2026 on the 1.10.0 candidate, nine runs, all passing; no QuickUVM release before it runs again on the candidate) —
   a record, not a gate: after changing a fold, a fragment or a fixture, build
   the folders again, and if they differ from what was run, the record is
   stale until someone runs them. What only the simulator showed: a constraint
@@ -3299,14 +3307,14 @@ panel and a per-file editor on the same level).
 implemented** (Nov 2026): three parts — 1 (the jelly-bean taster: one agent,
 enums and constraints, the sequence library, a single-stream scoreboard, a
 coverage model with a cross, a test that runs a nested sequence, the C
-predictor), 2 (two tasters: two agents, a virtual sequence, a scoreboard and a
+predictor, an exercise on the configuration object), 2 (two tasters: two agents, a virtual sequence, a scoreboard and a
 collector per stream) and 3 (the taster with registers: a bus agent, a
 hand-written register model, the adapter and the driver's read data as marked
 sections) — `docs/tutorial-candy-lovers*.md`, fixtures under `examples-candy/`,
 `test:e2e` scenario 18, the figures under `docs/tutorial-shots/candy/`,
 `backend/tests/test_candy_fixtures.py`, `npm run sim:candy`. The benches
 generate, and they were simulated by hand (Xcelium 25.09, on 1.3.0, on the
-1.4.0 + QuickUVM#147 candidate, on the 1.6.0, the 1.7.0, the 1.8.0 and the 1.9.0 candidate; the record is in
+1.4.0 + QuickUVM#147 candidate, on the 1.6.0, the 1.7.0, the 1.8.0, the 1.9.0 and the 1.10.0 candidate; the record is in
 the series' index). The walk through the steps in the Extension Development
 Host is the user's to do — none of the three parts has had it.
 The complete plan: `docs/06-plan-mvp.md`.

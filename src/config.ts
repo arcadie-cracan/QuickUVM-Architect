@@ -25,7 +25,7 @@ import { QuvmConfig } from "./quickuvm";
 import { docParseError, parseQuvm, type QuvmParseError } from "./yamlops";
 import { isComposedChild, newConfigText, topConfigPaths, vipAgentConfig } from "./yamlops";
 import { vipKey } from "./teststart";
-import { enumClashes, replicatedAgents } from "./quickuvm";
+import { enumClashes, probeNames, replicatedAgents } from "./quickuvm";
 import { refusedItems } from "./sequences";
 
 // re-export: the width quick-fix code lives in the pure core
@@ -483,6 +483,8 @@ export class ConfigService implements vscode.Disposable {
         enumClashes(this.current).some((c) => c.agentIndex !== c.otherAgentIndex) ||
         // a replicated agent in a block another bench composes (QuickUVM#125)
         replicatedAgents(this.current).length > 0 ||
+        // probes in a block another bench composes (quick-uvm 1.10.0)
+        probeNames(this.current).length > 0 ||
         // two rules quick-uvm asks of a bench of its own only (1.9.0)
         passiveResetAgent(this.current) !== null ||
         (Array.isArray(this.current.tests) ? this.current.tests : []).some(
@@ -1040,12 +1042,17 @@ function findingMessage(f: Finding): string {
           ? vscode.l10n.t("quick-uvm refuses this composition: the boundary agent \"{0}\" has a port named \"{1}\", the reset of block \"{2}\" (`block: {2}`), which its interface takes as an input — the interface would declare it twice. Rename or remove the port.", names, String(p.port), String(p.block))
           : vscode.l10n.t("quick-uvm refuses this composition: the boundary agent \"{0}\" has a port named \"{1}\", the name of the reset the top generates for its boundary agents (released once the clocked blocks are out of theirs), which its interface takes as an input — the interface would declare it twice. Rename or remove the port.", names, String(p.port));
       }
+      if (p.what === "block-probes") {
+        return vscode.l10n.t("quick-uvm refuses this composition: the configuration of block \"{0}\" has probes ({1}), and the top of a composition connects no probe interface. Keep the probes in a configuration of the block's own bench, and compose one without them.", String(p.block), names);
+      }
       if (p.what === "vseq-name") {
         return vscode.l10n.t("quick-uvm refuses this composition: the virtual sequence \"{0}\" is named like another generated file of the composition (a test, a class of the top's, a boundary agent's or a block's, or a block's own virtual sequence). The whole composition is generated into one folder and compiled into one name space: give it a name of its own.", names);
       }
       const [top, blocks] = names.split(", ");
       return vscode.l10n.t("quick-uvm refuses this composition: the top's clock is in `{0}` and its clocked blocks' in `{1}`. The top's own `clk` \u2014 the clock of its boundary agents and of any combinational block \u2014 is generated from the top's `clock:` under the blocks' -timescale, where its period would be read in the wrong unit. Give the top its clock in `{1}`.", top ?? "", blocks ?? "");
     }
+    case "probes-composed":
+      return vscode.l10n.t("This block has probes ({0}), and another bench composes it: quick-uvm refuses that composition, because its top connects no probe interface. The block's own bench is not affected. Keep the probes in a separate configuration of this block, and compose one without them.", String(p.probes));
     case "reset-undriven":
       if (p.why === "passive") {
         return vscode.l10n.t(

@@ -427,6 +427,16 @@ test("composition-refused: on the Env box, the generator's reason in words, no r
   assert.match(decos[2].message, /the top's clock is in ns and its clocked blocks' in ps — give the top its clock in ps/);
 });
 
+test("probes and a composition: on the Env box of both files, no repair", () => {
+  const decos = decosFromFindings([
+    F("composition-refused", "error", { what: "block-probes", block: "u_p", names: "st" }),
+    F("probes-composed", "warning", { probes: "st" }),
+  ]);
+  assert.deepEqual(decos.map((d) => [d.scope, d.severity, d.fixes.length]), [["env", "error", 0], ["env", "warning", 0]]);
+  assert.match(decos[0].message, /block "u_p" has probes \(st\)/);
+  assert.match(decos[1].message, /another bench composes it.*own bench is not affected/);
+});
+
 test("replicas-packaged: on the agent's box, packaged or composed, no repair", () => {
   const decos = decosFromFindings([
     F("replicas-packaged", "error", { agent: "cmd", where: "packaged" }),

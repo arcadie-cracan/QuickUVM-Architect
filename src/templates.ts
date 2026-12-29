@@ -581,6 +581,11 @@ function planComposition(
       notes.push(`${name} (${child.module}): no port an agent could carry — left out (quick-uvm refuses a block without an agent)`);
       continue;
     }
+    const probes = ops.probeNames(ops.parseQuvm(existing.get(configFileOf(child.module)) ?? ""));
+    if (probes.length) {
+      notes.push(`${name}: ${configFileOf(child.module)} has probes (${probes.join(", ")}) — left out (quick-uvm refuses a composition whose block has probes)`);
+      continue;
+    }
     chosen.push({ rel: list[0], name, child });
   }
   if (chosen.length < 2) {

@@ -609,8 +609,8 @@ export interface CompositionViolation {
 
 // ------------------------------------------------- the installed generator
 //
-// The extension supports quick-uvm 1.9.0 and newer (`MIN_GENERATOR`; D34, 23 Dec
-// 2026 — it was 1.8.0 from 22 Dec 2026, D33, 1.7.0 from the same day, D32,
+// The extension supports quick-uvm 1.10.0 and newer (`MIN_GENERATOR`; D38, 29 Dec
+// 2026 — it was 1.9.0 from 23 Dec 2026, D34, 1.8.0 from 22 Dec 2026, D33, 1.7.0 from the same day, D32,
 // 1.6.0 from 20 Dec 2026, D31,
 // 1.5.0 from 2 Dec 2026, D30, and 1.4.0 from 30 Nov 2026, D29; each time the
 // rules for the older generators went). A rule of this module that describes a DEFECT of the generator — a thing it accepts and does
@@ -629,8 +629,8 @@ export interface CompositionViolation {
 // (`generatorBelowMinimum`).
 
 /** the oldest quick-uvm the extension supports */
-export const MIN_GENERATOR = "1.9.0";
-const MIN_AT = [1, 9, 0] as const;
+export const MIN_GENERATOR = "1.10.0";
+const MIN_AT = [1, 10, 0] as const;
 
 let generator: { version: string; at: readonly [number, number, number]; pre: boolean } | null =
   null;
@@ -1575,6 +1575,33 @@ export function boundaryResetGenerated(
   // a VIP reference takes it only if its interface has a reset, which is in
   // its manifest; with no wait, only such a VIP makes the top generate it
   return unknown || vip ? null : false;
+}
+
+/** the names of a configuration's probes; `probes: []` and no key are the same */
+export function probeNames(config: QuvmConfig | null | undefined): string[] {
+  return mappings<{ name?: unknown }>(config?.probes).map((p) => String(p.name ?? "?"));
+}
+
+/**
+ * The composed blocks whose own configuration declares probes: quick-uvm 1.10.0
+ * refuses the composition ("block 'p' declares whitebox `probes` … which a
+ * composition does not carry yet"), whatever the probes ask for and the block's
+ * layout, because the subsystem top connects no probe interface. The block's
+ * own bench generates. Nothing is claimed of a block that was not read, nor of
+ * one inside a nested composition (the generator refuses it there too).
+ */
+export function probedBlocks(
+  config: QuvmConfig | null | undefined,
+  blocks: Record<string, QuvmConfig | null | undefined> | null | undefined
+): { index: number; block: string; probes: string[] }[] {
+  if (!config || !isComposition(config) || !Array.isArray(config.subenvs)) {
+    return [];
+  }
+  return config.subenvs.flatMap((s, index) => {
+    const block = s && typeof s === "object" ? s.name : undefined;
+    const probes = typeof block === "string" ? probeNames(blocks?.[block]) : [];
+    return probes.length ? [{ index, block: block as string, probes }] : [];
+  });
 }
 
 /** one boundary agent's port named like the reset its interface takes */

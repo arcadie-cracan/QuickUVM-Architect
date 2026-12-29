@@ -24,7 +24,7 @@ verbatim. Anything not verified is listed at the end under
 > `1.0.0` (the stable release, schema frozen with a teaching-error deprecation
 > policy).** Architect can gate on `quick-uvm --version` ≥ 1.0.0 for
 > everything in this document, including `dut.unverified_ports`. **Architect
-> itself requires 1.9.0** (D34, 23 Dec 2026; 1.8.0 from 22 Dec 2026, D33;
+> itself requires 1.10.0** (D38, 29 Dec 2026; 1.9.0 from 23 Dec 2026, D34; 1.8.0 from 22 Dec 2026, D33;
 > 1.7.0 from the same day, D32;
 > 1.6.0 from 20 Dec 2026, D31; 1.5.0 from 2 Dec 2026, D30; 1.4.0 from 30 Nov
 > 2026, D29 — `MIN_GENERATOR` in
@@ -37,7 +37,8 @@ verbatim. Anything not verified is listed at the end under
 > are rendered correctly. **Those that quick-uvm 1.9.0 changed are marked
 > "1.9.0"** (re-probed 23 Dec 2026; `test:e2e` scenarios 18, 26 and 27): names,
 > ports and keys that exited 0 and gave a bench that does not compile, or that
-> changed nothing, are refused at load.
+> changed nothing, are refused at load. **1.10.0 changed two rows about probes**
+> (A21, A22; `test:e2e` scenario 5).
 
 Changes that break or invalidate an Architect assumption, most impactful first:
 
@@ -54,9 +55,9 @@ Changes that break or invalidate an Architect assumption, most impactful first:
 | **A3** | `max_latency` now works with **both** match modes (`in_order` too), not only `out_of_order` (Dec 2026: except on a bench's only scoreboard when it is single-stream, where it is dropped — §1.6). Scoreboard entries also gained `window:` and per-scoreboard `reference_model:`. | If `configcheck` replicates the old wall, relax it. |
 | **A26** | Validation stderr is now prefixed: `Error: Invalid config: N validation error(s) for ProjectConfig`. | Both grep patterns still match as substrings (they now co-occur on one line). |
 
-Still broken, reproduced on this commit: **A21** (packaged + probe `coverage`
-→ `env_pkg` misses the include, xrun `*E,NOIPRT`) and **A22** (leaf probes
-composed as subenv → probe files generated but unwired and unfilelisted, exit 0).
+Still broken when this was probed, on 1.0.0: **A21** (packaged + probe `coverage`)
+and **A22** (a block with probes, composed). Both changed in 1.10.0: the first is
+fixed, the second refused (§2).
 
 ---
 
@@ -436,7 +437,7 @@ wiring in env/test; the RAL package itself is user-provided input.
 | `enum` / `type` / `packed_dims` / `struct` | as ports | null | `enum` gives symbolic coverage bins |
 | `real` | bool | `false` | real-valued probe (SVA-only, no coverage) |
 | `clock` | str \| null | null | **multi-clock benches: selects the sampling domain** (this is what lifted the old >1-clock refusal) |
-| `coverage` | bool | `false` | generates `<dut>_probe_monitor.svh` (⚠ A21 packaged bug, §2) |
+| `coverage` | bool | `false` | generates `<dut>_probe_monitor.svh` (in every layout since 1.10.0 — A21, §2) |
 
 Refusals (verbatim):
 
@@ -447,6 +448,11 @@ Value error, probe 'cmd_req' collides with agent 'cmd' port — probe names shar
 Value error, probe 'cmd_if' collides with agent 'cmd' interface — probe names share the tb_top / config-DB namespace; rename the probe.
 Value error, whitebox `probes` are not yet supported with multi-instantiated agents (`instances`): there is no single DUT instance to resolve paths against.
 ```
+
+A composition whose BLOCK declares probes is refused too (1.10.0; up to 1.9.0 it
+exited 0 and nothing observed them — A22): `subenv 'u_p': block 'p' declares
+whitebox `probes` ('st'), which a composition does not carry yet […] Keep the
+probes in a configuration of the block's own bench, and compose one without them.`
 
 Allowed now (proven by generation): probes + multi-clock (with per-probe
 `clock:`), probes + `replicas`.
@@ -638,23 +644,16 @@ clean up.
 (§1.8). **No longer refused**: >1 clock domain (per-probe `clock:` selects the
 sampling domain), and probes+`replicas` (generates cleanly).
 
-**A21 — STILL BROKEN** (reproduced + compiled). `layout: packaged` + probe
-`coverage: true`: `<dut>_probe_monitor.svh` is generated and `<dut>_env.svh`
-references it, but no package includes it. Xcelium:
+**A21 — FIXED in 1.10.0** (simulated on Xcelium 25.09, 29 Dec 2026). `layout:
+packaged` + a probe with `coverage: true`: the env package includes
+`<dut>_probe_monitor.svh`. Up to 1.9.0 no package did, and the bench did not
+compile (`*E,NOIPRT … Unrecognized declaration 'duta_probe_monitor'`).
 
-```
-xmvlog: *E,NOIPRT (duta_env.svh,25|19): Unrecognized declaration 'duta_probe_monitor' of unknown type, …
-```
-
-(Flat layout is fine — `<dut>_tb_pkg.sv` includes it.) Keep the Architect
-workaround (no probe `coverage` on packaged configs).
-
-**A22 — STILL BROKEN** (reproduced). A leaf with probes composed as a subenv:
-the subsystem generates `blkp_probe_if.sv`, but tb_top has **no** `probe_if`
-instance/XMR/config_db and no filelist mentions it — generation exits 0.
-Keep the composition-time warning. (Note the related **top-level** wall — probes
-on the *composing* bench — is now fail-closed; only the *child-probe* case is
-silent.)
+**A22 — REFUSED since 1.10.0.** A leaf with probes composed as a subenv: the
+composition fails at load (§1.8), nested compositions included; the leaf's own
+bench generates, and `probes: []` is no probe. Up to 1.9.0 the subsystem
+generated `blkp_probe_if.sv` with no instance, XMR or config_db entry, and
+exited 0.
 
 **A23 — FIXED.** `struct` + coverage (bare `analysis.coverage` entry over an
 agent with a struct port) generates and **compiles clean** (xrun, 0 errors).

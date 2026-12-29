@@ -102,6 +102,9 @@ export function tasterStages(ops, keepOf) {
   // step 10 (a variation, not part of the final listing) — the scoreboard's
   // prediction in C: the Predictor row of the scoreboard's editor
   st.cmodel = ops.setScoreboardField(t, "taste_sb", "reference_model.language", "c");
+  // step 11 (the exercise) — a third test, on the default sequence; the rest of
+  // the exercise is code in three marked sections
+  st.slow = ops.addTest(t, "slow_tasting_test");
   return st;
 }
 
@@ -308,8 +311,11 @@ export function applySeam(text, seam) {
  * fold, the real RTL that replaces the generated stub (the first file) or is
  * compiled next to it, what is compiled BEFORE the generated file list, and
  * the tests. `scripts/candy-sim.mjs` builds these folders; the documents' seam
- * fragments are what fills their marked sections.
+ * fragments are what fills their marked sections — all but those of the files
+ * named in `without`: steps 8 to 10 are run as a reader has them there, before
+ * the exercise of step 11.
  */
+const EXERCISE = ["jb_cfg.svh", "jb_driver.svh"];
 export const SIM_BENCHES = [
   {
     name: "taster",
@@ -319,6 +325,7 @@ export const SIM_BENCHES = [
     stage: "final",
     rtl: ["examples-candy/taster/jelly_bean_taster.sv"],
     before: [],
+    without: EXERCISE,
     tests: ["jelly_bean_taster_test", "gift_box_test"],
   },
   {
@@ -329,7 +336,20 @@ export const SIM_BENCHES = [
     stage: "cmodel",
     rtl: ["examples-candy/taster/jelly_bean_taster.sv"],
     before: [],
+    without: EXERCISE,
     tests: ["jelly_bean_taster_test", "gift_box_test"],
+  },
+  {
+    // step 11, the exercise: the two tests of `taster` again, which must run as
+    // they did, and the one that changes the configuration
+    name: "taster_slow",
+    root: "examples-candy/taster",
+    doc: "docs/tutorial-candy-lovers-1-taster.md",
+    stages: "taster",
+    stage: "slow",
+    rtl: ["examples-candy/taster/jelly_bean_taster.sv"],
+    before: [],
+    tests: ["jelly_bean_taster_test", "gift_box_test", "slow_tasting_test"],
   },
   {
     name: "subsystem",
@@ -364,7 +384,8 @@ export const SIM_BENCHES = [
  * `generated` is `{name: text}` of the generated `tb/` folder. Returns
  * `{files, applied}`; throws on a fragment whose section the bench should have
  * and does not (see `applySeam`). A fragment for a file this bench does not
- * generate, or for a section this variant of the file does not have, is simply
+ * generate, for a section this variant of the file does not have, or for a file
+ * named in `without`, is simply
  * not this bench's — every fragment must be SOME bench's, which the caller
  * checks over the document's benches.
  */
@@ -386,7 +407,7 @@ export function readyToSimulate(bench, generated, seams, readFile) {
   const applied = [];
   for (const seam of seams) {
     const key = `tb/${seam.file}`;
-    if (!(key in files) || !seamSpan(files[key], seam.section)) {
+    if (bench.without?.includes(seam.file) || !(key in files) || !seamSpan(files[key], seam.section)) {
       continue;
     }
     files[key] = applySeam(files[key], seam);

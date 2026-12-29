@@ -906,7 +906,7 @@ ${extra}${agents ? `agents:
       assert.doesNotThrow(() => check(junk, undefined, { blocks: { p1: ps } }), junk);
     }
     // unknown, older than the minimum, or the minimum: the same answer
-    for (const ver of [null, "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0"]) {
+    for (const ver of [null, "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0", "1.10.0"]) {
       setGeneratorVersion(ver);
       assert.deepEqual(refused(check(top("auto_virtual_sequences: false\n"))), [["idle", "t1"]], String(ver));
     }
@@ -1017,6 +1017,29 @@ ${extra}    ports: { inputs: [ { name: x, width: 8 } ] }
   // junk does not throw
   for (const junk of ["layout: packaged\nagents: 5\n", "layout: packaged\nagents:\n  -\n  - { replicas: 2 }\n"]) {
     assert.doesNotThrow(() => check(junk, undefined, { composedChild: true }), junk);
+  }
+});
+
+test("probes and a composition (quick-uvm 1.10.0): an error on the top, a warning on the block", () => {
+  const top = "layout: packaged\ndut: { name: t, combinational: true, reset: '' }\nsubenvs:\n  - { name: u_p, config: p.yaml }\n  - { name: u_q, config: q.yaml }\n";
+  const block = "dut: { name: p, clock: clk, reset: '' }\nagents: [ { name: a, interface: a_if, sequence_item: a_it, ports: { inputs: [ { name: i } ] } } ]\n";
+  const P = "probes: [ { name: st, path: u.st }, { name: cnt, path: u.cnt, coverage: true } ]\n";
+  const blocks = { u_p: parseDocument(block + P).toJS(), u_q: parseDocument(block + "probes: []\n").toJS() };
+  const on = (r, kind) => r.findings.filter((f) => f.kind === kind);
+  const bad = check(top, undefined, { blocks });
+  assert.deepEqual(on(bad, "composition-refused").map((f) => [f.severity, f.params.what, f.params.block, f.params.names]), [["error", "block-probes", "u_p", "st, cnt"]]);
+  assert.equal(bad.text.slice(...on(bad, "composition-refused")[0].span), "p.yaml");
+  // silent: no probes, a block nobody read, a bench that composes nothing
+  for (const b of [{ u_p: blocks.u_q, u_q: blocks.u_q }, { u_p: null }, undefined]) {
+    assert.deepEqual(on(check(top, undefined, { blocks: b }), "composition-refused"), []);
+  }
+  assert.deepEqual(on(check(block + P, undefined, { blocks }), "composition-refused"), []);
+  // the block's own file: a warning, only where another bench composes it
+  assert.deepEqual(on(check(block + P, undefined, { composedChild: true }), "probes-composed").map((f) => [f.severity, f.params.probes]), [["warning", "st, cnt"]]);
+  assert.deepEqual(on(check(block + P), "probes-composed"), []);
+  assert.deepEqual(on(check(block + "probes: []\n", undefined, { composedChild: true }), "probes-composed"), []);
+  for (const junk of ["probes: 5\n", "probes:\n  -\n", "subenvs:\n  -\nprobes: [ 7 ]\n"]) {
+    assert.doesNotThrow(() => check(junk, undefined, { composedChild: true, blocks: { x: { probes: 5 } } }), junk);
   }
 });
 

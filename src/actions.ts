@@ -33,7 +33,7 @@ import { MULTI_FIELDS } from "./inspector";
 import { Instance, ModuleDef, Port, ProjectModel } from "./model";
 import type { FileChange } from "./preview";
 import { confirmGesture, PreviewProvider } from "./previewdiff";
-import { probeCoverageAllowed, proposeProbe } from "./probe";
+import { proposeProbe } from "./probe";
 import { connectedIface } from "./proposals";
 import type { ProposalApply } from "./protocol";
 import {
@@ -1194,6 +1194,29 @@ export class Actions {
 
     // 1. the missing child configs, only for the confirmed modules
     const chosenModules = new Set(picked.map((i) => i.proposal.module));
+    // a block configuration that is there already and has probes makes quick-uvm
+    // refuse the composition (1.10.0): said before anything is written
+    for (const m of chosenModules) {
+      if (newConfigs.has(m)) {
+        continue;
+      }
+      const file = `${m}.quickuvm.yaml`;
+      const text = await vscode.workspace.openTextDocument(vscode.Uri.joinPath(dir, file)).then(
+        (d) => d.getText(),
+        () => ""
+      );
+      const probes = ops.probeNames(ops.parseQuvm(text));
+      if (probes.length) {
+        void vscode.window.showErrorMessage(
+          vscode.l10n.t(
+            "QuickUVM Architect: {0} has probes ({1}), and quick-uvm refuses a composition whose block has probes. Keep the probes in a separate configuration of the block, and compose one without them.",
+            file,
+            probes.join(", ")
+          )
+        );
+        return;
+      }
+    }
     const creations = [...newConfigs.entries()].filter(([m]) =>
       chosenModules.has(m)
     );
@@ -3636,6 +3659,25 @@ export class Actions {
     }
     const p = check.proposal;
 
+    // a block another bench composes: its own bench takes the probe, and the
+    // composition is refused from then on (quick-uvm 1.10.0) — asked first
+    if (await this.isComposedChild()) {
+      const go = vscode.l10n.t("Create the probe");
+      const answer = await vscode.window.showWarningMessage(
+        vscode.l10n.t("Another bench composes this block, and quick-uvm refuses a composition whose block has probes."),
+        {
+          modal: true,
+          detail: vscode.l10n.t(
+            "The probe works in this block's own bench. To keep both, put the probes in a separate configuration of the block."
+          ),
+        },
+        go
+      );
+      if (answer !== go) {
+        return;
+      }
+    }
+
     // The width: derived from the model when possible. When NOT (all endpoints go
     // through select/concat), we ask for it explicitly — left as default, QuickUVM makes
     // a 1-bit probe and silently TRUNCATES a wide signal.
@@ -3676,25 +3718,20 @@ export class Actions {
       return;
     }
 
-    // Probe kind: observe-only, functional coverage, or real-valued. Coverage =>
-    // `<dut>_probe_monitor` in the env (the packaged anti-bug gate K2 #1 lives in
-    // probe.ts). `real` is SVA-only (no coverage, schema §1.8), so the three are
-    // mutually exclusive; the real option is offered alongside the coverage pick.
-    let coverage = false;
-    let real = false;
-    if (probeCoverageAllowed(this.config.current)) {
-      const NO = vscode.l10n.t("$(eye) Observe only");
-      const YES = vscode.l10n.t("$(graph) Also collect functional coverage");
-      const REAL = vscode.l10n.t("$(pulse) Real-valued (SVA-only, no coverage)");
-      const pick = await vscode.window.showQuickPick([NO, YES, REAL], {
-        title: vscode.l10n.t("Probe: functional coverage"),
-      });
-      if (!pick) {
-        return;
-      }
-      coverage = pick === YES;
-      real = pick === REAL;
+    // Probe kind: observe-only, functional coverage (`<dut>_probe_monitor` in the
+    // env, in every layout since quick-uvm 1.10.0), or real-valued. `real` is
+    // SVA-only (no coverage, schema §1.8), so the three are mutually exclusive.
+    const NO = vscode.l10n.t("$(eye) Observe only");
+    const YES = vscode.l10n.t("$(graph) Also collect functional coverage");
+    const REAL = vscode.l10n.t("$(pulse) Real-valued (SVA-only, no coverage)");
+    const kind = await vscode.window.showQuickPick([NO, YES, REAL], {
+      title: vscode.l10n.t("Probe: functional coverage"),
+    });
+    if (!kind) {
+      return;
     }
+    const coverage = kind === YES;
+    const real = kind === REAL;
 
     // Multi-clock benches: a probe must name the sampling domain (schema §1.8 —
     // this is what lifted the old >1-domain refusal). Single-clock => undefined,
@@ -3720,21 +3757,13 @@ export class Actions {
       this.log.appendLine(
         `[actions] createProbe ${name} -> ${p.path} (${w}b${coverage ? ", coverage" : ""}${real ? ", real" : ""}${clock ? `, @${clock}` : ""})`
       );
-      if (await this.isComposedChild()) {
-        void vscode.window.showWarningMessage(
-          vscode.l10n.t(
-            "QuickUVM Architect: this config is composed as a subenv of another bench. QuickUVM 0.9.2 generates the probe files but never wires them into the subsystem testbench — the probe only works when this block is generated standalone."
-          )
-        );
-      }
     }
   }
 
   /**
-   * Is the active config referenced as `subenvs[].config` by another? Its probes would
-   * be generated, but NOT wired into the subsystem's tb_top (no probe_if
-   * instance, no XMR, no config_db, and not even in the filelist) — a real bug
-   * of quick-uvm 0.9.2, which nevertheless exits with 0: SILENT failure, so we warn.
+   * Is the config referenced as `subenvs[].config` by another? Some rules are
+   * different there: its probes make quick-uvm refuse the composition, its
+   * `num_items` is the one the parent sends, …
    */
   private async isComposedChild(
     uri: vscode.Uri | undefined = this.config.configUri

@@ -409,12 +409,21 @@ export function decosFromFindings(
         const msg = text(
           what === "idle"
             ? `quick-uvm refuses this composition: with auto_virtual_sequences: false, ${names} would have nothing to start (no active boundary agent) — name the top's own virtual sequence on the test, or leave the automatic sequence on`
-            : what === "vseq-name"
-              ? `quick-uvm refuses this composition: the virtual sequence "${names}" is named like another generated file — give it a name of its own`
-              : `quick-uvm refuses this composition: the top's clock is in ${top} and its clocked blocks' in ${blocks} — give the top its clock in ${blocks}`
+            : what === "block-probes"
+              ? `quick-uvm refuses this composition: block "${String(f.params.block)}" has probes (${names}) — compose a configuration of it without them`
+              : what === "vseq-name"
+                ? `quick-uvm refuses this composition: the virtual sequence "${names}" is named like another generated file — give it a name of its own`
+                : `quick-uvm refuses this composition: the top's clock is in ${top} and its clocked blocks' in ${blocks} — give the top its clock in ${blocks}`
         );
         const about = what === "idle" ? { tests: names.split(", ") } : {};
         out.push({ scope: "env", ...about, severity: f.severity, message: msg, fixes: [] });
+        break;
+      }
+      case "probes-composed": {
+        const msg = text(
+          `this block has probes (${String(f.params.probes)}) and another bench composes it — quick-uvm refuses that composition; the block's own bench is not affected`
+        );
+        out.push({ scope: "env", severity: f.severity, message: msg, fixes: [] });
         break;
       }
       case "reset-undriven": {

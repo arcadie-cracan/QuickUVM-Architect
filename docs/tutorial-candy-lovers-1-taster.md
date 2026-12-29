@@ -21,6 +21,7 @@ point at the generated file where the original shows the class.
 | [5. Environment](https://cluelogic.com/2011/07/uvm-tutorial-for-candy-lovers-environment/) | coverage, scoreboard, environment | steps 5, 6 |
 | [6. Tasting](https://cluelogic.com/2011/07/uvm-tutorial-for-candy-lovers-tasting/) | the test, the top, the run | steps 7, 8 |
 | [25. Using a C-Model](https://cluelogic.com/2015/02/uvm-tutorial-for-candy-lovers-using-a-c-model/) | the taste check in C | step 10 |
+| [8. Configurations](https://cluelogic.com/2012/01/uvm-tutorial-for-candy-lovers-configurations/) | a setting that one test changes | step 11, an exercise (the post itself is part 2's) |
 
 Read the original posts for the UVM itself — what a sequencer is, why a monitor
 publishes through an analysis port. This document does not re-explain it. It
@@ -653,6 +654,96 @@ Set the Predictor back to SystemVerilog to return to the listing of step 8.
 
 ---
 
+## 11. Exercise: a setting of your own, changed by one test
+
+*After the original's post 8 — a configuration object carries what a test
+chooses. Part 2 shows the generated ones; here you add a field to one.*
+
+`jelly_bean_taster_test` hands the taster a new bean on every clock. The task: a
+second test in which the taster gets **three idle clocks between two beans**, with
+the same sequence and without a change in how the other tests run.
+
+The number of idle clocks is a property of how this bench drives the DUT, not of a
+bean, so its place is the agent's **configuration object**. The test writes it, the
+driver reads it, and each needs one marked section of a generated file.
+
+First the test. As in step 7, press the **+** of **Tests** and name it
+**`slow_tasting_test`**; leave its **Sequence** row alone, so it starts the default
+sequence, as `jelly_bean_taster_test` does. Then **"Generate testbench"**: the
+sections you filled in step 9 stay as they are.
+
+<!-- listing: slow -->
+```yaml
+tests:
+  - { name: jelly_bean_taster_test }
+  - { name: gift_box_test, sequence: { agent: jb, name: gift_box } }
+  - { name: slow_tasting_test }
+```
+
+Now find these three places in `tb/`, and write one line in each:
+
+1. **`jb_cfg.svh`** — the agent's configuration. Which section is for fields of your
+   own? Declare `idle_cycles` there, with the default that leaves the other tests as
+   they were.
+2. **`jb_driver.svh`** — the driver has a member `cfg`, the same object. Which of its
+   sections runs once per bean, after the bean was on the pins for a clock? Wait
+   there.
+3. **`slow_tasting_test.svh`** — `env_cfg` holds the configuration of each agent
+   (`env_cfg.jb_cfg`). The test has a section before `super.build_phase(phase)` and
+   one after it. In which of them does `env_cfg` exist?
+
+Then run `jelly_bean_taster_test` and `slow_tasting_test`, and compare in their logs
+the time at which each ends and the number of transactions the scoreboard compared.
+
+<details>
+<summary>The three lines, and what the runs show</summary>
+
+`tb/jb_cfg.svh`:
+
+<!-- seam: jb_cfg.svh:config_var_additional -->
+```systemverilog
+  // pragma quickuvm custom config_var_additional begin
+  int unsigned idle_cycles = 0;  // clocks between two beans
+  // pragma quickuvm custom config_var_additional end
+```
+
+`tb/jb_driver.svh`:
+
+<!-- seam: jb_driver.svh:drive_item_additional -->
+```systemverilog
+    // pragma quickuvm custom drive_item_additional begin
+    repeat (cfg.idle_cycles) @vif.cb1;
+    // pragma quickuvm custom drive_item_additional end
+```
+
+`tb/slow_tasting_test.svh`:
+
+<!-- seam: slow_tasting_test.svh:config_additional -->
+```systemverilog
+    // pragma quickuvm custom config_additional begin
+    env_cfg.jb_cfg.idle_cycles = 3;
+    // pragma quickuvm custom config_additional end
+```
+
+- **Why the section after `super.build_phase`**: the base test creates `env_cfg`
+  there. Before it the handle is null, and the assignment would stop the simulation.
+  The environment does not exist yet either — UVM builds a component's children
+  after the component's own `build_phase` — so every component reads the value the
+  test left.
+- **Why only one test is slower**: each simulation runs one test and creates its own
+  configuration, with the default 0. `repeat (0)` waits for nothing.
+- **Why the scoreboard compares about four times as many transactions**, although
+  the sequence sends the same hundred beans: the generated monitor takes a
+  transaction on every clock, and a bean now stays on the pins for four. The taster
+  tastes it four times, and so does the prediction.
+- **Why the driver is told and not the sequence**: the sequence says *what* is sent.
+  Any sequence of the library runs at the pace the test chose — try giving
+  `slow_tasting_test` the sequence `jb.gift_box`.
+
+</details>
+
+---
+
 ## Checklist
 
 - [ ] The taster opened from the hierarchy and set as DUT (no YAML typed).
@@ -663,5 +754,6 @@ Set the Predictor back to SystemVerilog to return to the listing of step 8.
 - [ ] A coverage model with four coverpoints and their cross.
 - [ ] A second test that runs the nested sequence.
 - [ ] `quick-uvm generate` clean; the files of step 8 in `tb/`.
+- [ ] The exercise: one field, read by the driver, changed by one test.
 
 Next: [part 2 — two tasters, a virtual sequence](tutorial-candy-lovers-2-subsystem.md).

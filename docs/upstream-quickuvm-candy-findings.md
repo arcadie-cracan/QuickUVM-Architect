@@ -164,7 +164,7 @@ sends stimulus only — the other agents are not driven by that test.
 Released 22 Dec 2026 (QuickUVM#156, #157), after the series was simulated on
 the candidate (`docs/tutorial-candy-lovers.md`, "What was simulated").
 Architect's minimum was 1.8.0 from the same day (decision D33; 1.9.0 since
-23 Dec 2026, D34; `docs/06-plan-mvp.md`).
+23 Dec 2026, D34; 1.10.0 since 29 Dec 2026, D38; `docs/06-plan-mvp.md`).
 
 - **#134** — fixed with comments, not code: the timing of a read is the
   protocol's, so the generator writes none. The `drive_item_additional`
