@@ -2405,7 +2405,7 @@ designs — do not reintroduce the name collision.
   ("What was simulated": Xcelium 25.09, 29 Nov 2026 on quick-uvm 1.3.0 and
   again 1 Dec 2026 on the quick-uvm 1.5.0 candidate, 20 Dec 2026 on the
   1.6.0 candidate, 22 Dec 2026 on the 1.7.0 and on the 1.8.0
-  candidate, 23 Dec 2026 on the 1.9.0 and 29 Dec 2026 on the 1.10.0 candidate, nine runs, all passing; no QuickUVM release before it runs again on the candidate) —
+  candidate, 23 Dec 2026 on the 1.9.0 and 29 Dec 2026 on the 1.10.0 candidate, nine runs, all passing, and the exercise of part 1 on 1.10.0, three more; no QuickUVM release before it runs again on the candidate) —
   a record, not a gate: after changing a fold, a fragment or a fixture, build
   the folders again, and if they differ from what was run, the record is
   stale until someone runs them. What only the simulator showed: a constraint

@@ -732,13 +732,17 @@ the time at which each ends and the number of transactions the scoreboard compar
   test left.
 - **Why only one test is slower**: each simulation runs one test and creates its own
   configuration, with the default 0. `repeat (0)` waits for nothing.
-- **Why the scoreboard compares about four times as many transactions**, although
+- **What the two logs say** (Xcelium 25.09): `jelly_bean_taster_test` ends at 1065 ns
+  with 101 transactions compared, as before the exercise; `slow_tasting_test` ends at
+  4065 ns with 401.
+- **Why the scoreboard compares four times as many transactions**, although
   the sequence sends the same hundred beans: the generated monitor takes a
   transaction on every clock, and a bean now stays on the pins for four. The taster
   tastes it four times, and so does the prediction.
 - **Why the driver is told and not the sequence**: the sequence says *what* is sent.
   Any sequence of the library runs at the pace the test chose — try giving
-  `slow_tasting_test` the sequence `jb.gift_box`.
+  `slow_tasting_test` the sequence `jb.gift_box`: its twelve beans give 49
+  transactions, where `gift_box_test` has 13.
 
 </details>
 
