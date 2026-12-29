@@ -2837,7 +2837,9 @@ designs — do not reintroduce the name collision.
   there. **quick-uvm is not on PyPI**: no text may say `pip install quick-uvm` (whoever
   registers the name would be installed); the one command is `PIP_SPEC`
   (`src/requirements.ts`, `test:requirements`), behind the "Install" button of
-  `src/install.ts`. **pyslang 11 and 12** are both supported: slang 12 declares a net
+  `src/install.ts`. It takes `INSTALL_GENERATOR` (1.12.0, D39), not the minimum
+  (`MIN_GENERATOR`): raise it, and the README's command, once `test:e2e` passes on a
+  newer release. **pyslang 11 and 12** are both supported: slang 12 declares a net
   for `input logic clk`, so a kind test on a symbol names both kinds. The first steps
   of the README were walked in a VS Code with nothing installed — do it again after
   changing them.

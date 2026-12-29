@@ -1,16 +1,19 @@
 // The Python packages the extension runs, and how a missing one is recognized and
 // installed. Pure (`test:requirements`): the host part is `install.ts`.
 
-import { MIN_GENERATOR } from "./quickuvm";
-
 export type Tool = "pyslang" | "quick-uvm";
+
+/** The quick-uvm that is installed for a user who has none: the newest release the
+ *  end-to-end tests pass on. Not the oldest that is accepted (`MIN_GENERATOR`): a
+ *  new user should not start with defects a later release has fixed. */
+export const INSTALL_GENERATOR = "1.12.0";
 
 /** what pip is asked to install. quick-uvm is NOT on PyPI: its bare name there is
  *  nobody's, so it must never be written after `pip install` — whoever registers it
  *  would be installed. The archive of the release tag needs no git. */
 export const PIP_SPEC: Record<Tool, string> = {
   pyslang: "pyslang>=11.0,<13", // the same as backend/requirements.txt
-  "quick-uvm": `https://github.com/arcadie-cracan/QuickUVM/archive/refs/tags/v${MIN_GENERATOR}.zip`,
+  "quick-uvm": `https://github.com/arcadie-cracan/QuickUVM/archive/refs/tags/v${INSTALL_GENERATOR}.zip`,
 };
 
 export function pipArgs(tool: Tool): string[] {
