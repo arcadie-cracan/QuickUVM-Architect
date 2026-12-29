@@ -33,10 +33,10 @@ runs it for you.
 
   ```
   python -m pip install "pyslang>=11.0,<13"
-  python -m pip install "https://github.com/arcadie-cracan/QuickUVM/archive/refs/tags/v1.9.0.zip"
+  python -m pip install "https://github.com/arcadie-cracan/QuickUVM/archive/refs/tags/v1.10.0.zip"
   ```
 
-  `pyslang` reads the SystemVerilog sources. `quick-uvm` **1.9.0 or newer** generates
+  `pyslang` reads the SystemVerilog sources. `quick-uvm` **1.10.0 or newer** generates
   the testbench; the design views work without it. It is not on PyPI, so install it from
   its release, as above. If one of them is missing, the extension says so and offers to
   install it.

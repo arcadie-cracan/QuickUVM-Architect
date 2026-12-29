@@ -28,6 +28,11 @@ out (D29), and the `constraint-semicolon` and `sb-source-not-first` findings
 with their repairs (D31). Where a step checks that one of them is gone, it says
 so.
 
+**The minimum is quick-uvm 1.10.0 since 29 Dec 2026** (D38), after this walk.
+Where a step reads the version (`pip show`, the Output line, the texts of D5),
+expect 1.10.0 in place of 1.9.0; 1.9.0 is now one of the older generators D5 is
+about. "Create probe" on a block another bench composes asks first.
+
 **Walked in a real window, 24–26 Dec 2026.** A script drove VS Code (the server
 build, in a browser, with real mouse and key events) through the steps of
 A2.7 to part D on copies of the example projects, with quick-uvm 1.9.0, and

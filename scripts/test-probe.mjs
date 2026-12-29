@@ -21,8 +21,7 @@ await esbuild.build({
   platform: "node",
   logLevel: "silent",
 });
-const { proposeProbe, netWidth, probePath, resolveDutInstance, probeName, reservedNames,
-  probeCoverageAllowed } = await import(pathToFileURL(outFile));
+const { proposeProbe, netWidth, probePath, resolveDutInstance, probeName, reservedNames } = await import(pathToFileURL(outFile));
 
 const model = JSON.parse(readFileSync("examples/model.json", "utf8"));
 
@@ -155,14 +154,6 @@ test("proposeProbe: REFUSES a DUT port already mapped to an agent (redundant)", 
 
 test("proposeProbe: nonexistent net -> explicit refusal, no exception", () => {
   assert.match(proposeProbe(model, SOC, "demo_top.u_soc", "nope").reason, /does not exist/i);
-});
-
-test("probeCoverageAllowed: NOT on the packaged layout (K2 bug #1 from 0.9.2)", () => {
-  // with `layout: packaged`, env_pkg does not include probe_monitor -> does not compile;
-  // the gate must refuse ONLY packaged, not the other layouts too
-  assert.equal(probeCoverageAllowed({ ...SOC, layout: "packaged" }), false);
-  assert.equal(probeCoverageAllowed(SOC), true);
-  assert.equal(probeCoverageAllowed({ ...SOC, layout: "flat" }), true);
 });
 
 console.log(`\ntest-probe: ${passed} tests passed.`);

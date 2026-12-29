@@ -6,6 +6,11 @@
   around the environment, with the sequence it starts and the agents that get stimulus.
 - Inside the Env, Properties is about the Env and lists its components; the tests,
   clocks and resets are at the testbench level.
+- quick-uvm 1.10.0 or newer is needed. "Create probe" offers functional coverage on a
+  packaged bench too; a block with probes that another bench composes is reported on both
+  files (quick-uvm refuses that composition), and asked about before the probe is written.
+- The first Candy Lovers tutorial ends with an exercise: a setting of your own in the
+  agent's configuration, read by the driver and changed by one test.
 
 ## 0.1.0 — first release
 

@@ -11,6 +11,8 @@ import type { ProjectModel } from "./model";
 import { coveredAgent } from "./coverage";
 import {
   boundaryResetPortClashes,
+  probedBlocks,
+  probeNames,
   compositionClockUnitMismatch,
   compositionIdleTests,
   compositionVseqNameClashes,
@@ -113,10 +115,17 @@ export type FindingKind =
    *  names are the tests), `vseq-name` (a declared virtual sequence named like
    *  another generated file; the names are the virtual sequences, blocks
    *  included through `opts.blocks`) or `clock-unit` (the top's `clock:` unit is
-   *  not its clocked blocks'; names: `top`, `blocks`). The mutations refuse to
+   *  not its clocked blocks'; names: `top`, `blocks`), `block-probes` (a
+   *  composed block's configuration has probes; names: the probes, `block`:
+   *  the subenv — `probedBlocks`, 1.10.0). The mutations refuse to
    *  WRITE the first two (`compGuarded`); this reports them where a removal,
    *  a passivation or a hand edit put them (review of #91). No repair. */
   | "composition-refused"
+  /** this block has probes and another bench composes it (`opts.composedChild`)
+   *  — {probes}: quick-uvm 1.10.0 refuses that composition. A warning: the
+   *  block's own bench generates. On `probes:`. No repair: probe it from a
+   *  configuration of its own, or do not compose it. */
+  | "probes-composed"
   /** `replicas` > 1 / `instances` where the env is packaged — {agent, where}:
    *  `packaged` (this bench's `layout: packaged`) or `composed` (a parent bench
    *  composes this block: every composed block is an env package, whatever its
@@ -624,6 +633,28 @@ export function checkConfig(
           spanOf(ydoc.getIn(["agents", c.index, "name"], true)),
         severity: "error",
         params: { what: "reset-port", names: c.agent, port: c.port, block: c.block ?? "" },
+      });
+    }
+  }
+  // probes and a composition (quick-uvm 1.10.0), said on both files
+  if (!usesMerge) {
+    for (const b of probedBlocks(cfg, opts.blocks)) {
+      findings.push({
+        kind: "composition-refused",
+        span:
+          spanOf(ydoc.getIn(["subenvs", b.index, "config"], true)) ??
+          spanOf(ydoc.getIn(["subenvs", b.index], true)),
+        severity: "error",
+        params: { what: "block-probes", names: b.probes.join(", "), block: b.block },
+      });
+    }
+    const probes = opts.composedChild ? probeNames(cfg) : [];
+    if (probes.length) {
+      findings.push({
+        kind: "probes-composed",
+        span: spanOf(ydoc.getIn(["probes"], true)),
+        severity: "warning",
+        params: { probes: probes.join(", ") },
       });
     }
   }

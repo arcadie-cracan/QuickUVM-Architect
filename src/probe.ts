@@ -7,6 +7,7 @@
 // The constraints below are NOT invented — they are probed empirically on
 // quick-uvm 0.9.2 (`quick_uvm/models.py` ProbeConfig + validate_probes):
 //   - `probes` + `subenvs` => hard error (H1: they don't work on a subsystem bench);
+//     since 1.10.0 a composed BLOCK with probes is refused too (`probedBlocks`);
 //   - the probe name collides in the tb_top/config-DB namespace with the names
 //     of the agent interfaces and ports, with the clock and with the reset;
 //   - `path` is glued VERBATIM after `dut_inst.` in tb_top, so it is relative to
@@ -161,16 +162,6 @@ export function reservedNames(config: QuvmConfig): string[] {
     out.add(config.dut.reset);
   }
   return [...out];
-}
-
-/**
- * Can functional coverage be OFFERED on a probe of this config? A real BUG in
- * quick-uvm 0.9.2: with `layout: packaged`, env_pkg does NOT include probe_monitor
- * (the type stays unknown, the testbench does not compile) — so on packaged
- * configs coverage is not offered at all (K2 pitfall #1, CLAUDE.md).
- */
-export function probeCoverageAllowed(config: QuvmConfig): boolean {
-  return (config as { layout?: unknown }).layout !== "packaged";
 }
 
 /** The DUT ports already mapped to an agent (a probe on them is redundant). */

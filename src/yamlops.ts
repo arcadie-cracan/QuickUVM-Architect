@@ -57,6 +57,8 @@ export {
   constrainsLine,
   latencyWithoutMonitor,
   portRefusals,
+  probedBlocks,
+  probeNames,
   vseqForbids,
   LATENCY_NEEDS_MONITOR,
   dutClockPorts,
@@ -4925,9 +4927,9 @@ export function topConfigPaths(
 
 /**
  * Is the config at `activePath` COMPOSED as a subenv of another bench in the set?
- * K2 pitfall #2 (CLAUDE.md): a composed leaf-block's probes are generated but
- * NOT wired into the subsystem's tb_top (exit 0, silently broken) — the host
- * warns based on this predicate.
+ * Some rules of quick-uvm are different for a composed block: its probes make
+ * the composition refused (`probes-composed`), its `num_items` is the one the
+ * parent sends, its env is always a package.
  */
 export function isComposedChild(
   files: { path: string; text: string }[],
