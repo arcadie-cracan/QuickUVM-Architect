@@ -4762,6 +4762,28 @@ test("review: the width next to a `type:` is said, not left out", () => {
   assert.deepEqual(port(type(t, "b", "logic [7:0]"), "b"), { name: "b", type: "logic [7:0]", width: 8 });
   assert.deepEqual(port(type(t, "b", "bit signed [3:0][1:0]"), "b").width, 8);
   assert.equal(port(type(t, "x", "byte")).width, 8, "a written width stays");
+  assert.equal(port(type(t, "x", "int")).width, 8, "a wider name holds the lines");
+  // a type that contradicts the written width: the design decides, else it is refused
+  assert.throws(() => type(t, "x", "logic"), /`logic` is 1 bit and the port's width is 8 — write a type of 8 bits, for example `logic \[7:0\]`/);
+  assert.throws(() => type(t, "x", "logic [3:0]"), /is 4 bits and the port's width is 8/);
+  assert.throws(() => type(t, "x", "logic [15:0]"), /is 16 bits/);
+  const rtl = (text, v, rtlWidth) => port(ops.setAgentPortField(text, "a", "x", "type", v, { rtlWidth })).width;
+  assert.equal(rtl(t, "logic [3:0]", 4), 4);
+  assert.throws(() => rtl(t, "logic [3:0]", 8), /is 4 bits/);
+  assert.equal(rtl(t, "logic [7:0]", 8), 8);
+  assert.equal(port(type(type(t, "x", "byte"), "x", "logic [15:0]")).width, 16, "the width was the old type's");
+  assert.equal(port(type(type(t, "x", "logic [7:0]"), "x", "logic")).width, 1);
+  const typed = type(t, "x", "logic [7:0]");
+  assert.throws(() => ops.setAgentPortWidth(typed, "a", "x", 4), /its type `logic \[7:0\]` is 8 bits, so the width cannot be 4/);
+  assert.throws(() => ops.setAgentPortWidth(type(t, "x", "byte"), "a", "x", 9), /8 bits/);
+  assert.equal(port(ops.setAgentPortWidth(type(t, "x", "byte"), "a", "x", 4)).width, 4);
+  // a file that has it is repaired from either side, and its other keys are edited
+  const clash = typed.replace("width: 8", "width: 4");
+  assert.notEqual(clash, typed);
+  assert.equal(port(ops.setAgentPortWidth(clash, "a", "x", 8)).width, 8);
+  assert.equal(port(type(clash, "x", "logic [3:0]")).width, 4);
+  assert.deepEqual(port(type(clash, "x", "")), { name: "x", width: 4 });
+  assert.doesNotThrow(() => ops.setAgentPortField(clash, "a", "x", "randomize", false));
   assert.deepEqual(port(type(t, "b", "my_pkg::op_t"), "b"), { name: "b", type: "my_pkg::op_t" }, "a package's type has no size here");
   // 1 is a width to write there, and to keep
   const byHand = type(t, "b", "int").replace(", width: 1", "").replace("width: 1, ", "");
@@ -4798,10 +4820,37 @@ test("review: an enumeration's value is not named like a generated class", () =>
   for (const name of ["a_if", "a_pkg", "b_if", "A_DRIVER", "x_e"]) {
     assert.doesNotThrow(() => en(name), name);
   }
+  // the environment's classes, as this bench has them
+  const flat = ["env_cfg", "base_test", "base_vseq", "virtual_sequencer", "vseq", "scoreboard", "predictor", "comparator"].map((s) => `soc_top_${s}`);
+  for (const name of flat) {
+    assert.throws(() => en(name), /a class or a type/, name);
+  }
+  const more = ops.addVirtualSequence(ops.addScoreboard(ops.addScoreboard(t, { name: "s1", source: "a" }), { name: "s2", source: "b" }), { name: "both", mode: "sequential", steps: ["a", "b"].map((agent) => ({ agent, sequence: `${agent}_seq` })) });
+  for (const name of ["both", "soc_top_s1_scoreboard", "soc_top_s2_predictor", "soc_top_virtual_sequencer"]) {
+    assert.throws(() => en(name, more), /a class or a type/, name);
+  }
+  for (const name of ["soc_top_vseq", "soc_top_scoreboard"]) {
+    assert.doesNotThrow(() => en(name, more), `${name}: not generated there`);
+  }
+  // a package per agent: what the environment names of agent b there
+  const split = ops.addCoverage(ops.setBenchField(more, "layout", "packaged"), "b");
+  for (const name of ["b_cov", "b_seq_item", "b_seq"]) {
+    assert.throws(() => en(name, split), /a class or a type/, name);
+  }
+  for (const name of ["both", "soc_top_s1_scoreboard", "b_driver"]) {
+    assert.doesNotThrow(() => en(name, split), name);
+  }
   // a package per agent: only the agent's own
   const packaged = ops.setBenchField(t, "layout", "packaged");
   for (const text of [[packaged], [t, { composedChild: true }]]) {
     assert.throws(() => en("a_driver", ...text), /a class or a type/);
+    // … and the classes the environment and the tests name, which import every agent's
+    for (const name of ["b_cfg", "b_agent", "b_sequencer", "b_seq", "soc_top_env", "soc_top_env_cfg"]) {
+      assert.throws(() => en(name, ...text), /a class or a type/, name);
+    }
+    for (const name of ["b_monitor", "b_cov", "soc_top_base_test", "soc_top_scoreboard", "soc_top_virtual_sequencer"]) {
+      assert.doesNotThrow(() => en(name, ...text), name);
+    }
     assert.doesNotThrow(() => en("b_driver", ...text));
     assert.doesNotThrow(() => en("s_test", ...text));
   }
@@ -4872,7 +4921,17 @@ test("review: the gestures do not leave the DUT without a clock or a reset", () 
   // a period of one unit has no half
   const period = (t, v, o) => ops.setClockDomainField(t, "ck", "period", v, o);
   assert.throws(() => period(two, 1), /a period of 1 ns has no half.*1000 ps/);
-  assert.doesNotThrow(() => period(two, 1, { composedChild: true }));
+  assert.throws(() => period(two, 1, { composedChild: true }), /no half.*and the other clocks of the composition in ps too/);
+  const comb = two.replace("dut:\n", "dut:\n  combinational: true\n");
+  assert.notEqual(comb, two);
+  assert.doesNotThrow(() => period(comb, 1, { composedChild: true }), "a combinational block generates no clock there");
+  // a clock that has it already is renamed, moved, and joined by another
+  const half = two.replace(/^clock:.*\n(?: .*\n)*/m, "") + "clock: [ { name: ck, period: 1 }, { name: b, period: 4 } ]\n";
+  assert.doesNotThrow(() => ops.setClockDomainField(half, "ck", "name", "sys"));
+  assert.throws(() => ops.setClockDomainField(half, "b", "period", 1), /clock "b": a period of 1 ns has no half/);
+  assert.doesNotThrow(() => ops.removeClockDomain(half.replace("period: 1 }, { name: b, period: 4", "period: 4 }, { name: b, period: 1"), "ck"));
+  const one = half.replace("[ { name: ck, period: 1 }, { name: b, period: 4 } ]", "{ period: 1 }");
+  assert.deepEqual(ops.parseQuvm(ops.addClockDomain(one, "b")).clock.map((c) => [c.name, c.period]), [["ck", 1], ["b", undefined]]);
   assert.doesNotThrow(() => period(two, 2));
   const ps = ops.setClockDomainField(period(two, 1000), "ck", "unit", "ps");
   assert.equal(ops.parseQuvm(ps).clock.unit, "ps");

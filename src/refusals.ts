@@ -8,6 +8,7 @@
 import { SV_KEYWORDS } from "./heuristics";
 import {
   dutClockPorts,
+  idleResetPort,
   isComposition,
   mappings,
   portWidth,
@@ -19,7 +20,7 @@ import {
   type QuvmPort,
   type QuvmScoreboard,
 } from "./quickuvm";
-import { no, yes } from "./sequences";
+import { no, sequencesOf, yes } from "./sequences";
 
 const isText = (v: unknown): v is string => typeof v === "string" && v !== "";
 
@@ -259,6 +260,95 @@ export function enumProblem(port: Pick<QuvmPort, "width" | "type"> & { enum?: un
   return null;
 }
 
+/**
+ * The names a value of this port's enumeration cannot have: the typedef puts it into
+ * the package of the port's agent, next to that agent's classes — and
+ *  - in the flat layout next to EVERY class of the bench, which is one package;
+ *  - with a package per agent (`layout: packaged`, a composed block) next to the
+ *    classes the environment's and the tests' packages NAME: they import all the
+ *    agents' packages, and the name is ambiguous there. A class they do not name
+ *    (another agent's driver) is no clash.
+ * Each name was generated and elaborated with quick-uvm 1.12.0 and the release after
+ * it, which refuses them (`_check_bench_handles`, `_check_imported_names`).
+ */
+export function enumTakenNames(
+  config: QuvmConfig,
+  agent: string,
+  port: string,
+  composedChild = false
+): Set<string> {
+  const taken = new Set<string>();
+  const add = (...names: unknown[]): void => names.forEach((n) => isText(n) && taken.add(n));
+  const agents = mappings<QuvmAgent>(config.agents).filter((a) => isText(a.name));
+  const classesOf = (a: QuvmAgent | undefined): void => {
+    if (a && a.from_vip === undefined) {
+      add(...["cfg", "driver", "monitor", "sequencer", "agent", "cov", "seq"].map((s) => `${a.name}_${s}`));
+      add(a.sequence_item, ...sequencesOf(a).map((s) => s.name));
+    }
+  };
+  classesOf(agents.find((a) => a.name === agent));
+  add(`${port}_e`);
+
+  const dut = isText(config.dut?.name) ? config.dut.name : "";
+  const boards = mappings<QuvmScoreboard>(config.analysis?.scoreboards);
+  const vseqs = mappings<{ name?: unknown; body?: unknown }>(config.virtual_sequences);
+  const tests = mappings<{ name?: unknown; vseq?: unknown; sequence?: unknown }>(config.tests);
+  const sends = agents.filter((a) => !no(a.active) && (a.mode !== "responder" || yes(a.proactive)));
+  const auto = !vseqs.length && !no(config.auto_virtual_sequences) && sends.length > 1;
+  const coordinated = vseqs.length > 0 || auto;
+
+  if (!composedChild && config.layout !== "packaged") {
+    agents.forEach(classesOf);
+    add(...(config.tests === undefined ? ["test1"] : tests.map((t) => t.name)), ...vseqs.map((v) => v.name));
+    add(...["env", "env_cfg", "base_test"].map((s) => `${dut}_${s}`));
+    if (coordinated) {
+      add(`${dut}_virtual_sequencer`, `${dut}_base_vseq`, auto ? `${dut}_vseq` : null);
+    }
+    // each of several scoreboards, and each replica, has a set of its own
+    const several = agents.some((a) => (a.replicas ?? 1) > 1 || (a as { instances?: unknown }).instances !== undefined);
+    const sets = boards.length > 1 ? boards.map((sb) => `${dut}_${sb.name ?? ""}`) : several ? [] : [dut];
+    sets.forEach((s) => add(`${s}_scoreboard`, `${s}_predictor`, `${s}_comparator`));
+    return taken;
+  }
+  add(`${dut}_env`, `${dut}_env_cfg`);
+  const primary = isText(agents[0]?.name) ? [agents[0].name] : [];
+  const declared = config.analysis !== undefined && config.analysis !== null;
+  const covered = declared && Array.isArray(config.analysis?.coverage)
+    ? (config.analysis.coverage as unknown[]).map((c) => (isText(c) ? c : (c as { agent?: unknown } | null)?.agent))
+    : declared ? [] : primary;
+  const compared: unknown[] = boards.length ? boards.flatMap((sb) => [sb.source, sb.monitor]) : primary;
+  const rm = config.register_model as { bus_agent?: unknown; block?: unknown; frontdoor?: unknown } | null | undefined;
+  if (rm && typeof rm === "object") {
+    compared.push(rm.bus_agent);
+    add(rm.block, rm.frontdoor);
+  }
+  for (const a of agents) {
+    add(`${a.name}_agent`, `${a.name}_cfg`);
+    if (!no(a.active) && (coordinated || composedChild)) {
+      add(`${a.name}_sequencer`);
+    }
+    if (covered.includes(a.name)) {
+      add(`${a.name}_cov`);
+    }
+    if (compared.includes(a.name)) {
+      add(a.sequence_item);
+    }
+  }
+  if (auto || composedChild) {
+    sends.forEach((a) => add(`${a.name}_seq`));
+  }
+  for (const v of vseqs) {
+    mappings<{ sequence?: unknown }>(v.body).forEach((s) => add(s.sequence));
+  }
+  if (!composedChild) {
+    for (const t of tests) {
+      const own = (t.sequence as { name?: unknown } | null | undefined)?.name;
+      add(t.vseq ?? own ?? (auto ? `${dut}_vseq` : sends[0] ? `${sends[0].name}_seq` : null));
+    }
+  }
+  return taken;
+}
+
 export function enumWhy(p: EnumProblem): string {
   return p.why === "width"
     ? `${p.label}=${p.value} does not fit ${p.bits} bit${p.bits === 1 ? "" : "s"} (0..${2 ** p.bits - 1})`
@@ -357,6 +447,46 @@ export function blocksWithoutAgent(
     const none = agents === undefined || agents === null || (Array.isArray(agents) && agents.length === 0);
     return none ? [{ index, block: String(s.name), file: isText(s.config) ? s.config : "" }] : [];
   });
+}
+
+/** a composed block whose DUT is never reset: its reset is a port of an agent
+ *  that does not drive it, and no connection feeds the port */
+export interface IdleBlockReset {
+  index: number;
+  block: string;
+  agent: string;
+  port: string;
+  why: "passive" | "output";
+}
+
+/**
+ * `idleResetPort` asked of the blocks of a composition: there another block may
+ * drive the port, and only a `connections:` entry to it says so. quick-uvm 1.12.0
+ * generates the rest, the release after it refuses it. "Wire connections" makes
+ * agents passive, so it asks this of its result. A block that was not read, or is
+ * a composition itself, says nothing.
+ */
+export function idleBlockResets(
+  config: Pick<QuvmConfig, "subenvs" | "connections"> | null | undefined,
+  blocks: Record<string, QuvmConfig | null | undefined> | null | undefined
+): IdleBlockReset[] {
+  const fed = new Set(
+    mappings<{ to?: unknown; dst?: unknown }>(config?.connections).map((c) => String(c.to ?? c.dst ?? ""))
+  );
+  const subenvs: unknown = config?.subenvs;
+  return (Array.isArray(subenvs) ? (subenvs as ({ name?: unknown } | null)[]) : []).flatMap((s, index) => {
+    const block = s && isText(s.name) ? s.name : "";
+    const idle = block ? idleResetPort(blocks?.[block]) : null;
+    return idle && !(idle.why === "passive" && fed.has(`${block}.${idle.port}`))
+      ? [{ index, block, agent: idle.agent, port: idle.port, why: idle.why }]
+      : [];
+  });
+}
+
+export function idleBlockResetWhy(p: IdleBlockReset): string {
+  return p.why === "passive"
+    ? `the DUT of block "${p.block}" is never reset: its reset "${p.port}" is a port of agent "${p.agent}", which is passive, and no connection feeds it — remove the port from the agent in the block's configuration (the testbench top then generates the reset, unless \`external: false\` is written there), or connect ${p.block}.${p.port}`
+    : `the DUT of block "${p.block}" is never reset: agent "${p.agent}" has its reset "${p.port}" under \`outputs\`, the pins the bench only samples — remove the port from the agent in the block's configuration (the testbench top then generates the reset), or move it to \`inputs\``;
 }
 
 // ------------------------------------------------------------- constraints

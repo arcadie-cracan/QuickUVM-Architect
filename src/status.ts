@@ -7,7 +7,7 @@
 import type { Finding } from "./configcheck";
 import { coverpointWhy, type CoverpointProblem } from "./coverage";
 import { clockHalfWhy, idleResetWhy } from "./quickuvm";
-import { BUS_AGENT_WHY, dutClockWhy, enumWhy, PASSIVE_RESPONDER, scoreboardPortWhy } from "./refusals";
+import { BUS_AGENT_WHY, dutClockWhy, enumWhy, idleBlockResetWhy, PASSIVE_RESPONDER, scoreboardPortWhy } from "./refusals";
 import type { BusAgentWhy, DutClockProblem, EnumProblem, ScoreboardPortProblem } from "./refusals";
 import type { StatusDeco, StatusFix, StatusSeverity } from "./protocol";
 
@@ -58,7 +58,8 @@ export function decosFromFindings(
       case "width-mismatch": {
         const msg = text(`port "${port}": width ${String(f.params.declared)} in YAML, ${String(f.params.expected)} in the design`);
         // docs/08 R3 — the repair the YAML quick-fix offers, reachable from the diagram
-        const fixes: StatusFix[] = [
+        // (none where the port's own `type:` has another size: the type is corrected first)
+        const fixes: StatusFix[] = f.params.type ? [] : [
           {
             label: `Set width of "${port}" to ${String(f.params.expected)}`,
             action: "editAgentPort",
@@ -193,7 +194,7 @@ export function decosFromFindings(
         break;
       }
       case "clock-period": {
-        const p = { unit: String(f.params.unit), finer: f.params.finer ? String(f.params.finer) : null };
+        const p = { unit: String(f.params.unit), finer: f.params.finer ? String(f.params.finer) : null, shared: Boolean(f.params.shared) };
         out.push({
           scope: "env",
           severity: f.severity,
@@ -243,6 +244,14 @@ export function decosFromFindings(
         ];
         out.push({ scope: "port", port, severity: f.severity, message: msg, fixes });
         out.push({ scope: "env", severity: f.severity, message: msg, fixes });
+        break;
+      }
+      case "type-width": {
+        const msg = text(
+          `port "${port}": its type \`${String(f.params.type)}\` is ${String(f.params.bits)} bit(s) and its width is ${String(f.params.width)} — correct one of them (quick-uvm 1.12.0 loses bits between the pins and the field, later releases refuse it)`
+        );
+        out.push({ scope: "port", port, severity: f.severity, message: msg, fixes: [] });
+        out.push({ scope: "agent", agent, severity: f.severity, message: msg, fixes: [] });
         break;
       }
       case "port-direction": {
@@ -530,13 +539,15 @@ export function decosFromFindings(
               ? `quick-uvm refuses this composition: block "${String(f.params.block)}" has probes (${names}) — compose a configuration of it without them`
               : what === "block-no-agent"
                 ? `block "${String(f.params.block)}" has no agent yet, and quick-uvm refuses the composition: open ${names || "its configuration"} and add one`
+              : what === "block-reset" || what === "block-reset-output"
+                ? idleBlockResetWhy({ index: 0, block: String(f.params.block), agent: names, port, why: what === "block-reset" ? "passive" : "output" })
               : what === "reset-port"
                 ? `quick-uvm refuses this composition: the boundary agent "${names}" has a port named "${port}", the reset its interface takes as an input — rename or remove the port`
               : what === "vseq-name"
                 ? `quick-uvm refuses this composition: the virtual sequence "${names}" is named like another generated file — give it a name of its own`
                 : `quick-uvm refuses this composition: the top's clock is in ${top} and its clocked blocks' in ${blocks} — give the top its clock in ${blocks}`
         );
-        if (what === "block-probes" || what === "block-no-agent") {
+        if (what.startsWith("block-")) {
           out.push({ scope: "subenv", name: String(f.params.block), severity: f.severity, message: msg, fixes: [] });
           break;
         }

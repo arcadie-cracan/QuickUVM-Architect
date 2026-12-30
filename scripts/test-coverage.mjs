@@ -119,12 +119,12 @@ test("coverpointProblem: automatic bins only for one bit and an enumeration; a v
 });
 
 test("binsAdvised: a built-in type with no written width asks for a bin, and is no problem", () => {
-  const agent = { name: "a", ports: { inputs: [{ name: "t", type: "byte" }, { name: "w", type: "byte", width: 8 }, { name: "u", type: "p::t" }, { name: "b" }] } };
+  const agent = { name: "a", ports: { inputs: [{ name: "t", type: "byte" }, { name: "w", type: "byte", width: 8 }, { name: "u", type: "p::t" }, { name: "b" }, { name: "l", type: "logic" }] } };
   assert.equal(cov.binsAdvised(agent, { field: "t" }), true);
   assert.equal(cov.coverpointProblem(agent, { field: "t" }), null);
   assert.equal(cov.binProblem(agent, "t", { value: 300 }), null);
   assert.equal(cov.binsAdvised(agent, { field: "t", bins: [{ name: "z", value: 0 }] }), false);
-  for (const field of ["w", "u", "b", "nobody"]) {
+  for (const field of ["w", "u", "b", "l", "nobody"]) {
     assert.equal(cov.binsAdvised(agent, { field }), false, field);
   }
   assert.equal(cov.coverpointProblem(agent, { field: "w" }).why, "needs-bins");

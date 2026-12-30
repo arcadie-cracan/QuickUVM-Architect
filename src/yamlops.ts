@@ -28,6 +28,7 @@ import {
   dutClockProblem,
   dutClockWhy,
   enumProblem,
+  enumTakenNames,
   enumWhy,
   PASSIVE_RESPONDER,
   scoreboardPortProblem,
@@ -59,6 +60,8 @@ import {
   mappings,
   regressRuns,
   builtinType,
+  typeWidthClash,
+  widthDisputed,
   clockHalfWhy,
   clocksWithoutHalf,
   portRefusals,
@@ -931,8 +934,8 @@ function netsGuarded(before: string, after: string, opts: { composedChild?: bool
   const problems = (text: string): Map<string, string> => {
     const cfg = configOf(parse(text));
     const out = new Map<string, string>();
-    const idle = opts.composedChild ? null : idleResetPort(cfg);
-    if (idle) {
+    const idle = idleResetPort(cfg);
+    if (idle && !(opts.composedChild && idle.why === "passive")) {
       out.set(`idle ${idle.agent} ${idle.port}`, idleResetWhy(idle));
     }
     for (const p of portRefusals(cfg)) {
@@ -948,9 +951,6 @@ function netsGuarded(before: string, after: string, opts: { composedChild?: bool
         );
       }
     }
-    for (const c of opts.composedChild ? [] : clocksWithoutHalf(cfg)) {
-      out.set(`half ${c.name}`, `clock "${c.name}": ${clockHalfWhy(c)}`);
-    }
     return out;
   };
   const now = problems(after);
@@ -960,6 +960,15 @@ function netsGuarded(before: string, after: string, opts: { composedChild?: bool
       if (!was.has(key)) {
         throw new Error(why);
       }
+    }
+  }
+  // the same clock under another name, or in another place of the list, is not new
+  const halves = clocksWithoutHalf(configOf(parse(after)), opts);
+  if (halves.length) {
+    const had = clocksWithoutHalf(configOf(parse(before)), opts);
+    const fresh = halves.find((c) => !had.some((h) => h.index === c.index || h.name === c.name));
+    if (fresh) {
+      throw new Error(`clock "${fresh.name}": ${clockHalfWhy(fresh)}`);
     }
   }
   return after;
@@ -3754,11 +3763,7 @@ function stringNode(value: string): Scalar {
 
 /**
  * Throws when a value name an edit gives an enumeration is a name the generated
- * package has already: a class of the port's own agent, its sequence item, a
- * library sequence, the enumeration's typedef — and, where the bench is ONE package
- * (the flat layout), the other agents', a test, the environment. (Each generated
- * and elaborated: `redefinition` with quick-uvm 1.12.0; the release after it
- * refuses most.)
+ * bench has already where the value would stand (`enumTakenNames`).
  */
 function assertEnumNoClass(
   config: QuvmConfig,
@@ -3767,25 +3772,11 @@ function assertEnumNoClass(
   names: readonly string[],
   composedChild: boolean
 ): void {
-  const classes = (a: QuvmAgent | undefined): string[] =>
-    a?.name && a.from_vip === undefined
-      ? [
-          ...["cfg", "driver", "monitor", "sequencer", "agent", "cov", "seq"].map((s) => `${a.name}_${s}`),
-          ...(typeof a.sequence_item === "string" ? [a.sequence_item] : []),
-          ...sequencesOf(a).flatMap((s) => (typeof s.name === "string" ? [s.name] : [])),
-        ]
-      : [];
-  const agents = mappings<QuvmAgent>(config.agents);
-  const taken = new Set([...classes(agents.find((a) => a.name === agent)), `${port}_e`]);
-  if (!composedChild && config.layout !== "packaged") {
-    agents.flatMap(classes).forEach((n) => taken.add(n));
-    mappings<{ name?: unknown }>(config.tests).forEach((t) => typeof t.name === "string" && taken.add(t.name));
-    taken.add(`${config.dut?.name ?? ""}_env`);
-  }
+  const taken = enumTakenNames(config, agent, port, composedChild);
   const hit = names.find((n) => taken.has(n));
   if (hit !== undefined) {
     throw new Error(
-      `port "${port}": the value name "${hit}" is a class or a type of the generated package, where a name can exist once — give the value another name, for example ${port.toUpperCase()}_${hit.toUpperCase()}`
+      `port "${port}": the value name "${hit}" is a class or a type of the generated bench, where one name cannot stand for both — give the value another name, for example ${port.toUpperCase()}_${hit.toUpperCase()}`
     );
   }
 }
@@ -3858,8 +3849,9 @@ export function setAgentPortField(
   /** `composedChild`: the file is a block config composed into a parent bench,
    *  where each agent has its own package whatever this file's `layout` says
    *  — the enum wall then looks inside one agent only (the host knows; a
-   *  mutation is text -> text) */
-  opts: { composedChild?: boolean } = {}
+   *  mutation is text -> text). `rtlWidth`: the bits of the DUT's port, where the
+   *  model knows them */
+  opts: { composedChild?: boolean; rtlWidth?: number | null } = {}
 ): string {
   if (field === "constraint" && typeof value === "string") {
     value = constraintBody(value);
@@ -3968,10 +3960,21 @@ export function setAgentPortField(
         const now = builtinType(value);
         const width = p.get("width");
         if (now && p.get("width_param") === undefined) {
-          if (now.ranged && (width === undefined || (old?.ranged && width === old.bits))) {
+          const clash = typeWidthClash({ type: value as string, width: width as number });
+          if (width === undefined) {
+            if (now.ranged) {
+              p.set("width", now.bits);
+            } else if (!old && widthDisputed(value)) {
+              p.set("width", 1); // the port's own until now
+            }
+          } else if (now.ranged ? width === 1 || (old?.ranged && width === old.bits) : false) {
+            p.set("width", now.bits); // 1 is the default, the old range's was the type's
+          } else if (clash && (width === old?.bits || opts.rtlWidth === now.bits)) {
             p.set("width", now.bits);
-          } else if (width === undefined && !old) {
-            p.set("width", 1); // the port's own until now
+          } else if (clash && !typeWidthClash({ type: was as string, width: width as number })) {
+            throw new Error(
+              `port "${port}": \`${String(value)}\` is ${now.bits} bit${now.bits === 1 ? "" : "s"} and the port's width is ${clash.width} — write a type of ${clash.width} bits, for example \`logic [${clash.width - 1}:0]\`, or correct the width first`
+            );
           }
         }
       }
@@ -4179,8 +4182,8 @@ export function setClockDomainField(
   name: string,
   field: ClockField,
   value: string | number | undefined,
-  /** `composedChild`: a block another bench composes, whose timescale is the
-   *  parent's — the period is then judged there */
+  /** `composedChild`: a block another bench composes — a combinational one
+   *  generates no clock there (`clocksWithoutHalf`) */
   opts: { composedChild?: boolean } = {}
 ): string {
   const doc = parse(text);
@@ -5299,6 +5302,12 @@ export function setAgentPortWidth(
           const bad = enumProblem({ ...was, width });
           if (bad?.why === "width" && enumProblem(was)?.why !== "width") {
             throw new Error(`port "${portName}": its enumeration needs more bits — ${enumWhy(bad)}`);
+          }
+          const clash = typeWidthClash({ ...was, width });
+          if (clash && !typeWidthClash(was)) {
+            throw new Error(
+              `port "${portName}": its type \`${clash.type}\` is ${clash.bits} bit${clash.bits === 1 ? "" : "s"}, so the width cannot be ${width} — change the type or remove it first`
+            );
           }
           // next to a `type:` a width of 1 is said, not left out: quick-uvm 1.12.0
           // makes the unwritten width one wire, the release after it the type's

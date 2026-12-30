@@ -26,6 +26,7 @@ import {
   latencyWithoutMonitor,
   portRefusals,
   portWidth,
+  typeWidthClash,
   idleResetPort,
   clocksWithoutHalf,
   dutClockPorts,
@@ -34,7 +35,7 @@ import {
   scoreboardNodeIds,
   sharedAgentNames,
 } from "./quickuvm";
-import type { QuvmConfig } from "./quickuvm";
+import type { QuvmConfig, QuvmPort } from "./quickuvm";
 import { isClockPort } from "./heuristics";
 import {
   benchNets,
@@ -43,6 +44,7 @@ import {
   constraintDoubt,
   dutClockSources,
   enumProblem,
+  idleBlockResets,
   scoreboardPortProblem,
 } from "./refusals";
 import { no, refusedItems, sequenceIssues } from "./sequences";
@@ -98,7 +100,11 @@ export type FindingKind =
    *  allow — {agent, port, key, side} (`portRefusals`); quick-uvm 1.9.0 refuses
    *  it. On the key. The gestures do not write it. */
   | "port-refused"
-  /** a clock whose period is one unit of the timescale — {clock, unit, finer?}
+  /** a written `width:` that the port's own built-in `type:` contradicts — {agent,
+   *  port, type, bits, width} (`typeWidthClash`); refused after quick-uvm 1.12.0,
+   *  which loses bits. On the width. No repair: either may be the wrong one. */
+  | "type-width"
+  /** a clock whose period is one unit of the timescale — {clock, unit, finer?, shared?}
    *  (`clocksWithoutHalf`): half of it is `#0`, and the simulation hangs at time 0.
    *  quick-uvm 1.12.0 generates it. On the period. */
   | "clock-period"
@@ -167,7 +173,10 @@ export type FindingKind =
    *  not its clocked blocks'; names: `top`, `blocks`), `block-probes` (a
    *  composed block's configuration has probes; names: the probes, `block`:
    *  the subenv — `probedBlocks`, 1.10.0), `block-no-agent` (a composed block's
-   *  configuration has no agent yet; `block`, names: its file). The mutations refuse to
+   *  configuration has no agent yet; `block`, names: its file), `block-reset` /
+   *  `block-reset-output` (nobody drives the reset of a composed block's DUT —
+   *  `idleBlockResets`; `block`, `port`, names: the agent; quick-uvm 1.12.0
+   *  generates it). The mutations refuse to
    *  WRITE the first two (`compGuarded`); this reports them where a removal,
    *  a passivation or a hand edit put them (review of #91). No repair. */
   | "composition-refused"
@@ -416,13 +425,15 @@ export function checkConfig(
           const expected = modelPorts.get(p.name);
           const declared = portWidth(p); // null: not a number this file says
           if (typeof expected === "number" && declared !== null && expected !== declared) {
+            // (a width its own `type:` contradicts is not one click away: `setAgentPortWidth`)
+            const typed = !typeWidthClash(p) && typeWidthClash({ ...p, width: expected });
             findings.push({
               kind: "width-mismatch",
               span,
               severity: "warning",
-              params: { port: p.name, declared, expected, agent: agentName },
+              params: { port: p.name, declared, expected, agent: agentName, ...(typed ? { type: typed.type } : {}) },
               // the quick-fix reads the target from the code (config -> CodeAction)
-              code: `${WIDTH_CODE}:${agentName}:${p.name}:${expected}`,
+              ...(typed ? {} : { code: `${WIDTH_CODE}:${agentName}:${p.name}:${expected}` }),
             });
           }
           // `inputs` are the pins the bench drives, `outputs` the ones it samples
@@ -660,6 +671,22 @@ export function checkConfig(
       }
     });
   }
+  for (const [i, a] of usesMerge ? [] : (cfg.agents ?? []).entries()) {
+    for (const side of ["inputs", "outputs"] as const) {
+      const list: unknown = a?.ports?.[side];
+      for (const [j, p] of (Array.isArray(list) ? (list as (QuvmPort | null)[]) : []).entries()) {
+        const clash = typeWidthClash(p);
+        if (clash) {
+          findings.push({
+            kind: "type-width",
+            span: spanOf(ydoc.getIn(["agents", i, "ports", side, j, "width"], true)),
+            severity: "warning",
+            params: { agent: a.name ?? "", port: p?.name ?? "", ...clash },
+          });
+        }
+      }
+    }
+  }
   for (const p of usesMerge ? [] : portRefusals(cfg)) {
     const path = ["agents", p.agentIndex, "ports", p.side, p.portIndex];
     const key = p.key === "not-random" ? "constraint" : p.key === "reset-held" ? (p.by ?? "randomize") : p.key === "dut-clock" ? "name" : p.key;
@@ -670,13 +697,13 @@ export function checkConfig(
       params: { agent: p.agent, port: p.port, key: p.key, side: p.side, ...(p.by ? { by: p.by } : {}) },
     });
   }
-  for (const c of usesMerge || opts.composedChild ? [] : clocksWithoutHalf(cfg)) {
+  for (const c of usesMerge ? [] : clocksWithoutHalf(cfg, opts)) {
     const at = Array.isArray(cfg.clock) ? ["clock", c.index] : ["clock"];
     findings.push({
       kind: "clock-period",
       span: spanOf(ydoc.getIn([...at, "period"], true)) ?? spanOf(ydoc.getIn(at, true)),
       severity: "error",
-      params: { clock: c.name, unit: c.unit, ...(c.finer ? { finer: c.finer } : {}) },
+      params: { clock: c.name, unit: c.unit, ...(c.finer ? { finer: c.finer } : {}), ...(c.shared ? { shared: 1 } : {}) },
     });
   }
   const unlisted = usesMerge ? null : unlistedDutClock(cfg);
@@ -841,6 +868,15 @@ export function checkConfig(
       params: { what: "block-no-agent", names: b.file, block: b.block },
     });
   }
+  // (where this composition is a block itself, a connection above may feed the port)
+  for (const b of usesMerge || opts.composedChild ? [] : idleBlockResets(cfg, opts.blocks)) {
+    findings.push({
+      kind: "composition-refused",
+      span: spanOf(ydoc.getIn(["subenvs", b.index], true)),
+      severity: "error",
+      params: { what: b.why === "passive" ? "block-reset" : "block-reset-output", names: b.agent, block: b.block, port: b.port },
+    });
+  }
   // probes and a composition (quick-uvm 1.10.0), said on both files
   if (!usesMerge) {
     for (const b of probedBlocks(cfg, opts.blocks)) {
@@ -955,8 +991,9 @@ export function checkConfig(
       params: { port: passive.port, agent: passive.agent, repair: "none", why: "passive" },
     });
   }
-  const idle = usesMerge || opts.composedChild || passive ? null : idleResetPort(cfg);
-  if (idle) {
+  const idle = usesMerge || passive ? null : idleResetPort(cfg);
+  // (another block may feed a passive agent's port: `idleBlockResets`, on the top)
+  if (idle && !(opts.composedChild && idle.why === "passive")) {
     findings.push({
       kind: "reset-undriven",
       span:

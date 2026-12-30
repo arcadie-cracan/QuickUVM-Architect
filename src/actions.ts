@@ -2187,7 +2187,7 @@ export class Actions {
             }
             value = n;
           }
-          // (a block another bench composes runs in that bench's timescale)
+          // (a combinational block another bench composes generates no clock)
           const composedChild =
             f === "period" || f === "unit" ? await this.isComposedChild(cfg.configUri) : false;
           done = await cfg.apply((t) =>
@@ -2516,7 +2516,10 @@ export class Actions {
       // an enum's value names meet across AGENTS only in a flat bench of its
       // own: a block another bench composes gets one package per agent
       const composedChild = f === "enum" ? await this.isComposedChild(cfg.configUri) : false;
-      if (await cfg.apply((t) => ops.setAgentPortField(t, agent, port, f, value, { composedChild }))) {
+      const dut = cfg.current.dut?.name;
+      const rtlWidth =
+        (dut ? this.getModel()?.modules[dut]?.ports.find((p) => p.name === port)?.width : null) ?? null;
+      if (await cfg.apply((t) => ops.setAgentPortField(t, agent, port, f, value, { composedChild, rtlWidth }))) {
         this.log.appendLine(`[actions] editAgentPort ${agent}.${port}.${f} = ${raw || "(reset)"}`);
       }
     } catch (e) {
@@ -3968,6 +3971,21 @@ export class Actions {
       return;
     }
     const { passivated, manual } = plan;
+    const unreset = plan.idleResets.map((p) =>
+      p.why === "passive"
+        ? vscode.l10n.t(
+            'The DUT of block "{0}" is never reset: its reset "{1}" is a port of agent "{2}", which is passive, and no connection feeds it. Remove the port from the agent in the block\'s configuration (the testbench top then generates the reset, unless `external: false` is written there), or connect {0}.{1}.',
+            p.block,
+            p.port,
+            p.agent
+          )
+        : vscode.l10n.t(
+            'The DUT of block "{0}" is never reset: agent "{2}" has its reset "{1}" under `outputs`, the pins the bench only samples. Remove the port from the agent in the block\'s configuration (the testbench top then generates the reset), or move it to `inputs`.',
+            p.block,
+            p.port,
+            p.agent
+          )
+    );
 
     // docs/08 R19: the effect lands in files the user is not looking at (the
     // children's agents go passive) — previewed / confirmed per `previewEdits`
@@ -3988,7 +4006,7 @@ export class Actions {
     if (manual.length) {
       notes.push(vscode.l10n.t("configure and passivate the agent for: {0}", manual.join(", ")));
     }
-    notes.push(...derived.warnings);
+    notes.push(...unreset, ...derived.warnings);
     const go = await confirmGesture(this.preview, {
       kind: "multi-file",
       message: vscode.l10n.t(
@@ -4053,12 +4071,11 @@ export class Actions {
         )
       );
     }
-    for (const w of derived.warnings) {
-      parts.push(w);
-    }
-    void vscode.window.showInformationMessage(
-      `QuickUVM Architect: ${parts.join(" — ")}`
-    );
+    parts.push(...unreset, ...derived.warnings);
+    const said = `QuickUVM Architect: ${parts.join(" — ")}`;
+    void (unreset.length
+      ? vscode.window.showWarningMessage(said)
+      : vscode.window.showInformationMessage(said));
     this.log.appendLine(
       `[actions] ${title}: ${derived.connections.length} conn, ` +
         `${passivated.length} passivated, ${manual.length} manual` +
