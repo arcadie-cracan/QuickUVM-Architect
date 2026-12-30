@@ -433,7 +433,9 @@ export interface GenerateStatus {
 export type HostMessage =
   | { v: 1; type: "model/full"; model: ProjectModel }
   | { v: 1; type: "model/stale"; errors: number; reason?: string }
-  | { v: 1; type: "layout/full"; sidecar: SidecarData }
+  // `renamed`: another surface moved these views' blocks to other ids (a rename); the
+  // receiver's undo steps of them name blocks that are gone
+  | { v: 1; type: "layout/full"; sidecar: SidecarData; renamed?: string[] }
   | {
       v: 1;
       /** the parsed QuvmConfig subset, for the verification (TB) view (docs/05);
@@ -551,6 +553,18 @@ export type WebviewMessage =
        *  user's; without total seeds, interactive ELK re-places the
        *  non-persisted elements otherwise than the full layout) */
       nodes: Record<string, { x: number; y: number }>;
+      /** places the webview FOUND for elements that had none, not a gesture: a
+       *  position the file already has is kept */
+      found?: boolean;
+    }
+  // docs/08 R14 — a rename in the YAML: what the sidecar keeps about the blocks
+  // moves to the new ids; `level` = a renamed agent's own level, moved whole
+  | {
+      v: 1;
+      type: "layout/renamed";
+      viewId: string;
+      pairs: [string, string][];
+      level?: { from: string; to: string };
     }
   | {
       v: 1;

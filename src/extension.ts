@@ -966,7 +966,8 @@ export function activate(context: vscode.ExtensionContext): void {
       ),
     layout: {
       get: () => layout.sidecar,
-      positionsSnapshotted: (v, nodes) => layout.positionsSnapshotted(v, nodes),
+      positionsSnapshotted: (v, nodes, found) => layout.positionsSnapshotted(v, nodes, found),
+      nodesRenamed: (v, p, l) => layout.nodesRenamed(v, p, l, PANEL_ORIGIN), // docs/08 R14
       foldToggled: (v, f, c) => layout.foldToggled(v, f, c),
       nodeFlipped: (v, n, fh, fv) => layout.nodeFlipped(v, n, fh, fv),
       relayout: (v) => layout.relayout(v, PANEL_ORIGIN),
@@ -1060,9 +1061,9 @@ export function activate(context: vscode.ExtensionContext): void {
   });
   // docs/08 R21 — annotations written by ANOTHER surface (a per-file editor)
   // refresh the panel's mirror; the sidebar keeps a copy too
-  layout.onAnnotations(({ origin }) => {
+  layout.onAnnotations(({ origin, renamed }) => {
     if (origin !== PANEL_ORIGIN) {
-      DiagramPanel.current?.postLayout(layout.sidecar);
+      DiagramPanel.current?.postLayout(layout.sidecar, renamed);
     }
     propsView.post({ v: 1, type: "layout/full", sidecar: layout.sidecar });
   });

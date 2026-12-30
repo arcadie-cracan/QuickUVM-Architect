@@ -244,7 +244,24 @@
           const v = (sc.views[m.viewId] ??= {});
           const nodes = (v.nodes ??= {});
           for (const [id, p] of Object.entries(m.nodes)) {
+            if (m.found && nodes[id]?.x !== undefined) continue;
             nodes[id] = { ...(nodes[id] ?? {}), x: p.x, y: p.y };
+          }
+          window.__sidecar = sc;
+          sessionStorage.setItem("__sidecar", JSON.stringify(sc));
+        }
+        if (m.type === "layout/renamed") {
+          // docs/08 R14 — the host's renameNodes, in miniature: the seats and flips
+          const sc = loadSidecar();
+          const nodes = (sc.views[m.viewId] ??= {}).nodes ?? {};
+          const had = m.pairs.map(([o, n]) => [n, nodes[o]]);
+          m.pairs.flat().forEach((id) => delete nodes[id]);
+          had.forEach(([id, n]) => n && (nodes[id] = n));
+          if (m.level) {
+            const inside = sc.views[m.level.from];
+            delete sc.views[m.level.from];
+            delete sc.views[m.level.to];
+            if (inside) sc.views[m.level.to] = inside;
           }
           window.__sidecar = sc;
           sessionStorage.setItem("__sidecar", JSON.stringify(sc));
@@ -343,6 +360,7 @@
           window.__saveUrl &&
           [
             "layout/snapshot",
+            "layout/renamed",
             "node/flipped",
             "view/annotations",
             "view/filters",

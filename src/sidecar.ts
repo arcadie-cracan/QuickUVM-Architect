@@ -17,6 +17,7 @@ import {
   emptySidecar,
   invalidate,
   parseSidecar,
+  renameNodes,
   serializeSidecar,
   setAnnotations,
   setCollapsed,
@@ -39,7 +40,7 @@ export class LayoutStore implements vscode.Disposable {
   private readonly changeEmitter = new vscode.EventEmitter<SidecarData>();
   /** sidecar changed from outside the current gesture (external, invalidation, cleanup) */
   readonly onExternalChange = this.changeEmitter.event;
-  private readonly annotEmitter = new vscode.EventEmitter<{ origin: unknown }>();
+  private readonly annotEmitter = new vscode.EventEmitter<{ origin: unknown; renamed?: string[] }>();
   /** docs/08 R21 — a view's secondary notation was replaced by `origin` */
   readonly onAnnotations = this.annotEmitter.event;
 
@@ -63,10 +64,24 @@ export class LayoutStore implements vscode.Disposable {
    *  the seedless elements of an arranged view */
   positionsSnapshotted(
     viewId: string,
-    nodes: Record<string, { x: number; y: number }>
+    nodes: Record<string, { x: number; y: number }>,
+    found?: boolean
   ): void {
-    setPositions(this.data, viewId, nodes);
+    setPositions(this.data, viewId, nodes, found);
     this.scheduleSave();
+  }
+
+  /** docs/08 R14 — blocks renamed in the YAML. The other surfaces draw the new ids
+   *  from their own mirror, and their undo steps name the old ones */
+  nodesRenamed(
+    viewId: string,
+    pairs: [string, string][],
+    level: { from: string; to: string } | undefined,
+    origin?: unknown
+  ): void {
+    renameNodes(this.data, viewId, pairs, level);
+    this.scheduleSave();
+    this.annotEmitter.fire({ origin, renamed: [viewId, ...(level ? [level.from, level.to] : [])] });
   }
 
   foldToggled(viewId: string, foldId: string, collapsed: boolean): void {
