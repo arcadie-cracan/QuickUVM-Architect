@@ -1857,8 +1857,15 @@ export function activate(context: vscode.ExtensionContext): void {
         e.affectsConfiguration("quickuvm.quickUvm") ||
         e.affectsConfiguration("quickuvm.python")
       ) {
-        // another generator: the rules follow ITS version
-        void resolve.probeGenerator();
+        // another generator: the rules follow ITS version, and what the last one
+        // said of the files is asked again
+        resolve.forget();
+        void resolve.probeGenerator().then(() => config.refresh());
+      }
+      if (e.affectsConfiguration("quickuvm.outputDir")) {
+        // not through the parser below: without a top module, or while the design
+        // does not compile, the badges stayed those of the old folder
+        void config.refresh();
       }
       if (
         e.affectsConfiguration("quickuvm") &&

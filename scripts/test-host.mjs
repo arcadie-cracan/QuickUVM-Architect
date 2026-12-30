@@ -428,6 +428,28 @@ await test("the output folder changed: the badges watch the new one", async () =
   assert.deepEqual(watched(), ["sim"]);
 });
 
+await test("the output folder or the generator changed while no design is read: the badges follow", async () => {
+  // no top module; a design that does not compile
+  for (const o of [{ settings: { top: "" } }, { parser: `console.error("a.sv:3:7: error: expected ')'"); process.exit(1);` }]) {
+    const G = await open({ "soc.quickuvm.yaml": bench() }, o);
+    await ready(G);
+    await wait(500);
+    const watched = () => G.watch.filter((w) => w.g === "**" && !w.gone).map((w) => basename(String(w.base)));
+    const set = (k, v) => {
+      G.settings[k] = v;
+      G.changedCfg.fire({ affectsConfiguration: (s) => s === "quickuvm" || s === `quickuvm.${k}` });
+    };
+    set("outputDir", "sim");
+    await until(() => watched().includes("sim"), 3000);
+    assert.deepEqual(watched(), ["sim"]);
+    await wait(500);
+    const asked = G.runs().length;
+    set("quickUvm", process.execPath);
+    await until(() => G.runs().slice(asked).includes("resolve"), 5000);
+    assert.ok(G.runs().slice(asked).includes("resolve"), "another quick-uvm: what the last one inferred is asked again");
+  }
+});
+
 await test("unsaved edits start no manifest: the file on the disk has not moved", async () => {
   const G = await open({ "soc.quickuvm.yaml": bench() });
   await ready(G);
