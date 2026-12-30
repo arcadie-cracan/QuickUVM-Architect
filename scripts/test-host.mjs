@@ -144,6 +144,25 @@ await test("a top module that does not exist: the reason, not an empty Problems 
   assert.equal(G.said.length, 2);
   assert.match(G.said[1], /compilation failed \(1 error\) - see the Problems panel/);
   assert.equal([...G.diags.quickuvm.values()].flat().length, 1);
+  // the design was read in between: the same reason is news again, and the diagram
+  // that keeps the last model says it too
+  const good = async () => {
+    writeFileSync(G.at("parser.cjs"), `console.log(${JSON.stringify(MODEL)});`);
+    const ran = G.log.length;
+    G.changedCfg.fire({ affectsConfiguration: (s) => s === "quickuvm" });
+    await until(() => G.log.slice(ran).some((l) => l.includes("model OK")));
+  };
+  await good();
+  await Promise.race([G.commands["quickuvm.openSymbolView"](SOC), wait(500)]);
+  G.panelSend({ v: 1, type: "ready" });
+  for (const n of [3, 4]) {
+    writeFileSync(G.at("parser.cjs"), fail("error: 'sco' is not a valid top-level module\n"));
+    await run();
+    assert.equal(G.said.length, n);
+    assert.match(G.said.at(-1), /could not be read — 'sco' is not a valid/);
+    assert.equal(G.panelPosts.filter((m) => m.type === "model/stale").at(-1).reason, "'sco' is not a valid top-level module");
+    await good();
+  }
 });
 
 await test("a configuration's own editor: Generate runs, or says whose the generation is", async () => {

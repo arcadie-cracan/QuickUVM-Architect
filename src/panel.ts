@@ -220,9 +220,9 @@ export class DiagramPanel {
     }
   }
 
-  postStale(errors: number): void {
+  postStale(errors: number, reason = ""): void {
     if (this.ready) {
-      this.post({ v: 1, type: "model/stale", errors });
+      this.post({ v: 1, type: "model/stale", errors, ...(reason ? { reason } : {}) });
     }
   }
 

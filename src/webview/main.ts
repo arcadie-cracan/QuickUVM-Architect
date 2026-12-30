@@ -672,7 +672,7 @@ window.addEventListener("message", (e: MessageEvent) => {
       break;
     case "model/stale":
       showBanner(
-        `View out of date (${m.errors} ${m.errors === 1 ? "error" : "errors"}) — ` +
+        `View out of date (${m.reason || `${m.errors} ${m.errors === 1 ? "error" : "errors"}`}) — ` +
           "showing the last valid model."
       );
       break;

@@ -1030,8 +1030,12 @@ export function activate(context: vscode.ExtensionContext): void {
     return resolveLoc(entries, line0 + 1); // the model counts lines from 1
   };
 
+  // the reason last shown, so that every save does not show it again; a design that
+  // was read in between makes the next one news
+  let failure = "";
   backend.onModel((m) => {
     model = m;
+    failure = "";
     rebuildLocIndex(m);
     tree.setModel(m);
     config.setModel(m);
@@ -1069,9 +1073,8 @@ export function activate(context: vscode.ExtensionContext): void {
       void resolve.probeGenerator();
     })
   );
-  let failure = ""; // the last one shown, so that every save does not show it again
   backend.onStale(({ errors, reason }) => {
-    DiagramPanel.current?.postStale(errors);
+    DiagramPanel.current?.postStale(errors, reason);
     if (reason) {
       // no error has a place in a source: Problems is empty, and the reason is here
       if (reason !== failure) {
