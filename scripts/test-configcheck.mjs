@@ -1507,9 +1507,13 @@ test("review: a composed block's reset that nobody drives is said on the top", (
   assert.deepEqual(top("", null), [], "a block that was not read");
   assert.deepEqual(top(wire("to", "rst_n"), block("outputs", true)), [["block-reset-output", "v", "rst_n", "v_a"]]);
   // under `outputs` no other block can drive it: said in the block's own file too
-  const own = (side) => check(`dut: { name: v }\nagents:\n  - { name: a }\n  - { name: v_a, active: false, ports: { ${side}: [ { name: rst_n } ] } }\n`, undefined, { composedChild: true });
+  const own = (side, dut = ", reset: rst_n") => check(`dut: { name: v${dut} }\nagents:\n  - { name: a }\n  - { name: v_a, active: false, ports: { ${side}: [ { name: rst_n } ] } }\n`, undefined, { composedChild: true });
   assert.deepEqual(kinds(own("inputs")), []);
   assert.deepEqual(kinds(own("outputs")), ["reset-undriven"]);
+  // nobody wrote `dut.reset`: a DUT that MAKES a reset called rst_n is generated
+  assert.deepEqual(kinds(own("outputs", "")), []);
+  assert.deepEqual(top("", { ...block("outputs", true), dut: { name: "v" } }), []);
+  assert.deepEqual(top("", { ...block("inputs"), dut: { name: "v" } }), [["block-reset", "v", "rst_n", "v_a"]]);
 });
 
 console.log(`\ntest-configcheck: ${passed} tests passed.`);

@@ -1924,6 +1924,7 @@ export function idleResetPort(
   if (!config || (config.kind ?? "bench") !== "bench" || isComposition(config) || resetDriver(config) !== "agent") {
     return null;
   }
+  const written = config.dut?.reset !== undefined && config.dut?.reset !== null;
   const port = String(config.dut?.reset ?? "rst_n");
   const agents: unknown[] = Array.isArray(config.agents) ? config.agents : [];
   for (const [agentIndex, raw] of agents.entries()) {
@@ -1939,7 +1940,9 @@ export function idleResetPort(
     if (input >= 0) {
       return { agent, port, why: "passive", agentIndex, side: "inputs", portIndex: input };
     }
-    const output = at(a.ports?.outputs);
+    // (the default `rst_n`, which nobody wrote, says nothing about an output of that
+    // name: a DUT that MAKES the reset, and both releases generate it)
+    const output = written ? at(a.ports?.outputs) : -1;
     if (output >= 0) {
       return { agent, port, why: "output", agentIndex, side: "outputs", portIndex: output };
     }

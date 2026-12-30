@@ -138,8 +138,12 @@ export function renameInView(view: SidecarView | undefined, pairs: IdPairs): voi
   const nodes = view.nodes;
   if (nodes) {
     const had = pairs.map(([o, n]) => [n, nodes[o]] as const);
-    pairs.forEach((pair) => pair.forEach((id) => delete nodes[id]));
-    had.forEach(([id, n]) => n && (nodes[id] = n));
+    // (nothing under any old id: there is nothing to move, and the same rename said
+    // twice must not empty what the first one filled)
+    if (had.some(([, n]) => n)) {
+      pairs.forEach((pair) => pair.forEach((id) => delete nodes[id]));
+      had.forEach(([id, n]) => n && (nodes[id] = n));
+    }
   }
   if (view.edges) {
     // (a route under a name that is taken now is a dead block's: the moved one wins)
@@ -155,38 +159,92 @@ export function renameInView(view: SidecarView | undefined, pairs: IdPairs): voi
 }
 
 /** The inside of a renamed agent is a view of its own, keyed by the agent's name: the
- *  whole view moves, over whatever an earlier agent of the new name left there. */
+ *  whole view moves, over whatever an earlier agent of the new name left there. With no
+ *  such view there is nothing to move, and nothing is deleted. */
 export function renameView(
   views: Record<string, SidecarView>,
   level: { from: string; to: string }
 ): void {
   const view = views[level.from];
-  delete views[level.from];
-  delete views[level.to];
   if (view) {
+    delete views[level.from];
     views[level.to] = view;
   }
 }
 
+export interface Rename {
+  /** the layout key of the view the blocks are in */
+  key: string;
+  pairs: IdPairs;
+  /** a renamed agent's own level */
+  level?: { from: string; to: string };
+}
+
 /**
  * Has the YAML taken a rename back (its undo; or, with the pairs the other way round,
- * its redo)? The ids drawn are the old ones again. A block of the old name that has a
- * seat of its own is another one, and takes nothing.
+ * its redo)? The old ids are drawn again, instead of the new ones. NOT when an old id
+ * was drawn already before this render (`before`; null = this view was not the last one
+ * drawn): then it is another block, and the new one was deleted. Nor when something is
+ * kept under an old id or in the old level: that is never written over on a guess (a
+ * note of the user's was, by the review of Dec 2026).
  */
 export function renameTakenBack(
   drawn: ReadonlySet<string>,
-  view: SidecarView | undefined,
-  pairs: IdPairs
+  before: ReadonlySet<string> | null,
+  views: Readonly<Record<string, SidecarView>>,
+  r: Rename
 ): boolean {
-  const olds = new Set(pairs.map(([o]) => o));
-  const news = new Set(pairs.map(([, n]) => n));
+  const olds = new Set(r.pairs.map(([o]) => o));
+  const news = new Set(r.pairs.map(([, n]) => n));
   const came = [...news].filter((id) => !olds.has(id));
   const left = [...olds].filter((id) => !news.has(id));
+  const filled = (o: object | undefined): boolean => Object.keys(o ?? {}).length > 0;
+  const level = Object.values((r.level && views[r.level.from]) ?? {});
   return (
     left.some((id) => drawn.has(id)) &&
     !came.some((id) => drawn.has(id)) &&
-    left.every((id) => view?.nodes?.[id]?.x === undefined)
+    !left.some((id) => before?.has(id) || filled(views[r.key]?.nodes?.[id])) &&
+    !level.some((v) => (typeof v === "object" ? filled(v) : v))
   );
+}
+
+const DONE_MAX = 50;
+
+/**
+ * What a render has to move. `arrived` is the rename the user asked for, once the new id
+ * is drawn: it is the only move of that render. A rename BACK to the previous name looks
+ * like the undo of the first one, and both were applied: the second found nothing under
+ * the old id and emptied the new one. Otherwise the renames done here are asked, the
+ * last first, whether the YAML took them back; `done` then holds the way forward again.
+ */
+export function settleRenames(o: {
+  key: string | undefined;
+  drawn: ReadonlySet<string>;
+  before: ReadonlySet<string> | null;
+  views: Readonly<Record<string, SidecarView>>;
+  done: Rename[];
+  arrived: Rename | null;
+  move: (r: Rename) => void;
+}): void {
+  if (o.arrived) {
+    o.done.push(o.arrived);
+    if (o.done.length > DONE_MAX) {
+      o.done.shift();
+    }
+    o.move(o.arrived);
+    return;
+  }
+  for (let i = o.done.length - 1; i >= 0; i--) {
+    const r = o.done[i];
+    if (r.key === o.key && renameTakenBack(o.drawn, o.before, o.views, r)) {
+      o.done[i] = {
+        key: r.key,
+        pairs: r.pairs.map(([a, b]) => [b, a] as const),
+        ...(r.level ? { level: { from: r.level.to, to: r.level.from } } : {}),
+      };
+      o.move(o.done[i]);
+    }
+  }
 }
 
 export const sameDraw = (a: DrawValue, b: DrawValue): boolean =>

@@ -3022,17 +3022,22 @@ designs — do not reintroduce the name collision.
   block goes into `renameInView`. A move has three consequences a copy hid:
   the undo steps of the view name dead ids, on EVERY surface
   (`layout/full.renamed`); the YAML's own undo gives the old id back and must
-  take the seat along (`renameTakenBack`); and another surface that drew the
-  new id first sends a place it FOUND, which must not win over the file's
-  (`layout/snapshot.found`). A deleted component keeps its seat on purpose,
-  for that same undo, so a newcomer whose seat somebody else has by now is
-  placed anew (`takenSeats`). (2) **`quick-uvm status` calls a file edited by
-  hand outside its sections "to change" as well**: before another element's
-  file is written because of it, a SHARED file must be about to change too
-  (`leftBehind`, `src/genstate.ts`); that is what makes the bench
-  inconsistent. (3) A cache key says when an answer is old, not when to ask:
-  every file added to `savedKey` that is no `*.quickuvm.yaml` of the workspace
-  must also be in `unwatchedFiles`, and a setting the answers depend on calls
+  take the seat along (`settleRenames`, which decides what ONE render moves: a
+  rename back to the previous name looks like that undo, both were applied,
+  and the second emptied the block with its notes, so the rename the user
+  asked for is the only move of its render; and an undo is guessed only when
+  the old id was not drawn before and nothing is kept under it: a guess never
+  writes over); and another surface that drew the new id first sends a place
+  it FOUND, which must not win over the file's (`layout/snapshot.found`). A
+  deleted component keeps its seat on purpose, for that same undo, so a
+  newcomer whose seat somebody else has by now is placed anew (`takenSeats`).
+  (2) **`quick-uvm status` calls a file edited by hand outside its sections
+  "to change" as well**: before another element's file is written because of
+  it, a SHARED file must be about to change too (`leftBehind`,
+  `src/genstate.ts`); that is what makes the bench inconsistent. (3) A cache
+  key says when an answer is old, not when to ask: every file added to
+  `savedKey` that is no `*.quickuvm.yaml` of the workspace must also be in
+  `unwatchedFiles`, and a setting the answers depend on calls
   `config.refresh()`, never only the parser.
 
 ## Current phase

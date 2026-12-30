@@ -138,7 +138,8 @@ import {
   drawMessage,
   readDraw,
   renameInView,
-  renameTakenBack,
+  settleRenames,
+  type Rename,
   renameView,
   sameDraw,
   undoableOnSymbol,
@@ -3863,15 +3864,9 @@ function commitRename(
   });
 }
 
-interface Rename {
-  key: string;
-  pairs: [string, string][];
-  level?: { from: string; to: string };
-}
 /** the renames applied here: the YAML's undo gives the old ids back, and what a block
  *  had must go back with its name */
 const renames: Rename[] = [];
-const RENAMES_MAX = 50;
 
 /** what the sidecar keeps about renamed blocks moves to the new ids, in the mirror and
  *  in the file (docs/08 R14). The history of the view goes: its steps hold the OLD ids,
@@ -3880,12 +3875,17 @@ function moveRenamed(r: Rename): void {
   flushFilterPost(); // rules typed in a view that is about to have another key
   renameInView(sidecar.views[r.key], r.pairs);
   posHistory.delete(r.key);
+  if (drawnTb.key === r.key) {
+    // a renamed block is not a new one: its seat stays, also where it covers another
+    const to = new Map(r.pairs);
+    drawnTb.ids = new Set([...drawnTb.ids].map((id) => to.get(id) ?? id));
+  }
   if (r.level) {
     renameView(sidecar.views, r.level);
     posHistory.delete(r.level.from);
     posHistory.delete(r.level.to);
   }
-  post({ v: 1, type: "layout/renamed", viewId: r.key, pairs: r.pairs, ...(r.level ? { level: r.level } : {}) });
+  post({ v: 1, type: "layout/renamed", viewId: r.key, pairs: r.pairs.map(([o, n]) => [o, n]), ...(r.level ? { level: r.level } : {}) });
 }
 
 /**
@@ -3897,38 +3897,25 @@ function moveRenamed(r: Rename): void {
 function applyPendingRename(scene: TbScene): void {
   const key = layoutKey();
   const drawn = new Set([...scene.nodes, ...scene.boundary].map((n) => n.id));
-  // the last rename first: two of one block are taken back in turn
-  for (let i = renames.length - 1; i >= 0; i--) {
-    const r = renames[i];
-    if (r.key === key && renameTakenBack(drawn, sidecar.views[r.key], r.pairs)) {
-      const back: Rename = {
-        key: r.key,
-        pairs: r.pairs.map(([o, n]) => [n, o]),
-        level: r.level && { from: r.level.to, to: r.level.from },
-      };
-      renames[i] = back; // the redo is the same question the other way round
-      moveRenamed(back);
-    }
+  let pr = pendingRename;
+  if (pr && (pr.key !== key || Date.now() - pr.at > 60_000)) {
+    pr = pendingRename = undefined;
   }
-  const pr = pendingRename;
-  if (!pr) {
-    return;
-  }
-  if (pr.key !== key || Date.now() - pr.at > 60_000) {
-    pendingRename = undefined;
-    return;
-  }
-  if (!scene.nodes.some((n) => n.id === pr.select)) {
+  const arrived = pr && scene.nodes.some((n) => n.id === pr!.select) ? pr : undefined;
+  settleRenames({
+    key,
+    drawn,
+    before: drawnTb.key === key ? drawnTb.ids : null,
+    views: sidecar.views,
+    done: renames,
+    arrived: arrived ? { key: arrived.key, pairs: arrived.pairs, ...(arrived.level ? { level: arrived.level } : {}) } : null,
+    move: moveRenamed,
+  });
+  if (!arrived) {
     return;
   }
   pendingRename = undefined;
-  const { pairs, level } = pr;
-  renames.push({ key: pr.key, pairs, level });
-  if (renames.length > RENAMES_MAX) {
-    renames.shift();
-  }
-  moveRenamed({ key: pr.key, pairs, level });
-  state.selection = new Set([pr.select]);
+  state.selection = new Set([arrived.select]);
   postSelection(); // the host's copy of the selection follows (palette commands read it)
 }
 
