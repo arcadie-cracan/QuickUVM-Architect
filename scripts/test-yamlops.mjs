@@ -4552,10 +4552,6 @@ test("a polarity is not set on a reset the DUT does not have", () => {
   assert.equal(ops.parseQuvm(ops.setResetDomainField(b190(), "rst_n", "active_low", false)).reset.active_low, false);
 });
 
-if (failures) {
-  console.error(`\n${failures} tests failed`);
-  process.exit(1);
-}
 // docs/09 — × on a port
 const PORTS = `# the taster
 agents:
@@ -4602,4 +4598,8 @@ test("removeAgentPort: deletes one entry and nothing else; unknown = the same te
   assert.throws(() => ops.removeAgentPort(shared, "jb", "colored"), /shared with another key/);
 });
 
+if (failures) {
+  console.error(`\n${failures} tests failed`);
+  process.exit(1);
+}
 console.log("all yamlops tests passed");
