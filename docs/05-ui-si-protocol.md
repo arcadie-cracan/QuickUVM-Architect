@@ -1017,7 +1017,9 @@ confirmation) adds its messages here as well, at implementation time.
   last regression left on disk, shown on the blocks of the verification view.
   The extension runs NO simulator and waits for none: it READS the files
   QuickUVM's generated Makefile writes under `<outputDir>/out` —
-  `runs/<test>.<seed>/{status, test.txt, seed.txt, sim.log}` and
+  `runs/<test>.<seed>/{status, test.txt, seed.txt, sim.log}` (`<run>.<seed>`
+  when the bench names its runs, `regress.runs`: a run is then shown by that
+  name, with its test beside it) and
   `cov/summary.txt` (imc's text summary) — when they change (a watcher on the
   `status` files and the summary: what a finished run writes last), on
   "Refresh Simulation Results", and when the configuration or the resolved
