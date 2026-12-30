@@ -539,7 +539,12 @@ confirmation) adds its messages here as well, at implementation time.
   it is inferred and asks nothing. The data is requested on demand
   (`card/request` → `card/full`, one per dwell) and cached until the YAML or the
   generation state changes; the host answers from the config text and the
-  CACHED manifest — the generator is never run for a card. The card leaves with
+  CACHED manifest — the generator is never run for a card. (The manifest is asked
+  for when the files on the disk have changed — the configuration's, a composed
+  block's, a VIP manifest's — whether or not the document is being edited, and for
+  every "Generate This Item": that saves the bench, asks which files the element
+  has NOW, and generates the whole bench when files of other elements are not there
+  either.) The card leaves with
   the pointer (onto the card itself it stays, for its buttons), on a press, on a
   wheel and on every render (it is anchored to a box that is redrawn).
 - **Action palette** (docs/08 R17, Oct 2026): Ctrl+Space / Ctrl+/ (or the

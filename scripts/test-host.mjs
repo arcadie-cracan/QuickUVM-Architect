@@ -49,6 +49,9 @@ async function open(files, { settings = {}, answer = {}, parser, folders, script
     `${list} console.log(JSON.stringify({ version: "1", layout: "flat", kind: "bench", output_dir: "tb",
       elements: [{ owner: "agent:x", files: [{ file: "x_agent.svh", exists: false }] }] }));`
   );
+  for (const [f, text] of Object.entries(scripts)) {
+    writeFileSync(join(ws, f), `${list} ${text}`);
+  }
   const G = await start({
     ws,
     folders: folders?.(ws),
@@ -64,7 +67,7 @@ async function open(files, { settings = {}, answer = {}, parser, folders, script
 const ready = (G) => until(() => G.posts.some((m) => m.type === "config/full") && G.runs().includes("manifest"), 15000);
 const bench = (more = "") => `project: { name: soc }\ndut: { name: soc_top, clock: clk, reset: '' }\nagents:\n  - { name: x, ports: { inputs: [ { name: other } ] } }\n${more}`;
 const composed = (...blocks) =>
-  `project: { name: top }\nlayout: packaged\ndut: { name: soc_top, combinational: true, reset: '' }\nsubenvs:\n${blocks.map((b) => `  - { name: ${b}, config: ${b}.quickuvm.yaml }\n`).join("")}`;
+  `project: { name: top }\nlayout: packaged\ndut: { name: soc_top, combinational: true, reset: '' }\nsubenvs:\n${blocks.map((b) => `  - { name: ${b.toLowerCase()}, config: ${b}.quickuvm.yaml }\n`).join("")}`;
 
 await test("Generate saves the blocks the configuration composes, nested ones too, and no other file", async () => {
   const G = await open(
@@ -106,6 +109,126 @@ await test("Generate saves the blocks the configuration composes, nested ones to
   assert.equal(G.doc(G.at("a.quickuvm.yaml")).isDirty, false);
   assert.equal(G.doc(G.at("b.quickuvm.yaml")).isDirty, true);
 });
+
+// a quick-uvm that lists and writes one file per agent of every SAVED configuration,
+// and a package that names them all; `--only` as the real one
+const PER_AGENT = {
+  manifest: `const of = (f) => [...fs.readFileSync(f, "utf8").matchAll(/^  - \\{ name: (\\w+), ports/gm)].map((m) => m[1]);
+    const names = fs.readdirSync(".").filter((f) => f.endsWith(".quickuvm.yaml")).flatMap(of);
+    const file = (f) => ({ file: f, exists: fs.existsSync("tb/" + f) });
+    console.log(JSON.stringify({ version: "1", layout: "flat", kind: "bench", output_dir: "tb", elements: [
+      ...names.map((n) => ({ owner: "agent:" + n, files: [file(n + "_agent.svh")] })), { owner: "aggregate", files: [file("env_pkg.sv")] }] }));`,
+  generate: `fs.appendFileSync("args.txt", process.argv.slice(2).join(" ") + "\\n"); fs.mkdirSync("tb", { recursive: true });
+    const names = fs.readdirSync(".").filter((f) => f.endsWith(".quickuvm.yaml")).flatMap((f) => [...fs.readFileSync(f, "utf8").matchAll(/^  - \\{ name: (\\w+), ports/gm)].map((m) => m[1]));
+    const only = process.argv.flatMap((a, i) => (a === "--only" ? [process.argv[i + 1]] : []));
+    const put = (f, t) => { if (!only.length || only.includes(f)) fs.writeFileSync("tb/" + f, t); };
+    names.forEach((n) => put(n + "_agent.svh", "")); put("env_pkg.sv", names.join(" "));`,
+};
+const agent = (n) => `  - { name: ${n}, ports: { inputs: [ { name: p_${n} } ] } }\n`;
+const yes = { message: (_, b) => (b.includes("Generate") ? "Generate" : undefined) };
+
+await test("a block edited in its editor, then one element generated: no file is named that is not there", async () => {
+  const one = (...names) => `project: { name: soc }\ndut: { name: soc_top, clock: clk, reset: '' }\nagents:\n${names.map(agent).join("")}`;
+  const G = await open(
+    { "top.quickuvm.yaml": composed("a", "b"), "a.quickuvm.yaml": one("a_a"), "b.quickuvm.yaml": one("b_a") },
+    { settings: { configFile: "top.quickuvm.yaml" }, answer: yes, scripts: PER_AGENT }
+  );
+  await ready(G);
+  const args = () => readFileSync(G.at("args.txt"), "utf8").trim().split("\n");
+  const whole = () => {
+    const named = readFileSync(G.at("tb/env_pkg.sv"), "utf8").split(" ");
+    assert.deepEqual(named.filter((n) => !existsSync(G.at(`tb/${n}_agent.svh`))), []);
+    return named;
+  };
+  const item = (n) => G.commands["quickuvm.generateItem"]({ id: `v:agent:${n}`, label: n });
+  assert.equal(await G.commands["quickuvm.generate"](), true);
+  G.doc(G.at("a.quickuvm.yaml")).set(one("a_a", "a_c"));
+  await item("b_a");
+  assert.ok(whole().includes("a_c"), "the block was saved");
+  assert.ok(!args().at(-1).includes("--only"));
+  assert.match(G.said.at(-1), /whole testbench was generated in .*, because the files of b_a need others/);
+  // nothing else is short: that element's files and the shared ones, by the saved list
+  G.doc(G.at("a.quickuvm.yaml")).set(one("a_a", "a_c", "a_d"));
+  await item("a_d"); // new, never saved: its row is there
+  assert.ok(whole().includes("a_d"));
+  assert.match(args().at(-1), /--only a_d_agent\.svh --only env_pkg\.sv$/);
+  assert.match(G.said.at(-1), /generated a_d\./);
+  const runs = args().length;
+  await item("nobody");
+  assert.match(G.said.at(-1), /lists no files of its own for nobody/);
+  assert.equal(args().length, runs);
+});
+
+await test("a save typed over before its debounce: the badges and the ghosts are of the saved file", async () => {
+  const G = await open({ "soc.quickuvm.yaml": bench() }, { scripts: PER_AGENT, answer: yes });
+  await ready(G);
+  await wait(600);
+  const doc = G.doc(G.at("soc.quickuvm.yaml"));
+  const y = bench(agent("y"));
+  doc.set(y);
+  await wait(400);
+  const own = G.openFile(G.at("soc.quickuvm.yaml")); // hears of every change of state
+  const unsaved = () => own.posts.filter((m) => m.type === "status/decorations").at(-1).genUnsaved;
+  await until(() => unsaved().includes("agent:y"), 3000);
+  assert.ok(unsaved().includes("agent:y"));
+  const asked = G.runs().length;
+  await doc.save();
+  doc.set(`${y}# typing on\n`);
+  G.fire("change", doc.uri);
+  const since = (c) => G.runs().slice(asked).filter((r) => r === c).length;
+  await until(() => since("manifest") && since("resolve"), 5000);
+  await wait(400);
+  doc.set(`${y}# typing on and on\n`);
+  await wait(600);
+  assert.deepEqual([since("manifest"), since("resolve")], [1, 1], "asked once, and not for the edits after");
+  doc.set(`${y}${agent("z")}`);
+  await wait(600);
+  assert.ok(unsaved().includes("agent:z") && !unsaved().includes("agent:y"), unsaved().join());
+});
+
+await test("a file quick-uvm refuses: asked about once, not after every edit", async () => {
+  const G = await open({ "soc.quickuvm.yaml": bench() }, { scripts: { manifest: `console.error("Error: refused"); process.exit(1);` } });
+  await ready(G);
+  await wait(600);
+  const asked = G.runs().length;
+  const doc = G.doc(G.at("soc.quickuvm.yaml"));
+  for (const n of [1, 2, 3]) {
+    doc.set(bench(`# ${n}\n`));
+    await wait(350);
+  }
+  await wait(300);
+  assert.deepEqual(G.runs().slice(asked), []);
+  // one element asked for: quick-uvm's own reason, and nothing about its version
+  await G.commands["quickuvm.generateItem"]({ id: "v:agent:x", label: "x" });
+  assert.match(G.said.at(-1), /quick-uvm failed \(code 1\)/);
+  assert.match(Object.values(G.diags).flatMap((m) => [...m.values()]).flat().map((d) => d.message).join(), /Error: refused/);
+  assert.ok(!G.runs().includes("generate"));
+});
+
+await test("a quick-uvm that did not run has answered nothing: asked again for the same file", async () => {
+  const gone = `console.error("ModuleNotFoundError: No module named 'quick_uvm'"); process.exit(1);`;
+  const G = await open({ "soc.quickuvm.yaml": bench() }, { scripts: { manifest: gone } });
+  await ready(G);
+  await wait(600);
+  const asked = G.runs().filter((r) => r === "manifest").length;
+  G.fire("change", G.file(G.at("soc.quickuvm.yaml")));
+  await until(() => G.runs().filter((r) => r === "manifest").length > asked, 3000);
+  assert.ok(G.runs().filter((r) => r === "manifest").length > asked);
+});
+
+if (process.platform === "win32" || process.platform === "darwin") {
+  await test("a block named with other letter case is the same file: saved before the generation", async () => {
+    const G = await open(
+      { "top.quickuvm.yaml": composed("Chan", "inv"), "chan.quickuvm.yaml": bench(), "inv.quickuvm.yaml": bench() },
+      { settings: { configFile: "top.quickuvm.yaml" }, answer: yes }
+    );
+    await ready(G);
+    G.doc(G.at("chan.quickuvm.yaml")).set(bench("# edited\n"));
+    assert.equal(await G.commands["quickuvm.generate"](), true);
+    assert.equal(G.docs[G.at("chan.quickuvm.yaml")].isDirty, false);
+    assert.match(readFileSync(G.at("tb/chan.quickuvm.yaml"), "utf8"), /# edited/);
+  });
+}
 
 await test("no Python: one message, about Python; the compilation is not blamed", async () => {
   const none = await open({}, { settings: { python: "no-such-python" } });
