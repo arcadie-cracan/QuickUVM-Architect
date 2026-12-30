@@ -1807,7 +1807,9 @@ export function activate(context: vscode.ExtensionContext): void {
           .getConfiguration("quickuvm")
           .update(
             "configFile",
-            vscode.workspace.asRelativePath(pick.uri),
+            // without the folder's name, which is put in front when several are open:
+            // the setting is read from the first folder, and named a missing file
+            vscode.workspace.asRelativePath(pick.uri, false),
             vscode.ConfigurationTarget.Workspace
           );
       }

@@ -267,7 +267,16 @@ export class ConfigService implements vscode.Disposable {
       const abs = path.isAbsolute(setting)
         ? setting
         : path.join(root.uri.fsPath, setting);
-      return vscode.Uri.file(abs);
+      const pinned = vscode.Uri.file(abs);
+      if (await fileExists(pinned)) {
+        this.missingPin = "";
+        return pinned;
+      }
+      // renamed or deleted: returned all the same, it was "no configuration exists"
+      // with others in the folder, and took the place of the one just created
+      this.warnMissingPin(setting);
+    } else {
+      this.missingPin = "";
     }
     const found = await vscode.workspace.findFiles(
       new vscode.RelativePattern(root, GLOB),
@@ -292,6 +301,30 @@ export class ConfigService implements vscode.Disposable {
         `${pick} (pin the desired one in quickuvm.configFile)`
     );
     return vscode.Uri.file(pick);
+  }
+
+  /** the pinned file that was already said to be missing */
+  private missingPin = "";
+
+  private warnMissingPin(setting: string): void {
+    if (this.missingPin === setting) {
+      return;
+    }
+    this.missingPin = setting;
+    const choose = vscode.l10n.t("Choose Active Config");
+    void vscode.window
+      .showWarningMessage(
+        vscode.l10n.t(
+          "QuickUVM Architect: the quickuvm.configFile setting names {0}, which does not exist — another configuration of the folder is used, if there is one.",
+          setting
+        ),
+        choose
+      )
+      .then((pick) =>
+        pick === choose
+          ? vscode.commands.executeCommand("quickuvm.chooseConfig")
+          : undefined
+      );
   }
 
   /** Is the config at `uri` referenced as `subenvs[].config` by another one of

@@ -164,5 +164,41 @@ await test("a configuration's own editor: Generate runs, or says whose the gener
   assert.match(G.said.slice(said).join("\n"), /this editor shows the file only/);
 });
 
+await test("Choose Active Config with two folders open: the setting names the file", async () => {
+  const G = await open(
+    { "a.quickuvm.yaml": bench(), "a2.quickuvm.yaml": bench() },
+    {
+      folders: (ws) => [ws, mkdtempSync(join(tmpdir(), "quickuvm-second-"))],
+      answer: { pick: (items) => items.find((i) => i.label === "a2.quickuvm.yaml") },
+    }
+  );
+  await ready(G);
+  await G.commands["quickuvm.chooseConfig"]();
+  await wait(500);
+  assert.equal(G.settings.configFile, "a2.quickuvm.yaml");
+  assert.equal(basename(G.posts.filter((m) => m.type === "config/full").at(-1).configPath), "a2.quickuvm.yaml");
+  assert.deepEqual(G.said, []);
+});
+
+await test("the pinned configuration is renamed: said once, and another one of the folder is used", async () => {
+  const G = await open({ "a.quickuvm.yaml": bench(), "z.quickuvm.yaml": bench() }, { settings: { configFile: "z.quickuvm.yaml" } });
+  await ready(G);
+  assert.deepEqual(G.said, []);
+  renameSync(G.at("z.quickuvm.yaml"), G.at("bench.quickuvm.yaml"));
+  delete G.docs[G.at("z.quickuvm.yaml")];
+  G.fire("delete", G.file(G.at("z.quickuvm.yaml")));
+  G.fire("create", G.file(G.at("bench.quickuvm.yaml")));
+  await until(() => G.said.length);
+  await wait(500);
+  assert.equal(G.said.length, 1, G.said.join("\n"));
+  assert.match(G.said[0], /quickuvm\.configFile setting names z\.quickuvm\.yaml, which does not exist.*\[Choose Active Config\]/);
+  assert.equal(basename(G.posts.filter((m) => m.type === "config/full").at(-1).configPath), "a.quickuvm.yaml");
+  // the file is back (a branch changed and changed back): it is the active one again
+  renameSync(G.at("bench.quickuvm.yaml"), G.at("z.quickuvm.yaml"));
+  G.fire("create", G.file(G.at("z.quickuvm.yaml")));
+  await until(() => basename(G.posts.filter((m) => m.type === "config/full").at(-1).configPath) === "z.quickuvm.yaml", 5000);
+  assert.equal(basename(G.posts.filter((m) => m.type === "config/full").at(-1).configPath), "z.quickuvm.yaml");
+});
+
 console.log(`\ntest-host: ${passed} tests passed.`);
 process.exit(0); // the watchers and timers of the hosts
