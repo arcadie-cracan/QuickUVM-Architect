@@ -435,5 +435,7 @@
   "Remove the port {0}": "Ștergerea portului {0}",
   "Enumeration of {0}: names to add": "Enumerarea lui {0}: numele de adăugat",
   "NAME=value; several, separated by commas": "NUME=valoare; mai multe, separate prin virgulă",
-  "QuickUVM Architect: open the verification view from the design to add ports — this editor shows the file only.": "QuickUVM Architect: deschide vederea de verificare din design ca să adaugi porturi — editorul acesta arată doar fișierul."
+  "QuickUVM Architect: open the verification view from the design to add ports — this editor shows the file only.": "QuickUVM Architect: deschide vederea de verificare din design ca să adaugi porturi — editorul acesta arată doar fișierul.",
+  "A composition does not have the scoreboard and coverage quick-uvm adds by itself to this bench": "O compoziție nu are scoreboard-ul și coverage-ul pe care quick-uvm le adaugă singur la acest banc",
+  "the scoreboard and coverage quick-uvm added by itself to this bench are gone — a composition gets none by itself; its top can have a scoreboard with two streams (Add scoreboard)": "scoreboard-ul și coverage-ul pe care quick-uvm le adăuga singur la acest banc nu mai sunt — o compoziție nu primește niciunul de la sine; topul ei poate avea un scoreboard cu două fluxuri (Add scoreboard)"
 }

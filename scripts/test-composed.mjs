@@ -39,7 +39,7 @@ const stub = `
     window: over({
       showInformationMessage: say("info"), showWarningMessage: say("warning"), showErrorMessage: say("error"),
       showInputBox: async (o) => { G.boxes.push(o.title); return o.value; },
-      showQuickPick: async (items, o) => { G.lists.push({ title: o?.title, items: items.map((i) => (typeof i === "string" ? i : { label: i.label, detail: i.detail, picked: i.picked })) }); return o?.canPickMany ? items.filter((i) => i.picked || G.tickAll) : items[0]; },
+      showQuickPick: async (items, o) => { G.lists.push({ title: o?.title, hint: o?.placeHolder, items: items.map((i) => (typeof i === "string" ? i : { label: i.label, detail: i.detail, picked: i.picked })) }); return o?.canPickMany ? items.filter((i) => i.picked || G.tickAll) : items[0]; },
       visibleTextEditors: [],
     }),
     workspace: over({
@@ -208,6 +208,19 @@ await test("Compose into parent bench: said before the parent's file exists", as
   assert.match(G.said.at(-1).message, /chan\.quickuvm\.yaml has probes \(pr\)/);
   assert.deepEqual(Object.keys(G.disk), [C]);
   assert.equal(h.cfg.configUri.path, C, "and the block's configuration is still the active one");
+});
+
+await test("composing a bench that declares no `analysis:` says what goes with it, before and after", async () => {
+  const h = await host({ [S]: SOC }, S);
+  G.settings.previewEdits = "never";
+  await h.actions.createSubenv("demo_top.u_soc", ["u_add", "u_inv"]);
+  assert.match(G.lists[0].hint, /does not have the scoreboard and coverage quick-uvm adds by itself/);
+  assert.match(G.said.at(-1).message, /quick-uvm added by itself to this bench are gone/);
+  // nothing is inferred on a bench that says what it has
+  const d = await host({ [S]: SOC + "analysis: {}\n" }, S);
+  await d.actions.createSubenv("demo_top.u_soc", ["u_add", "u_inv"]);
+  assert.match(G.lists[0].hint, /Confirm the subenvs to add/);
+  assert.doesNotMatch(G.said.at(-1).message, /by itself/);
 });
 
 await test("a scoreboard is deleted by its own entry: the box pressed, not the first of its name", async () => {

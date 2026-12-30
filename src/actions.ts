@@ -59,6 +59,7 @@ import {
   inferenceIsReal,
   inferredComponents,
   keepOnFirstAnalysis,
+  inferenceLost,
   type FirstAnalysisGesture,
   type KeepPlan,
   type LiveResolve,
@@ -1196,9 +1197,15 @@ export class Actions {
     const picked = await vscode.window.showQuickPick(items, {
       canPickMany: true,
       title: vscode.l10n.t("Create subenvs in {0}", inst.module),
-      placeHolder: vscode.l10n.t(
-        "Confirm the subenvs to add (docs/03); params require the block agent to declare `parameters:`"
-      ),
+      // nothing is written for what quick-uvm adds by itself, so nothing refuses the
+      // gesture: that it goes is said here, and again after it
+      placeHolder: inferenceLost(this.config.current, proposals.length)
+        ? vscode.l10n.t(
+            "A composition does not have the scoreboard and coverage quick-uvm adds by itself to this bench"
+          )
+        : vscode.l10n.t(
+            "Confirm the subenvs to add (docs/03); params require the block agent to declare `parameters:`"
+          ),
     });
     if (!picked || picked.length === 0) {
       return;
@@ -1290,6 +1297,7 @@ export class Actions {
     // (quick-uvm refuses a clocked top on a composition), and what a
     // composition's top cannot have was refused above.
 
+    const lost = inferenceLost(this.config.current, specs.length);
     // 2. the subenvs entries into the top config (a single WorkspaceEdit)
     if (await this.config.apply((t) => ops.createSubenvs(t, specs))) {
       const notes: string[] = [];
@@ -1301,6 +1309,13 @@ export class Actions {
         notes.push(
           vscode.l10n.t(
             "the top is now a combinational shell — a composition instantiates the blocks' DUTs, not its own"
+          )
+        );
+      }
+      if (lost) {
+        notes.push(
+          vscode.l10n.t(
+            "the scoreboard and coverage quick-uvm added by itself to this bench are gone — a composition gets none by itself; its top can have a scoreboard with two streams (Add scoreboard)"
           )
         );
       }
