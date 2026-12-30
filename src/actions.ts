@@ -2187,8 +2187,11 @@ export class Actions {
             }
             value = n;
           }
+          // (a block another bench composes runs in that bench's timescale)
+          const composedChild =
+            f === "period" || f === "unit" ? await this.isComposedChild(cfg.configUri) : false;
           done = await cfg.apply((t) =>
-            ops.setClockDomainField(t, args.name ?? "", f, value)
+            ops.setClockDomainField(t, args.name ?? "", f, value, { composedChild })
           );
           break;
         }
@@ -2327,6 +2330,17 @@ export class Actions {
         reset ?? "",
         conflict.bench ?? "",
         iface ?? agent
+      );
+    }
+    if (conflict.kind === "level-differs") {
+      const [high, low] = [vscode.l10n.t("active high"), vscode.l10n.t("active low")];
+      return vscode.l10n.t(
+        "QuickUVM Architect: the VIP agent {0} waits for the reset {1} as {2} (its manifest), and this bench drives it as {3} — the agent's driver and monitor would wait for a release that never comes, or drive through the reset. Give this bench's reset the VIP's level (`active_low: {4}`), or generate the VIP with this one's.",
+        agent,
+        conflict.bench ?? "",
+        conflict.benchActiveLow ? high : low,
+        conflict.benchActiveLow ? low : high,
+        String(!conflict.benchActiveLow)
       );
     }
     if (conflict.kind === "takes-none") {
@@ -3494,7 +3508,10 @@ export class Actions {
     if (!cfg.configUri || !name) {
       return;
     }
-    const op = this.agentFieldOp(field, raw);
+    // a passive agent may have the reset of a block another bench composes
+    const composedChild =
+      field === "active" && raw === "false" ? await this.isComposedChild(cfg.configUri) : false;
+    const op = this.agentFieldOp(field, raw, composedChild);
     if (op && (await cfg.apply((t) => op(t, name)))) {
       this.log.appendLine(`[actions] editAgent ${name}.${field} = ${raw || "(reset)"}`);
     }
@@ -3505,11 +3522,12 @@ export class Actions {
    *  (an unknown field, a value the field cannot take). */
   private agentFieldOp(
     field: string,
-    raw: string
+    raw: string,
+    composedChild = false
   ): ((text: string, name: string) => string) | null {
     if (field === "active") {
       // one path for `active` (the H1 wiring uses it too) — raw is "true"/"false"
-      return (t, name) => ops.setAgentActive(t, name, raw === "true");
+      return (t, name) => ops.setAgentActive(t, name, raw === "true", { composedChild });
     }
     // derived from AGENT_DEFAULTS, not listed here: a hand-written copy silently
     // dropped `emit_when` for a whole release (see AGENT_FIELDS)
@@ -3551,7 +3569,9 @@ export class Actions {
     if (!cfg.configUri || !(MULTI_FIELDS.agent as readonly string[]).includes(field)) {
       return;
     }
-    const op = this.agentFieldOp(field, raw);
+    const composedChild =
+      field === "active" && raw === "false" ? await this.isComposedChild(cfg.configUri) : false;
+    const op = this.agentFieldOp(field, raw, composedChild);
     const known = new Set(
       (cfg.current.agents ?? []).filter((a) => !a.from_vip).map((a) => a.name)
     );

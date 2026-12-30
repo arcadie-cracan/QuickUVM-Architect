@@ -25,7 +25,7 @@ import { QuvmConfig } from "./quickuvm";
 import { docParseError, parseQuvm, type QuvmParseError } from "./yamlops";
 import { isComposedChild, newConfigText, topConfigPaths, vipAgentConfig } from "./yamlops";
 import { vipKey } from "./teststart";
-import { enumClashes, probeNames, replicatedAgents } from "./quickuvm";
+import { clocksWithoutHalf, enumClashes, idleResetPort, probeNames, replicatedAgents } from "./quickuvm";
 import { refusedItems } from "./sequences";
 
 // re-export: the width quick-fix code lives in the pure core
@@ -554,6 +554,8 @@ export class ConfigService implements vscode.Disposable {
         probeNames(this.current).length > 0 ||
         // two rules quick-uvm asks of a bench of its own only (1.9.0)
         passiveResetAgent(this.current) !== null ||
+        idleResetPort(this.current) !== null ||
+        clocksWithoutHalf(this.current).length > 0 ||
         (Array.isArray(this.current.tests) ? this.current.tests : []).some(
           (t) => refusedItems(this.current, t) !== null
         )
@@ -876,6 +878,19 @@ function findingMessage(f: Finding): string {
             port,
             String(p.agent)
           );
+        case "dut-clock":
+          return vscode.l10n.t(
+            'Port "{0}" of agent "{1}" is also the DUT\'s clock port: the testbench top drives it from the clock it generates and would connect it twice — the bench does not elaborate. Remove the port from the agent, or correct dut.clock.',
+            port,
+            String(p.agent)
+          );
+        case "reset-held":
+          return vscode.l10n.t(
+            'Agent "{1}" drives the active-low reset "{0}", and `{2}: false` keeps the field at 0: the first item cannot be randomized with the reset released, and the DUT never leaves reset. Remove the key, or let the testbench top drive the reset (take the port out of the agent).',
+            port,
+            String(p.agent),
+            String(p.by)
+          );
         case "not-random":
           return vscode.l10n.t(
             'Port "{0}" of agent "{1}" has a constraint and is not randomized (an output is sampled; `randomize: false`) — quick-uvm refuses it. Remove the constraint, or randomize the port.',
@@ -898,6 +913,19 @@ function findingMessage(f: Finding): string {
           );
       }
     }
+    case "clock-period":
+      return p.finer
+        ? vscode.l10n.t(
+            'Clock "{0}": a period of 1 {1} has no half — the bench runs in whole {1}, and the simulation hangs at time 0. Write the same clock as `period: 1000, unit: {2}`.',
+            String(p.clock),
+            String(p.unit),
+            String(p.finer)
+          )
+        : vscode.l10n.t(
+            'Clock "{0}": a period of 1 {1} has no half — the bench runs in whole {1}, and the simulation hangs at time 0. Give it a longer period.',
+            String(p.clock),
+            String(p.unit)
+          );
     case "dut-clock-unlisted":
       return vscode.l10n.t(
         'dut.clock is "{0}", which is not one of the clock domains ({1}) — quick-uvm refuses it: under a list every clock is connected to the DUT port of its own name, and this one would be left unconnected. Name a listed clock, or give a domain the port\'s name.',
@@ -1177,6 +1205,20 @@ function findingMessage(f: Finding): string {
       if (p.why === "passive") {
         return vscode.l10n.t(
           'Reset "{0}" is a port of agent "{1}", and every agent of this bench is passive — nothing drives it, and quick-uvm refuses the configuration. Remove the port from the agent (the testbench top then generates the reset, unless `external: false` is written), or make the agent active.',
+          String(p.port),
+          String(p.agent)
+        );
+      }
+      if (p.why === "beside") {
+        return vscode.l10n.t(
+          'Reset "{0}" is a port of agent "{1}", which is passive: it only watches, the testbench top leaves the reset to it, and nothing drives it — the DUT is never reset. Remove the port from the agent (the top then generates the reset, unless `external: false` is written), or make the agent active.',
+          String(p.port),
+          String(p.agent)
+        );
+      }
+      if (p.why === "output") {
+        return vscode.l10n.t(
+          'Reset "{0}" is an input of the DUT, and agent "{1}" has it under `outputs`, the pins the bench only samples: the testbench top leaves the reset to the agent, and nothing drives it. Move it to `inputs`, or remove it from the agent (the top then generates the reset).',
           String(p.port),
           String(p.agent)
         );

@@ -4751,6 +4751,133 @@ test("walk: a coverage bin outside its field is refused", () => {
   assert.doesNotThrow(() => ops.setCoverageBin(t, "a", "x", "all", { range: [0, 15] }));
 });
 
+// ---- the independent review of Dec 2026 (30 Dec)
+
+test("review: the width next to a `type:` is said, not left out", () => {
+  const port = (t, n = "x") => ops.parseQuvm(t).agents[0].ports.inputs.find((p) => p.name === n);
+  const t = ops.createAgent(ops.setDut(ops.newConfigText("s"), DUT), { name: "a", inputs: [{ name: "x", width: 8 }, { name: "b", width: 1 }], outputs: [] });
+  const type = (text, p, v) => ops.setAgentPortField(text, "a", p, "type", v);
+  // a type of no size of its own takes the port's; one with a range, the range's
+  assert.deepEqual(port(type(t, "b", "int"), "b"), { name: "b", type: "int", width: 1 });
+  assert.deepEqual(port(type(t, "b", "logic [7:0]"), "b"), { name: "b", type: "logic [7:0]", width: 8 });
+  assert.deepEqual(port(type(t, "b", "bit signed [3:0][1:0]"), "b").width, 8);
+  assert.equal(port(type(t, "x", "byte")).width, 8, "a written width stays");
+  assert.deepEqual(port(type(t, "b", "my_pkg::op_t"), "b"), { name: "b", type: "my_pkg::op_t" }, "a package's type has no size here");
+  // 1 is a width to write there, and to keep
+  const byHand = type(t, "b", "int").replace(", width: 1", "").replace("width: 1, ", "");
+  assert.equal(port(byHand, "b").width, undefined);
+  assert.equal(type(byHand, "b", "int"), byHand, "the same type again is no edit");
+  assert.equal(port(type(byHand, "b", "byte"), "b").width, undefined, "an unwritten width is not guessed");
+  assert.equal(port(ops.setAgentPortWidth(byHand, "a", "b", 1), "b").width, 1);
+  assert.equal(port(ops.setAgentPortWidth(type(t, "x", "byte"), "a", "x", 1)).width, 1);
+  assert.equal(port(ops.setAgentPortWidth(t, "a", "x", 1)).width, undefined, "without a type 1 is the default");
+  // a new range moves the width that was the old one's, and only that
+  assert.equal(port(type(type(t, "b", "logic [7:0]"), "b", "logic [3:0]"), "b").width, 4);
+  // the type goes: so does the width of 1
+  assert.deepEqual(port(type(type(t, "b", "int"), "b", ""), "b"), { name: "b" });
+  assert.deepEqual(port(ops.setAgentPortField(type(t, "b", "int"), "a", "b", "enum", { P: 0, Q: 1 }), "b"), { name: "b", enum: { P: 0, Q: 1 } });
+  assert.throws(() => ops.setAgentPortField(type(t, "b", "int"), "a", "b", "enum", { P: 0, Q: 2 }), /does not fit 1 bit/);
+});
+
+test("review: a sequence takes no name of UVM's sequence members; a test takes them all", () => {
+  const t = seqBench();
+  for (const name of ["do_print", "get_name", "start_item", "finish_item", "pre_body", "lock", "type_id", "do_item", "copy"]) {
+    assert.throws(() => ops.addAgentSequence(t, "a", { name, kind: "random", count: 1 }), /something of its own/, name);
+    assert.throws(() => ops.addVirtualSequence(t, { name, mode: "sequential", agents: ["a", "b"] }), /something of its own/, name);
+    assert.doesNotThrow(() => ops.addTest(t, name), name);
+  }
+  assert.doesNotThrow(() => ops.addAgentSequence(t, "a", { name: "get_ready", kind: "random", count: 1 }));
+});
+
+test("review: an enumeration's value is not named like a generated class", () => {
+  const t = ops.addAgentSequence(seqBench(), "a", { name: "smoke", kind: "random", count: 1 });
+  const en = (name, text = t, opts) => ops.setAgentPortField(text, "a", "f", "enum", { P: 0, [name]: 1 }, opts);
+  for (const name of ["a_driver", "a_cfg", "a_seq", "a_seq_item", "smoke", "f_e", "b_driver", "b_seq_item", "s_test", "soc_top_env"]) {
+    assert.throws(() => en(name), new RegExp(`"${name}" is a class or a type`), name);
+  }
+  for (const name of ["a_if", "a_pkg", "b_if", "A_DRIVER", "x_e"]) {
+    assert.doesNotThrow(() => en(name), name);
+  }
+  // a package per agent: only the agent's own
+  const packaged = ops.setBenchField(t, "layout", "packaged");
+  for (const text of [[packaged], [t, { composedChild: true }]]) {
+    assert.throws(() => en("a_driver", ...text), /a class or a type/);
+    assert.doesNotThrow(() => en("b_driver", ...text));
+    assert.doesNotThrow(() => en("s_test", ...text));
+  }
+  // one written by hand is repaired a name at a time
+  const byHand = t.replace("Q: 1", "a_driver: 1");
+  assert.notEqual(byHand, t);
+  assert.doesNotThrow(() => ops.setAgentPortField(byHand, "a", "f", "enum", { P: 0, a_driver: 1, R: 2 }));
+});
+
+test("review: the bus agent's problems are judged one by one — a repair is not a new one", () => {
+  // two at once, by hand: a passive responder. Each step of the repair is taken
+  const ral = ops.addRegisterModel(seqBench(), { package: "p", block: "b", bus_agent: "b" });
+  const both = ral.replace("  - name: b\n", "  - name: b\n    active: false\n    mode: responder\n    request_valid: bx\n");
+  assert.notEqual(both, ral);
+  assert.doesNotThrow(() => ops.setAgentField(both, "b", "mode", "initiator"));
+  assert.doesNotThrow(() => ops.setAgentActive(both, "b", true));
+  // and a second one is still refused on a file that has the first
+  const passive = ral.replace("  - name: b\n", "  - name: b\n    active: false\n");
+  assert.throws(() => ops.setAgentField(passive, "b", "replicas", 2), /carries the register model|only agent|one agent/);
+});
+
+test("review: a reset is not moved onto a clock the DUT drives", () => {
+  const t = b190with({}, "clock:\n  - { name: clk_i }\n  - { name: sck, source: dut }\n").replace(/^reset:.*\n(?: .*\n)*/m, "") + "reset:\n  - { name: rst_n, clock: clk_i }\n";
+  assert.throws(() => ops.setResetDomainField(t, "rst_n", "clock", "sck"), /"sck" is an output of the DUT/);
+  const wrong = t.replace("rst_n, clock: clk_i", "rst_n, clock: sck");
+  assert.notEqual(wrong, t);
+  assert.equal(ops.setResetDomainField(wrong, "rst_n", "clock", "sck"), wrong);
+  assert.equal(ops.parseQuvm(ops.setResetDomainField(wrong, "rst_n", "clock", "clk_i")).reset[0].clock, "clk_i");
+  assert.doesNotThrow(() => ops.setResetDomainField(t, "rst_n", "clock", ""));
+});
+
+test("review: vipResetConflict compares the reset's level with the manifest's", () => {
+  const io = { name: "io", interface: "io_if", ports: { inputs: [{ name: "din" }] } };
+  const bench = (reset, extra = {}) => ({ dut: { name: "buf", reset: "rst_n" }, agents: [{ name: "io", from_vip: "v" }], ...(reset === undefined ? {} : { reset }), ...extra });
+  const c = (cfg, low, vip = io, name = "rst_n") => ops.vipResetConflict(cfg, name, vip, low);
+  assert.deepEqual(c(bench(), false), { kind: "level-differs", bench: "rst_n", benchActiveLow: true });
+  assert.deepEqual(c(bench({ active_low: false }), true), { kind: "level-differs", bench: "rst_n", benchActiveLow: false });
+  assert.equal(c(bench({ active_low: "no" }), false), null);
+  assert.equal(c(bench(), true), null);
+  assert.equal(c(bench({ active_low: false }), null), null, "a manifest that does not say");
+  assert.equal(c(bench({ active_low: false }, { kind: "selftest" }), true)?.kind, "level-differs");
+  // a list: the agent's own entry
+  const list = bench([{ name: "rst_n", clock: "clk" }, { name: "por", clock: "clk2", active_low: false }], { clock: [{ name: "clk" }, { name: "clk2" }] });
+  assert.equal(c(list, false, { ...io, clock: "clk2" }, "por"), null);
+  assert.deepEqual(c(list, true, { ...io, clock: "clk2" }, "por"), { kind: "level-differs", bench: "por", benchActiveLow: false });
+});
+
+test("review: the gestures do not leave the DUT without a clock or a reset", () => {
+  const base = ops.setDut(ops.newConfigText("s"), { ...DUT, clock: "ck" });
+  const two = ops.createAgent(ops.createAgent(base, { name: "a", inputs: [{ name: "x", width: 1 }], outputs: [] }), { name: "b", inputs: [{ name: "ck2", width: 1 }], outputs: [] });
+  // the DUT's clock port, from both sides
+  assert.throws(() => ops.addAgentPorts(two, "a", { inputs: [{ name: "ck", width: 1 }], outputs: [] }), /"ck" is the DUT's clock port and a port of agent "a"/);
+  assert.throws(() => ops.setDutClock(two, "ck2"), /"ck2" is the DUT's clock port and a port of agent "b"/);
+  // an agent that has the DUT's reset
+  const own = two.replace(/^reset:.*\n(?: .*\n)*/m, "").replace("- { name: ck2 }", "- { name: ck2 }\n        - { name: rst_n }");
+  assert.equal(ops.resetDriver(ops.parseQuvm(own)), "agent");
+  assert.throws(() => ops.setAgentActive(own, "b", false), /passive, the agent drives nothing/);
+  assert.doesNotThrow(() => ops.setAgentActive(own, "b", false, { composedChild: true }), "another block may drive it");
+  assert.doesNotThrow(() => ops.setAgentActive(own, "a", false));
+  assert.throws(() => ops.setAgentPortField(own, "b", "rst_n", "randomize", false), /never leaves reset/);
+  assert.doesNotThrow(() => ops.setAgentPortField(own, "b", "ck2", "randomize", false));
+  const high = `${own}reset: { active_low: false }\n`;
+  assert.doesNotThrow(() => ops.setAgentPortField(high, "b", "rst_n", "randomize", false), "0 releases an active-high reset");
+  // what is wrong already is edited, and repaired
+  const wrong = own.replace("{ name: rst_n }", "{ name: rst_n, randomize: false }");
+  assert.doesNotThrow(() => ops.setAgentPortField(wrong, "b", "ck2", "randomize", false));
+  assert.equal(ops.setAgentPortField(wrong, "b", "rst_n", "randomize", undefined), own);
+  // a period of one unit has no half
+  const period = (t, v, o) => ops.setClockDomainField(t, "ck", "period", v, o);
+  assert.throws(() => period(two, 1), /a period of 1 ns has no half.*1000 ps/);
+  assert.doesNotThrow(() => period(two, 1, { composedChild: true }));
+  assert.doesNotThrow(() => period(two, 2));
+  const ps = ops.setClockDomainField(period(two, 1000), "ck", "unit", "ps");
+  assert.equal(ops.parseQuvm(ps).clock.unit, "ps");
+});
+
 if (failures) {
   console.error(`\n${failures} tests failed`);
   process.exit(1);

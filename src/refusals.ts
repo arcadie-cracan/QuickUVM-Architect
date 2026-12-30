@@ -10,6 +10,7 @@ import {
   dutClockPorts,
   isComposition,
   mappings,
+  portWidth,
   resetDriver,
   sameFileName,
   svBlank,
@@ -67,19 +68,29 @@ export const BUS_AGENT_WHY: Record<BusAgentWhy, string> = {
 /** why this agent cannot carry the register accesses, or null (also: a VIP's
  *  agent, whose role is in its manifest) */
 export function busAgentWhy(agent: QuvmAgent | undefined): BusAgentWhy | null {
+  return busAgentWhys(agent)[0] ?? null;
+}
+
+/** ALL the reasons, the one quick-uvm gives first: an edit is judged by what it
+ *  adds to them, or the repair of the first would "introduce" the second */
+function busAgentWhys(agent: QuvmAgent | undefined): BusAgentWhy[] {
   if (!agent) {
-    return "unknown";
+    return ["unknown"];
   }
   if (agent.from_vip !== undefined) {
-    return null;
+    return [];
   }
+  const out: BusAgentWhy[] = [];
   if (agent.mode === "responder" && !yes(agent.proactive)) {
-    return "responder";
+    out.push("responder");
   }
   if (typeof agent.replicas === "number" && agent.replicas > 1) {
-    return "replicated";
+    out.push("replicated");
   }
-  return no(agent.active) ? "passive" : null;
+  if (no(agent.active)) {
+    out.push("passive");
+  }
+  return out;
 }
 
 /**
@@ -88,12 +99,30 @@ export function busAgentWhy(agent: QuvmAgent | undefined): BusAgentWhy | null {
 export function busAgentProblem(
   config: QuvmConfig | null | undefined
 ): { agent: string; why: BusAgentWhy } | null {
+  const { agent, whys } = busAgentProblems(config);
+  return whys.length ? { agent, why: whys[0] } : null;
+}
+
+function busAgentProblems(config: QuvmConfig | null | undefined): { agent: string; whys: BusAgentWhy[] } {
   const rm = config?.register_model;
   if (!config || !rm || typeof rm !== "object" || !isText(rm.bus_agent)) {
-    return null;
+    return { agent: "", whys: [] };
   }
-  const why = busAgentWhy(mappings<QuvmAgent>(config.agents).find((a) => a.name === rm.bus_agent));
-  return why === null ? null : { agent: rm.bus_agent, why };
+  return {
+    agent: rm.bus_agent,
+    whys: busAgentWhys(mappings<QuvmAgent>(config.agents).find((a) => a.name === rm.bus_agent)),
+  };
+}
+
+/** what an edit ADDS to the problems of the register model's bus agent, or null */
+export function newBusAgentProblem(
+  before: QuvmConfig | null | undefined,
+  after: QuvmConfig | null | undefined
+): { agent: string; why: BusAgentWhy } | null {
+  const was = busAgentProblems(before).whys;
+  const { agent, whys } = busAgentProblems(after);
+  const why = whys.find((w) => !was.includes(w));
+  return why === undefined ? null : { agent, why };
 }
 
 /** the agents a register model can be given to, in the file's order */
@@ -114,12 +143,11 @@ export function agentRoleForbids(
   if (next.mode === "responder" && no(next.active)) {
     return PASSIVE_RESPONDER;
   }
-  const before = busAgentProblem(config)?.why;
-  const after = busAgentProblem({
+  const after = newBusAgentProblem(config, {
     ...config,
     agents: mappings<QuvmAgent>(config?.agents).map((a) => (a.name === agent.name ? next : a)),
   });
-  return after && after.why !== before ? `it carries the register model: ${BUS_AGENT_WHY[after.why]}` : null;
+  return after ? `it carries the register model: ${BUS_AGENT_WHY[after.why]}` : null;
 }
 
 /** a responder drives its responses (`mode: responder` requires `active: true`) */
@@ -156,6 +184,18 @@ export function dutClockProblem(config: QuvmConfig | null | undefined, name: str
       ? (config.dut?.reset ?? "rst_n")
       : undefined;
   return follows !== undefined ? { why: "reset", reset: String(follows) } : null;
+}
+
+/** why a reset cannot be released on this clock domain, or null: the DUT drives
+ *  the clock (`source: dut`), and only once it is out of reset */
+export function resetOnDutClock(config: QuvmConfig | null | undefined, clock: string): string | null {
+  const raw: unknown = config?.clock;
+  const driven = mappings<{ name?: unknown; source?: unknown }>(Array.isArray(raw) ? raw : []).some(
+    (c) => c.name === clock && c.source === "dut"
+  );
+  return driven
+    ? `clock "${clock}" is an output of the DUT, which drives it only once it is out of reset — a reset released on it would never be released`
+    : null;
 }
 
 export function dutClockWhy(p: DutClockProblem): string {
@@ -196,10 +236,10 @@ export interface EnumProblem {
   other?: string;
 }
 
-export function enumProblem(port: Pick<QuvmPort, "width"> & { enum?: unknown }): EnumProblem | null {
+export function enumProblem(port: Pick<QuvmPort, "width" | "type"> & { enum?: unknown }): EnumProblem | null {
   const map = port.enum;
-  const bits = port.width ?? 1;
-  if (!map || typeof map !== "object" || Array.isArray(map) || !Number.isInteger(bits) || bits < 1) {
+  const bits = portWidth(port);
+  if (!map || typeof map !== "object" || Array.isArray(map) || bits === null) {
     return null;
   }
   const seen = new Map<number, string>();
@@ -238,7 +278,7 @@ export function matchKeyPorts(config: QuvmConfig | null | undefined, monitor: st
     return null;
   }
   return [...mappings<QuvmPort>(agent.ports?.inputs), ...mappings<QuvmPort>(agent.ports?.outputs)]
-    .filter((p) => isText(p.name) && scalar(p) && !((p.width ?? 1) > 64))
+    .filter((p) => isText(p.name) && scalar(p) && !((portWidth(p) ?? 1) > 64))
     .map((p) => p.name as string);
 }
 
@@ -250,7 +290,7 @@ export function windowPorts(config: QuvmConfig | null | undefined, source: strin
     return null;
   }
   return mappings<QuvmPort>(agent.ports?.outputs)
-    .filter((p) => isText(p.name) && scalar(p) && (p.width ?? 1) === 1)
+    .filter((p) => isText(p.name) && scalar(p) && (portWidth(p) ?? 1) === 1)
     .map((p) => p.name as string);
 }
 
@@ -342,16 +382,23 @@ function unpaired(code: string): string | null {
   return open.pop() ?? null;
 }
 
-/** the names an enumeration or a struct (its members' enumerations included)
- *  brings; false where a user type is among them — its values are not in this file */
-function symbolsOf(port: Record<string, unknown>, names: Set<string>): boolean {
+/** the names an enumeration or a struct (its members' included) brings: the values,
+ *  and the typedefs quick-uvm writes for it — `<port>_e`, `<port>_t`, and
+ *  `<port>_<member>_e` / `_t` for the members. False where a user type is among
+ *  them — its values are not in this file */
+function symbolsOf(port: Record<string, unknown>, names: Set<string>, path = String(port.name ?? "")): boolean {
   if (port.type !== undefined && port.type !== null) {
     return false;
   }
   if (port.enum && typeof port.enum === "object") {
     Object.keys(port.enum).forEach((label) => names.add(label));
+    names.add(`${path}_e`);
   }
-  return mappings<Record<string, unknown>>(port.struct).every((m) => symbolsOf(m, names));
+  const members = mappings<Record<string, unknown>>(port.struct);
+  if (members.length) {
+    names.add(`${path}_t`);
+  }
+  return members.every((m) => symbolsOf(m, names, `${path}_${String(m.name ?? "")}`));
 }
 
 /**
@@ -413,6 +460,7 @@ export function constraintDoubt(
     known.add(m[1]);
   }
   const words = code
+    .replace(/"[^"]*"/g, " ") // a string's text names nothing (`svBlank` leaves `_`)
     .replace(/\d*\s*'\s*[sS]?[bodhBODH]\s*[0-9a-fA-FxXzZ?_]+|'[01xXzZ]\b/g, " ") // 4'hF, '1
     .replace(/(?<![\w$])\d[\w.]*/g, " "); // 10, 1.5e3, 10ns
   for (const m of words.matchAll(/(?<![\w$])[A-Za-z_$][\w$]*/g)) {

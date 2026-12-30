@@ -320,8 +320,8 @@ test("reset-undriven: the three driven shapes are clean", () => {
     kinds(check(`dut: { name: buf, clock: clk, reset: rst_n }\nreset: { external: true }\n${AGENT}`, RST_MODEL)),
     []
   );
-  // 2. an agent declares the port, on any side (the interface then has the signal)
-  for (const side of ["inputs", "outputs", "inouts"]) {
+  // 2. an agent declares the port, on a side it can drive (`outputs` is a finding)
+  for (const side of ["inputs", "inouts"]) {
     const r = check(
       `dut: { name: buf, reset: rst_n }
 agents:
@@ -1232,7 +1232,7 @@ ${second}`;
   assert.deepEqual(found(bench("false")), [["error", { port: "rst_n", agent: "a", repair: "none", why: "passive" }, undefined]]);
   assert.deepEqual(found(bench("no")).length, 1, "YAML 1.1's no");
   assert.deepEqual(found(bench("true")), []);
-  assert.deepEqual(found(bench("false", "  - { name: b }\n")), [], "an active agent: the generator does not ask");
+  assert.equal(found(bench("false", "  - { name: b }\n"))[0]?.[1].why, "beside", "next to an agent that drives: 1.12.0 generates it, and nobody drives the reset");
   assert.deepEqual(found(bench("false"), { composedChild: true }), [], "another block drives the port");
   assert.deepEqual(found("kind: selftest\n" + bench("false")), []);
 });
@@ -1392,6 +1392,77 @@ test("walk: a composed block with no agent is said on the block's own entry", ()
   assert.deepEqual(none({ v: full }), [], "a block that was not read");
   assert.deepEqual(none({ u: { subenvs: [{ name: "w" }] }, v: full }), [], "a composition of its own");
   assert.deepEqual(none({ u: { agents: 5 }, v: full }), [], "half typed");
+});
+
+// ---- the independent review of Dec 2026 (30 Dec)
+
+test("review: a built-in `type:` with no written width is no width this file says", () => {
+  const model = { modules: { d: { ports: [{ name: "clk", width: 1, dir: "in" }, { name: "x", width: 8, dir: "in" }, { name: "y", width: 8, dir: "in" }] } } };
+  const at = (port, more = "") =>
+    kinds(check(`dut: { name: d, reset: '' }\nagents:\n  - { name: a, ports: { inputs: [ ${port} ] } }\n${more}`, model));
+  const cov = "analysis: { coverage: [ { agent: a, coverpoints: [ { field: x } ] } ] }\n";
+  for (const type of ["byte", "'logic [7:0]'", "int unsigned", "'[7:0]'"]) {
+    assert.deepEqual(at(`{ name: x, type: ${type} }`, cov), [], type);
+  }
+  assert.deepEqual(at("{ name: x, width_param: W }"), [], "a parameter's");
+  assert.deepEqual(at("{ name: x, type: byte, width: 8 }"), []);
+  assert.deepEqual(at("{ name: x, type: byte, width: 1 }"), ["width-mismatch"], "written, it is known");
+  assert.deepEqual(at("{ name: x, type: 'p::t' }"), ["width-mismatch"], "a package's type without a width is one wire in every release");
+  assert.deepEqual(at("{ name: x }"), ["width-mismatch"]);
+});
+
+test("review: a string's text and the struct's typedefs are no unknown names", () => {
+  const doubt = (c) =>
+    found(
+      "constraint-suspect",
+      WALK(`  - { name: a, constraints: [], ports: { inputs: [ { name: s, struct: [ { name: op, width: 2, enum: { X0: 0 } }, { name: in, struct: [ { name: v } ] } ] }, { name: x, width: 8, constraint: ${JSON.stringify(c)} } ] } }`, "")
+    ).map(([, p]) => p.what);
+  assert.deepEqual(doubt('x != 0 || $test$plusargs("some_thing")'), []);
+  assert.deepEqual(doubt("s != s_t'(0); s_op_e'(x) == X0; s_in_t'(0) == 0"), []);
+  assert.deepEqual(doubt("s != t_t'(0)"), ["t_t"]);
+});
+
+test("review: a reset nobody drives beside agents that drive, or held at 0", () => {
+  const bench = (rsp, top = "") => `dut: { name: buf, clock: clk, reset: rst_n }\n${top}agents:
+  - { name: cmd, ports: { inputs: [ { name: din, width: 8 } ] } }
+  - ${rsp}
+`;
+  const why = (text, opts) => undriven(check(text, RST_MODEL, opts)).map((f) => [f.params.why, f.params.agent]);
+  const PASSIVE = "{ name: rsp, active: false, ports: { inputs: [ { name: rst_n } ] } }";
+  assert.deepEqual(why(bench(PASSIVE)), [["beside", "rsp"]]);
+  assert.deepEqual(why(bench(PASSIVE), { composedChild: true }), [], "another block may drive it");
+  assert.deepEqual(why(bench("{ name: rsp, active: false, ports: { inouts: [ { name: rst_n } ] } }")), [], "a pullup may");
+  assert.deepEqual(why(bench("{ name: rsp, ports: { outputs: [ { name: rst_n } ] } }")), [["output", "rsp"]]);
+  assert.deepEqual(why(bench("{ name: rsp, ports: { inputs: [ { name: rst_n } ] } }")), []);
+  assert.deepEqual(why(bench("{ name: rsp, active: false, ports: { inputs: [ { name: other } ] } }")), []);
+  const held = (rsp, top) => check(bench(rsp, top), RST_MODEL).findings.filter((f) => f.kind === "port-refused").map((f) => [f.params.key, f.params.by]);
+  const OWN = (more) => `{ name: rsp, ports: { inputs: [ { name: rst_n, ${more} } ] } }`;
+  assert.deepEqual(held(OWN("randomize: false")), [["reset-held", "randomize"]]);
+  assert.deepEqual(held(OWN("rand_mode: false")), [["reset-held", "rand_mode"]]);
+  assert.deepEqual(held(OWN("randomize: false"), "reset: { active_low: false }\n"), [], "0 releases it");
+  assert.deepEqual(held(OWN("randomize: true")), []);
+});
+
+test("review: the DUT's clock port in an agent, a clock period with no half", () => {
+  const port = (clock, name, top = "") =>
+    check(`dut: { name: d, clock: ${clock}, reset: '' }\n${top}agents:\n  - { name: a, ports: { inputs: [ { name: ${name} } ] } }\n`, undefined)
+      .findings.filter((f) => f.kind === "port-refused").map((f) => f.params.key);
+  assert.deepEqual(port("ck", "ck"), ["dut-clock"]);
+  assert.deepEqual(port("ck", "ck2"), []);
+  assert.deepEqual(port("ck", "ck", "kind: vip\n"), []);
+  const clock = (yaml, more = "", opts) => {
+    const text = `dut: { name: d, reset: '' }\nclock: ${yaml}\n${more}`;
+    return check(text, undefined, opts).findings.filter((f) => f.kind === "clock-period").map((f) => [f.params.clock, f.params.unit, f.params.finer, text.slice(...f.span)]);
+  };
+  assert.deepEqual(clock("{ period: 1 }"), [["clk", "ns", "ps", "1"]]);
+  assert.deepEqual(clock("{ period: 1, unit: fs }"), [["clk", "fs", undefined, "1"]]);
+  assert.deepEqual(clock("{ period: 1000, unit: ps }"), []);
+  assert.deepEqual(clock("[ { name: a, period: 1, unit: us }, { name: b } ]"), [], "in ns it is 1000");
+  assert.deepEqual(clock("[ { name: a, unit: us }, { name: b, period: 1 } ]"), [["b", "ns", "ps", "1"]]);
+  assert.deepEqual(clock("[ { name: a }, { name: b, period: 1, source: dut } ]"), [], "a hint there");
+  assert.deepEqual(clock("{ period: 1 }", "kind: vip\n"), []);
+  assert.deepEqual(clock("{ period: 1 }", "", { composedChild: true }), []);
+  assert.deepEqual(clock("{ period: 1 }", "subenvs: [ { name: u, config: u.yaml }, { name: v, config: v.yaml } ]\n"), []);
 });
 
 console.log(`\ntest-configcheck: ${passed} tests passed.`);

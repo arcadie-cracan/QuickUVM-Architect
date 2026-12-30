@@ -6,6 +6,7 @@
 
 import type { Finding } from "./configcheck";
 import { coverpointWhy, type CoverpointProblem } from "./coverage";
+import { clockHalfWhy, idleResetWhy } from "./quickuvm";
 import { BUS_AGENT_WHY, dutClockWhy, enumWhy, PASSIVE_RESPONDER, scoreboardPortWhy } from "./refusals";
 import type { BusAgentWhy, DutClockProblem, EnumProblem, ScoreboardPortProblem } from "./refusals";
 import type { StatusDeco, StatusFix, StatusSeverity } from "./protocol";
@@ -162,9 +163,13 @@ export function decosFromFindings(
       }
       case "port-refused": {
         const key = String(f.params.key);
-        const field = key === "not-random" ? "constraint" : key;
+        const field = key === "not-random" ? "constraint" : key === "reset-held" ? String(f.params.by) : key;
         const why =
-          key === "name"
+          key === "dut-clock"
+            ? "it is also the DUT's clock port, which the testbench top would connect twice: the bench does not elaborate"
+            : key === "reset-held"
+              ? `the agent drives this active-low reset, and \`${field}: false\` keeps it at 0: the DUT never leaves reset`
+          : key === "name"
             ? "the generated interface has that name already"
             : key === "open_drain"
               ? "open_drain is only for an inout"
@@ -175,16 +180,26 @@ export function decosFromFindings(
                 : key === "constraint"
                   ? `its constraint names the sampled line: constrain ${port}_o or ${port}_oe`
                   : `an inout has no \`${key}\`: the line can read z or x`;
-        const msg = text(`port "${port}" of agent "${agent}": ${why} — quick-uvm refuses the configuration`);
+        const msg = text(`port "${port}" of agent "${agent}": ${why}${key === "dut-clock" || key === "reset-held" ? "" : " — quick-uvm refuses the configuration"}`);
         // the port editor's own reset; a name and a hand-written struct have none
         const fixes: StatusFix[] =
-          agent && key !== "name" && key !== "struct"
+          agent && key !== "name" && key !== "struct" && key !== "dut-clock" && field !== "rand_mode"
             ? [{ label: `Remove ${field} from "${port}"`, action: "editAgentPort", args: { agent, port, field, value: "" } }]
             : [];
         out.push({ scope: "port", port, severity: f.severity, message: msg, fixes });
         if (agent) {
           out.push({ scope: "agent", agent, severity: f.severity, message: msg, fixes });
         }
+        break;
+      }
+      case "clock-period": {
+        const p = { unit: String(f.params.unit), finer: f.params.finer ? String(f.params.finer) : null };
+        out.push({
+          scope: "env",
+          severity: f.severity,
+          message: text(`clock "${String(f.params.clock)}": ${clockHalfWhy(p)}`),
+          fixes: [],
+        });
         break;
       }
       case "dut-clock-unlisted": {
@@ -547,6 +562,13 @@ export function decosFromFindings(
             `reset "${port}" is a port of agent "${agent}" and every agent is passive: nothing drives it — quick-uvm refuses the configuration (remove the port from the agent, or make the agent active)`
           );
           out.push({ scope: "port", port, severity: f.severity, message: m, fixes: [] });
+          out.push({ scope: "env", severity: f.severity, message: m, fixes: [] });
+          break;
+        }
+        if (f.params.why === "beside" || f.params.why === "output") {
+          const m = text(idleResetWhy({ agent, port, why: f.params.why === "output" ? "output" : "passive" }));
+          out.push({ scope: "port", port, severity: f.severity, message: m, fixes: [] });
+          out.push({ scope: "agent", agent, severity: f.severity, message: m, fixes: [] });
           out.push({ scope: "env", severity: f.severity, message: m, fixes: [] });
           break;
         }

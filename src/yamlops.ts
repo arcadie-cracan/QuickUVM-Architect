@@ -23,7 +23,8 @@ import { binProblem, coverpointWhy } from "./coverage";
 import {
   benchNets,
   BUS_AGENT_WHY,
-  busAgentProblem,
+  newBusAgentProblem,
+  resetOnDutClock,
   dutClockProblem,
   dutClockWhy,
   enumProblem,
@@ -57,6 +58,12 @@ import {
   dutClockPorts,
   mappings,
   regressRuns,
+  builtinType,
+  clockHalfWhy,
+  clocksWithoutHalf,
+  portRefusals,
+  idleResetPort,
+  idleResetWhy,
 } from "./quickuvm";
 // the rule is quickuvm.ts's (the panel uses it too); re-exported for the host and the tests
 export {
@@ -121,6 +128,8 @@ import {
 // mutations and their rules are one import for the host and the tests
 export {
   SEQUENCE_KINDS,
+  UVM_SEQUENCE_METHODS,
+  UVM_SEQUENCE_VARIABLES,
   incrementableFields,
   itemsUnread,
   nestableSteps,
@@ -592,7 +601,7 @@ export function createAgent(text: string, spec: AgentSpec): string {
   // carries that agent's fields; a replicated agent must stay the only one
   return takenIntoUse(
     text,
-    packagedReplicasGuarded(text, cGuarded(text, serialize(doc))),
+    netsGuarded(text, packagedReplicasGuarded(text, cGuarded(text, serialize(doc)))),
     [...spec.inputs, ...spec.outputs, ...(spec.inouts ?? [])].map((p) => p.name)
   );
 }
@@ -717,7 +726,7 @@ export function addAgentPorts(
   return added
     ? takenIntoUse(
         text,
-        cGuarded(text, serialize(doc)),
+        netsGuarded(text, cGuarded(text, serialize(doc))),
         [...spec.inputs, ...spec.outputs, ...(spec.inouts ?? [])].map((p) => p.name)
       )
     : text;
@@ -869,12 +878,15 @@ export function addConnections(text: string, conns: ConnSpec[]): string {
  * must be passive — an input port driven by a wire cannot also be driven by
  * its own agent). `active=false` writes `active: false`; `active=true` deletes
  * the key (the QuickUVM default is active). Throws if the agent is missing; byte-identical
- * no-op if it is already at the requested value.
+ * no-op if it is already at the requested value. `composedChild`: the file is a
+ * block another bench composes, where another block may drive this one's reset —
+ * a bench of its own is refused a passive agent that has it (`idleResetPort`).
  */
 export function setAgentActive(
   text: string,
   agentName: string,
-  active: boolean
+  active: boolean,
+  opts: { composedChild?: boolean } = {}
 ): string {
   const doc = parse(text);
   const agents = doc.getIn(["agents"]);
@@ -897,11 +909,60 @@ export function setAgentActive(
           }
           item.set("active", false);
         }
-        return busAgentGuarded(text, serialize(doc));
+        return netsGuarded(text, busAgentGuarded(text, serialize(doc)), opts);
       }
     }
   }
   throw new Error(`agent "${agentName}" does not exist in the configuration`);
+}
+
+/**
+ * `after`, unless this edit makes one of the shapes where the bench's own clock or
+ * reset is broken: a reset no agent drives (`idleResetPort`), an active-low reset
+ * held at 0 by its own agent and a DUT clock port that is an agent's too
+ * (`portRefusals`), a clock period with no half (`clocksWithoutHalf`). quick-uvm
+ * 1.12.0 generates each and the simulation is lost; the release after it refuses
+ * them. What the file had before stays editable.
+ */
+function netsGuarded(before: string, after: string, opts: { composedChild?: boolean } = {}): string {
+  if (after === before) {
+    return after;
+  }
+  const problems = (text: string): Map<string, string> => {
+    const cfg = configOf(parse(text));
+    const out = new Map<string, string>();
+    const idle = opts.composedChild ? null : idleResetPort(cfg);
+    if (idle) {
+      out.set(`idle ${idle.agent} ${idle.port}`, idleResetWhy(idle));
+    }
+    for (const p of portRefusals(cfg)) {
+      if (p.key === "dut-clock") {
+        out.set(
+          `clock ${p.agentIndex} ${p.port}`,
+          `"${p.port}" is the DUT's clock port and a port of agent "${p.agent}": the testbench top would connect it twice, and the bench would not elaborate — take it out of the agent first`
+        );
+      } else if (p.key === "reset-held") {
+        out.set(
+          `held ${p.agentIndex} ${p.port}`,
+          `agent "${p.agent}" drives the active-low reset "${p.port}": not random, the field stays 0 and the DUT never leaves reset`
+        );
+      }
+    }
+    for (const c of opts.composedChild ? [] : clocksWithoutHalf(cfg)) {
+      out.set(`half ${c.name}`, `clock "${c.name}": ${clockHalfWhy(c)}`);
+    }
+    return out;
+  };
+  const now = problems(after);
+  if (now.size) {
+    const was = problems(before);
+    for (const [key, why] of now) {
+      if (!was.has(key)) {
+        throw new Error(why);
+      }
+    }
+  }
+  return after;
 }
 
 /**
@@ -913,8 +974,8 @@ function busAgentGuarded(before: string, after: string): string {
   if (after === before) {
     return after;
   }
-  const now = busAgentProblem(configOf(parse(after)));
-  if (now && now.why !== busAgentProblem(configOf(parse(before)))?.why) {
+  const now = newBusAgentProblem(configOf(parse(before)), configOf(parse(after)));
+  if (now) {
     throw new Error(
       `agent "${now.agent}" carries the register model: ${BUS_AGENT_WHY[now.why]} — choose another bus agent, or remove the register model, first`
     );
@@ -3692,6 +3753,44 @@ function stringNode(value: string): Scalar {
 }
 
 /**
+ * Throws when a value name an edit gives an enumeration is a name the generated
+ * package has already: a class of the port's own agent, its sequence item, a
+ * library sequence, the enumeration's typedef — and, where the bench is ONE package
+ * (the flat layout), the other agents', a test, the environment. (Each generated
+ * and elaborated: `redefinition` with quick-uvm 1.12.0; the release after it
+ * refuses most.)
+ */
+function assertEnumNoClass(
+  config: QuvmConfig,
+  agent: string,
+  port: string,
+  names: readonly string[],
+  composedChild: boolean
+): void {
+  const classes = (a: QuvmAgent | undefined): string[] =>
+    a?.name && a.from_vip === undefined
+      ? [
+          ...["cfg", "driver", "monitor", "sequencer", "agent", "cov", "seq"].map((s) => `${a.name}_${s}`),
+          ...(typeof a.sequence_item === "string" ? [a.sequence_item] : []),
+          ...sequencesOf(a).flatMap((s) => (typeof s.name === "string" ? [s.name] : [])),
+        ]
+      : [];
+  const agents = mappings<QuvmAgent>(config.agents);
+  const taken = new Set([...classes(agents.find((a) => a.name === agent)), `${port}_e`]);
+  if (!composedChild && config.layout !== "packaged") {
+    agents.flatMap(classes).forEach((n) => taken.add(n));
+    mappings<{ name?: unknown }>(config.tests).forEach((t) => typeof t.name === "string" && taken.add(t.name));
+    taken.add(`${config.dut?.name ?? ""}_env`);
+  }
+  const hit = names.find((n) => taken.has(n));
+  if (hit !== undefined) {
+    throw new Error(
+      `port "${port}": the value name "${hit}" is a class or a type of the generated package, where a name can exist once — give the value another name, for example ${port.toUpperCase()}_${hit.toUpperCase()}`
+    );
+  }
+}
+
+/**
  * Refuses an `enum` edit that makes two enumerations of one package share a
  * value name (`enumClashes`: both typedefs would declare it in one package, and
  * quick-uvm refuses the configuration). Only what THIS edit introduces stops it — a name
@@ -3818,10 +3917,20 @@ export function setAgentPortField(
         );
       }
     }
+    // `width: 1` is written next to a `type:` only (`setAgentPortWidth`): without
+    // it the generators do not agree on how wide the port is
+    const untype = (): void => {
+      if (p.delete("type") && p.get("width") === 1) {
+        p.delete("width");
+      }
+    };
     if (empty) {
-      p.delete(field);
+      if (field === "type") {
+        untype();
+      } else {
+        p.delete(field);
+      }
     } else {
-      p.delete(field === "enum" ? "type" : "enum"); // exclusive specifiers
       if (field === "enum") {
         const was = p.toJS(doc) as QuvmPort & { enum?: unknown };
         const bad = enumProblem({ width: was.width, enum: value });
@@ -3829,6 +3938,7 @@ export function setAgentPortField(
         if (bad && !enumProblem(was)) {
           throw new Error(`port "${port}": ${enumWhy(bad)}`);
         }
+        untype(); // exclusive specifiers
         const node = doc.createNode(value) as YAMLMap;
         node.flow = true; // `enum: { IDLE: 0, BUSY: 1 }`
         for (const pair of node.items) {
@@ -3838,9 +3948,32 @@ export function setAgentPortField(
           }
         }
         p.set("enum", node);
+        const had = new Set(Object.keys((was.enum as object | null | undefined) ?? {}));
+        assertEnumNoClass(
+          configOf(doc),
+          agent,
+          port,
+          Object.keys(value as object).filter((n) => !had.has(n)),
+          opts.composedChild === true
+        );
         assertNoNewEnumClash(text, doc, agent, port, opts.composedChild === true);
       } else {
+        const was = p.get("type");
+        if (was === value) {
+          return text; // the same type again: its width is the user's
+        }
+        p.delete("enum");
         p.set("type", value);
+        const old = builtinType(was);
+        const now = builtinType(value);
+        const width = p.get("width");
+        if (now && p.get("width_param") === undefined) {
+          if (now.ranged && (width === undefined || (old?.ranged && width === old.bits))) {
+            p.set("width", now.bits);
+          } else if (width === undefined && !old) {
+            p.set("width", 1); // the port's own until now
+          }
+        }
       }
     }
     return textOrOriginal(text, doc);
@@ -3854,7 +3987,7 @@ export function setAgentPortField(
   } else {
     p.set(field, field === "constraint" && typeof value === "string" ? stringNode(value) : value);
   }
-  return textOrOriginal(text, doc);
+  return netsGuarded(text, textOrOriginal(text, doc), opts);
 }
 
 // -------------------------------------- multi-clock domains (docs/07 line 3, P4)
@@ -3962,7 +4095,7 @@ export function addClockDomain(text: string, name: string): string {
     const node = doc.createNode({ name }) as YAMLMap;
     node.flow = true;
     clock.add(node);
-    return takenIntoUse(text, compGuarded(text, serialize(doc)));
+    return takenIntoUse(text, netsGuarded(text, compGuarded(text, serialize(doc))));
   }
   // mapping (or absent) -> a two-domain list: the existing single clock + the new one
   const first: Record<string, unknown> = { name: firstDomainName(doc) };
@@ -3985,7 +4118,7 @@ export function addClockDomain(text: string, name: string): string {
     (item as YAMLMap).flow = true;
   }
   doc.setIn(["clock"], seq);
-  return takenIntoUse(text, compGuarded(text, serialize(doc)));
+  return takenIntoUse(text, netsGuarded(text, compGuarded(text, serialize(doc))));
 }
 
 /**
@@ -4045,7 +4178,10 @@ export function setClockDomainField(
   text: string,
   name: string,
   field: ClockField,
-  value: string | number | undefined
+  value: string | number | undefined,
+  /** `composedChild`: a block another bench composes, whose timescale is the
+   *  parent's — the period is then judged there */
+  opts: { composedChild?: boolean } = {}
 ): string {
   const doc = parse(text);
   const clock = doc.getIn(["clock"]);
@@ -4099,7 +4235,7 @@ export function setClockDomainField(
       }
     }
   }
-  return takenIntoUse(text, textOrOriginal(text, doc));
+  return takenIntoUse(text, netsGuarded(text, textOrOriginal(text, doc), opts));
 }
 
 /**
@@ -4120,7 +4256,7 @@ export function setDutClock(text: string, port: string): string {
   }
   setNameIn(doc, ["dut", "clock"], port);
   keepClockPort(doc, port);
-  return takenIntoUse(text, textOrOriginal(text, doc));
+  return takenIntoUse(text, netsGuarded(text, textOrOriginal(text, doc)));
 }
 
 /**
@@ -4402,6 +4538,12 @@ export function setResetDomainField(
     const why = externalBlocker(doc);
     if (why) {
       throw new Error(`the testbench top cannot drive this reset: ${why}`);
+    }
+  }
+  if (field === "clock" && typeof value === "string" && value && target.get("clock") !== value) {
+    const why = resetOnDutClock(configOf(doc), value);
+    if (why) {
+      throw new Error(`reset domain "${name}": ${why}`);
     }
   }
   // the no-op invariant: nothing to change => the ORIGINAL text, byte-identical
@@ -5158,7 +5300,9 @@ export function setAgentPortWidth(
           if (bad?.why === "width" && enumProblem(was)?.why !== "width") {
             throw new Error(`port "${portName}": its enumeration needs more bits — ${enumWhy(bad)}`);
           }
-          if (width > 1) {
+          // next to a `type:` a width of 1 is said, not left out: quick-uvm 1.12.0
+          // makes the unwritten width one wire, the release after it the type's
+          if (width > 1 || p.get("type") !== undefined) {
             p.set("width", width);
           } else {
             p.delete("width");
@@ -5404,9 +5548,12 @@ export function vipAgentResetActiveLow(manifestText: string, agent: string): boo
 
 /** what `vipResetConflict` found: the kind, and the reset the bench connects */
 export interface VipResetConflict {
-  kind: "composition" | "needs-reset" | "takes-none" | "name-differs";
+  kind: "composition" | "needs-reset" | "takes-none" | "name-differs" | "level-differs";
   /** the reset the generated top connects on the agent's interface, if any */
   bench?: string;
+  /** `level-differs`: whether the bench's reset is active low (the VIP's is not,
+   *  or the other way round) */
+  benchActiveLow?: boolean;
 }
 
 /**
@@ -5426,8 +5573,12 @@ export interface VipResetConflict {
  *     port floats, every sequence on the agent waits for it;
  *   - `takes-none` — the interface takes NO reset, the bench connects one:
  *     `.<reset>(<reset>)` on a port the VIP's `(input clk)` does not have;
- *   - `name-differs` — both have a reset, by different names: the same.
- * quick-uvm refuses all four since 1.5.0 (QuickUVM#147; 1.4.0 refused the first
+ *   - `name-differs` — both have a reset, by different names: the same;
+ *   - `level-differs` — one reset, two levels: the VIP's code, compiled for its
+ *     own, waits for a release the bench never makes (or drives through its reset).
+ *     quick-uvm 1.12.0 generates that, the release after it refuses it. Nothing is
+ *     said when the manifest gives no level.
+ * quick-uvm refuses the first four since 1.5.0 (QuickUVM#147; 1.4.0 refused the first
  * two for a VIP whose manifest says so, and generated the last two, exit 0 —
  * `takes-none` compiled: it does not elaborate; `name-differs` read in tb_top
  * only); up to 1.7.0 it refused `composition` for every VIP with a reset. The rule stays, to refuse BEFORE the agent is written; `test:e2e`
@@ -5465,24 +5616,37 @@ export function vipResetConflict(
     }
   }
   const cfg = { ...(config ?? {}), agents } as QuvmConfig;
-  const bench = benchInterfaceReset(cfg, agent);
+  const net = benchInterfaceReset(cfg, agent);
+  const bench = net?.name ?? null;
   if (reset === null) {
     return bench === null ? null : { kind: "takes-none", bench };
   }
-  if (bench === null) {
+  if (net === null || bench === null) {
     return { kind: "needs-reset" };
   }
-  return bench === reset ? null : { kind: "name-differs", bench };
+  if (bench !== reset) {
+    return { kind: "name-differs", bench };
+  }
+  return typeof resetActiveLow === "boolean" && resetActiveLow !== net.activeLow
+    ? { kind: "level-differs", bench, benchActiveLow: net.activeLow }
+    : null;
 }
 
-/** the reset the generated top connects on `agent`'s interface, or null (see
- *  `vipResetConflict`; QuickUVM's `ProjectConfig._interface_reset`) */
-function benchInterfaceReset(cfg: QuvmConfig, agent: QuvmAgent | null): string | null {
+/** the reset the generated top connects on `agent`'s interface and its level, or
+ *  null (see `vipResetConflict`; QuickUVM's `ProjectConfig._interface_reset`) */
+function benchInterfaceReset(
+  cfg: QuvmConfig,
+  agent: QuvmAgent | null
+): { name: string; activeLow: boolean } | null {
+  const net = (name: string, of: unknown): { name: string; activeLow: boolean } => ({
+    name,
+    activeLow: !no((of as { active_low?: unknown } | null | undefined)?.active_low),
+  });
   const driver = resetDriverOf(cfg);
   const dut = (cfg?.dut ?? {}) as { reset?: unknown };
   const dutReset = typeof dut.reset === "string" && dut.reset !== "" ? dut.reset : "rst_n";
   if ((cfg as { kind?: unknown }).kind === "selftest") {
-    return driver === "top" ? dutReset : null;
+    return driver === "top" ? net(dutReset, Array.isArray(cfg.reset) ? null : cfg.reset) : null;
   }
   // A reset LIST is asked first: the generator connects the agent's entry to
   // its interface whatever `dut.reset` says (`effective_resets`). `resetDriver`
@@ -5494,11 +5658,12 @@ function benchInterfaceReset(cfg: QuvmConfig, agent: QuvmAgent | null): string |
       r !== null && typeof r === "object" && typeof (r as { name?: unknown }).name === "string"
   );
   if (!list.length) {
-    return driver === "top" ? dutReset : null;
+    return driver === "top" ? net(dutReset, cfg.reset) : null;
   }
+  const entry = (r: { name: string }): { name: string; activeLow: boolean } => net(r.name, r);
   const own = agent && typeof agent.reset === "string" ? agent.reset : undefined;
   if (own) {
-    return (list.find((r) => r.name === own) ?? list[0]).name;
+    return entry(list.find((r) => r.name === own) ?? list[0]);
   }
   const clocks = Array.isArray(cfg.clock) ? cfg.clock : [];
   const firstClock =
@@ -5508,7 +5673,7 @@ function benchInterfaceReset(cfg: QuvmConfig, agent: QuvmAgent | null): string |
   const named = agent && typeof agent.clock === "string" ? agent.clock : undefined;
   const clock =
     named && clocks.some((c) => (c as { name?: unknown } | null)?.name === named) ? named : firstClock;
-  return (list.find((r) => r.clock === clock) ?? list[0]).name;
+  return entry(list.find((r) => r.clock === clock) ?? list[0]);
 }
 
 /** the configuration a VIP manifest records for an agent, under the name the

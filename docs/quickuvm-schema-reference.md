@@ -414,7 +414,7 @@ Scoreboard entries (`ScoreboardSpec`):
 | `package` | str | **required** (external RAL package name) |
 | `block` | str | **required** (uvm_reg_block class) |
 | `map` | str | `default_map` |
-| `bus_agent` | str | **required** (an agent of the bench; refused: a responder without `proactive`, `replicas` > 1. A **passive** one is generated, with no sequencer behind the register map: the generated register tests cannot send an access) |
+| `bus_agent` | str | **required** (an agent of the bench; refused: a responder without `proactive`, `replicas` > 1. A **passive** one is a UVM error in every test (the register map is given a null sequencer), not only in the register tests: quick-uvm up to 1.12.0 generates it, later releases refuse it) |
 | `adapter` | str | `reg_adapter` |
 | `use_predictor` | bool | `true` |
 | `reg_test` | bool | `true` |

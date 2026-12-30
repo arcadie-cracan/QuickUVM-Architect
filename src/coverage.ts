@@ -6,7 +6,7 @@
 // that agent's <agent>_cov) or a RICH mapping {agent, coverpoints[], crosses[], goal}
 // that also generates the covergroup content. The editor upgrades one to the other.
 
-import type { QuvmAgent, QuvmPort } from "./quickuvm";
+import { builtinType, portWidth, type QuvmAgent, type QuvmPort } from "./quickuvm";
 
 /** One bin's value set — exactly one form, as QuickUVM's CoverageBin requires. */
 export type BinSpec =
@@ -112,8 +112,12 @@ export interface CoverpointProblem {
 
 /** the width and the enumeration of a port of the agent, or null where this file
  *  does not say (a VIP's agent, a parameter's width, packed dimensions, a struct,
- *  a field that is no input or output of the agent) */
-function fieldShape(agent: QuvmAgent | undefined, field: string): { bits: number; labels: number[] | null } | null {
+ *  a field that is no input or output of the agent). `bits` alone is null for a
+ *  built-in `type:` with no written width (`portWidth`) */
+function fieldShape(
+  agent: QuvmAgent | undefined,
+  field: string
+): { bits: number | null; labels: number[] | null } | null {
   if (!agent || agent.from_vip !== undefined) {
     return null;
   }
@@ -124,8 +128,8 @@ function fieldShape(agent: QuvmAgent | undefined, field: string): { bits: number
   if (!port || port.width_param !== undefined || port.packed_dims !== undefined || port.struct !== undefined) {
     return null;
   }
-  const bits = port.width ?? 1;
-  if (!Number.isInteger(bits) || bits < 1) {
+  const bits = portWidth(port);
+  if (bits === null && !builtinType(port.type)) {
     return null;
   }
   const map = (port as { enum?: unknown }).enum;
@@ -149,10 +153,14 @@ export function binProblem(
   if (!shape) {
     return null;
   }
+  const { bits, labels } = shape;
+  if (bits === null) {
+    return null;
+  }
   for (const value of binValues(bin)) {
-    const why = shape.labels ? (shape.labels.includes(value) ? null : "label") : value < 0 || value >= 2 ** shape.bits ? "range" : null;
+    const why = labels ? (labels.includes(value) ? null : "label") : value < 0 || value >= 2 ** bits ? "range" : null;
     if (why) {
-      return { why, bits: shape.bits, bin: String(bin?.name ?? ""), value };
+      return { why, bits, bin: String(bin?.name ?? ""), value };
     }
   }
   return null;
@@ -180,6 +188,7 @@ export function coverpointProblem(
   }
   const some = (v: unknown): boolean => (Array.isArray(v) ? v.length > 0 : v !== undefined && v !== null);
   if (
+    shape.bits !== null &&
     shape.bits > 1 &&
     !shape.labels &&
     !some(cp.bins) &&
@@ -197,6 +206,22 @@ export function coverpointProblem(
     }
   }
   return null;
+}
+
+/**
+ * Whether a coverpoint without bins on this field is refused by one of the
+ * supported generators and not by another: a port with a built-in `type:` and no
+ * written `width:` (one wire up to quick-uvm 1.12.0, the type's size after it). No
+ * finding is made of it; the panel asks for a bin, which each of them takes.
+ */
+export function binsAdvised(agent: QuvmAgent | undefined, cp: Coverpoint | null | undefined): boolean {
+  const field = cp?.field;
+  if (!cp || typeof field !== "string") {
+    return false;
+  }
+  const shape = fieldShape(agent, field);
+  const some = (v: unknown): boolean => (Array.isArray(v) ? v.length > 0 : v !== undefined && v !== null);
+  return shape !== null && shape.bits === null && !some(cp.bins) && !some(cp.transitions) && !some(cp.auto_bin_max);
 }
 
 /** that problem in words, for the prompt, the panel and a refused edit */

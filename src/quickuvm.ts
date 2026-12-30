@@ -23,6 +23,64 @@ export interface QuvmPort {
   type?: string;
 }
 
+const TYPE_BITS: Readonly<Record<string, number>> = {
+  byte: 8,
+  shortint: 16,
+  int: 32,
+  integer: 32,
+  longint: 64,
+  time: 64,
+};
+
+/**
+ * The size of a built-in integral type as text — `byte`, `int unsigned`,
+ * `logic signed [7:0]`, `[3:0]` — or null for what the YAML cannot size: a type of
+ * a package, a range that is not two numbers, `real`. (`_builtin_type` of the
+ * generator that follows 1.12.0.) `ranged`: the type says its size itself.
+ */
+export function builtinType(type: unknown): { bits: number; ranged: boolean } | null {
+  if (typeof type !== "string") {
+    return null;
+  }
+  const m = /^([a-z]+)?\s*(\b(?:signed|unsigned)\b)?\s*((?:\[\s*\d+\s*:\s*\d+\s*\]\s*)*)$/.exec(type.trim());
+  if (!m) {
+    return null;
+  }
+  const base = m[1] === "signed" || m[1] === "unsigned" ? undefined : m[1];
+  const dims = m[3];
+  if (base !== undefined && Object.hasOwn(TYPE_BITS, base)) {
+    return dims ? null : { bits: TYPE_BITS[base], ranged: false };
+  }
+  if (base === undefined ? !dims : !["bit", "logic", "reg"].includes(base)) {
+    return null;
+  }
+  const bits = [...dims.matchAll(/(\d+)\s*:\s*(\d+)/g)].reduce(
+    (n, [, left, right]) => n * (Math.abs(Number(left) - Number(right)) + 1),
+    1
+  );
+  return { bits, ranged: dims !== "" };
+}
+
+/**
+ * How many bits a port has, or null where this file does not say: a width from a
+ * parameter, packed dimensions, a struct — and a built-in `type:` with no written
+ * `width:`, which quick-uvm 1.12.0 makes ONE wire and the release after it as wide
+ * as the type. (A type of a package with no width is one wire in both.) Every rule
+ * that looks at a width asks here; on null it says nothing.
+ */
+export function portWidth(
+  port: Pick<QuvmPort, "width" | "width_param" | "packed_dims" | "struct" | "type"> | null | undefined
+): number | null {
+  const there = (v: unknown): boolean => v !== undefined && v !== null;
+  if (!port || there(port.width_param) || there(port.packed_dims) || there(port.struct)) {
+    return null;
+  }
+  if (!there(port.width)) {
+    return builtinType(port.type) ? null : 1;
+  }
+  return typeof port.width === "number" && Number.isInteger(port.width) && port.width >= 1 ? port.width : null;
+}
+
 /** one library sequence of an agent (`agents[].sequences[]`) */
 export interface QuvmSequence {
   name?: string;
@@ -1372,8 +1430,50 @@ export interface PortRefusal {
   port: string;
   /** the key at fault; `name` where the generated interface has that name,
    *  `constraint` for one over an inout's line, `not-random` for one on a field
-   *  that is not randomized (an output, or `randomize: false`) */
-  key: "name" | "open_drain" | "pullup" | "enum" | "type" | "struct" | "constraint" | "not-random";
+   *  that is not randomized (an output, or `randomize: false`), `dut-clock` for
+   *  a port of the DUT the bench's clock is connected to already, `reset-held`
+   *  for the active-low reset the agent drives when it is not random */
+  key:
+    | "name"
+    | "open_drain"
+    | "pullup"
+    | "enum"
+    | "type"
+    | "struct"
+    | "constraint"
+    | "not-random"
+    | "dut-clock"
+    | "reset-held";
+  /** `reset-held`: the key that keeps the field from being random */
+  by?: "randomize" | "rand_mode";
+}
+
+/**
+ * The active-low reset `agent`'s own sequences drive, or null: the port
+ * `reset_port` names, else `dut.reset`, among its inputs, on a bench whose reset is
+ * not the top's (`agent_driven_reset` of the generator). They hold it RELEASED
+ * through `randomize() with {tr.<reset> == 1}`.
+ */
+export function heldReset(config: QuvmConfig, agent: QuvmAgent): string | null {
+  const dut = config.dut as { reset?: unknown; combinational?: unknown } | null | undefined;
+  const reset: unknown = config.reset;
+  const single = reset as { external?: unknown; active_low?: unknown } | null | undefined;
+  const declared = dut?.reset === undefined || dut.reset === null ? "rst_n" : dut.reset;
+  if (
+    !dut ||
+    typeof declared !== "string" ||
+    !declared ||
+    yes(dut.combinational) ||
+    Array.isArray(reset) ||
+    yes(single?.external) ||
+    no(agent.active) ||
+    (agent.mode === "responder" && !yes(agent.proactive))
+  ) {
+    return null;
+  }
+  const name = typeof agent.reset_port === "string" && agent.reset_port ? agent.reset_port : declared;
+  const level = (agent as { reset_port_active_low?: unknown }).reset_port_active_low ?? single?.active_low;
+  return no(level) ? null : name;
 }
 
 /**
@@ -1382,13 +1482,18 @@ export interface PortRefusal {
  * declares both), `open_drain` off an inout, `pullup` on an input, a symbolic
  * type on an inout, an inout's constraint over the sampled line. The gestures
  * refuse to write each (`createAgent`, `addAgentPorts`, `setAgentPortField`).
+ * Two that quick-uvm 1.12.0 still generates and a later release refuses — broken
+ * in both: `dut-clock` (tb_top connects the DUT's port twice, and does not
+ * elaborate) and `reset-held` (the field stays 0, and the first item fails).
  */
 export function portRefusals(config: QuvmConfig | null | undefined): PortRefusal[] {
   const out: PortRefusal[] = [];
+  const clocks = new Set(dutClockPorts(config));
   (Array.isArray(config?.agents) ? config.agents : []).forEach((a, agentIndex) => {
     if (!a || typeof a !== "object" || a.from_vip !== undefined) {
       return;
     }
+    const held = heldReset(config as QuvmConfig, a);
     for (const side of ["inputs", "outputs", "inouts"] as const) {
       const list = a.ports?.[side];
       (Array.isArray(list) ? list : []).forEach((raw, portIndex) => {
@@ -1397,11 +1502,16 @@ export function portRefusals(config: QuvmConfig | null | undefined): PortRefusal
           return;
         }
         const port = p.name;
-        const add = (key: PortRefusal["key"]): void => {
-          out.push({ agent: String(a.name ?? ""), agentIndex, side, portIndex, port, key });
+        const add = (key: PortRefusal["key"], by?: PortRefusal["by"]): void => {
+          out.push({ agent: String(a.name ?? ""), agentIndex, side, portIndex, port, key, ...(by ? { by } : {}) });
         };
         if (port === "clk" || port === "cb1") {
           add("name");
+        } else if (clocks.has(port)) {
+          add("dut-clock");
+        }
+        if (side === "inputs" && port === held && (no(p.randomize) || no(p.rand_mode))) {
+          add("reset-held", no(p.randomize) ? "randomize" : "rand_mode");
         }
         if (side !== "inouts" && yes(p.open_drain)) {
           add("open_drain");
@@ -1768,6 +1878,103 @@ export function resetDriver(
   return unset && !viaPort && !isComposition(config) ? "top" : "undriven";
 }
 
+/**
+ * The agent that has the DUT's reset among its ports and does not drive it, next to
+ * agents that drive — or null: `passive`, the reset is an input of a passive agent;
+ * `output`, it is listed under `outputs`, the ports the DUT drives. The top
+ * generates no reset because an agent declares the port, so nobody drives it:
+ * quick-uvm 1.12.0 generates that bench, the release after it refuses it. (A bench
+ * whose agents are ALL passive is `passiveResetAgent`'s, src/configcheck.ts.) An
+ * inout is left alone: a pullup may hold the line. Asked of a bench of its own — in
+ * a composition another block may drive the port.
+ */
+export function idleResetPort(
+  config: QuvmConfig | null | undefined
+): { agent: string; port: string; why: "passive" | "output"; agentIndex: number; side: "inputs" | "outputs"; portIndex: number } | null {
+  if (!config || (config.kind ?? "bench") !== "bench" || isComposition(config) || resetDriver(config) !== "agent") {
+    return null;
+  }
+  const port = String(config.dut?.reset ?? "rst_n");
+  const agents: unknown[] = Array.isArray(config.agents) ? config.agents : [];
+  for (const [agentIndex, raw] of agents.entries()) {
+    const a = raw as QuvmAgent | null;
+    if (!a || typeof a !== "object" || a.from_vip !== undefined) {
+      continue;
+    }
+    const at = (list: unknown): number =>
+      Array.isArray(list) ? list.findIndex((p: { name?: unknown } | null) => p?.name === port) : -1;
+    const agent = String(a.name ?? "");
+    const own = typeof a.reset_port !== "string" || !a.reset_port || a.reset_port === port;
+    const input = no(a.active) && own ? at(a.ports?.inputs) : -1;
+    if (input >= 0) {
+      return { agent, port, why: "passive", agentIndex, side: "inputs", portIndex: input };
+    }
+    const output = at(a.ports?.outputs);
+    if (output >= 0) {
+      return { agent, port, why: "output", agentIndex, side: "outputs", portIndex: output };
+    }
+  }
+  return null;
+}
+
+/** that problem in words, for a refused edit and the panel */
+export function idleResetWhy(p: { agent: string; port: string; why: "passive" | "output" }): string {
+  return p.why === "passive"
+    ? `"${p.port}" is the DUT's reset and a port of agent "${p.agent}": passive, the agent drives nothing, and the DUT would never be reset — remove the port from the agent first (the testbench top then generates the reset)`
+    : `"${p.port}" is the DUT's reset, an input of the DUT, and agent "${p.agent}" has it under \`outputs\`: nobody drives it`;
+}
+
+const CLOCK_UNITS = ["s", "ms", "us", "ns", "ps", "fs"];
+
+/**
+ * The clocks of a period of ONE unit of the bench's timescale — the finest unit of
+ * its clocks: half of it is no time at all, `clkgen` gets `forever #0`, and the
+ * simulation hangs at time 0. quick-uvm 1.12.0 generates that, the release after it
+ * refuses it. Not a clock the DUT drives, nor a VIP's (no top). Asked of a bench
+ * of its own: a composition runs in the finest unit of ALL its blocks.
+ * `finer`: the next smaller unit, in which the same clock has a period of 1000.
+ */
+export function clocksWithoutHalf(
+  config: QuvmConfig | null | undefined
+): { index: number; name: string; unit: string; finer: string | null }[] {
+  if (!config || config.kind === "vip") {
+    return [];
+  }
+  if (isComposition(config)) {
+    return []; // its timescale is that of its blocks, which are other files
+  }
+  const raw: unknown = config.clock;
+  const all: unknown[] = Array.isArray(raw) ? raw : [raw];
+  const clocks = all.map((c) =>
+    c !== null && typeof c === "object" ? (c as { name?: unknown; period?: unknown; unit?: unknown; source?: unknown }) : null
+  );
+  const unitOf = (c: { unit?: unknown }): number => CLOCK_UNITS.indexOf(String(c.unit ?? "ns"));
+  const units = clocks.flatMap((c) => (c ? [unitOf(c)] : []));
+  if (units.includes(-1)) {
+    return []; // an unknown unit: refused for itself
+  }
+  const finest = Math.max(...units);
+  return clocks.flatMap((c, index) =>
+    c && c.period === 1 && c.source !== "dut" && unitOf(c) === finest
+      ? [
+          {
+            index,
+            name: typeof c.name === "string" && c.name ? c.name : "clk",
+            unit: CLOCK_UNITS[finest],
+            finer: CLOCK_UNITS[finest + 1] ?? null,
+          },
+        ]
+      : []
+  );
+}
+
+/** that problem in words */
+export function clockHalfWhy(p: { unit: string; finer: string | null }): string {
+  return `a period of 1 ${p.unit} has no half, the bench runs in whole ${p.unit}: the simulation would hang at time 0 — ${
+    p.finer ? `write the same clock as 1000 ${p.finer}` : "give it a longer period"
+  }`;
+}
+
 /** Why taking a test's own choice (`vseq:` or `sequence:`) away is not offered
  *  on this configuration, or null: on a composition with
  *  `auto_virtual_sequences: false` and no boundary agent that sends, the test
@@ -1932,7 +2139,8 @@ function itemContent(agent: QuvmAgent): string {
     v !== null && typeof v === "object" && !Array.isArray(v)
       ? Object.fromEntries(
           Object.entries(v)
-            .filter(([k, x]) => !(k === "width" && x === 1) && !(Array.isArray(x) && x.length === 0))
+            // (next to a built-in `type:` a written width of 1 is not the unwritten one)
+            .filter(([k, x]) => !(k === "width" && x === 1 && !builtinType((v as QuvmPort).type)) && !(Array.isArray(x) && x.length === 0))
             .sort(([a], [b]) => (a < b ? -1 : 1))
         )
       : v
