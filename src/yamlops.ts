@@ -19,6 +19,21 @@ import {
 } from "yaml";
 import { vipDropped, vipFieldBlocker } from "./benchid";
 import { isSvName, SV_IDENT_RE, SV_KEYWORDS } from "./heuristics";
+import { binProblem, coverpointWhy } from "./coverage";
+import {
+  benchNets,
+  BUS_AGENT_WHY,
+  busAgentProblem,
+  dutClockProblem,
+  dutClockWhy,
+  enumProblem,
+  enumWhy,
+  PASSIVE_RESPONDER,
+  scoreboardPortProblem,
+  scoreboardPortWhy,
+  topNameTaken,
+  type ScoreboardPortProblem,
+} from "./refusals";
 import {
   AGENT_FILE_NAMES,
   agentNaming,
@@ -40,6 +55,8 @@ import {
   vipForbids,
   portUsers,
   dutClockPorts,
+  mappings,
+  regressRuns,
 } from "./quickuvm";
 // the rule is quickuvm.ts's (the panel uses it too); re-exported for the host and the tests
 export {
@@ -81,7 +98,7 @@ export {
   resetDriver,
   testChoiceRemovalBlocker,
 } from "./quickuvm";
-import type { CompositionViolation, QuvmAgent, QuvmConfig } from "./quickuvm";
+import type { CompositionViolation, QuvmAgent, QuvmConfig, QuvmPort, QuvmScoreboard } from "./quickuvm";
 import {
   SEQUENCE_DEFAULT_COUNT,
   SEQUENCE_DEFAULT_KIND,
@@ -94,6 +111,7 @@ import {
   yes,
   nestableSteps,
   sequencesOf,
+  sequenceMemberBlocker,
   testSequenceBlocker,
   type SequenceKind,
 } from "./sequences";
@@ -470,7 +488,7 @@ export function setDut(text: string, spec: DutSpec): string {
     // guard). "Set as DUT" on a composed top used to write the clock and the
     // reset back — the bench "Create subenv" had just repaired (review).
     shellTop(doc);
-    return serialize(doc);
+    return takenIntoUse(text, serialize(doc));
   }
   setNameIn(doc, ["dut", "reset"], spec.reset ?? "");
   setOrDelete(doc, ["dut", "combinational"],
@@ -509,7 +527,7 @@ export function setDut(text: string, spec: DutSpec): string {
       doc.deleteIn(["reset"]);
     }
   }
-  return serialize(doc);
+  return takenIntoUse(text, serialize(doc));
 }
 
 /** Adds a new agent; throws Error on a duplicate name. */
@@ -572,7 +590,11 @@ export function createAgent(text: string, spec: AgentSpec): string {
   }
   // a C scoreboard may already name this agent as its source: the bridge
   // carries that agent's fields; a replicated agent must stay the only one
-  return packagedReplicasGuarded(text, cGuarded(text, serialize(doc)));
+  return takenIntoUse(
+    text,
+    packagedReplicasGuarded(text, cGuarded(text, serialize(doc))),
+    [...spec.inputs, ...spec.outputs, ...(spec.inouts ?? [])].map((p) => p.name)
+  );
 }
 
 /**
@@ -692,7 +714,13 @@ export function addAgentPorts(
   append("inputs", spec.inputs, false);
   append("outputs", spec.outputs, true);
   append("inouts", spec.inouts ?? [], false);
-  return added ? cGuarded(text, serialize(doc)) : text;
+  return added
+    ? takenIntoUse(
+        text,
+        cGuarded(text, serialize(doc)),
+        [...spec.inputs, ...spec.outputs, ...(spec.inouts ?? [])].map((p) => p.name)
+      )
+    : text;
 }
 
 export interface SubenvSpec {
@@ -864,13 +892,34 @@ export function setAgentActive(
         if (active) {
           item.delete("active");
         } else {
+          if (item.get("mode") === "responder") {
+            throw new Error(`agent "${agentName}": ${PASSIVE_RESPONDER} — make it an initiator first`);
+          }
           item.set("active", false);
         }
-        return serialize(doc);
+        return busAgentGuarded(text, serialize(doc));
       }
     }
   }
   throw new Error(`agent "${agentName}" does not exist in the configuration`);
+}
+
+/**
+ * `after`, unless this edit is what leaves the register model without an agent
+ * that can carry its accesses (`busAgentProblem`): deleted, made passive or a
+ * responder, replicated. Nothing is cascaded — the model is the user's input.
+ */
+function busAgentGuarded(before: string, after: string): string {
+  if (after === before) {
+    return after;
+  }
+  const now = busAgentProblem(configOf(parse(after)));
+  if (now && now.why !== busAgentProblem(configOf(parse(before)))?.why) {
+    throw new Error(
+      `agent "${now.agent}" carries the register model: ${BUS_AGENT_WHY[now.why]} — choose another bus agent, or remove the register model, first`
+    );
+  }
+  return after;
 }
 
 /** Throws when `existing` (an agent of the file) and `name` (a new or renamed
@@ -1741,6 +1790,10 @@ export interface VseqSpec {
 
 /** Adds a virtual sequence to `virtual_sequences` (C2); throws on a duplicate name. */
 export function addVirtualSequence(text: string, spec: VseqSpec): string {
+  const member = sequenceMemberBlocker(spec.name, true);
+  if (member) {
+    throw new Error(member);
+  }
   const doc = parse(text);
   if (librarySequenceOwner(doc, spec.name) !== null) {
     throw new Error(
@@ -2016,7 +2069,7 @@ export function removeAgent(
   }
   // guarded like every mutation that touches agents (the bridge carries the
   // SOURCE agent's fields, so a removal alone does not introduce a violation)
-  return cGuarded(text, serialize(doc));
+  return busAgentGuarded(text, cGuarded(text, serialize(doc)));
 }
 
 // ------------------------------------------------ in-place rename (docs/08 R14)
@@ -2355,6 +2408,9 @@ export function setAgentField(
       if (!isMap(item) || item.get("name") !== name) {
         continue;
       }
+      if (field === "mode" && value === "responder" && no(item.get("active")) && item.get("mode") !== "responder") {
+        throw new Error(`agent "${name}": ${PASSIVE_RESPONDER} — make it active first`);
+      }
       const isDefault =
         value === undefined || value === "" || value === AGENT_DEFAULTS[field];
       if (isDefault) {
@@ -2389,7 +2445,10 @@ export function setAgentField(
         }
       }
       // `replicas` is one of the C predictor's walls
-      return packagedReplicasGuarded(text, cGuarded(text, compGuarded(text, textOrOriginal(text, doc))));
+      return busAgentGuarded(
+        text,
+        packagedReplicasGuarded(text, cGuarded(text, compGuarded(text, textOrOriginal(text, doc))))
+      );
     }
   }
   throw new Error(`agent "${name}" does not exist in the configuration`);
@@ -2430,6 +2489,10 @@ export function sequenceNameBlocker(text: string, name: string): string | null {
   }
   if (SV_KEYWORDS.has(name)) {
     return `"${name}" is a SystemVerilog keyword`;
+  }
+  const member = sequenceMemberBlocker(name);
+  if (member) {
+    return member;
   }
   let cfg: QuvmConfig;
   try {
@@ -3081,7 +3144,7 @@ export function addRegisterModel(text: string, spec: RegisterModelSpec): string 
     block: spec.block,
     bus_agent: spec.bus_agent,
   }));
-  return compGuarded(text, serialize(doc));
+  return busAgentGuarded(text, compGuarded(text, serialize(doc)));
 }
 
 /** Deletes the whole `register_model:` block (leaves RAL mode). Idempotent. */
@@ -3131,7 +3194,7 @@ export function setRegisterModelField(
   } else {
     rm.set(field, value);
   }
-  return serialize(doc);
+  return busAgentGuarded(text, serialize(doc));
 }
 
 export type RegressField = "simulator" | "filelist" | "seeds" | "coverage";
@@ -3185,6 +3248,9 @@ export function setRegressField(
   field: RegressField,
   value: string | number | boolean | undefined
 ): string {
+  if (field === "simulator" && value !== undefined && value !== "" && value !== REGRESS_DEFAULTS.simulator) {
+    throw new Error(`the regression runs with ${String(REGRESS_DEFAULTS.simulator)} only — quick-uvm knows no other simulator there`);
+  }
   const doc = parse(text);
   const rg = doc.getIn(["regress"]);
   if (!isMap(rg)) {
@@ -3231,6 +3297,14 @@ export function setBenchField(
   const onVip = toDefault ? null : vipFieldBlocker(configOf(doc), field, value);
   if (onVip) {
     throw new Error(`\`${field}\` is ${onVip}`);
+  }
+  if (field === "top_name" && !toDefault) {
+    const why = !isSvName(String(value))
+      ? `"${String(value)}" cannot name the testbench top: not a SystemVerilog identifier, or a reserved word`
+      : topNameTaken(configOf(doc), String(value));
+    if (why) {
+      throw new Error(why);
+    }
   }
   if (toDefault) {
     doc.deleteIn([field]);
@@ -3307,6 +3381,12 @@ export function addTest(text: string, name: string): string {
       `"${name}" is a sequence of agent "${librarySequenceOwner(doc, name)}" — a test and a sequence are both classes of that name`
     );
   }
+  const run = regressRuns(configOf(doc)).find((r) => sameFileName(String(r.name ?? ""), name));
+  if (run) {
+    throw new Error(
+      `"${run.name}" is a run of the regression (\`regress.runs\`) — a run and a test each have a results folder of their name, so quick-uvm refuses the two`
+    );
+  }
   const existing = ownList(doc, ["tests"]);
   const twin = sameFileEntry(doc, existing, name);
   if (twin === name) {
@@ -3353,6 +3433,24 @@ export function removeTest(text: string, name: string): string {
   seq.delete(idx);
   if (seq.items.length === 0) {
     doc.deleteIn(["tests"]); // NOT `tests: []` — that would be a bench with no test
+  }
+  // the regression's own runs of that test (`regress.runs`): quick-uvm refuses a
+  // run of a test that is not there
+  const runs = listAt(doc, ["regress", "runs"]);
+  if (runs.list) {
+    const of = (r: unknown): boolean => {
+      const run = resolvedItem(doc, r);
+      return isMap(run) && run.get("test") === name;
+    };
+    if (runs.list.items.some(of)) {
+      if (runs.shared) {
+        throw new Error(listShared(["regress", "runs"]));
+      }
+      runs.list.items = runs.list.items.filter((r) => !of(r));
+      if (runs.list.items.length === 0) {
+        doc.deleteIn(["regress", "runs"]);
+      }
+    }
   }
   return serialize(doc);
 }
@@ -3725,6 +3823,12 @@ export function setAgentPortField(
     } else {
       p.delete(field === "enum" ? "type" : "enum"); // exclusive specifiers
       if (field === "enum") {
+        const was = p.toJS(doc) as QuvmPort & { enum?: unknown };
+        const bad = enumProblem({ width: was.width, enum: value });
+        // (one that was refused already is repaired a name at a time)
+        if (bad && !enumProblem(was)) {
+          throw new Error(`port "${port}": ${enumWhy(bad)}`);
+        }
         const node = doc.createNode(value) as YAMLMap;
         node.flow = true; // `enum: { IDLE: 0, BUSY: 1 }`
         for (const pair of node.items) {
@@ -3858,7 +3962,7 @@ export function addClockDomain(text: string, name: string): string {
     const node = doc.createNode({ name }) as YAMLMap;
     node.flow = true;
     clock.add(node);
-    return compGuarded(text, serialize(doc));
+    return takenIntoUse(text, compGuarded(text, serialize(doc)));
   }
   // mapping (or absent) -> a two-domain list: the existing single clock + the new one
   const first: Record<string, unknown> = { name: firstDomainName(doc) };
@@ -3881,7 +3985,7 @@ export function addClockDomain(text: string, name: string): string {
     (item as YAMLMap).flow = true;
   }
   doc.setIn(["clock"], seq);
-  return compGuarded(text, serialize(doc));
+  return takenIntoUse(text, compGuarded(text, serialize(doc)));
 }
 
 /**
@@ -3967,6 +4071,12 @@ export function setClockDomainField(
       }
     }
   }
+  if (field === "source" && value === "dut" && target.get("source") !== "dut") {
+    const problem = dutClockProblem(configOf(doc), name);
+    if (problem) {
+      throw new Error(`the DUT cannot be the source of the clock "${name}": ${dutClockWhy(problem)}`);
+    }
+  }
   const defaults: Record<ClockField, string | number> = {
     name: "",
     period: 10,
@@ -3989,7 +4099,7 @@ export function setClockDomainField(
       }
     }
   }
-  return textOrOriginal(text, doc);
+  return takenIntoUse(text, textOrOriginal(text, doc));
 }
 
 /**
@@ -4010,7 +4120,7 @@ export function setDutClock(text: string, port: string): string {
   }
   setNameIn(doc, ["dut", "clock"], port);
   keepClockPort(doc, port);
-  return textOrOriginal(text, doc);
+  return takenIntoUse(text, textOrOriginal(text, doc));
 }
 
 /**
@@ -4109,7 +4219,7 @@ export function addResetDomain(text: string, name: string): string {
     const node = doc.createNode({ name }) as YAMLMap;
     node.flow = true;
     reset.add(node);
-    return compGuarded(text, serialize(doc));
+    return takenIntoUse(text, compGuarded(text, serialize(doc)));
   }
   const dutReset = doc.getIn(["dut", "reset"]);
   const firstName =
@@ -4135,7 +4245,7 @@ export function addResetDomain(text: string, name: string): string {
   keepClockPort(doc, port);
   // `dut.reset` now selects a DOMAIN; it already reads `firstName`, so the binding
   // survives the mode switch unchanged
-  return compGuarded(text, serialize(doc));
+  return takenIntoUse(text, compGuarded(text, serialize(doc)));
 }
 
 /**
@@ -4269,7 +4379,7 @@ export function setResetDomainField(
         }
       }
     }
-    return serialize(doc);
+    return takenIntoUse(text, serialize(doc));
   }
   if (field === "external" && isList) {
     // the LIST entry schema is {name, active_low, clock} — QuickUVM rejects `external`
@@ -4529,6 +4639,15 @@ export function setCoverageBin(
 ): string {
   const doc = parse(text);
   const entry = richCoverage(doc, agent);
+  const config = configOf(doc);
+  const bad = binProblem(
+    (Array.isArray(config.agents) ? config.agents : []).find((a) => a?.name === agent),
+    field,
+    { name: binName, ...spec }
+  );
+  if (bad) {
+    throw new Error(`bin "${binName}": ${coverpointWhy(field, bad)}`);
+  }
   const cps = entry.get("coverpoints");
   if (!isSeq(cps)) {
     throw new Error(`agent "${agent}" has no coverpoints`);
@@ -4704,6 +4823,18 @@ export function setScoreboardField(
   const out = compGuarded(text, raw);
   if (out !== text) {
     assertCPredictors(parse(text), parse(out));
+    // a port the other end of the comparison does not have (a match key, a
+    // window's strobe): only what this edit brings
+    const problem = (t: string): ScoreboardPortProblem | null => {
+      const cfg = configOf(parse(t));
+      const list: unknown = cfg.analysis?.scoreboards;
+      return scoreboardPortProblem(cfg, mappings<QuvmScoreboard>(list).find((s) => s.name === name));
+    };
+    const now = problem(out);
+    const was = problem(text);
+    if (now && !(was && was.field === now.field && was.port === now.port)) {
+      throw new Error(`scoreboard "${name}": ${scoreboardPortWhy(now)}`);
+    }
   }
   return out;
 }
@@ -4958,13 +5089,37 @@ export function ignorePorts(text: string, ports: string[]): string {
     // quick-uvm 1.9.0 refuses the key on a VIP, which connects no DUT
     throw new Error("a VIP has no port waiver: it connects no DUT — waive the port in the consuming bench");
   }
+  // the clocks and the resets are not to be waived: the bench drives them, and
+  // quick-uvm refuses the key ("only DUT data ports can be waived")
+  const nets = benchNets(configOf(doc));
+  const wanted = ports.filter((p) => !nets.has(p));
   const current = readIgnored(doc);
-  if (ports.every((p) => current.includes(p))) {
+  if (wanted.every((p) => current.includes(p))) {
     return text;
   }
-  const merged = [...new Set([...current, ...ports])].sort();
+  const merged = [...new Set([...current, ...wanted])].sort();
   writeIgnored(doc, merged);
   return serialize(doc);
+}
+
+/**
+ * `after`, without the waiver of the ports this edit takes into use: the ones it
+ * made a clock or a reset of the bench, and `ports` (an agent's new ones).
+ * quick-uvm refuses a port that is both, and the gesture says which is meant now.
+ */
+function takenIntoUse(before: string, after: string, ports: readonly string[] = []): string {
+  if (after === before) {
+    return after;
+  }
+  const doc = parse(after);
+  const waived = readIgnored(doc);
+  if (!waived.length) {
+    return after;
+  }
+  const was = benchNets(configOf(parse(before)));
+  const now = benchNets(configOf(doc));
+  const drop = waived.filter((p) => ports.includes(p) || (now.has(p) && !was.has(p)));
+  return drop.length ? unignorePorts(after, drop) : after;
 }
 
 /** Removes ports from the ignored list; the block disappears when it stays empty. */
@@ -4998,6 +5153,11 @@ export function setAgentPortWidth(
       }
       for (const p of list.items) {
         if (isMap(p) && p.get("name") === portName) {
+          const was = p.toJS(doc) as QuvmPort & { enum?: unknown };
+          const bad = enumProblem({ ...was, width });
+          if (bad?.why === "width" && enumProblem(was)?.why !== "width") {
+            throw new Error(`port "${portName}": its enumeration needs more bits — ${enumWhy(bad)}`);
+          }
           if (width > 1) {
             p.set("width", width);
           } else {

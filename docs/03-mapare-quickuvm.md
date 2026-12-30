@@ -57,8 +57,10 @@ The walls around it, all from the generator:
   the pin stays unmapped, for an agent or a waiver.
 - `external: true` + the port among an agent's ports is **refused** ("An
   external reset must not also be an agent port").
-- the reset port cannot be waived (`dut.unverified_ports`): "the bench itself
-  drives it".
+- the reset port cannot be waived (`dut.unverified_ports`), and neither can a
+  clock: "the bench itself drives it". "Ignore selection" leaves them out and
+  says so, a waived pin that becomes a clock or a reset is no longer waived, and
+  a waiver written by hand is the `waived-bench-net` error.
 - an agent with `reset_port` (the agent-side reset output — an agent-driven
   reset under another port name) is **refused** next to `external: true`; there
   `dut.reset` must be `''` or name that port.

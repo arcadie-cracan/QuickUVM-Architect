@@ -1638,9 +1638,13 @@ test("regress: add is idempotent, remove CASCADES over tests[].seeds", () => {
   assert.deepEqual(ops.parseQuvm(text).regress, {});
   assert.equal(ops.addRegress(text), text, "the second addRegress is not byte-identical");
   text = ops.setRegressField(text, "seeds", 8);
-  text = ops.setRegressField(text, "simulator", "questa");
+  // quick-uvm's Makefile runs one simulator (`simulator: Literal["xcelium"]`)
+  assert.throws(() => ops.setRegressField(text, "simulator", "questa"), /xcelium only/);
+  assert.equal(ops.setRegressField(text, "simulator", "xcelium"), text);
   assert.equal(ops.parseQuvm(text).regress.seeds, 8);
-  assert.equal(ops.parseQuvm(text).regress.simulator, "questa");
+  const byHandSim = text.replace(/^( *)seeds: 8$|seeds: 8/m, (m, pad) => (pad === undefined ? `${m}, simulator: questa` : `${m}\n${pad}simulator: questa`));
+  assert.equal(ops.parseQuvm(byHandSim).regress.simulator, "questa");
+  assert.equal("simulator" in ops.parseQuvm(ops.setRegressField(byHandSim, "simulator", "xcelium")).regress, false);
   text = ops.setRegressField(text, "seeds", 1); // default -> deleted
   assert.equal("seeds" in ops.parseQuvm(text).regress, false);
 
@@ -3291,7 +3295,7 @@ test("composition: createSubenvs refuses what a composition's top cannot have, a
 
   // a two-stream scoreboard is what a composition has — but in order, unwindowed, in SystemVerilog
   const two = ops.addScoreboard(bench, { name: "sb1", source: "cmd", monitor: "rsp" });
-  const keyed = ops.setScoreboardField(ops.setScoreboardField(two, "sb1", "match", "out_of_order"), "sb1", "match_key", "x");
+  const keyed = ops.setScoreboardField(ops.setScoreboardField(two, "sb1", "match", "out_of_order"), "sb1", "match_key", "y");
   refused(keyed, /scoreboard "sb1" with match: out_of_order, match_key \(/);
   refused(ops.setScoreboardField(two, "sb1", "max_latency", 4), /scoreboard "sb1" with max_latency \(/);
   // a windowed C scoreboard: single-stream AND customised — both are said
@@ -3452,7 +3456,7 @@ test("composition: a top that already has such things is edited and repaired one
   const broken =
     `${ops.createSubenvs(benchWithAgents(), COMP_SUBS)}` +
     "analysis:\n  coverage: [cmd, rsp]\n  scoreboards:\n" +
-    "    - { name: sb1, source: cmd, match: out_of_order, match_key: x, max_latency: 4 }\n" +
+    "    - { name: sb1, source: cmd, match: out_of_order, match_key: y, max_latency: 4 }\n" +
     "probes:\n  - { name: pr, path: u.x }\n";
   const said = (text) => ops.compositionBlockers(ops.parseQuvm(text)).join(" | ");
   assert.match(said(broken), /coverage on cmd, rsp.*single-stream scoreboard "sb1".*with match: out_of_order, match_key, max_latency.*the probe "pr"/);
@@ -4596,6 +4600,155 @@ test("removeAgentPort: deletes one entry and nothing else; unknown = the same te
   assert.equal(ops.removeAgentPort(PORTS, "other", "color"), PORTS);
   const shared = PORTS.replace("inputs:\n", "inputs: &in\n") + "x: *in\n";
   assert.throws(() => ops.removeAgentPort(shared, "jb", "colored"), /shared with another key/);
+});
+
+// ------------------------------------------------------------------------
+// what the walk of Dec 2026 found: gestures that wrote a file quick-uvm refuses
+// (each shape was asked of quick-uvm 1.12.0 and of its successor)
+
+test("walk: names the generated classes use inside themselves are no sequence names; a test may have them", () => {
+  const t = seqBench();
+  for (const name of ["req", "rsp", "m_sequencer", "body", "start", "print", "randomize", "phase", "seq", "e", "env_cfg"]) {
+    assert.match(ops.sequenceNameBlocker(t, name) ?? "", /something of its own/, name);
+    assert.throws(() => ops.addVirtualSequence(t, { name, mode: "sequential", agents: ["a", "b"] }), /something of its own/, name);
+  }
+  assert.equal(ops.sequenceNameBlocker(t, "p_sequencer"), null, "a plain sequence of that name elaborates");
+  assert.throws(() => ops.addVirtualSequence(t, { name: "p_sequencer", mode: "sequential", agents: ["a", "b"] }), /something of its own/);
+  for (const name of ["cmd", "item", "status", "env", "tr", "Req"]) {
+    assert.equal(ops.sequenceNameBlocker(t, name), null, name);
+  }
+  assert.ok(ops.parseQuvm(ops.addTest(ops.addTest(t, "e"), "env_cfg")).tests.some((x) => x.name === "e"));
+});
+
+test("walk: a clock or a reset is not waived, and a waived pin that becomes one is no longer waived", () => {
+  const t = seqBench(); // clk, rst_n
+  assert.equal(ops.ignorePorts(t, ["clk"]), t);
+  assert.equal(ops.ignorePorts(t, ["rst_n"]), t);
+  const waived = (text) => ops.parseQuvm(text).dut.unverified_ports;
+  const some = ops.ignorePorts(t, ["clk", "scan", "aclk", "por_n"]);
+  assert.deepEqual(waived(some), ["aclk", "por_n", "scan"]);
+  assert.deepEqual(waived(ops.setDut(some, { ...DUT, clock: "aclk", reset: "por_n" })), ["scan"]);
+  assert.deepEqual(waived(ops.setDutClock(some, "aclk")), ["por_n", "scan"]);
+  assert.deepEqual(waived(ops.addClockDomain(some, "aclk")), ["por_n", "scan"]);
+  // a waiver of a bench net that was there already is not this edit's
+  const byHand = t.replace("reset: rst_n", "reset: rst_n\n  unverified_ports: [ clk ]");
+  assert.deepEqual(waived(byHand), ["clk"]);
+  assert.deepEqual(waived(ops.addTest(byHand, "more")), ["clk"]);
+  assert.equal(waived(ops.unignorePorts(byHand, ["clk"])), undefined);
+  // an agent made on a waived pin takes it into use
+  assert.deepEqual(waived(ops.createAgent(some, { name: "n", inputs: [{ name: "scan" }], outputs: [] })), ["aclk", "por_n"]);
+  assert.deepEqual(waived(ops.addAgentPorts(some, "a", { inputs: [], outputs: [], inouts: [{ name: "scan" }] })), ["aclk", "por_n"]);
+  // a composition's top connects no DUT of its own
+  const top = "dut: { name: d, clock: clk, reset: '', combinational: true }\nsubenvs: [ { name: u, config: u.yaml } ]\n";
+  assert.deepEqual(waived(ops.ignorePorts(top, ["clk"])), ["clk"]);
+});
+
+test("walk: the register model's bus agent is not deleted, made passive, a responder or replicated from under it", () => {
+  const t = seqBench();
+  const rm = (agent, text = t) => ops.addRegisterModel(text, { package: "p", block: "b", bus_agent: agent });
+  const ral = rm("b");
+  assert.throws(() => ops.removeAgent(ral, "b"), /carries the register model/);
+  assert.throws(() => ops.setAgentActive(ral, "b", false), /passive agent has no sequencer/);
+  assert.throws(() => ops.setAgentField(ral, "b", "mode", "responder"), /responder's sequencer/);
+  assert.throws(() => rm("nobody"), /no such agent/);
+  assert.throws(() => rm("b", ops.setAgentActive(t, "b", false)), /passive/);
+  assert.throws(() => ops.setRegisterModelField(ral, "bus_agent", "nobody"), /no such agent/);
+  // the other agent, and the same edits without a model, are not asked
+  assert.doesNotThrow(() => ops.setAgentActive(ral, "a", false));
+  assert.doesNotThrow(() => ops.removeAgent(ral, "a"));
+  assert.doesNotThrow(() => ops.setAgentActive(t, "b", false));
+  // without a test that sends an access, a passive bus agent only follows the bus
+  const quiet = ops.setRegisterModelField(ral, "reg_test", false);
+  assert.doesNotThrow(() => ops.setAgentActive(quiet, "b", false));
+  // a file that is wrong already is repaired, and edited elsewhere
+  const wrong = ral.replace("bus_agent: b", "bus_agent: gone");
+  assert.doesNotThrow(() => ops.setAgentActive(wrong, "a", false));
+  assert.equal(ops.parseQuvm(ops.setRegisterModelField(wrong, "bus_agent", "b")).register_model.bus_agent, "b");
+});
+
+test("walk: the DUT is the source of a clock only next to one the testbench drives", () => {
+  const src = (t, n) => ops.setClockDomainField(t, n, "source", "dut");
+  const one = ops.setDut(ops.newConfigText("s"), DUT);
+  assert.throws(() => src(one, "clk"), /no clock at all/);
+  const two = ops.addClockDomain(one, "sck");
+  assert.throws(() => src(two, "clk"), /own clock input/);
+  const ok = src(two, "sck");
+  assert.equal(ops.parseQuvm(ok).clock.find((c) => c.name === "sck").source, "dut");
+  const list = "dut: { name: d, clock: clk, reset: rst_n }\nclock: [ { name: clk }, { name: sck } ]\nreset: [ { name: rst_n, clock: sck } ]\n";
+  assert.throws(() => src(list, "sck"), /the reset "rst_n" is released on it/);
+  // written by hand it can be taken back
+  const byHand = "dut: { name: d, clock: clk, reset: '' }\nclock: { period: 10, source: dut }\n";
+  assert.equal(ops.parseQuvm(ops.setClockDomainField(byHand, "clk", "source", "tb")).clock.source, undefined);
+});
+
+test("walk: an enumeration fits its port and gives each name its own value", () => {
+  const t = seqBench();
+  const set = (map, text = t) => ops.setAgentPortField(text, "a", "f", "enum", map);
+  assert.throws(() => set({ P: 0, Q: 4 }), /Q=4 does not fit 2 bits/);
+  assert.throws(() => set({ P: 1, Q: 1 }), /P and Q are both 1/);
+  assert.doesNotThrow(() => set({ P: 0, Q: 3 }));
+  assert.throws(() => ops.setAgentPortWidth(set({ P: 0, Q: 3 }), "a", "f", 1), /needs more bits/);
+  assert.doesNotThrow(() => ops.setAgentPortWidth(t, "a", "f", 1), "P=0, Q=1 fit one bit");
+  // one that was refused already is repaired a name at a time
+  const wrong = t.replace(/enum: .*Q: 1.*/, (m) => m.replace("P: 0", "P: 8").replace("Q: 1", "Q: 9"));
+  assert.notEqual(wrong, t);
+  assert.doesNotThrow(() => set({ P: 0, Q: 9 }, wrong));
+  assert.doesNotThrow(() => ops.setAgentPortWidth(wrong, "a", "f", 3));
+});
+
+test("walk: a scoreboard names ports its agents have; a responder is not passive; the top has a name of its own", () => {
+  let t = ops.createAgent(ops.setDut(ops.newConfigText("s"), DUT), {
+    name: "cmd", inputs: [{ name: "a", width: 4 }], outputs: [{ name: "rdy" }, { name: "id", width: 4 }],
+  });
+  t = ops.createAgent(t, { name: "rsp", inputs: [], outputs: [{ name: "tag", width: 4 }] });
+  t = ops.createAgent(t, { name: "io", inputs: [{ name: "z" }], outputs: [] });
+  const win = ops.setScoreboardField(ops.addScoreboard(t, { name: "s", source: "cmd" }), "s", "window.boundary", "rdy");
+  assert.throws(() => ops.setScoreboardField(win, "s", "source", "rsp"), /closes on "rdy"/);
+  assert.throws(() => ops.setScoreboardField(ops.addScoreboard(t, { name: "s", source: "cmd" }), "s", "window.boundary", "id"), /no 1-bit output/);
+  const ooo = ops.setScoreboardField(
+    ops.setScoreboardField(ops.addScoreboard(t, { name: "s", source: "cmd", monitor: "rsp" }), "s", "match", "out_of_order"),
+    "s", "match_key", "tag"
+  );
+  assert.throws(() => ops.setScoreboardField(ooo, "s", "monitor", "io"), /the match key "tag" is no port/);
+  assert.throws(() => ops.setScoreboardField(ooo, "s", "match_key", "id"), /the match key "id" is no port/);
+  assert.doesNotThrow(() => ops.setScoreboardField(ooo, "s", "match", "in_order"));
+  assert.doesNotThrow(() => ops.setScoreboardField(ooo.replace("match_key: tag", "match_key: id"), "s", "max_latency", 4));
+  const resp = ops.setAgentField(t, "rsp", "mode", "responder");
+  assert.throws(() => ops.setAgentActive(resp, "rsp", false), /cannot be passive/);
+  assert.throws(() => ops.setAgentField(ops.setAgentActive(t, "rsp", false), "rsp", "mode", "responder"), /cannot be passive/);
+  for (const [name, re] of [["my top", /identifier/], ["module", /identifier/], ["soc_top", /DUT's module/], ["cmd_if", /interface of agent "cmd"/]]) {
+    assert.throws(() => ops.setBenchField(t, "top_name", name), re, name);
+  }
+  assert.equal(ops.parseQuvm(ops.setBenchField(t, "top_name", "my_top")).top_name, "my_top");
+  assert.doesNotThrow(() => ops.setBenchField(t, "top_name", ""));
+});
+
+test("walk: a test and the regression's own runs", () => {
+  const t = `dut: { name: d, clock: clk, reset: '' }
+tests:
+  - { name: base_t }
+  - { name: smoke }
+regress:
+  coverage: false
+  runs:
+    - { name: slow, test: smoke, plusargs: { GAP: 9 } } # why
+    - { name: other, test: base_t }
+`;
+  assert.throws(() => ops.addTest(t, "slow"), /run of the regression/);
+  assert.throws(() => ops.addTest(t, "SLOW"), /run of the regression/);
+  assert.doesNotThrow(() => ops.addTest(t, "fast"));
+  const one = ops.parseQuvm(ops.removeTest(t, "smoke"));
+  assert.deepEqual(one.regress.runs.map((r) => r.name), ["other"]);
+  const none = ops.parseQuvm(ops.removeTest(ops.removeTest(t, "smoke"), "base_t"));
+  assert.deepEqual(none.regress, { coverage: false }, "an emptied list goes, the block stays");
+  assert.equal(ops.removeTest(t, "nobody"), t);
+});
+
+test("walk: a coverage bin outside its field is refused", () => {
+  let t = ops.upgradeCoverage(ops.addCoverage(seqBench(), "a"), "a", "y");
+  t = ops.addCoverpoint(t, "a", "x");
+  assert.throws(() => ops.setCoverageBin(t, "a", "x", "big", { range: [0, 16] }), /16 does not fit "x" \(4 bits/);
+  assert.doesNotThrow(() => ops.setCoverageBin(t, "a", "x", "all", { range: [0, 15] }));
 });
 
 if (failures) {

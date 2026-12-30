@@ -414,7 +414,7 @@ Scoreboard entries (`ScoreboardSpec`):
 | `package` | str | **required** (external RAL package name) |
 | `block` | str | **required** (uvm_reg_block class) |
 | `map` | str | `default_map` |
-| `bus_agent` | str | **required** (must be an initiator agent) |
+| `bus_agent` | str | **required** (an agent of the bench; refused: a responder without `proactive`, `replicas` > 1. A **passive** one is generated, with no sequencer behind the register map: the generated register tests cannot send an access) |
 | `adapter` | str | `reg_adapter` |
 | `use_predictor` | bool | `true` |
 | `reg_test` | bool | `true` |
@@ -466,7 +466,9 @@ Allowed now (proven by generation): probes + multi-clock (with per-probe
 Value error, tests ['t'] set `seeds`, but there is no `regress:` block — seeds is the per-test seed count in the regression matrix and renders nothing without one.
 ```
 
-`RegressConfig`: `{simulator: xcelium, filelist: '../sim/xrun.f', seeds: 1, coverage: true}`.
+`RegressConfig`: `{simulator: xcelium, filelist: '../sim/xrun.f', seeds: 1, coverage: true}`;
+`simulator` takes only `xcelium`. `runs: [{name, test, plusargs}]` (hand-written)
+are more runs of the tests: `test` must exist, and a run cannot have a test's name.
 Presence generates a `Makefile` (elaborate-once tests×seeds matrix + coverage
 merge). Note: `xrun` exits 0 on `UVM_ERROR` — the Makefile's verdict block
 greps severities; Architect should not infer pass/fail from exit code either.

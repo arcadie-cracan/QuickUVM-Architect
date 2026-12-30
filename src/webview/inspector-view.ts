@@ -16,7 +16,19 @@ import {
   formatBinSpec,
   isRich,
   scoreboardEndpoints,
+  coverpointProblem,
+  coverpointWhy,
 } from "../coverage";
+import {
+  agentRoleForbids,
+  busAgentCandidates,
+  busAgentProblem,
+  BUS_AGENT_WHY,
+  dutClockProblem,
+  dutClockWhy,
+  matchKeyPorts,
+  windowPorts,
+} from "../refusals";
 import {
   AGENT_SPEC,
   PORT_SPEC,
@@ -595,11 +607,16 @@ function tbCoverageEditor(agentName: string): void {
       for (const cp of cps) {
         const field = cp.field as string;
         const bins = (cp.bins ?? []).filter((b) => b?.name);
+        const bad = coverpointProblem(agent, cp);
         node(
           {
             id: `cov:${agentName}.${field}`,
             name: field,
-            text: bins.length ? `${bins.length} bin${bins.length === 1 ? "" : "s"}` : "automatic bins",
+            text: bins.length
+              ? `${bins.length} bin${bins.length === 1 ? "" : "s"}`
+              : bad?.why === "needs-bins"
+                ? "needs a bin"
+                : "automatic bins",
             add: { label: `Add bin to ${field}…`, run: () => send("askBin", { field }) },
             del: {
               label: `Remove coverpoint ${field}`,
@@ -615,7 +632,11 @@ function tbCoverageEditor(agentName: string): void {
                   const inp = h("input", "prop");
                   inp.value = formatBinSpec(bin);
                   inp.title = "one value (5), an inclusive range (0..7) or a list (1, 2, 3)";
-                  inp.addEventListener("change", () => send("setBin", { field, bin: name, spec: inp.value }));
+                  inp.addEventListener("change", () => {
+                    const spec = inp.value;
+                    inp.value = formatBinSpec(bin); // the host may refuse it: the YAML's value again
+                    send("setBin", { field, bin: name, spec });
+                  });
                   const r = tbPropRow(name, inp);
                   r.append(
                     actButton("×", "act-del", {
@@ -628,6 +649,9 @@ function tbCoverageEditor(agentName: string): void {
               }
             : undefined
         );
+        if (bad) {
+          put(h("div", "note", `${coverpointWhy(field, bad)} — quick-uvm refuses the configuration`));
+        }
       }
       link("back to routing only", () => send("downgrade"));
     }
@@ -772,24 +796,22 @@ function tbRegisterModel(cfg: QuvmConfig): void {
     };
     textRow("RAL package", "package", rm.package ?? "", "required");
     textRow("Reg block", "block", rm.block ?? "", "required");
-    // the bus agent must be an INITIATOR (a responder cannot carry register traffic)
-    const initiators = (cfg.agents ?? [])
-      .filter((a) => a.mode !== "responder" && a.name)
-      .map((a) => a.name as string);
+    // the agents that can carry the accesses, and the one the file names whatever it is
+    const initiators = busAgentCandidates(cfg);
+    const bus = rm.bus_agent ?? "";
     put(
       tbPropRow(
         "Bus agent",
         tbSelect(
-          initiators.map((a) => [a, a] as const),
-          rm.bus_agent ?? "",
+          (initiators.includes(bus) ? initiators : [bus, ...initiators]).map((a) => [a, a || "— choose —"] as const),
+          bus,
           (v) => send("bus_agent", v)
         )
       )
     );
-    if (rm.bus_agent && !initiators.includes(rm.bus_agent)) {
-      put(
-        h("div", "note", `bus_agent “${rm.bus_agent}” is not an initiator agent — QuickUVM refuses it`)
-      );
+    const carries = busAgentProblem(cfg);
+    if (carries) {
+      put(h("div", "note", `bus agent “${carries.agent}”: ${BUS_AGENT_WHY[carries.why]}`));
     }
     textRow("Backdoor root", "backdoor_root", rm.backdoor_root ?? "", "none (frontdoor only)");
 
@@ -905,11 +927,17 @@ function tbRegress(cfg: QuvmConfig): void {
     }
     const send = (field: string, value: string): void =>
       ctx.postAction("editRegress", { field, value });
-    const simIn = h("input", "prop");
-    simIn.value = rg.simulator ?? "";
-    simIn.placeholder = "xcelium";
-    simIn.addEventListener("change", () => send("simulator", simIn.value));
-    put(tbPropRow("Simulator", simIn));
+    // quick-uvm's Makefile runs one simulator; another one, written by hand, is shown
+    const sim = rg.simulator ?? "xcelium";
+    put(
+      tbPropRow(
+        "Simulator",
+        tbSelect([...new Set([sim, "xcelium"])].map((s) => [s, s] as const), sim, (v) => send("simulator", v))
+      )
+    );
+    if (sim !== "xcelium") {
+      put(h("div", "note", `quick-uvm refuses “${sim}”: the regression runs with xcelium only`));
+    }
 
     const flIn = h("input", "prop");
     flIn.value = rg.filelist ?? "";
@@ -1242,6 +1270,7 @@ function tbClockDomains(cfg: QuvmConfig): void {
         )
       )
     );
+    const fromDut = dutClockProblem(cfg, name);
     put(
       tbPropRow(
         "Source",
@@ -1251,10 +1280,14 @@ function tbClockDomains(cfg: QuvmConfig): void {
             ["dut", "DUT outputs it"],
           ],
           d.source ?? "tb",
-          (v) => send("source", v)
+          (v) => send("source", v),
+          (v) => (v === "dut" && fromDut ? dutClockWhy(fromDut) : null)
         )
       )
     );
+    if (fromDut) {
+      put(h("div", "note", `DUT outputs it: ${dutClockWhy(fromDut)}`));
+    }
     if (isList) {
       const nameIn = h("input", "prop");
       nameIn.value = name;
@@ -1540,9 +1573,7 @@ function tbBenchIdentity(cfg: QuvmConfig): void {
   topIn.placeholder = "tb_top";
   topIn.addEventListener("change", () => {
     const typed = topIn.value;
-    if (cfg.kind === "vip") {
-      topIn.value = cfg.top_name ?? ""; // only clearing it is accepted there
-    }
+    topIn.value = cfg.top_name ?? ""; // the host may refuse it: the YAML's value again
     send("top_name", typed);
   });
   put(tbPropRow("Top name", topIn));
@@ -2263,6 +2294,11 @@ function tbAgentEditor(agent: QuvmAgent): void {
   // docs/08 R16 — the PROVENANCE rule (src/inspector.ts)
   const groups = fieldGroups(rows, agent as unknown as Record<string, unknown>, AGENT_SPEC);
 
+  const passiveWhy = agent.active === false ? null : agentRoleForbids(ctx.state.config, agent, { active: false });
+  const responderWhy =
+    compositionForbids(ctx.state.config, "responder") ??
+    (agent.mode === "responder" ? null : agentRoleForbids(ctx.state.config, agent, { mode: "responder" }));
+
   let cur: FieldInfo | undefined;
   /** a property row of the field being rendered, with its provenance and reset */
   const prow = (label: string, control: HTMLElement): HTMLElement => {
@@ -2285,10 +2321,14 @@ function tbAgentEditor(agent: QuvmAgent): void {
             tbSelect(
               ROLE_OPTIONS,
               agent.active === false ? "false" : "true",
-              (v) => send("active", v)
+              (v) => send("active", v),
+              (v) => (v === "false" ? passiveWhy : null)
             )
           )
         );
+        if (passiveWhy) {
+          put(h("div", "note", `Passive: ${passiveWhy}`));
+        }
         break;
       case "mode":
         // the discovery point for every responder knob below
@@ -2311,12 +2351,12 @@ function tbAgentEditor(agent: QuvmAgent): void {
                   send("request_valid", oneBitSampled[0].name as string);
                 }
               },
-              (v) => (v === "responder" ? compositionForbids(ctx.state.config, "responder") : null)
+              (v) => (v === "responder" ? responderWhy : null)
             )
           )
         );
         if (agent.mode !== "responder") {
-          compositionNote("Responder", compositionForbids(ctx.state.config, "responder"));
+          compositionNote("Responder", responderWhy);
         }
         break;
       case "seq_item_style":
@@ -2601,10 +2641,10 @@ function tbScoreboardEditor(sb: QuvmScoreboard): void {
   }
   const send = (field: string, value: string): void =>
     ctx.postAction("editScoreboard", { name, field, value });
-  const src = (ctx.state.config?.agents ?? []).find((a) => a.name === sb.source);
-  const sampled = (src?.ports?.outputs ?? [])
-    .map((p: QuvmPort) => p.name)
-    .filter((n): n is string => Boolean(n));
+  // the strobes that can close a window (and the one the file names)
+  const strobes = windowPorts(ctx.state.config, sb.source) ?? [];
+  const boundary = sb.window?.boundary;
+  const sampled = boundary && !strobes.includes(boundary) ? [boundary, ...strobes] : strobes;
   const rows = scoreboardRows(sb);
   // a composition's scoreboard compares two streams, in order, in SystemVerilog:
   // the choices the host would refuse are disabled (never the value shown)
@@ -2668,7 +2708,11 @@ function tbScoreboardEditor(sb: QuvmScoreboard): void {
           o.selected = a === sb.monitor;
           monSel.append(o);
         }
-        monSel.addEventListener("change", () => send("monitor", monSel.value));
+        monSel.addEventListener("change", () => {
+          const picked = monSel.value;
+          monSel.value = sb.monitor ?? ""; // refused where it has no port of the match key
+          send("monitor", picked);
+        });
         put(prow("Monitor", monSel));
         break;
       }
@@ -2689,6 +2733,14 @@ function tbScoreboardEditor(sb: QuvmScoreboard): void {
         );
         break;
       case "match_key": {
+        // the monitor's ports, where this file has them (a composed block's, a VIP's: typed)
+        const ports = matchKeyPorts(ctx.state.config, sb.monitor);
+        if (ports) {
+          const key = sb.match_key ?? "";
+          const options = [...new Set([key, ...ports])].map((p) => [p, p || "— choose —"] as const);
+          put(prow("Match key", tbSelect(options, key, (v) => send("match_key", v))));
+          break;
+        }
         const keyIn = h("input", "prop");
         keyIn.value = sb.match_key ?? "";
         keyIn.placeholder = "key field";
