@@ -1839,6 +1839,10 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.workspace.onDidSaveTextDocument((doc) => {
       if (/\.(sv|svh)$/i.test(doc.fileName)) {
         backend.schedule();
+      } else if (doc.fileName.endsWith(".quickuvm.yaml")) {
+        // what a generation would change is asked at once, with the list at hand: the
+        // refresh waits for the typing to stop, then runs three processes together
+        void genState.recompute();
       }
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {

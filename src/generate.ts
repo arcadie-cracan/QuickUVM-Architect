@@ -175,16 +175,13 @@ export class Generator {
     const args = ["generate", "-c", uri.fsPath, "-o", outDir];
     const abs = path.isAbsolute(outDir) ? outDir : path.join(cwd, outDir);
 
-    const command = cfg.get<string>("quickUvm", "quick-uvm");
-    this.log.appendLine(`[generate] ${command} ${args.join(" ")}`);
-    let r = await run(command, args, cwd);
-    if (r.enoent) {
-      // fallback: the installed module, through the same Python as the backend
-      const python = cfg.get<string>("python", "python");
-      const shim = "from quick_uvm.cli import main; main()";
-      this.log.appendLine(`[generate] fallback: ${python} -c "${shim}" …`);
-      r = await run(python, ["-c", shim, ...args], cwd);
-    }
+    this.log.appendLine(
+      `[generate] ${cfg.get<string>("quickUvm", "quick-uvm")} ${args.join(" ")}`
+    );
+    forgetCommands(); // it may have been installed since it was last looked for
+    const r = await invokeQuickUvm(args, cwd, cfg, undefined, (line) =>
+      this.log.appendLine(`[generate] ${line}`)
+    );
     if (this.notInstalled(r, cfg)) {
       return false;
     }
@@ -251,6 +248,7 @@ export class Generator {
       ...files.flatMap((f) => ["--only", f]),
     ];
     this.log.appendLine(`[generate-item] ${label}: ${files.length} file(s)`);
+    forgetCommands();
     const r = await invokeQuickUvm(args, cwd, cfg);
     if (this.notInstalled(r, cfg)) {
       return false;
@@ -309,6 +307,8 @@ export class Generator {
     this.diagnostics.set(uri, [d]);
     return short;
   }
+}
+
 function openDoc(uri: vscode.Uri): vscode.TextDocument | undefined {
   return vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString());
 }
@@ -341,8 +341,6 @@ async function benchFiles(top: vscode.Uri): Promise<vscode.Uri[]> {
     }
   }
   return files;
-}
-
 }
 
 function run(
@@ -402,13 +400,29 @@ export async function invokeQuickUvm(
   args: string[],
   cwd: string,
   cfg: vscode.WorkspaceConfiguration,
-  stop?: AbortSignal
+  stop?: AbortSignal,
+  note?: (line: string) => void
 ): Promise<{ code: number; out: string; err: string; enoent: boolean }> {
   const command = cfg.get<string>("quickUvm", "quick-uvm");
-  const r = await run(command, args, cwd, stop);
-  if (!r.enoent) {
-    return r;
+  if (!absent.has(command)) {
+    const r = await run(command, args, cwd, stop);
+    if (!r.enoent) {
+      return r;
+    }
+    absent.add(command);
   }
   const python = cfg.get<string>("python", "python");
-  return run(python, ["-c", "from quick_uvm.cli import main; main()", ...args], cwd, stop);
+  const shim = "from quick_uvm.cli import main; main()";
+  note?.(`fallback: ${python} -c "${shim}" …`);
+  return run(python, ["-c", shim, ...args], cwd, stop);
+}
+
+/** the commands that were not found: three processes run after every save, and each
+ *  began with a start that failed */
+const absent = new Set<string>();
+
+/** Look for the command again: the setting changed, quick-uvm may have been
+ *  installed (the version probe), or the user asked for a generation. */
+export function forgetCommands(): void {
+  absent.clear();
 }

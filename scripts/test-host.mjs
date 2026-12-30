@@ -233,5 +233,64 @@ await test("the output folder changed: the badges watch the new one", async () =
   assert.deepEqual(watched(), ["sim"]);
 });
 
+await test("unsaved edits start no manifest: the file on the disk has not moved", async () => {
+  const G = await open({ "soc.quickuvm.yaml": bench() });
+  await ready(G);
+  mkdirSync(G.at("tb"));
+  await wait(500);
+  const count = () => G.runs().filter((r) => r === "manifest").length;
+  const before = count();
+  const doc = G.doc(G.at("soc.quickuvm.yaml"));
+  for (const n of [1, 2, 3]) {
+    doc.set(bench(`  - { name: y${n} }\n`));
+    await wait(350); // past the debounce
+  }
+  await wait(500);
+  assert.equal(count(), before);
+  const badges = G.posts.filter((m) => m.type === "config/full").at(-1);
+  assert.equal(badges.config.agents.at(-1).name, "y3", "the edits were seen");
+  // the save: what a generation would change is asked before anything else runs
+  writeFileSync(G.at("tb/x_agent.svh"), "");
+  const asked = G.runs().length;
+  await doc.save();
+  await until(() => G.runs().length > asked, 5000);
+  assert.deepEqual(G.runs().slice(asked), ["status"]);
+  G.fire("change", doc.uri); // the file watcher's word, later
+  await until(() => count() > before, 5000);
+  await wait(500);
+  assert.equal(count(), before + 1, "the save asks for the list once");
+  assert.equal(G.runs().slice(asked).filter((r) => r === "status").length, 1, "and what would change once");
+});
+
+await test("a quick-uvm that is not on the PATH is not looked for again until something changes", async () => {
+  const G = await open(
+    { "soc.quickuvm.yaml": bench() },
+    { settings: { quickUvm: "no-such-quick-uvm" }, answer: { message: (_, b) => (b.includes("Generate") ? "Generate" : undefined) } }
+  );
+  await until(() => G.log.some((l) => /--version/.test(l)), 15000);
+  await wait(1500); // what else the opening runs
+  const looked = () => G.spawned.filter((c) => c === "no-such-quick-uvm").length;
+  const once = looked();
+  assert.ok(once >= 1);
+  const doc = G.doc(G.at("soc.quickuvm.yaml"));
+  const programs = G.spawned.length;
+  doc.set(bench("# an edit\n"));
+  await doc.save();
+  G.fire("change", doc.uri);
+  await until(() => G.spawned.length > programs + 1, 5000);
+  await wait(300);
+  assert.ok(G.spawned.length > programs + 1, "the save ran the generator's commands");
+  assert.equal(looked(), once);
+  G.said.length = 0;
+  await G.commands["quickuvm.generate"]();
+  // `node -c …` is no Python: the fallback was tried, and its answer is shown
+  assert.ok(G.log.some((l) => l.startsWith("[generate] fallback: ")), G.log.join("\n"));
+  assert.match(G.said.at(-1), /quick-uvm failed/);
+  // installed meanwhile: a generation looks for the command again
+  G.settings.quickUvm = process.execPath;
+  await G.commands["quickuvm.generate"]();
+  assert.ok(G.runs().includes("generate"));
+});
+
 console.log(`\ntest-host: ${passed} tests passed.`);
 process.exit(0); // the watchers and timers of the hosts

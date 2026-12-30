@@ -164,6 +164,15 @@ export class GenStateService implements vscode.Disposable {
     this.outDirAbs = path.isAbsolute(outDir) ? outDir : path.join(cwd, outDir);
     this.retarget(this.outDirAbs);
     void this.recompute(); // with the list at hand: `status` need not wait for the manifest
+    // an unsaved edit: the manifest is of the file on DISK, which has not moved (what
+    // the edit adds is in `declared`). Three edits were three Python starts with one
+    // answer, and the last ran against the questions a save asks
+    const open = vscode.workspace.textDocuments.find(
+      (d) => d.uri.toString() === configUri.toString()
+    );
+    if (this.manifest && open?.isDirty) {
+      return;
+    }
 
     // `-o`: without it quick-uvm computes the `exists` flags against its default
     // `tb/` under the cwd, not the extension's output dir (review finding)
@@ -311,6 +320,7 @@ export class GenStateService implements vscode.Disposable {
     if (this.watcher && this.watched === absDir) {
       return;
     }
+    this.watched = absDir;
     this.watcher?.dispose();
     this.watcher = vscode.workspace.createFileSystemWatcher(
       new vscode.RelativePattern(absDir, "**")
@@ -320,7 +330,6 @@ export class GenStateService implements vscode.Disposable {
         clearTimeout(this.timer);
       }
       this.timer = setTimeout(() => void this.recompute(), 300);
-    this.watched = absDir;
     };
     this.watcher.onDidCreate(bounce);
     this.watcher.onDidDelete(bounce);
