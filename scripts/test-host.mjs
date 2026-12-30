@@ -159,6 +159,46 @@ await test("a block edited in its editor, then one element generated: no file is
   assert.equal(args().length, runs);
 });
 
+// ... and one whose files follow the ports: an agent's file is its line of the YAML, the
+// top names every port. `status` compares, as the real one does
+const PORTS = (() => {
+  const files = `const want = { "tb_top.sv": "" };
+    for (const m of fs.readFileSync("soc.quickuvm.yaml", "utf8").matchAll(/^  - \\{ name: (\\w+), ports.*$/gm)) { want[m[1] + "_if.sv"] = m[0]; want["tb_top.sv"] += [...m[0].matchAll(/p_\\w+/g)].join(" ") + " "; }
+    const only = process.argv.flatMap((a, i) => (a === "--only" ? [process.argv[i + 1]] : []));
+    const has = (f) => fs.existsSync("tb/" + f);`;
+  return {
+    manifest: `${files} const el = (o, f) => ({ owner: o, files: [{ file: f, exists: has(f) }] });
+      console.log(JSON.stringify({ version: "1", layout: "flat", kind: "bench", output_dir: "tb", elements: Object.keys(want).map((f) => el(f === "tb_top.sv" ? "aggregate" : "agent:" + f.slice(0, -6), f)) }));`,
+    generate: `${files} fs.mkdirSync("tb", { recursive: true }); for (const f in want) if (!only.length || only.includes(f)) fs.writeFileSync("tb/" + f, want[f]);`,
+    status: `${files} for (const f in want) if (has(f) && fs.readFileSync("tb/" + f, "utf8") !== want[f]) console.log("  " + f + "\\n      - differs (regen will overwrite it)");`,
+  };
+})();
+
+await test("one element generated after an edit of ANOTHER: the top is not left with ports nobody has", async () => {
+  const io = (n, ...p) => `  - { name: ${n}, ports: { inputs: [ ${p.map((x) => `{ name: p_${x} }`).join(", ")} ] } }\n`;
+  const soc = (...agents) => `project: { name: soc }\ndut: { name: soc_top, clock: clk, reset: '' }\nagents:\n${agents.join("")}`;
+  const G = await open({ "soc.quickuvm.yaml": soc(io("a", "a"), io("b", "b")) }, { scripts: PORTS, answer: yes });
+  await ready(G);
+  assert.equal(await G.commands["quickuvm.generate"](), true);
+  const read = (f) => readFileSync(G.at(`tb/${f}`), "utf8");
+  const item = (n) => G.commands["quickuvm.generateItem"]({ id: `v:agent:${n}`, label: n });
+  G.doc(G.at("soc.quickuvm.yaml")).set(soc(io("a", "a", "new"), io("b", "b")));
+  await item("b");
+  assert.match(read("tb_top.sv"), /p_new/);
+  assert.match(read("a_if.sv"), /p_new/, "the interface the top connects has the port");
+  assert.match(G.said.at(-1), /whole testbench was generated in .*, because the files of b need others .* did not follow the configuration/);
+  // its own edit: its own files, and no other
+  G.doc(G.at("soc.quickuvm.yaml")).set(soc(io("a", "a", "new"), io("b", "b", "more")));
+  await item("b");
+  assert.match(G.said.at(-1), /generated b\./);
+  assert.match(read("tb_top.sv"), /p_more/);
+  // another file edited by hand while the top is as it should be: it is the user's
+  writeFileSync(G.at("tb/a_if.sv"), "// mine");
+  await item("b");
+  assert.match(G.said.at(-1), /generated b\./);
+  assert.equal(read("a_if.sv"), "// mine");
+});
+
 await test("a save typed over before its debounce: the badges and the ghosts are of the saved file", async () => {
   const G = await open({ "soc.quickuvm.yaml": bench() }, { scripts: PER_AGENT, answer: yes });
   await ready(G);
@@ -355,6 +395,36 @@ await test("the pinned configuration is renamed: said once, and another one of t
   assert.equal(basename(G.posts.filter((m) => m.type === "config/full").at(-1).configPath), "z.quickuvm.yaml");
 });
 
+await test("a block renamed on one surface: the file has one seat for it, and the others hear", async () => {
+  const seat = "{ x: 640, y: 0, flipH: true }";
+  const G = await open({
+    "soc.quickuvm.yaml": bench(),
+    ".vscode/quickuvm-architect.yaml": `schema_version: 1\nviews:\n  tb:soc.quickuvm.yaml|env: { nodes: { sb:sbd: ${seat} } }\n  tb:soc.quickuvm.yaml|agent:x: { nodes: { u.driver: { x: 8, y: 8 } } }\norphans: []\n`,
+  });
+  await ready(G);
+  await Promise.race([G.commands["quickuvm.openVerificationView"](), wait(500)]);
+  G.panelSend({ v: 1, type: "ready" });
+  const [own, other] = [G.openFile(G.at("soc.quickuvm.yaml")), G.openFile(G.at("soc.quickuvm.yaml"))];
+  await wait(200);
+  const full = (posts) => posts.filter((m) => m.type === "layout/full" && m.renamed).at(-1);
+  const env = "tb:soc.quickuvm.yaml|env";
+  own.send({ v: 1, type: "layout/renamed", viewId: env, pairs: [["sb:sbd", "sb:t"]] });
+  for (const posts of [G.panelPosts, other.posts, G.posts.map((m) => (m.type === "layout/full" ? { ...m, renamed: [env] } : m))]) {
+    assert.deepEqual(full(posts).renamed, [env]);
+    assert.deepEqual(full(posts).sidecar.views[env].nodes, { "sb:t": { x: 640, y: 0, flipH: true } });
+  }
+  assert.equal(full(own.posts), undefined, "no echo");
+  // the other surface had drawn it already, at a place of its own
+  other.send({ v: 1, type: "layout/snapshot", viewId: env, nodes: { "sb:t": { x: 0, y: 0 } }, found: true });
+  const level = { from: "tb:soc.quickuvm.yaml|agent:x", to: "tb:soc.quickuvm.yaml|agent:y" };
+  G.panelSend({ v: 1, type: "layout/renamed", viewId: env, pairs: [["agent:x", "agent:y"]], level });
+  assert.deepEqual(full(own.posts).renamed, [env, level.from, level.to]);
+  await wait(500);
+  const file = readFileSync(G.at(".vscode/quickuvm-architect.yaml"), "utf8");
+  assert.match(file, /sb:t:\s+x: 640/);
+  assert.ok(!/sb:sbd|agent:x/.test(file) && /\|agent:y/.test(file), file);
+});
+
 await test("Ignore the selected ports: the DUT's own ports, and nothing else that is selected", async () => {
   const G = await open({ "soc.quickuvm.yaml": bench() });
   await ready(G);
@@ -386,6 +456,57 @@ await test("the output folder changed: the badges watch the new one", async () =
   G.changedCfg.fire({ affectsConfiguration: (s) => s === "quickuvm" || s === "quickuvm.outputDir" });
   await until(() => watched().includes("sim"), 5000);
   assert.deepEqual(watched(), ["sim"]);
+});
+
+await test("the output folder or the generator changed while no design is read: the badges follow", async () => {
+  // no top module; a design that does not compile
+  for (const o of [{ settings: { top: "" } }, { parser: `console.error("a.sv:3:7: error: expected ')'"); process.exit(1);` }]) {
+    const G = await open({ "soc.quickuvm.yaml": bench() }, o);
+    await ready(G);
+    await wait(500);
+    const watched = () => G.watch.filter((w) => w.g === "**" && !w.gone).map((w) => basename(String(w.base)));
+    const set = (k, v) => {
+      G.settings[k] = v;
+      G.changedCfg.fire({ affectsConfiguration: (s) => s === "quickuvm" || s === `quickuvm.${k}` });
+    };
+    set("outputDir", "sim");
+    await until(() => watched().includes("sim"), 3000);
+    assert.deepEqual(watched(), ["sim"]);
+    await wait(500);
+    const asked = G.runs().length;
+    set("quickUvm", process.execPath);
+    await until(() => G.runs().slice(asked).includes("resolve"), 5000);
+    assert.ok(G.runs().slice(asked).includes("resolve"), "another quick-uvm: what the last one inferred is asked again");
+  }
+});
+
+await test("a VIP manifest or a block of another name changes on the disk: asked again", async () => {
+  const vip = (level) => `kind: vip\nagents:\n  - { name: io, active: ${level} }\n`;
+  const top = (more = "") => `project: { name: top }\nlayout: packaged\ndut: { name: soc_top, combinational: true, reset: '' }\nsubenvs:\n  - { name: a, config: a.quickuvm.yaml }\n  - { name: b, config: blocks/b.yaml }\n${more}`;
+  const G = await open(
+    { "top.quickuvm.yaml": top(), "a.quickuvm.yaml": bench("  - { name: io, from_vip: gen/io.qvip }\n"), "blocks/b.yaml": bench(), "gen/x": "" },
+    { settings: { configFile: "top.quickuvm.yaml" } }
+  );
+  await ready(G);
+  await wait(600);
+  const on = () => G.watch.filter((w) => !w.gone && /^(io\.qvip|b\.yaml)$/.test(w.g));
+  assert.deepEqual(on().map((w) => `${basename(String(w.base))}/${w.g}`).sort(), ["blocks/b.yaml", "gen/io.qvip"]);
+  const count = (c) => G.runs().filter((r) => r === c).length;
+  const event = async (f, kind, text) => {
+    const was = [count("manifest"), count("resolve")];
+    writeFileSync(G.at(f), text);
+    on().filter((w) => w.g === basename(f)).forEach((w) => w[kind].forEach((h) => h(G.file(G.at(f)))));
+    await until(() => count("manifest") > was[0] && count("resolve") > was[1], 4000);
+    assert.deepEqual([count("manifest"), count("resolve")], was.map((n) => n + 1), `${f}: ${kind}`);
+    await wait(300);
+  };
+  await event("gen/io.qvip", "create", vip(true)); // generated in a terminal
+  await event("gen/io.qvip", "change", vip(false));
+  await event("blocks/b.yaml", "change", bench("# more\n"));
+  // no longer named: no longer watched
+  G.doc(G.at("top.quickuvm.yaml")).set(top().replace(/ {2}- { name: b.*\n/, ""));
+  await until(() => on().length === 1, 3000);
+  assert.deepEqual(on().map((w) => w.g), ["io.qvip"]);
 });
 
 await test("unsaved edits start no manifest: the file on the disk has not moved", async () => {

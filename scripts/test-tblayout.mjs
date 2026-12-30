@@ -35,7 +35,7 @@ await esbuild.build({
   },
 });
 const { buildTbScene } = await import(pathToFileURL(join(dir, "scene.mjs")));
-const { layoutTb, anchor, placeNew, placeStimulus, testFrame } = await import(pathToFileURL(join(dir, "tb.mjs")));
+const { layoutTb, anchor, placeNew, placeStimulus, takenSeats, testFrame } = await import(pathToFileURL(join(dir, "tb.mjs")));
 const require = createRequire(import.meta.url);
 const ELK = require("elkjs/lib/elk.bundled.js");
 const elk = new ELK();
@@ -199,11 +199,12 @@ const clashes = (l) => {
   );
 };
 /** one render of the level, as renderTb does it: layout, seeds forced, placed, pinned */
-async function render(cfg, pos, place = true) {
+async function render(cfg, pos, place = true, drawn) {
   const scene = buildTbScene(cfg, "env", "d.yaml");
   const seeds = new Map(Object.entries(pos).map(([id, [x, y]]) => [id, { x, y }]));
   const l = await layoutTb(elk, scene, measure, seeds);
   const elkX = new Map([...l.nodes, ...l.boundary].map(([id, p]) => [id, p.x]));
+  if (drawn) takenSeats(l, seeds, new Set(drawn)).forEach((id) => seeds.delete(id));
   for (const [id, s] of seeds) {
     Object.assign(l.nodes.get(id) ?? l.boundary.get(id) ?? {}, s);
   }
@@ -246,6 +247,24 @@ await test("the control: without the placement the same steps stack three boxes"
     pos = r.pos;
   }
   assert.ok(clashes(r.l).length >= 3, clashes(r.l).join());
+});
+
+await test("a component of a deleted one's name, whose seat another has taken since, is placed beside it", async () => {
+  const one = (sb) => BENCH({ scoreboards: [sb], coverage: ["jb1"] });
+  const first = await render(one(SB(1)), ARRANGED);
+  const other = { ...SB(1), name: "other" };
+  // (the seat of the deleted one is kept: its undo has it again)
+  const second = await render(one(other), first.pos);
+  assert.deepEqual(second.pos["sb:other"], first.pos["sb:taste1_sb"]);
+  const both = BENCH({ scoreboards: [other, SB(1)], coverage: ["jb1"] });
+  const drawn = [...second.l.nodes.keys()];
+  assert.ok(clashes((await render(both, second.pos)).l).length, "the control");
+  const r = await render(both, second.pos, true, drawn);
+  assert.deepEqual(clashes(r.l), []);
+  assert.deepEqual(r.pos["sb:other"], second.pos["sb:other"], "the one that was there stays");
+  // nobody on it: the seat is the component's again
+  const undone = await render(one(SB(1)), second.pos, true, drawn);
+  assert.deepEqual(undone.pos["sb:taste1_sb"], first.pos["sb:taste1_sb"]);
 });
 
 await test("several new elements at once, and an agent with its flag, find free places", async () => {

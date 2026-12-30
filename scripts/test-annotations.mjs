@@ -129,16 +129,6 @@ test("colour: a node's goes into `colors`, a frame's and a note's is their own; 
   assert.ok(!("color" in c.frames["frame:1"]) && !("color" in c.notes["note:1"]));
 });
 
-test("rename carry (R14): memberships and colours follow the new ids; nothing referenced, nothing changed", () => {
-  let a = A.addFrame(empty(), ["agent:cmd", "cov:cmd", "sb:sbd"], "cmd path").annotations;
-  a = A.setColor(a, ["agent:cmd", "sb:sbd"], "blue");
-  const pairs = [["agent:cmd", "agent:req"], ["cov:cmd", "cov:req"], ["<if>.cmd", "<if>.req"]];
-  const r = A.renameIds(a, pairs);
-  assert.deepEqual(r.frames["frame:1"].members, ["agent:req", "cov:req", "sb:sbd"]);
-  assert.deepEqual(r.colors, { "sb:sbd": "blue", "agent:req": "blue" });
-  assert.equal(A.renameIds(a, [["agent:zz", "agent:yy"]]), a);
-});
-
 test("drag end: a moved, unframed item whose centre lands in a frame joins it — the smallest one", () => {
   const a = A.addFrame(A.addFrame(empty(), ["u_a"], "outer").annotations, ["u_b"], "inner").annotations;
   const boxes = new Map([

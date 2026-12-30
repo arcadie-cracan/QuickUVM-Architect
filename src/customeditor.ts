@@ -288,12 +288,13 @@ export class QuvmConfigEditor implements vscode.CustomTextEditorProvider {
           void webview.postMessage({ v: 1, type: "layout/full", sidecar });
         }
       }),
-      this.layout.onAnnotations(({ origin }) => {
+      this.layout.onAnnotations(({ origin, renamed }) => {
         if (ready && origin !== webview) {
           void webview.postMessage({
             v: 1,
             type: "layout/full",
             sidecar: this.layout.sidecar,
+            ...(renamed ? { renamed } : {}),
           });
         }
       }),
@@ -371,7 +372,7 @@ export class QuvmConfigEditor implements vscode.CustomTextEditorProvider {
         // the layout (drag/flip/fold/re-arrange) goes into the SHARED sidecar,
         // keyed on `tb:<cale>` — the same mechanics as the panel
         case "layout/snapshot":
-          this.layout.positionsSnapshotted(m.viewId, m.nodes);
+          this.layout.positionsSnapshotted(m.viewId, m.nodes, m.found);
           break;
         case "export/result":
           void saveExportedSvg(m.viewId, m.svg);
@@ -399,6 +400,9 @@ export class QuvmConfigEditor implements vscode.CustomTextEditorProvider {
           break;
         case "node/flipped":
           this.layout.nodeFlipped(m.viewId, m.nodeId, m.flipH, m.flipV);
+          break;
+        case "layout/renamed":
+          this.layout.nodesRenamed(m.viewId, m.pairs, m.level, webview);
           break;
         case "edge/override":
           // docs/04 level 3 (D27) — hand-placed wire routes, in the SHARED sidecar

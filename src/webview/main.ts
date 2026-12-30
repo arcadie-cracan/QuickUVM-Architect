@@ -42,7 +42,7 @@ import { SV_KEYWORDS } from "../heuristics";
 import type { State } from "./state";
 import type { TbNode, TbScene } from "./tbscene";
 import { buildTbScene, canCollapse, STIMULUS_ID, testId } from "./tbscene";
-import { anchor, drawTb, drawTbEdges, drawTestFrame, layoutTb, placeNew, placeStimulus, TbLayout, testFrame, type UserFrame } from "./tbschematic";
+import { anchor, drawTb, drawTbEdges, drawTestFrame, layoutTb, placeNew, placeStimulus, takenSeats, TbLayout, testFrame, type UserFrame } from "./tbschematic";
 import { nextShown, shownTest, testsOf, testStart, testStartLine } from "../teststart";
 import {
   dragWire,
@@ -85,7 +85,6 @@ import {
   leaveFrame,
   moveNotes,
   NOTE_W,
-  renameIds,
   sameAnnotations,
   setColor,
   setFrameTitle,
@@ -136,9 +135,11 @@ import {
   type PinLink,
 } from "./arrange";
 import {
-  carryNodes,
   drawMessage,
   readDraw,
+  renameInView,
+  renameTakenBack,
+  renameView,
   sameDraw,
   undoableOnSymbol,
   writeDraw,
@@ -218,6 +219,8 @@ let currentScene: SchematicScene | null = null;
 
 /** the scene+layout of the verification (TB) view (hierarchical), for the inspector */
 let currentTbScene: TbScene | null = null;
+/** the level last drawn and what was on it: a component that is not there is a new one */
+let drawnTb: { key?: string; ids: Set<string> } = { ids: new Set() };
 let currentTbLayout: TbLayout | null = null;
 /** the group of TB edges, re-routed live on drag (like `currentEdgesGroup` in RTL) */
 let currentTbEdgesGroup: SVGGElement | null = null;
@@ -885,6 +888,7 @@ window.addEventListener("message", (e: MessageEvent) => {
         const key = filterPostKey;
         const mine = key !== null ? sidecar.views[key]?.filters : undefined;
         sidecar = m.sidecar;
+        m.renamed?.forEach((view) => posHistory.delete(view));
         if (key !== null) {
           const view = (sidecar.views[key] ??= {});
           if (mine) {
@@ -3859,31 +3863,58 @@ function commitRename(
   });
 }
 
-/** the seat AND the view state (flips, docs/08 R18's collapse) of renamed blocks, in
- *  the mirror and in the file (the state was in the mirror only) */
-function carrySeats(from: string, to: string, pairs: readonly (readonly [string, string])[]): void {
-  const view = (sidecar.views[to] ??= {});
-  const c = carryNodes(sidecar.views[from]?.nodes ?? {}, view.nodes ?? {}, pairs);
-  Object.assign((view.nodes ??= {}), c.nodes);
-  if (Object.keys(c.seats).length) {
-    post({ v: 1, type: "layout/snapshot", viewId: to, nodes: c.seats });
+interface Rename {
+  key: string;
+  pairs: [string, string][];
+  level?: { from: string; to: string };
+}
+/** the renames applied here: the YAML's undo gives the old ids back, and what a block
+ *  had must go back with its name */
+const renames: Rename[] = [];
+const RENAMES_MAX = 50;
+
+/** what the sidecar keeps about renamed blocks moves to the new ids, in the mirror and
+ *  in the file (docs/08 R14). The history of the view goes: its steps hold the OLD ids,
+ *  and an undo wrote their seats and colours back under a dead name (review finding) */
+function moveRenamed(r: Rename): void {
+  flushFilterPost(); // rules typed in a view that is about to have another key
+  renameInView(sidecar.views[r.key], r.pairs);
+  posHistory.delete(r.key);
+  if (r.level) {
+    renameView(sidecar.views, r.level);
+    posHistory.delete(r.level.from);
+    posHistory.delete(r.level.to);
   }
-  storeDraw(to, c.draws);
+  post({ v: 1, type: "layout/renamed", viewId: r.key, pairs: r.pairs, ...(r.level ? { level: r.level } : {}) });
 }
 
 /**
- * The render that shows the renamed id finishes the rename: the sidecar
- * positions follow the new ids — without a seed the renamed box would land
- * wherever interactive ELK puts a new node — and the selection moves. Called
- * BEFORE the seeds are read, with the new scene; nothing happens while the host
- * has not applied (or has refused) the rename.
+ * The render that shows the renamed id finishes the rename: without its seat the
+ * renamed box would land wherever interactive ELK puts a new node. Called BEFORE the
+ * seeds are read, with the new scene; nothing happens while the host has not applied
+ * (or has refused) the rename.
  */
 function applyPendingRename(scene: TbScene): void {
+  const key = layoutKey();
+  const drawn = new Set([...scene.nodes, ...scene.boundary].map((n) => n.id));
+  // the last rename first: two of one block are taken back in turn
+  for (let i = renames.length - 1; i >= 0; i--) {
+    const r = renames[i];
+    if (r.key === key && renameTakenBack(drawn, sidecar.views[r.key], r.pairs)) {
+      const back: Rename = {
+        key: r.key,
+        pairs: r.pairs.map(([o, n]) => [n, o]),
+        level: r.level && { from: r.level.to, to: r.level.from },
+      };
+      renames[i] = back; // the redo is the same question the other way round
+      moveRenamed(back);
+    }
+  }
   const pr = pendingRename;
   if (!pr) {
     return;
   }
-  if (pr.key !== layoutKey() || Date.now() - pr.at > 60_000) {
+  if (pr.key !== key || Date.now() - pr.at > 60_000) {
     pendingRename = undefined;
     return;
   }
@@ -3891,29 +3922,12 @@ function applyPendingRename(scene: TbScene): void {
     return;
   }
   pendingRename = undefined;
-  carrySeats(pr.key, pr.key, pr.pairs);
-  // docs/08 R21 — the frame memberships and the colours follow the new ids
-  const carried = renameIds(viewAnnots(pr.key), pr.pairs);
-  if (!sameAnnotations(viewAnnots(pr.key), carried)) {
-    storeAnnots(pr.key, carried);
+  const { pairs, level } = pr;
+  renames.push({ key: pr.key, pairs, level });
+  if (renames.length > RENAMES_MAX) {
+    renames.shift();
   }
-  // ...and the history of this view is dropped: its entries hold the OLD ids,
-  // and an undo is a whole replace — Ctrl+Z after a rename took the renamed
-  // box out of its frame and gave its colour back to a dead id (review finding)
-  posHistory.delete(pr.key);
-  if (pr.level) {
-    // ...and the renamed agent's own level takes its frames and notes along —
-    // MOVED, not copied: left under the old key, a later agent of the old name
-    // would open onto them
-    const lv = viewAnnots(pr.level.from);
-    if (!sameAnnotations(lv, emptyAnnotations())) {
-      storeAnnots(pr.level.to, lv);
-      storeAnnots(pr.level.from, emptyAnnotations());
-    }
-    posHistory.delete(pr.level.from);
-    const inside = Object.keys(sidecar.views[pr.level.from]?.nodes ?? {});
-    carrySeats(pr.level.from, pr.level.to, inside.map((id) => [id, id]));
-  }
+  moveRenamed({ key: pr.key, pairs, level });
   state.selection = new Set([pr.select]);
   postSelection(); // the host's copy of the selection follows (palette commands read it)
 }
@@ -8819,6 +8833,8 @@ async function renderTb(refit: boolean): Promise<void> {
   const elkX = new Map(
     [...layout.nodes, ...layout.boundary].map(([id, p]) => [id, p.x] as const)
   );
+  const taken = drawnTb.key === key ? takenSeats(layout, seeds, drawnTb.ids) : [];
+  taken.forEach((id) => seeds.delete(id));
   // the seeds are forced exactly (interactive ELK can move them slightly);
   // the ports are relative, so the anchors follow the forced position
   for (const [id, s] of seeds) {
@@ -8907,13 +8923,16 @@ async function renderTb(refit: boolean): Promise<void> {
       pin(id, p.x, p.y);
     }
     if (Object.keys(fresh).length) {
-      post({ v: 1, type: "layout/snapshot", viewId: key, nodes: fresh });
+      // (a drop point, or another place than the taken one, wins over the file's)
+      const found = !dropped && !taken.length;
+      post({ v: 1, type: "layout/snapshot", viewId: key, nodes: fresh, ...(found ? { found } : {}) });
     }
   }
   currentScene = null;
   currentLayout = null;
   currentEdgesGroup = null;
   currentTbScene = scene;
+  drawnTb = { key, ids: new Set(scene.nodes.map((n) => n.id)) };
   currentTbLayout = layout;
   const vp = resetCanvas();
   currentTbEdgesGroup = drawTb(scene, layout, vp, wireOpts());

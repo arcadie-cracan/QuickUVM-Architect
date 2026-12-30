@@ -966,7 +966,8 @@ export function activate(context: vscode.ExtensionContext): void {
       ),
     layout: {
       get: () => layout.sidecar,
-      positionsSnapshotted: (v, nodes) => layout.positionsSnapshotted(v, nodes),
+      positionsSnapshotted: (v, nodes, found) => layout.positionsSnapshotted(v, nodes, found),
+      nodesRenamed: (v, p, l) => layout.nodesRenamed(v, p, l, PANEL_ORIGIN), // docs/08 R14
       foldToggled: (v, f, c) => layout.foldToggled(v, f, c),
       nodeFlipped: (v, n, fh, fv) => layout.nodeFlipped(v, n, fh, fv),
       relayout: (v) => layout.relayout(v, PANEL_ORIGIN),
@@ -1060,9 +1061,9 @@ export function activate(context: vscode.ExtensionContext): void {
   });
   // docs/08 R21 — annotations written by ANOTHER surface (a per-file editor)
   // refresh the panel's mirror; the sidebar keeps a copy too
-  layout.onAnnotations(({ origin }) => {
+  layout.onAnnotations(({ origin, renamed }) => {
     if (origin !== PANEL_ORIGIN) {
-      DiagramPanel.current?.postLayout(layout.sidecar);
+      DiagramPanel.current?.postLayout(layout.sidecar, renamed);
     }
     propsView.post({ v: 1, type: "layout/full", sidecar: layout.sidecar });
   });
@@ -1856,8 +1857,15 @@ export function activate(context: vscode.ExtensionContext): void {
         e.affectsConfiguration("quickuvm.quickUvm") ||
         e.affectsConfiguration("quickuvm.python")
       ) {
-        // another generator: the rules follow ITS version
-        void resolve.probeGenerator();
+        // another generator: the rules follow ITS version, and what the last one
+        // said of the files is asked again
+        resolve.forget();
+        void resolve.probeGenerator().then(() => config.refresh());
+      }
+      if (e.affectsConfiguration("quickuvm.outputDir")) {
+        // not through the parser below: without a top module, or while the design
+        // does not compile, the badges stayed those of the old folder
+        void config.refresh();
       }
       if (
         e.affectsConfiguration("quickuvm") &&

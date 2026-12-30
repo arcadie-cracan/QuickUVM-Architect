@@ -9,7 +9,7 @@
 // webview's mirror of the sidecar, and the message that persists it. A step of the
 // history is a list of these values as they were BEFORE the gesture.
 
-import type { SidecarNode, SidecarView, WebviewMessage } from "../protocol";
+import type { SidecarView, WebviewMessage } from "../protocol";
 
 export type DrawValue =
   /** the sides swapped (h), the order of the pins reversed (v) */
@@ -101,50 +101,92 @@ export function drawMessage(viewId: string, val: DrawValue): WebviewMessage {
   }
 }
 
-/**
- * What the sidecar keeps about blocks whose ids changed (a rename, docs/08 R14):
- * `pairs` = [old, new]. Each new id gets what the OLD one had, and nothing of what
- * was under the new id before: ids shift (`sb:x#2` is `sb:x` once the first `x` has
- * another name), and merged into the entry it found there, the second scoreboard
- * came out flipped and collapsed like the first. All are read before any is written.
- *
- * `nodes` = the entries to put in place; `seats` = the positions to persist; `draws` =
- * the toggles to persist, only where the file says something else. The colours are
- * the annotations' (`renameIds`): an entry keeps the one it had.
- */
-export function carryNodes(
-  from: Record<string, SidecarNode>,
-  to: Record<string, SidecarNode>,
-  pairs: readonly (readonly [string, string])[]
-): {
-  nodes: Record<string, SidecarNode>;
-  seats: Record<string, { x: number; y: number }>;
-  draws: DrawValue[];
-} {
-  const out: ReturnType<typeof carryNodes> = { nodes: {}, seats: {}, draws: [] };
-  for (const [oldId, newId] of pairs) {
-    const old = from[oldId];
-    const was = to[newId];
-    if (!old && !was) {
-      continue;
-    }
-    const next: SidecarNode = { ...old };
-    delete next.color;
-    if (was?.color) {
-      next.color = was.color;
-    }
-    out.nodes[newId] = next;
-    if (next.x !== undefined && next.y !== undefined) {
-      out.seats[newId] = { x: next.x, y: next.y };
-    }
-    if (Boolean(next.flipH) !== Boolean(was?.flipH) || Boolean(next.flipV) !== Boolean(was?.flipV)) {
-      out.draws.push({ kind: "flip", id: newId, h: Boolean(next.flipH), v: Boolean(next.flipV) });
-    }
-    if ((next.collapsed === true) !== (was?.collapsed === true)) {
-      out.draws.push({ kind: "collapse", id: newId, on: next.collapsed === true });
-    }
+/** [old id, new id] of the blocks a rename touched */
+export type IdPairs = readonly (readonly [string, string])[];
+
+/** The id of a wire after its ends were renamed: a wire is named after the block it
+ *  belongs to (`e:sb:x.source`, `e:if:cmd`, `e:vsqr.cmd`, `e:conn:a.p->b.q`). */
+function renameEdge(id: string, to: ReadonlyMap<string, string>): string {
+  const name = (kind: string, old: string): string =>
+    to.get(`${kind}:${old}`)?.slice(kind.length + 1) ?? old;
+  const conn = /^e:conn:([^.]+)\.(.*?)->([^.]+)\.(.*)$/.exec(id);
+  if (conn) {
+    return `e:conn:${name("sub", conn[1])}.${conn[2]}->${name("sub", conn[3])}.${conn[4]}`;
   }
-  return out;
+  const ofAgent = /^(e:if:|e:vsqr\.)(.*)$/.exec(id);
+  if (ofAgent) {
+    return ofAgent[1] + name("agent", ofAgent[2]);
+  }
+  const own = /^e:([^.]+)(.*)$/.exec(id);
+  return own ? `e:${to.get(own[1]) ?? own[1]}${own[2]}` : id;
+}
+
+/**
+ * A rename (docs/08 R14) is a MOVE of all the sidecar keeps about a block: its seat,
+ * flips, collapse and colour, its place in a frame, the routes of its wires. Each new
+ * id gets what the OLD one had and nothing of what was under the new id before: ids
+ * shift (`sb:x#2` is `sb:x` once the first `x` has another name). An old id that is
+ * nobody's new one keeps nothing: the next block of that name, `sbd` by default, was
+ * drawn exactly on top of the renamed one. Used by the webview on its mirror and by
+ * the host on the file, so that the two cannot differ.
+ */
+export function renameInView(view: SidecarView | undefined, pairs: IdPairs): void {
+  if (!view) {
+    return;
+  }
+  const to = new Map(pairs);
+  const nodes = view.nodes;
+  if (nodes) {
+    const had = pairs.map(([o, n]) => [n, nodes[o]] as const);
+    pairs.forEach((pair) => pair.forEach((id) => delete nodes[id]));
+    had.forEach(([id, n]) => n && (nodes[id] = n));
+  }
+  if (view.edges) {
+    // (a route under a name that is taken now is a dead block's: the moved one wins)
+    const all = Object.entries(view.edges).map(([id, e]) => [renameEdge(id, to), e, id] as const);
+    view.edges = Object.fromEntries([
+      ...all.filter(([id, , was]) => id === was),
+      ...all.filter(([id, , was]) => id !== was),
+    ].map(([id, e]) => [id, e]));
+  }
+  for (const f of Object.values(view.frames ?? {})) {
+    f.members = [...new Set(f.members.map((m) => to.get(m) ?? m))];
+  }
+}
+
+/** The inside of a renamed agent is a view of its own, keyed by the agent's name: the
+ *  whole view moves, over whatever an earlier agent of the new name left there. */
+export function renameView(
+  views: Record<string, SidecarView>,
+  level: { from: string; to: string }
+): void {
+  const view = views[level.from];
+  delete views[level.from];
+  delete views[level.to];
+  if (view) {
+    views[level.to] = view;
+  }
+}
+
+/**
+ * Has the YAML taken a rename back (its undo; or, with the pairs the other way round,
+ * its redo)? The ids drawn are the old ones again. A block of the old name that has a
+ * seat of its own is another one, and takes nothing.
+ */
+export function renameTakenBack(
+  drawn: ReadonlySet<string>,
+  view: SidecarView | undefined,
+  pairs: IdPairs
+): boolean {
+  const olds = new Set(pairs.map(([o]) => o));
+  const news = new Set(pairs.map(([, n]) => n));
+  const came = [...news].filter((id) => !olds.has(id));
+  const left = [...olds].filter((id) => !news.has(id));
+  return (
+    left.some((id) => drawn.has(id)) &&
+    !came.some((id) => drawn.has(id)) &&
+    left.every((id) => view?.nodes?.[id]?.x === undefined)
+  );
 }
 
 export const sameDraw = (a: DrawValue, b: DrawValue): boolean =>

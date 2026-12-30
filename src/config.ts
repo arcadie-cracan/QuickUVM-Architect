@@ -16,6 +16,7 @@ import {
   RESET_CODE,
   WIDTH_CODE,
 } from "./configcheck";
+import { unwatchedFiles } from "./benchfiles";
 import { ProjectModel } from "./model";
 import { OverlayConfig, StatusDeco } from "./protocol";
 import { decosFromFindings, statusIdsTree, type ElementStatus } from "./status";
@@ -237,6 +238,36 @@ export class ConfigService implements vscode.Disposable {
 
   get configUri(): vscode.Uri | undefined {
     return this.uri;
+  }
+
+  /** Watches the files the configuration names and `GLOB` does not cover. */
+  private async watchNamed(): Promise<void> {
+    const top = this.uri;
+    const mine = ++this.namedTurn;
+    const files = top ? await unwatchedFiles(top) : [];
+    if (mine !== this.namedTurn) {
+      return; // a newer refresh sets its own
+    }
+    const wanted = new Map(files.map((f) => [f.toString(), f]));
+    for (const [key, w] of this.named) {
+      if (!wanted.has(key)) {
+        w.dispose();
+        this.named.delete(key);
+      }
+    }
+    for (const [key, f] of wanted) {
+      if (this.named.has(key)) {
+        continue;
+      }
+      const name = path.basename(f.fsPath).replace(/[[\]{}*?]/g, "?"); // a name, not a glob
+      const w = vscode.workspace.createFileSystemWatcher(
+        new vscode.RelativePattern(vscode.Uri.file(path.dirname(f.fsPath)), name)
+      );
+      w.onDidCreate(() => this.debouncedRefresh());
+      w.onDidDelete(() => this.debouncedRefresh());
+      w.onDidChange(() => this.debouncedRefresh());
+      this.named.set(key, w);
+    }
   }
 
   private debouncedRefresh(): void {
@@ -479,6 +510,9 @@ export class ConfigService implements vscode.Disposable {
     return ok;
   }
 
+  /** the watchers of `watchNamed`, by file */
+  private readonly named = new Map<string, vscode.FileSystemWatcher>();
+  private namedTurn = 0;
   /** what the checks wait for before they run (`whenReady`) */
   private gate: Promise<void> = Promise.resolve();
   /** has a refresh published once? (a version that arrives before that is read
@@ -676,6 +710,7 @@ export class ConfigService implements vscode.Disposable {
     overlay: OverlayConfig | null,
     diags: vscode.Diagnostic[]
   ): void {
+    void this.watchNamed();
     this.hasPublished = true;
     this.lastOverlay = overlay;
     this.diagnostics.clear();
@@ -689,7 +724,7 @@ export class ConfigService implements vscode.Disposable {
     if (this.timer) {
       clearTimeout(this.timer);
     }
-    for (const d of this.disposables) {
+    for (const d of [...this.disposables, ...this.named.values()]) {
       d.dispose();
     }
     this.overlayEmitter.dispose();

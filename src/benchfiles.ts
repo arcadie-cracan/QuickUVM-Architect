@@ -37,6 +37,11 @@ async function readDisk(uri: vscode.Uri): Promise<Uint8Array | null> {
   }
 }
 
+async function readShown(uri: vscode.Uri): Promise<Uint8Array | null> {
+  const doc = openDoc(uri);
+  return doc ? Buffer.from(doc.getText()) : readDisk(uri);
+}
+
 /** `list[].key` as files, relative to the configuration that names them */
 function named(from: vscode.Uri, list: unknown, key: string): vscode.Uri[] {
   return (Array.isArray(list) ? list : [])
@@ -70,11 +75,23 @@ async function walk(
 
 /** the configuration and its blocks, as the editors show them, else as on the disk */
 export async function benchFiles(top: vscode.Uri): Promise<vscode.Uri[]> {
-  const read = async (uri: vscode.Uri): Promise<Uint8Array | null> => {
-    const doc = openDoc(uri);
-    return doc ? Buffer.from(doc.getText()) : readDisk(uri);
-  };
-  return (await walk(top, read)).map((f) => f.uri);
+  return (await walk(top, readShown)).map((f) => f.uri);
+}
+
+/** The files quick-uvm reads for this configuration that the watcher of the workspace's
+ *  `*.quickuvm.yaml` does not see: the VIP manifests, and blocks of another name or of
+ *  another folder. A VIP generated again in a terminal changes what its consumer's
+ *  bench has to be, and nothing asked. */
+export async function unwatchedFiles(top: vscode.Uri): Promise<vscode.Uri[]> {
+  const out = new Map<string, vscode.Uri>();
+  for (const f of await walk(top, readShown)) {
+    const seen =
+      f.uri.path.endsWith(".quickuvm.yaml") && vscode.workspace.getWorkspaceFolder(f.uri);
+    for (const uri of [...(seen ? [] : [f.uri]), ...named(f.uri, f.cfg.agents, "from_vip")]) {
+      out.set(pathKey(uri.fsPath), uri);
+    }
+  }
+  return [...out.values()];
 }
 
 /** The bench as SAVED: every file quick-uvm reads to answer about this configuration,
