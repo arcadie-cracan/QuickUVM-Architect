@@ -98,6 +98,7 @@ import {
   countLabel,
   levelResults,
   messageLine,
+  failedRuns,
   resultsChip,
   worstOfNode,
   type NodeResult,
@@ -2365,6 +2366,7 @@ function updateResultsChip(): void {
   chip.title =
     "Simulation results, read from the files the regression left" +
     (r.at !== null ? ` (${new Date(r.at).toLocaleString()})` : "") +
+    (r.snapshot.failed ? ` — failed: ${failedRuns(r.snapshot)}` : "") +
     (r.unparsed ? ` — ${r.unparsed} log(s) not parsed: those runs count by verdict only` : "") +
     (missed ? ` — ${missed} report(s) the simulator counted could not be read: on no block` : "") +
     (r.stale ? " — STALE: the configuration changed after at least one of these runs" : "") +

@@ -340,7 +340,7 @@ test("worst: a fatal outranks an error outranks a warning; nothing is null", () 
 const rep = (path, file = null, sev = "error", id = "X", line = 1, count = 1) =>
   ({ severity: sev, file, line, time: 1, path, id, message: `${id} text`, count });
 const oneRun = (reports, extra = {}) => [{
-  test: "t", seed: "1", status: "FAIL", counts: { info: 0, warning: 0, error: 0, fatal: 0 },
+  run: "t", test: "t", seed: "1", status: "FAIL", counts: { info: 0, warning: 0, error: 0, fatal: 0 },
   reports, scope: null, missed: 0, ...extra,
 }];
 
@@ -368,6 +368,25 @@ test("snapshot: a unit counts on its agent AND under its own key; an unknown pat
   // without the manifest, everything unknown goes to the env
   assert.equal(R.summarizeResults(runs, [], NAMES).elements.env.errors, 4);
   assert.equal(R.summarizeResults(oneRun([], { missed: 3 }), [], NAMES).missed, 3);
+});
+
+// `regress.runs` (quick-uvm 1.12.0): one test in several runs, each folder named
+// after the RUN; `test.txt` is the same in all of them, and so is the seed
+test("runs of one test under names of their own: a report is on the run that failed", () => {
+  const bad = OK_LOG.replace("** Report", 'UVM_ERROR ../tb/s.svh(3) @ 5: uvm_test_top.e.pkt_sb [SB] bad\n** Report').replace("UVM_ERROR :    0", "UVM_ERROR :    1");
+  const files = (status, log) => ({ status, test: "smoke_test\n", seed: "1\n", log });
+  const runs = [
+    R.runResult("fast.1", files("PASS", OK_LOG)),
+    R.runResult("slow.1", files("FAIL", bad)),
+    R.runResult("smoke_test.1", files("PASS", OK_LOG)),
+  ];
+  const s = R.summarizeResults(runs, [], NAMES);
+  assert.deepEqual(s.elements["sb:pkt_sb"].messages.map((m) => m.run), ["slow.1"]);
+  assert.equal(R.failedRuns(s), "slow.1");
+  const text = R.resultsReport({ snapshot: s, dir: "d", at: null, unparsed: 0 }, { name: "x", stale: false });
+  assert.match(text, /\| fast \(smoke_test\) \| 1 \| PASS \|\n\| slow \(smoke_test\) \| 1 \| FAIL \|\n\| smoke_test \| 1 \| PASS \|/);
+  const many = { ...s, runs: Array.from({ length: 7 }, (_, i) => ({ run: "r", test: "t", seed: String(i), status: "FAIL" })) };
+  assert.equal(R.failedRuns(many), "r.0, r.1, r.2, r.3, r.4, … (+2)");
 });
 
 test("snapshot (review): the message cap keeps the WORST — a late fatal is not dropped behind earlier warnings", () => {
@@ -477,7 +496,7 @@ test("level: at an agent's level its units; the agent's own and the rest of the 
 // -------------------------------------------------- the header and the report
 test("chip: the VERDICTS of the runs, and that they are stale", () => {
   const s = (runs) => ({ runs, passed: runs.filter((r) => r.status === "PASS").length, failed: runs.filter((r) => r.status === "FAIL").length, elements: {}, coverage: {}, missed: 0 });
-  const r = (status) => ({ test: "t", seed: "1", status });
+  const r = (status) => ({ run: "t", test: "t", seed: "1", status });
   assert.deepEqual(R.resultsChip(s([r("PASS"), r("PASS")]), false), { text: "Runs: 2 passed", tone: "pass" });
   assert.deepEqual(R.resultsChip(s([r("PASS"), r("FAIL"), r("FAIL")]), false), { text: "Runs: 1/3 passed", tone: "fail" });
   assert.deepEqual(R.resultsChip(s([r("PASS"), r("UNKNOWN")]), true), { text: "Runs: 1 passed, 1 without a verdict (stale)", tone: "unknown" });
@@ -515,7 +534,7 @@ test("report (review): worst element first, a unit not listed twice, what the ca
         rep("uvm_test_top.e.pkt_sb", null, "fatal", "DEAD"),
         ...many,
       ]),
-      { test: "u", seed: "2", status: "UNKNOWN", counts: { info: 0, warning: 0, error: 0, fatal: 0 }, reports: [], scope: null, missed: 0 },
+      { run: "u", test: "u", seed: "2", status: "UNKNOWN", counts: { info: 0, warning: 0, error: 0, fatal: 0 }, reports: [], scope: null, missed: 0 },
     ],
     [], NAMES
   );
