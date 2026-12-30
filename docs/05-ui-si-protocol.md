@@ -548,7 +548,7 @@ confirmation) adds its messages here as well, at implementation time.
   block's, a VIP manifest's — whether or not the document is being edited, and for
   every "Generate This Item": that saves the bench, asks which files the element
   has NOW, and generates the whole bench when files of other elements are not there
-  either.) The card leaves with
+  either, or are to change together with a shared file — `quick-uvm status` is asked.) The card leaves with
   the pointer (onto the card itself it stays, for its buttons), on a press, on a
   wheel and on every render (it is anchored to a box that is redrawn).
 - **Action palette** (docs/08 R17, Oct 2026): Ctrl+Space / Ctrl+/ (or the

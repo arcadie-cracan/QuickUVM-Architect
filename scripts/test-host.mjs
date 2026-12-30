@@ -395,6 +395,36 @@ await test("the pinned configuration is renamed: said once, and another one of t
   assert.equal(basename(G.posts.filter((m) => m.type === "config/full").at(-1).configPath), "z.quickuvm.yaml");
 });
 
+await test("a block renamed on one surface: the file has one seat for it, and the others hear", async () => {
+  const seat = "{ x: 640, y: 0, flipH: true }";
+  const G = await open({
+    "soc.quickuvm.yaml": bench(),
+    ".vscode/quickuvm-architect.yaml": `schema_version: 1\nviews:\n  tb:soc.quickuvm.yaml|env: { nodes: { sb:sbd: ${seat} } }\n  tb:soc.quickuvm.yaml|agent:x: { nodes: { u.driver: { x: 8, y: 8 } } }\norphans: []\n`,
+  });
+  await ready(G);
+  await Promise.race([G.commands["quickuvm.openVerificationView"](), wait(500)]);
+  G.panelSend({ v: 1, type: "ready" });
+  const [own, other] = [G.openFile(G.at("soc.quickuvm.yaml")), G.openFile(G.at("soc.quickuvm.yaml"))];
+  await wait(200);
+  const full = (posts) => posts.filter((m) => m.type === "layout/full" && m.renamed).at(-1);
+  const env = "tb:soc.quickuvm.yaml|env";
+  own.send({ v: 1, type: "layout/renamed", viewId: env, pairs: [["sb:sbd", "sb:t"]] });
+  for (const posts of [G.panelPosts, other.posts, G.posts.map((m) => (m.type === "layout/full" ? { ...m, renamed: [env] } : m))]) {
+    assert.deepEqual(full(posts).renamed, [env]);
+    assert.deepEqual(full(posts).sidecar.views[env].nodes, { "sb:t": { x: 640, y: 0, flipH: true } });
+  }
+  assert.equal(full(own.posts), undefined, "no echo");
+  // the other surface had drawn it already, at a place of its own
+  other.send({ v: 1, type: "layout/snapshot", viewId: env, nodes: { "sb:t": { x: 0, y: 0 } }, found: true });
+  const level = { from: "tb:soc.quickuvm.yaml|agent:x", to: "tb:soc.quickuvm.yaml|agent:y" };
+  G.panelSend({ v: 1, type: "layout/renamed", viewId: env, pairs: [["agent:x", "agent:y"]], level });
+  assert.deepEqual(full(own.posts).renamed, [env, level.from, level.to]);
+  await wait(500);
+  const file = readFileSync(G.at(".vscode/quickuvm-architect.yaml"), "utf8");
+  assert.match(file, /sb:t:\s+x: 640/);
+  assert.ok(!/sb:sbd|agent:x/.test(file) && /\|agent:y/.test(file), file);
+});
+
 await test("Ignore the selected ports: the DUT's own ports, and nothing else that is selected", async () => {
   const G = await open({ "soc.quickuvm.yaml": bench() });
   await ready(G);
