@@ -453,7 +453,9 @@ export function activate(context: vscode.ExtensionContext): void {
         case "deleteComponent":
           void actions.deleteComponent(
             typeof args.kind === "string" ? args.kind : "",
-            typeof args.name === "string" ? args.name : ""
+            typeof args.name === "string" ? args.name : "",
+            undefined,
+            typeof args.id === "string" ? args.id : undefined
           );
           break;
         case "renameComponent":

@@ -25,7 +25,17 @@ import {
   h,
   renderInspector as renderInspectorInto,
 } from "./inspector-view";
-import { actionList, configurationRow, deleteTarget, renameTarget, tbTargets, type ActionInput, type Move } from "./actionlist";
+import {
+  actionList,
+  configurationRow,
+  deleteArgs,
+  deleteTarget,
+  renamedIds,
+  renameTarget,
+  tbTargets,
+  type ActionInput,
+  type Move,
+} from "./actionlist";
 import { renderActions } from "./actions-view";
 import { multiGroups } from "../inspector";
 import { SV_KEYWORDS } from "../heuristics";
@@ -3817,31 +3827,13 @@ function startNumberEdit(anchor: SVGElement, current: string, commit: (v: string
   box.select();
 }
 
-/** the new id of a renamed node, plus the ids that follow it (the agent's
- *  coverage node and its `<if>` boundary flag at the Env level) */
-function renamedIds(
-  nodeId: string,
-  kind: "agent" | "scoreboard" | "subenv",
-  newName: string
-): [string, string][] {
-  if (kind === "agent") {
-    const old = nodeId.slice("agent:".length);
-    return [
-      [nodeId, `agent:${newName}`],
-      [`cov:${old}`, `cov:${newName}`],
-      [`<if>.${old}`, `<if>.${newName}`],
-    ];
-  }
-  return [[nodeId, `${kind === "scoreboard" ? "sb" : "sub"}:${newName}`]];
-}
-
 function commitRename(
   nodeId: string,
   target: { kind: "agent" | "scoreboard" | "subenv"; name: string; id?: string },
   newName: string
 ): void {
   const key = layoutKey();
-  const pairs = renamedIds(nodeId, target.kind, newName);
+  const pairs = renamedIds(state.config, nodeId, target.kind, newName);
   pendingRename = key
     ? {
         key,
@@ -7621,7 +7613,7 @@ window.addEventListener("keydown", (e) => {
     const target = nodes.length && !inside ? deleteTarget(state.config, nodes[0]) : null;
     if (target) {
       e.preventDefault();
-      postAction("deleteComponent", { kind: target.kind, name: target.name });
+      postAction("deleteComponent", deleteArgs(target));
     }
     return;
   }
@@ -8059,7 +8051,7 @@ function tbMenuItems(id: string): CtxItem[] {
         items.push({
           label: dt.label,
           danger: true,
-          action: () => postAction("deleteComponent", { kind: dt.kind, name: dt.name }),
+          action: () => postAction("deleteComponent", deleteArgs(dt)),
         });
       }
       return items;
@@ -8093,7 +8085,7 @@ function tbMenuItems(id: string): CtxItem[] {
         label: dt.label,
         danger: true,
         action: () =>
-          postAction("deleteComponent", { kind: dt.kind, name: dt.name }),
+          postAction("deleteComponent", deleteArgs(dt)),
       });
     }
     if (node.kind === "tbvsqr") {

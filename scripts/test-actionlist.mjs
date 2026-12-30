@@ -27,7 +27,7 @@ await esbuild.build({
   platform: "node",
   logLevel: "silent",
 });
-const { actionList, deleteTarget, renameTarget, subjectOf, selectedNet, buildSchematicScene, netOfPin, buildTbScene, pinIdentities } =
+const { actionList, deleteTarget, renamedIds, renameTarget, subjectOf, selectedNet, buildSchematicScene, netOfPin, buildTbScene, pinIdentities } =
   await import(pathToFileURL(outFile));
 const model = JSON.parse(readFileSync("examples/model.json", "utf8"));
 
@@ -295,7 +295,7 @@ test("the selected object's gestures and its removal: one object, never a group"
   assert.deepEqual(actionList(at(["agent:cmd"])).gestures[0].move, { do: "focus", drill: "agent:cmd" });
   assert.equal(actionList(at(["agent:cmd"], { isCollapsed: () => true })).gestures[1].label, "Expand (C)");
   assert.deepEqual(g(at(["cov:cmd"])).gone, { kind: "coverage", name: "cmd" });
-  assert.deepEqual(g(at(["sb:sbd"])).gone, { kind: "scoreboard", name: "sbd" });
+  assert.deepEqual(g(at(["sb:sbd"])).gone, { kind: "scoreboard", name: "sbd", id: "sb:sbd" });
   assert.deepEqual(g(at(["agent:cmd", "agent:rsp"])), { moves: [], gone: null });
   assert.deepEqual(g(at([])), { moves: [], gone: null });
   const flag = at([]).tbScene.boundary[0].id;
@@ -343,12 +343,41 @@ test("what Delete and Rename address, with no panel rendered (the diagram has no
   assert.equal(renameTarget(cfg, n("sb:x#2", "tbsb", "x")).id, "sb:x#2", "a duplicate renames its own entry");
   assert.deepEqual(both(n("sub:u_a", "tbsubenv", "u_a")), [null, ["subenv", "u_a"]]);
   assert.deepEqual(both(n("sub:u_a#2", "tbsubenv", "u_a")), [null, null]);
-  for (const id of ["env", "dut", "vsqr", "probes", "xsb:q"]) {
+  for (const id of ["env", "dut", "vsqr", "probes"]) {
     assert.deepEqual(both(n(id, "tb" + id, id)), [null, null], id);
   }
   // a GHOST has no YAML entry: a delete would report success having done nothing
   assert.deepEqual(both(n("sb:x", "tbsb", "x", { inferred: true })), [null, null]);
   assert.deepEqual(both(n("cov:cmd", "tbcov", "cmd_cov", { inferred: true })), [null, null]);
+});
+
+test("a cross-block scoreboard is deleted and renamed like the others, by its own entry", () => {
+  const cfg = {
+    subenvs: [{ name: "u0", config: "a" }, { name: "u1", config: "b" }],
+    agents: [{ name: "cmd" }, { name: "rsp" }],
+    analysis: { scoreboards: [
+      { name: "x", source: "cmd", monitor: "rsp" },
+      { name: "x", source: "u0.a", monitor: "u1.b" },
+      { name: "x", source: "u1.b", monitor: "u0.a" },
+      { name: "e2e", source: "u0.a", monitor: "u1.b" },
+    ] },
+  };
+  const boxes = buildTbScene(cfg, "env", null).nodes.filter((n) => n.kind === "tbsb");
+  assert.deepEqual(boxes.map((n) => n.id).sort(), ["sb:x", "xsb:e2e", "xsb:x", "xsb:x#2"]);
+  for (const n of boxes) {
+    const name = n.id === "xsb:e2e" ? "e2e" : "x";
+    assert.deepEqual(deleteTarget(cfg, n), { kind: "scoreboard", name, label: "Delete scoreboard", id: n.id });
+    assert.deepEqual(renameTarget(cfg, n), { kind: "scoreboard", name, id: n.id });
+  }
+  const l = actionList(tb({ config: cfg, select: ["xsb:e2e"] }));
+  assert.deepEqual(l.remove.args, { kind: "scoreboard", name: "e2e", id: "xsb:e2e" });
+  // what the sidecar keeps goes along: still `xsb:`, and the next of that name moves up
+  assert.deepEqual(renamedIds(cfg, "xsb:e2e", "scoreboard", "y"), [["xsb:e2e", "xsb:y"]]);
+  assert.deepEqual(renamedIds(cfg, "xsb:x", "scoreboard", "y"), [["xsb:x", "xsb:y"], ["xsb:x#2", "xsb:x"]]);
+  assert.deepEqual(renamedIds(cfg, "xsb:x#2", "scoreboard", "y"), [["xsb:x#2", "xsb:y"]]);
+  assert.deepEqual(renamedIds(cfg, "sb:x", "scoreboard", "y"), [["sb:x", "sb:y"]]);
+  assert.deepEqual(renamedIds(cfg, "sub:u0", "subenv", "y"), [["sub:u0", "sub:y"]]);
+  assert.equal(renamedIds(cfg, "agent:cmd", "agent", "y").length, 3);
 });
 
 test("every row that cannot be pressed has a reason, in every state; nothing is listed twice", () => {

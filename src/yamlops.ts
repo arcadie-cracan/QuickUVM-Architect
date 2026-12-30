@@ -1783,9 +1783,9 @@ export function addVirtualSequence(text: string, spec: VseqSpec): string {
  *  the block left empty. Idempotent: if it does not exist, returns the ORIGINAL
  *  byte-identical text (apply becomes a no-op; it does not re-serialize, so it does not touch other
  *  hand-written empty blocks). */
-export function removeScoreboard(text: string, name: string): string {
+export function removeScoreboard(text: string, name: string, index?: number): string {
   const doc = parse(text);
-  if (!removeNamedFromSeq(doc, ["analysis", "scoreboards"], name)) {
+  if (!removeNamedFromSeq(doc, ["analysis", "scoreboards"], name, index)) {
     return text; // nothing to delete -> text unchanged
   }
   pruneEmptySeq(doc, ["analysis", "scoreboards"]);
@@ -5048,17 +5048,18 @@ function setOrDelete(
   }
 }
 
-/** Deletes from the seq at `path` the first map-entry with the given `name`; returns
+/** Deletes from the seq at `path` the first map-entry with the given `name` (with
+ *  `index`, the entry at that place, if it has the name); returns
  *  `true` if it deleted something (no-op + `false` if the seq is missing or the name
  *  is not found — the caller can short-circuit to unchanged text). */
-function removeNamedFromSeq(doc: Document, path: string[], name: string): boolean {
+function removeNamedFromSeq(doc: Document, path: string[], name: string, index?: number): boolean {
   const { list: seq, shared } = listAt(doc, path);
   if (!seq) {
     return false;
   }
-  const idx = seq.items.findIndex((entry) => {
+  const idx = seq.items.findIndex((entry, at) => {
     const i = resolvedItem(doc, entry); // `- *a`: an entry through an alias is one too
-    return isMap(i) && i.get("name") === name;
+    return isMap(i) && i.get("name") === name && (index === undefined || at === index);
   });
   if (idx < 0) {
     return false;

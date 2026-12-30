@@ -341,7 +341,7 @@ test("R9: scoreboards share max_latency; an unset one makes it mixed, a duplicat
     [],
     "neither duplicate counts: one editable scoreboard left"
   );
-  // a cross-block scoreboard (xsb:) has no by-name editor here either
+  // what is edited on several scoreboards, a cross-block one (xsb:) cannot have
   assert.deepEqual(
     multiGroups(MCFG, [node("xsb:sb_a", "tbsb", "sb_a"), node("sb:sb_b", "tbsb", "sb_b")]),
     []

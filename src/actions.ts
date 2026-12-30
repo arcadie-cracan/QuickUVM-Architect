@@ -1984,7 +1984,9 @@ export class Actions {
   async deleteComponent(
     kind: string,
     name: string,
-    cfg: TbEditTarget = this.config
+    cfg: TbEditTarget = this.config,
+    /** the diagram node id — a scoreboard is addressed by ORDINAL (`sb:x#2`) */
+    id?: string
   ): Promise<void> {
     if (!cfg.configUri) {
       return this.warnNoConfig();
@@ -1999,10 +2001,12 @@ export class Actions {
     let detail: string | undefined;
     let mutate: (t: string) => string;
     switch (kind) {
-      case "scoreboard":
+      case "scoreboard": {
+        const index = id ? scoreboardNodeIds(cfg.current).findIndex((n) => n?.id === id) : -1;
         label = vscode.l10n.t('scoreboard "{0}"', name);
-        mutate = (t) => ops.removeScoreboard(t, name);
+        mutate = (t) => ops.removeScoreboard(t, name, index >= 0 ? index : undefined);
         break;
+      }
       case "coverage":
         label = vscode.l10n.t('the coverage collector for "{0}"', name);
         mutate = (t) => ops.removeCoverage(t, name);

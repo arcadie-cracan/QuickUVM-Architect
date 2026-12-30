@@ -210,5 +210,27 @@ await test("Compose into parent bench: said before the parent's file exists", as
   assert.equal(h.cfg.configUri.path, C, "and the block's configuration is still the active one");
 });
 
+await test("a scoreboard is deleted by its own entry: the box pressed, not the first of its name", async () => {
+  const sbs = "analysis:\n  scoreboards:\n    - { name: x, source: cmd, monitor: rsp }\n    - { name: x, source: b0.a, monitor: b1.b }\n    - { name: e2e, source: b0.a, monitor: b1.b }\n";
+  const text = top("a.quickuvm.yaml", "b.quickuvm.yaml") + "agents: [ { name: cmd }, { name: rsp } ]\n" + sbs;
+  const names = () => parseQuvm(G.open[T].getText()).analysis.scoreboards.map((s) => `${s.name}:${s.source}`);
+  for (const [id, name, left] of [
+    ["xsb:e2e", "e2e", ["x:cmd", "x:b0.a"]],
+    ["xsb:x", "x", ["x:cmd", "e2e:b0.a"]],
+    ["sb:x", "x", ["x:b0.a", "e2e:b0.a"]],
+  ]) {
+    const h = await host({ [T]: text }, T);
+    G.answer = true;
+    await h.actions.deleteComponent("scoreboard", name, undefined, id);
+    assert.deepEqual(names(), left, id);
+  }
+  const h = await host({ [T]: text }, T);
+  await h.actions.renameComponent("scoreboard", "x", "y", undefined, "xsb:x");
+  assert.deepEqual(names(), ["x:cmd", "y:b0.a", "e2e:b0.a"]);
+  await h.actions.editScoreboard("e2e", "source", "b1.b");
+  await h.actions.editScoreboard("e2e", "monitor", "b0.a");
+  assert.equal(names()[2], "e2e:b1.b");
+});
+
 console.log(`\ntest-composed: ${passed} tests passed.`);
 process.exit(0);

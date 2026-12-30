@@ -483,7 +483,7 @@ export class QuvmConfigEditor implements vscode.CustomTextEditorProvider {
         void this.actions.addVirtualSequence(target);
         break;
       case "deleteComponent":
-        void this.actions.deleteComponent(s("kind"), s("name"), target);
+        void this.actions.deleteComponent(s("kind"), s("name"), target, s("id") || undefined);
         break;
       case "renameComponent":
         void this.actions.renameComponent(

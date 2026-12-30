@@ -67,6 +67,7 @@ import {
   tbTargets,
   type ActionInput,
   type Subject,
+  scoreboardOfNode,
 } from "./actionlist";
 import { clearPanel, holdFocus, restoreFocus } from "./panelfocus";
 import type { SchematicScene } from "./scene";
@@ -3122,12 +3123,17 @@ export function renderInspector(c: InspectorCtx): void {
         tbTestPanel(ctx.state.config, selNode);
       } else if (selNode.inferred) {
         tbGhostExplainer(selNode);
-      } else if (selNode.kind === "tbsb" && selNode.id.startsWith("sb:")) {
-        const sb = ctx.state.config?.analysis?.scoreboards?.find(
-          (s) => (s.name ?? "sbd") === selNode.label
+      } else if (selNode.kind === "tbsb") {
+        // a cross-block one (`xsb:`) is edited like the others
+        const sb = scoreboardOfNode(ctx.state.config, selNode.id);
+        const twins = (ctx.state.config?.analysis?.scoreboards ?? []).filter(
+          (s) => s?.name === sb?.name
         );
-        if (sb?.name) {
+        if (sb?.name && twins.length === 1) {
           tbScoreboardEditor(sb);
+        } else if (sb?.name) {
+          // the fields are set by name, and would change the first of that name
+          put(h("div", "note", "Another scoreboard has this name: rename one of them first (F2)."));
         }
       } else if (selNode.kind === "tbenv" && ctx.state.config) {
         tbEnvParts(ctx.state.config);
