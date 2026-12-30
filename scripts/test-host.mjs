@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { start, until, wait } from "./host-stub.mjs";
 
 let passed = 0;
@@ -28,10 +28,11 @@ const SOC = "demo_top.u_soc"; // the module of the benches below, soc_top
 
 /** a workspace with a parser that prints `model` (or fails with `parser`) and a
  *  quick-uvm that writes what it was given in tb/ */
-async function open(files, { settings = {}, answer = {}, parser, folders, ...rest } = {}) {
+async function open(files, { settings = {}, answer = {}, parser, folders, scripts = {}, ...rest } = {}) {
   const ws = realpathSync.native(mkdtempSync(join(tmpdir(), "quickuvm-ws-")));
   writeFileSync(join(ws, "soc.sv"), "// read by nobody: the parser is a stub\n");
   for (const [f, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(ws, f)), { recursive: true });
     writeFileSync(join(ws, f), text);
   }
   writeFileSync(join(ws, "parser.cjs"), parser ?? `console.log(${JSON.stringify(MODEL)});`);
@@ -177,6 +178,18 @@ await test("Choose Active Config with two folders open: the setting names the fi
   await wait(500);
   assert.equal(G.settings.configFile, "a2.quickuvm.yaml");
   assert.equal(basename(G.posts.filter((m) => m.type === "config/full").at(-1).configPath), "a2.quickuvm.yaml");
+  assert.deepEqual(G.said, []);
+});
+
+await test("Choose Active Config with a folder of the first one open too: the setting is read from the first", async () => {
+  const G = await open(
+    { "a.quickuvm.yaml": bench(), "tb2/b.quickuvm.yaml": bench() },
+    { folders: (ws) => [ws, join(ws, "tb2")], answer: { pick: (items) => items.find((i) => i.label === "b.quickuvm.yaml") } }
+  );
+  await ready(G);
+  await G.commands["quickuvm.chooseConfig"]();
+  await wait(500);
+  assert.equal(G.settings.configFile, "tb2/b.quickuvm.yaml");
   assert.deepEqual(G.said, []);
 });
 
