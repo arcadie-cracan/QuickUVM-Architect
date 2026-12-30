@@ -437,5 +437,12 @@
   "NAME=value; several, separated by commas": "NUME=valoare; mai multe, separate prin virgulă",
   "QuickUVM Architect: open the verification view from the design to add ports — this editor shows the file only.": "QuickUVM Architect: deschide vederea de verificare din design ca să adaugi porturi — editorul acesta arată doar fișierul.",
   "A composition does not have the scoreboard and coverage quick-uvm adds by itself to this bench": "O compoziție nu are scoreboard-ul și coverage-ul pe care quick-uvm le adaugă singur la acest banc",
-  "the scoreboard and coverage quick-uvm added by itself to this bench are gone — a composition gets none by itself; its top can have a scoreboard with two streams (Add scoreboard)": "scoreboard-ul și coverage-ul pe care quick-uvm le adăuga singur la acest banc nu mai sunt — o compoziție nu primește niciunul de la sine; topul ei poate avea un scoreboard cu două fluxuri (Add scoreboard)"
+  "the scoreboard and coverage quick-uvm added by itself to this bench are gone — a composition gets none by itself; its top can have a scoreboard with two streams (Add scoreboard)": "scoreboard-ul și coverage-ul pe care quick-uvm le adăuga singur la acest banc nu mai sunt — o compoziție nu primește niciunul de la sine; topul ei poate avea un scoreboard cu două fluxuri (Add scoreboard)",
+  "QuickUVM Architect: select ports of the DUT first — its pins in the symbol view, or its ports in the schematic view.": "QuickUVM Architect: selectează întâi porturi ale DUT-ului — pinii lui în vederea simbol sau porturile lui în vederea schemă.",
+  "Choose Active Config": "Alege configurația activă",
+  "QuickUVM Architect: the quickuvm.configFile setting names {0}, which does not exist — another configuration of the folder is used, if there is one.": "QuickUVM Architect: setarea quickuvm.configFile numește {0}, care nu există — se folosește altă configurație din folder, dacă este una.",
+  "QuickUVM Architect: \"Generate testbench\" works on the active configuration, and this file is not it.": "QuickUVM Architect: „Generate testbench” lucrează pe configurația activă, iar fișierul acesta nu este ea.",
+  "QuickUVM Architect: this editor shows the file only — open the verification view from the design for this action.": "QuickUVM Architect: editorul acesta arată doar fișierul — pentru această acțiune deschide vederea de verificare din design.",
+  "QuickUVM Architect: the design could not be read — {0}": "QuickUVM Architect: designul nu a putut fi citit — {0}",
+  "QuickUVM Architect: {0} could not be saved, and quick-uvm reads the saved files — nothing was generated.": "QuickUVM Architect: {0} nu a putut fi salvat, iar quick-uvm citește fișierele salvate — nu s-a generat nimic."
 }

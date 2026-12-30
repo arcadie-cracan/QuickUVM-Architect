@@ -151,7 +151,10 @@ confirmation) adds its messages here as well, at implementation time.
   the ones that can be pressed now (those about the selection first, one of them
   as the main button when there is an obvious next step), the ones that cannot,
   folded under "Currently unavailable (N)", each with what it is waiting for, and
-  "Generate testbench", always at the bottom edge. The action palette lists the
+  "Generate testbench", always at the bottom edge. It is of the ACTIVE
+  configuration (a file's own editor says so when its document is another one),
+  and first saves it and every block it composes, nested ones included:
+  quick-uvm reads the disk (`test:host`). The action palette lists the
   same rows. A row sends the `action/request` its button always sent. With ONE
   object selected the list has its gestures too, two on a row — "Open",
   "Collapse", the flips, "Open schematic / symbol", "Go to source", "Show as
