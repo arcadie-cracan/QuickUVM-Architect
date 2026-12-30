@@ -450,6 +450,35 @@ await test("the output folder or the generator changed while no design is read: 
   }
 });
 
+await test("a VIP manifest or a block of another name changes on the disk: asked again", async () => {
+  const vip = (level) => `kind: vip\nagents:\n  - { name: io, active: ${level} }\n`;
+  const top = (more = "") => `project: { name: top }\nlayout: packaged\ndut: { name: soc_top, combinational: true, reset: '' }\nsubenvs:\n  - { name: a, config: a.quickuvm.yaml }\n  - { name: b, config: blocks/b.yaml }\n${more}`;
+  const G = await open(
+    { "top.quickuvm.yaml": top(), "a.quickuvm.yaml": bench("  - { name: io, from_vip: gen/io.qvip }\n"), "blocks/b.yaml": bench(), "gen/x": "" },
+    { settings: { configFile: "top.quickuvm.yaml" } }
+  );
+  await ready(G);
+  await wait(600);
+  const on = () => G.watch.filter((w) => !w.gone && /^(io\.qvip|b\.yaml)$/.test(w.g));
+  assert.deepEqual(on().map((w) => `${basename(String(w.base))}/${w.g}`).sort(), ["blocks/b.yaml", "gen/io.qvip"]);
+  const count = (c) => G.runs().filter((r) => r === c).length;
+  const event = async (f, kind, text) => {
+    const was = [count("manifest"), count("resolve")];
+    writeFileSync(G.at(f), text);
+    on().filter((w) => w.g === basename(f)).forEach((w) => w[kind].forEach((h) => h(G.file(G.at(f)))));
+    await until(() => count("manifest") > was[0] && count("resolve") > was[1], 4000);
+    assert.deepEqual([count("manifest"), count("resolve")], was.map((n) => n + 1), `${f}: ${kind}`);
+    await wait(300);
+  };
+  await event("gen/io.qvip", "create", vip(true)); // generated in a terminal
+  await event("gen/io.qvip", "change", vip(false));
+  await event("blocks/b.yaml", "change", bench("# more\n"));
+  // no longer named: no longer watched
+  G.doc(G.at("top.quickuvm.yaml")).set(top().replace(/ {2}- { name: b.*\n/, ""));
+  await until(() => on().length === 1, 3000);
+  assert.deepEqual(on().map((w) => w.g), ["io.qvip"]);
+});
+
 await test("unsaved edits start no manifest: the file on the disk has not moved", async () => {
   const G = await open({ "soc.quickuvm.yaml": bench() });
   await ready(G);
