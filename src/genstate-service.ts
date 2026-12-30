@@ -22,6 +22,7 @@ import {
   configurationFile,
   declaredElements,
   ElementStates,
+  leftBehind,
   librarySequenceKeys,
   Manifest,
   primaryFile,
@@ -65,6 +66,8 @@ export class GenStateService implements vscode.Disposable {
   private changed: ReadonlySet<string> = new Set();
   /** what that answer (or the one on its way) was about; "" = ask again */
   private asked = "";
+  /** the last question about it, on its way or answered */
+  private asking: Promise<void> = Promise.resolve();
   /** the agents' library sequences (`classify`) */
   private sequences: ReadonlySet<string> = new Set();
   /** the elements the IN-MEMORY config declares. The manifest is produced from the
@@ -252,15 +255,17 @@ export class GenStateService implements vscode.Disposable {
     this.set({ unsaved: new Set(), missing: new Set(), stale: new Set() });
   }
 
-  /** What `Generate This Item` has to write, by the manifest at hand. `others` =
-   *  files the bench names that are neither there nor among the element's: a run of
-   *  the element's alone would leave a bench that does not compile. */
-  plan(nodeId: string): ItemPlan {
+  /** What `Generate This Item` has to write, by the manifest at hand and by what
+   *  `quick-uvm status` says of the files on the disk (waited for). */
+  async plan(nodeId: string): Promise<ItemPlan> {
+    for (let last; last !== this.asking; ) {
+      last = this.asking;
+      await last; // overtaken by a newer question: that one
+    }
     const files = this.scopedFiles(nodeId);
-    const scope = new Set(files ?? []);
-    const others = (this.manifest?.elements ?? [])
-      .flatMap((e) => e.files.map((f) => f.file))
-      .filter((f) => !scope.has(f) && !this.present?.has(f));
+    const others = this.manifest
+      ? leftBehind(this.manifest, new Set(files ?? []), this.present ?? new Set(), this.changed)
+      : [];
     return { files, others, failure: this.failure };
   }
 
@@ -298,7 +303,7 @@ export class GenStateService implements vscode.Disposable {
       this.changed = new Set();
       return;
     }
-    void this.askChanged(signature, config, outDirAbs);
+    this.asking = this.askChanged(signature, config, outDirAbs);
   }
 
   private async askChanged(signature: string, config: vscode.Uri, outDir: string): Promise<void> {

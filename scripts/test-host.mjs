@@ -159,6 +159,46 @@ await test("a block edited in its editor, then one element generated: no file is
   assert.equal(args().length, runs);
 });
 
+// ... and one whose files follow the ports: an agent's file is its line of the YAML, the
+// top names every port. `status` compares, as the real one does
+const PORTS = (() => {
+  const files = `const want = { "tb_top.sv": "" };
+    for (const m of fs.readFileSync("soc.quickuvm.yaml", "utf8").matchAll(/^  - \\{ name: (\\w+), ports.*$/gm)) { want[m[1] + "_if.sv"] = m[0]; want["tb_top.sv"] += [...m[0].matchAll(/p_\\w+/g)].join(" ") + " "; }
+    const only = process.argv.flatMap((a, i) => (a === "--only" ? [process.argv[i + 1]] : []));
+    const has = (f) => fs.existsSync("tb/" + f);`;
+  return {
+    manifest: `${files} const el = (o, f) => ({ owner: o, files: [{ file: f, exists: has(f) }] });
+      console.log(JSON.stringify({ version: "1", layout: "flat", kind: "bench", output_dir: "tb", elements: Object.keys(want).map((f) => el(f === "tb_top.sv" ? "aggregate" : "agent:" + f.slice(0, -6), f)) }));`,
+    generate: `${files} fs.mkdirSync("tb", { recursive: true }); for (const f in want) if (!only.length || only.includes(f)) fs.writeFileSync("tb/" + f, want[f]);`,
+    status: `${files} for (const f in want) if (has(f) && fs.readFileSync("tb/" + f, "utf8") !== want[f]) console.log("  " + f + "\\n      - differs (regen will overwrite it)");`,
+  };
+})();
+
+await test("one element generated after an edit of ANOTHER: the top is not left with ports nobody has", async () => {
+  const io = (n, ...p) => `  - { name: ${n}, ports: { inputs: [ ${p.map((x) => `{ name: p_${x} }`).join(", ")} ] } }\n`;
+  const soc = (...agents) => `project: { name: soc }\ndut: { name: soc_top, clock: clk, reset: '' }\nagents:\n${agents.join("")}`;
+  const G = await open({ "soc.quickuvm.yaml": soc(io("a", "a"), io("b", "b")) }, { scripts: PORTS, answer: yes });
+  await ready(G);
+  assert.equal(await G.commands["quickuvm.generate"](), true);
+  const read = (f) => readFileSync(G.at(`tb/${f}`), "utf8");
+  const item = (n) => G.commands["quickuvm.generateItem"]({ id: `v:agent:${n}`, label: n });
+  G.doc(G.at("soc.quickuvm.yaml")).set(soc(io("a", "a", "new"), io("b", "b")));
+  await item("b");
+  assert.match(read("tb_top.sv"), /p_new/);
+  assert.match(read("a_if.sv"), /p_new/, "the interface the top connects has the port");
+  assert.match(G.said.at(-1), /whole testbench was generated in .*, because the files of b need others .* did not follow the configuration/);
+  // its own edit: its own files, and no other
+  G.doc(G.at("soc.quickuvm.yaml")).set(soc(io("a", "a", "new"), io("b", "b", "more")));
+  await item("b");
+  assert.match(G.said.at(-1), /generated b\./);
+  assert.match(read("tb_top.sv"), /p_more/);
+  // another file edited by hand while the top is as it should be: it is the user's
+  writeFileSync(G.at("tb/a_if.sv"), "// mine");
+  await item("b");
+  assert.match(G.said.at(-1), /generated b\./);
+  assert.equal(read("a_if.sv"), "// mine");
+});
+
 await test("a save typed over before its debounce: the badges and the ghosts are of the saved file", async () => {
   const G = await open({ "soc.quickuvm.yaml": bench() }, { scripts: PER_AGENT, answer: yes });
   await ready(G);

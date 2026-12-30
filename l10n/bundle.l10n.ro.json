@@ -401,7 +401,7 @@
   "QuickUVM: unsaved": "QuickUVM: nesalvat",
   "{0} has unsaved changes. Generation, the manifest and the U/M badges read the file from disk, so they do not see them yet. Click to save.": "{0} are modificări nesalvate. Generarea, manifestul și insignele U/M citesc fișierul de pe disc, deci nu le văd încă. Click pentru salvare.",
   "QuickUVM Architect: quick-uvm lists no files of its own for {0} — run Generate Testbench.": "QuickUVM Architect: quick-uvm nu listează fișiere proprii pentru {0} — rulează Generate Testbench.",
-  "QuickUVM Architect: the whole testbench was generated in {0}, because the files of {1} need others that were not there yet.": "QuickUVM Architect: tot testbench-ul a fost generat în {0}, pentru că fișierele lui {1} au nevoie de altele care nu existau încă.",
+  "QuickUVM Architect: the whole testbench was generated in {0}, because the files of {1} need others that were not there yet or did not follow the configuration.": "QuickUVM Architect: tot testbench-ul a fost generat în {0}, pentru că fișierele lui {1} au nevoie de altele care nu existau încă sau nu urmau configurația.",
   "New — not saved to the configuration yet": "Nou — încă nesalvat în configurație",
   "Modified — Generate Testbench would change its files": "Modificat — Generate Testbench i-ar schimba fișierele",
   "Open in the verification view": "Deschide în vederea de verificare",

@@ -220,6 +220,28 @@ export function changedFiles(statusOutput: string): Set<string> {
   return out;
 }
 
+/**
+ * Files of OTHER elements that a run of one element's (`scope`) would leave wrong, in a
+ * bench that then does not compile: the ones that are not there, and the ones older
+ * than the configuration when a shared file is to change too — `tb_top` was written
+ * with a port that the other agent's interface did not have. While no shared file
+ * changes, the others stay as good as they were: an edit by hand outside the marked
+ * sections is a "change" as well, and is no reason to write the file over.
+ */
+export function leftBehind(
+  manifest: Manifest,
+  scope: ReadonlySet<string>,
+  present: ReadonlySet<string>,
+  changed: ReadonlySet<string>
+): string[] {
+  const shared = manifest.elements.some(
+    (e) => e.owner === "aggregate" && e.files.some((f) => changed.has(f.file) || !present.has(f.file))
+  );
+  return manifest.elements
+    .flatMap((e) => e.files.map((f) => f.file))
+    .filter((f) => !scope.has(f) && (!present.has(f) || (shared && changed.has(f))));
+}
+
 export type GenKind = "unsaved" | "missing" | "stale";
 
 /**

@@ -17,7 +17,8 @@ import { NO_PYTHON } from "./requirements";
 export interface ItemPlan {
   /** its files and the ones every element shares; null = quick-uvm lists none for it */
   files: string[] | null;
-  /** files the bench names that are not there and that this run would not write */
+  /** files of other elements that this run would leave missing, or older than the
+   *  shared files it writes (`leftBehind`) */
   others: string[];
   /** quick-uvm did not answer: its own words */
   failure?: { code: number; enoent: boolean; err: string };
@@ -219,7 +220,7 @@ export class Generator {
           item === undefined
             ? vscode.l10n.t("QuickUVM Architect: testbench generated in {0}.", abs)
             : vscode.l10n.t(
-                "QuickUVM Architect: the whole testbench was generated in {0}, because the files of {1} need others that were not there yet.",
+                "QuickUVM Architect: the whole testbench was generated in {0}, because the files of {1} need others that were not there yet or did not follow the configuration.",
                 abs,
                 item
               ),
@@ -249,8 +250,9 @@ export class Generator {
    *
    * The bench is saved FIRST and the list of files asked for after: made before the
    * save, it was the list of the old configuration, and the shared files then named
-   * an agent whose own files nobody wrote — under a message of success. A bench that
-   * lacks files of OTHER elements is generated whole for the same reason.
+   * an agent whose own files nobody wrote — under a message of success. A bench whose
+   * files of OTHER elements are missing, or older than the shared ones, is generated
+   * whole for the same reason; the marked sections are kept there as here.
    */
   async generateItem(nodeId: string, label: string): Promise<boolean> {
     const uri = this.config.configUri;
@@ -283,7 +285,7 @@ export class Generator {
       return false;
     }
     if (others.length) {
-      this.log.appendLine(`[generate-item] ${label}: not there yet, so the whole bench: ${others.join(", ")}`);
+      this.log.appendLine(`[generate-item] ${label}: not there yet, or to change too, so the whole bench: ${others.join(", ")}`);
       return this.generate(label);
     }
     const outDir = cfg.get<string>("outputDir", "tb");
