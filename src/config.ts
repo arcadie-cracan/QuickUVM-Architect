@@ -969,6 +969,14 @@ function findingMessage(f: Finding): string {
       return p.net === "clock"
         ? vscode.l10n.t("Port \"{0}\" is waived (dut.unverified_ports), and it is a clock of the bench: the bench drives it, so there is nothing to waive — quick-uvm refuses the configuration.", String(p.port))
         : vscode.l10n.t("Port \"{0}\" is waived (dut.unverified_ports), and it is a reset of the bench: the bench drives it, so there is nothing to waive — quick-uvm refuses the configuration.", String(p.port));
+    case "type-width":
+      return vscode.l10n.t(
+        'Port "{0}": its type `{1}` is {2} bit(s) and its width is {3}. quick-uvm 1.12.0 loses bits between the pins and the field, later releases refuse the configuration — correct one of the two.',
+        String(p.port),
+        String(p.type),
+        String(p.bits),
+        String(p.width)
+      );
     case "port-direction":
       return p.dir === "inout"
         ? vscode.l10n.t("Port \"{0}\" of agent \"{1}\" is bidirectional in the design (`inout`), and the agent has it under `{2}` — move it to `inouts`.", String(p.port), String(p.agent), String(p.side))

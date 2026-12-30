@@ -1407,6 +1407,14 @@ test("review: a built-in `type:` with no written width is no width this file say
   for (const type of ["logic", "bit", "reg", "'logic signed'", "'logic [0:0]'"]) {
     assert.deepEqual(at(`{ name: x, type: ${type} }`), ["width-mismatch"], `${type}: one wire in every release`);
   }
+  // a written width the type contradicts
+  assert.deepEqual(at("{ name: x, type: logic, width: 8 }"), ["type-width"]);
+  assert.deepEqual(at("{ name: x, type: 'logic [3:0]', width: 8 }"), ["type-width"]);
+  assert.deepEqual(at("{ name: x, type: int, width: 8 }"), []);
+  assert.deepEqual(at("{ name: x, type: 'logic [7:0]', width_param: W }"), []);
+  const fix = (port) => check(`dut: { name: d, reset: '' }\nagents:\n  - { name: a, ports: { inputs: [ ${port} ] } }\n`, model).findings.find((f) => f.kind === "width-mismatch");
+  assert.equal(fix("{ name: x, type: 'logic [3:0]', width: 4 }").code, undefined, "the type goes first");
+  assert.equal(fix("{ name: x, type: byte, width: 4 }").code, "quickuvm.width:a:x:8");
   assert.deepEqual(at("{ name: x, width_param: W }"), [], "a parameter's");
   assert.deepEqual(at("{ name: x, type: byte, width: 8 }"), []);
   assert.deepEqual(at("{ name: x, type: byte, width: 1 }"), ["width-mismatch"], "written, it is known");

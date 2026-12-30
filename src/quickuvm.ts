@@ -91,6 +91,26 @@ export function portWidth(
   return typeof port.width === "number" && Number.isInteger(port.width) && port.width >= 1 ? port.width : null;
 }
 
+/**
+ * A written `width:` that the port's own built-in `type:` contradicts, or null: more
+ * bits than the type has, or not the bits of its range. (A wider name alone, `int`
+ * for 8 wires, holds every value of them.) The interface takes the width and the
+ * field the type: quick-uvm 1.12.0 generates that and bits are lost, the release
+ * after it refuses it.
+ */
+export function typeWidthClash(
+  port: Pick<QuvmPort, "width" | "width_param" | "type"> | null | undefined
+): { type: string; bits: number; width: number } | null {
+  const size = builtinType(port?.type);
+  const width: unknown = port?.width;
+  if (!size || (port?.width_param !== undefined && port.width_param !== null) || !Number.isInteger(width)) {
+    return null;
+  }
+  return (width as number) > size.bits || (size.ranged && width !== size.bits)
+    ? { type: String(port?.type), bits: size.bits, width: width as number }
+    : null;
+}
+
 /** one library sequence of an agent (`agents[].sequences[]`) */
 export interface QuvmSequence {
   name?: string;

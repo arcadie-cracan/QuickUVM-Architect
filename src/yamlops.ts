@@ -59,6 +59,8 @@ import {
   mappings,
   regressRuns,
   builtinType,
+  typeWidthClash,
+  widthDisputed,
   clockHalfWhy,
   clocksWithoutHalf,
   portRefusals,
@@ -3864,8 +3866,9 @@ export function setAgentPortField(
   /** `composedChild`: the file is a block config composed into a parent bench,
    *  where each agent has its own package whatever this file's `layout` says
    *  — the enum wall then looks inside one agent only (the host knows; a
-   *  mutation is text -> text) */
-  opts: { composedChild?: boolean } = {}
+   *  mutation is text -> text). `rtlWidth`: the bits of the DUT's port, where the
+   *  model knows them */
+  opts: { composedChild?: boolean; rtlWidth?: number | null } = {}
 ): string {
   if (field === "constraint" && typeof value === "string") {
     value = constraintBody(value);
@@ -3974,10 +3977,21 @@ export function setAgentPortField(
         const now = builtinType(value);
         const width = p.get("width");
         if (now && p.get("width_param") === undefined) {
-          if (now.ranged && (width === undefined || (old?.ranged && width === old.bits))) {
+          const clash = typeWidthClash({ type: value as string, width: width as number });
+          if (width === undefined) {
+            if (now.ranged) {
+              p.set("width", now.bits);
+            } else if (!old && widthDisputed(value)) {
+              p.set("width", 1); // the port's own until now
+            }
+          } else if (now.ranged ? width === 1 || (old?.ranged && width === old.bits) : false) {
+            p.set("width", now.bits); // 1 is the default, the old range's was the type's
+          } else if (clash && (width === old?.bits || opts.rtlWidth === now.bits)) {
             p.set("width", now.bits);
-          } else if (width === undefined && !old) {
-            p.set("width", 1); // the port's own until now
+          } else if (clash && !typeWidthClash({ type: was as string, width: width as number })) {
+            throw new Error(
+              `port "${port}": \`${String(value)}\` is ${now.bits} bit${now.bits === 1 ? "" : "s"} and the port's width is ${clash.width} — write a type of ${clash.width} bits, for example \`logic [${clash.width - 1}:0]\`, or correct the width first`
+            );
           }
         }
       }
@@ -5305,6 +5319,12 @@ export function setAgentPortWidth(
           const bad = enumProblem({ ...was, width });
           if (bad?.why === "width" && enumProblem(was)?.why !== "width") {
             throw new Error(`port "${portName}": its enumeration needs more bits — ${enumWhy(bad)}`);
+          }
+          const clash = typeWidthClash({ ...was, width });
+          if (clash && !typeWidthClash(was)) {
+            throw new Error(
+              `port "${portName}": its type \`${clash.type}\` is ${clash.bits} bit${clash.bits === 1 ? "" : "s"}, so the width cannot be ${width} — change the type or remove it first`
+            );
           }
           // next to a `type:` a width of 1 is said, not left out: quick-uvm 1.12.0
           // makes the unwritten width one wire, the release after it the type's

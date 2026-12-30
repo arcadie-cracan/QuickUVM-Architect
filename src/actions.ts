@@ -2516,7 +2516,10 @@ export class Actions {
       // an enum's value names meet across AGENTS only in a flat bench of its
       // own: a block another bench composes gets one package per agent
       const composedChild = f === "enum" ? await this.isComposedChild(cfg.configUri) : false;
-      if (await cfg.apply((t) => ops.setAgentPortField(t, agent, port, f, value, { composedChild }))) {
+      const dut = cfg.current.dut?.name;
+      const rtlWidth =
+        (dut ? this.getModel()?.modules[dut]?.ports.find((p) => p.name === port)?.width : null) ?? null;
+      if (await cfg.apply((t) => ops.setAgentPortField(t, agent, port, f, value, { composedChild, rtlWidth }))) {
         this.log.appendLine(`[actions] editAgentPort ${agent}.${port}.${f} = ${raw || "(reset)"}`);
       }
     } catch (e) {

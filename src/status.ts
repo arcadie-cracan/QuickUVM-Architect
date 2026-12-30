@@ -58,7 +58,8 @@ export function decosFromFindings(
       case "width-mismatch": {
         const msg = text(`port "${port}": width ${String(f.params.declared)} in YAML, ${String(f.params.expected)} in the design`);
         // docs/08 R3 — the repair the YAML quick-fix offers, reachable from the diagram
-        const fixes: StatusFix[] = [
+        // (none where the port's own `type:` has another size: the type is corrected first)
+        const fixes: StatusFix[] = f.params.type ? [] : [
           {
             label: `Set width of "${port}" to ${String(f.params.expected)}`,
             action: "editAgentPort",
@@ -243,6 +244,14 @@ export function decosFromFindings(
         ];
         out.push({ scope: "port", port, severity: f.severity, message: msg, fixes });
         out.push({ scope: "env", severity: f.severity, message: msg, fixes });
+        break;
+      }
+      case "type-width": {
+        const msg = text(
+          `port "${port}": its type \`${String(f.params.type)}\` is ${String(f.params.bits)} bit(s) and its width is ${String(f.params.width)} — correct one of them (quick-uvm 1.12.0 loses bits between the pins and the field, later releases refuse it)`
+        );
+        out.push({ scope: "port", port, severity: f.severity, message: msg, fixes: [] });
+        out.push({ scope: "agent", agent, severity: f.severity, message: msg, fixes: [] });
         break;
       }
       case "port-direction": {

@@ -26,6 +26,7 @@ import {
   latencyWithoutMonitor,
   portRefusals,
   portWidth,
+  typeWidthClash,
   idleResetPort,
   clocksWithoutHalf,
   dutClockPorts,
@@ -34,7 +35,7 @@ import {
   scoreboardNodeIds,
   sharedAgentNames,
 } from "./quickuvm";
-import type { QuvmConfig } from "./quickuvm";
+import type { QuvmConfig, QuvmPort } from "./quickuvm";
 import { isClockPort } from "./heuristics";
 import {
   benchNets,
@@ -99,6 +100,10 @@ export type FindingKind =
    *  allow — {agent, port, key, side} (`portRefusals`); quick-uvm 1.9.0 refuses
    *  it. On the key. The gestures do not write it. */
   | "port-refused"
+  /** a written `width:` that the port's own built-in `type:` contradicts — {agent,
+   *  port, type, bits, width} (`typeWidthClash`); refused after quick-uvm 1.12.0,
+   *  which loses bits. On the width. No repair: either may be the wrong one. */
+  | "type-width"
   /** a clock whose period is one unit of the timescale — {clock, unit, finer?, shared?}
    *  (`clocksWithoutHalf`): half of it is `#0`, and the simulation hangs at time 0.
    *  quick-uvm 1.12.0 generates it. On the period. */
@@ -420,13 +425,15 @@ export function checkConfig(
           const expected = modelPorts.get(p.name);
           const declared = portWidth(p); // null: not a number this file says
           if (typeof expected === "number" && declared !== null && expected !== declared) {
+            // (a width its own `type:` contradicts is not one click away: `setAgentPortWidth`)
+            const typed = !typeWidthClash(p) && typeWidthClash({ ...p, width: expected });
             findings.push({
               kind: "width-mismatch",
               span,
               severity: "warning",
-              params: { port: p.name, declared, expected, agent: agentName },
+              params: { port: p.name, declared, expected, agent: agentName, ...(typed ? { type: typed.type } : {}) },
               // the quick-fix reads the target from the code (config -> CodeAction)
-              code: `${WIDTH_CODE}:${agentName}:${p.name}:${expected}`,
+              ...(typed ? {} : { code: `${WIDTH_CODE}:${agentName}:${p.name}:${expected}` }),
             });
           }
           // `inputs` are the pins the bench drives, `outputs` the ones it samples
@@ -663,6 +670,22 @@ export function checkConfig(
         });
       }
     });
+  }
+  for (const [i, a] of usesMerge ? [] : (cfg.agents ?? []).entries()) {
+    for (const side of ["inputs", "outputs"] as const) {
+      const list: unknown = a?.ports?.[side];
+      for (const [j, p] of (Array.isArray(list) ? (list as (QuvmPort | null)[]) : []).entries()) {
+        const clash = typeWidthClash(p);
+        if (clash) {
+          findings.push({
+            kind: "type-width",
+            span: spanOf(ydoc.getIn(["agents", i, "ports", side, j, "width"], true)),
+            severity: "warning",
+            params: { agent: a.name ?? "", port: p?.name ?? "", ...clash },
+          });
+        }
+      }
+    }
   }
   for (const p of usesMerge ? [] : portRefusals(cfg)) {
     const path = ["agents", p.agentIndex, "ports", p.side, p.portIndex];

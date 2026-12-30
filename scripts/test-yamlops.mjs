@@ -4762,6 +4762,28 @@ test("review: the width next to a `type:` is said, not left out", () => {
   assert.deepEqual(port(type(t, "b", "logic [7:0]"), "b"), { name: "b", type: "logic [7:0]", width: 8 });
   assert.deepEqual(port(type(t, "b", "bit signed [3:0][1:0]"), "b").width, 8);
   assert.equal(port(type(t, "x", "byte")).width, 8, "a written width stays");
+  assert.equal(port(type(t, "x", "int")).width, 8, "a wider name holds the lines");
+  // a type that contradicts the written width: the design decides, else it is refused
+  assert.throws(() => type(t, "x", "logic"), /`logic` is 1 bit and the port's width is 8 — write a type of 8 bits, for example `logic \[7:0\]`/);
+  assert.throws(() => type(t, "x", "logic [3:0]"), /is 4 bits and the port's width is 8/);
+  assert.throws(() => type(t, "x", "logic [15:0]"), /is 16 bits/);
+  const rtl = (text, v, rtlWidth) => port(ops.setAgentPortField(text, "a", "x", "type", v, { rtlWidth })).width;
+  assert.equal(rtl(t, "logic [3:0]", 4), 4);
+  assert.throws(() => rtl(t, "logic [3:0]", 8), /is 4 bits/);
+  assert.equal(rtl(t, "logic [7:0]", 8), 8);
+  assert.equal(port(type(type(t, "x", "byte"), "x", "logic [15:0]")).width, 16, "the width was the old type's");
+  assert.equal(port(type(type(t, "x", "logic [7:0]"), "x", "logic")).width, 1);
+  const typed = type(t, "x", "logic [7:0]");
+  assert.throws(() => ops.setAgentPortWidth(typed, "a", "x", 4), /its type `logic \[7:0\]` is 8 bits, so the width cannot be 4/);
+  assert.throws(() => ops.setAgentPortWidth(type(t, "x", "byte"), "a", "x", 9), /8 bits/);
+  assert.equal(port(ops.setAgentPortWidth(type(t, "x", "byte"), "a", "x", 4)).width, 4);
+  // a file that has it is repaired from either side, and its other keys are edited
+  const clash = typed.replace("width: 8", "width: 4");
+  assert.notEqual(clash, typed);
+  assert.equal(port(ops.setAgentPortWidth(clash, "a", "x", 8)).width, 8);
+  assert.equal(port(type(clash, "x", "logic [3:0]")).width, 4);
+  assert.deepEqual(port(type(clash, "x", "")), { name: "x", width: 4 });
+  assert.doesNotThrow(() => ops.setAgentPortField(clash, "a", "x", "randomize", false));
   assert.deepEqual(port(type(t, "b", "my_pkg::op_t"), "b"), { name: "b", type: "my_pkg::op_t" }, "a package's type has no size here");
   // 1 is a width to write there, and to keep
   const byHand = type(t, "b", "int").replace(", width: 1", "").replace("width: 1, ", "");
