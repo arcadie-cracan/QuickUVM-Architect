@@ -2223,8 +2223,9 @@ endpackage
   assert.match(read(td, "jelly_bean_taster_reference_model.svh"), /UNFILLED_PREDICTOR/,
     "the prediction seam is expected to be the generator's failing stub");
   // the monitor pairs the recipe with the verdict of the NEXT clock (step 2 says so)
+  // — with `$cast` up to quick-uvm 1.12.0, with a static cast in later ones
   assert.match(code(td, "jb_monitor.svh"),
-    /t\.sour = vif\.sour;\s*@vif\.cb1;\s*void'\(\$cast\(t\.taste, vif\.cb1\.taste\)\);/,
+    /t\.sour = vif\.sour;\s*@vif\.cb1;\s*(?:void'\(\$cast\(t\.taste, vif\.cb1\.taste\)\)|t\.taste = taste_e'\(vif\.cb1\.taste\));/,
     "the generated monitor no longer samples the verdict one clock after the recipe");
   console.log("  ok    candy 1: enums, constraints, the three sequences, the test's selector and the cross are in the generated text");
 
