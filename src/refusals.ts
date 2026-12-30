@@ -52,8 +52,9 @@ export function benchNets(config: QuvmConfig | null | undefined): Map<string, "c
 
 // ---------------------------------------------- the register model's bus agent
 
-/** `unknown`, `responder` and `replicated` are refused by quick-uvm; `passive` is
- *  generated: the map is then given the sequencer of an agent that builds none */
+/** each is refused by quick-uvm, `passive` since the release after 1.12.0: until
+ *  then the map was given the null sequencer of an agent that builds none, which
+ *  UVM reports as an error in EVERY test, whichever door the register test uses */
 export type BusAgentWhy = "unknown" | "responder" | "replicated" | "passive";
 
 export const BUS_AGENT_WHY: Record<BusAgentWhy, string> = {
@@ -82,10 +83,7 @@ export function busAgentWhy(agent: QuvmAgent | undefined): BusAgentWhy | null {
 }
 
 /**
- * What is wrong with `register_model.bus_agent`, or null. A PASSIVE one is a
- * problem only where a generated test sends register accesses through the front
- * door (`reg_test`, unless it goes through the back door, and the `csr_tests`):
- * without them a model that only follows the monitored traffic is a legal use.
+ * What is wrong with `register_model.bus_agent`, or null.
  */
 export function busAgentProblem(
   config: QuvmConfig | null | undefined
@@ -95,10 +93,7 @@ export function busAgentProblem(
     return null;
   }
   const why = busAgentWhy(mappings<QuvmAgent>(config.agents).find((a) => a.name === rm.bus_agent));
-  const front =
-    (!no(rm.reg_test) && rm.reg_test_door !== "backdoor") ||
-    (Array.isArray(rm.csr_tests) && rm.csr_tests.length > 0);
-  return why === null || (why === "passive" && !front) ? null : { agent: rm.bus_agent, why };
+  return why === null ? null : { agent: rm.bus_agent, why };
 }
 
 /** the agents a register model can be given to, in the file's order */

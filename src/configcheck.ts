@@ -112,9 +112,7 @@ export type FindingKind =
    *  bidirectional pin as a plain one. quick-uvm does not read the RTL. */
   | "port-direction"
   /** `register_model.bus_agent` cannot carry the register accesses — {agent,
-   *  why} (`busAgentProblem`). An error where quick-uvm refuses it; a WARNING for
-   *  a passive agent, which it generates: a test that sends an access has no
-   *  sequencer to send it through. No repair: which agent is the user's choice. */
+   *  why} (`busAgentProblem`). No repair: which agent is the user's choice. */
   | "bus-agent"
   /** an agent with `mode: responder` is passive — {agent}; quick-uvm refuses it */
   | "passive-responder"
@@ -602,7 +600,7 @@ export function checkConfig(
       findings.push({
         kind: "bus-agent",
         span: spanOf(ydoc.getIn(["register_model", "bus_agent"], true)),
-        severity: bus.why === "passive" ? "warning" : "error",
+        severity: "error",
         params: { agent: bus.agent, why: bus.why },
       });
     }

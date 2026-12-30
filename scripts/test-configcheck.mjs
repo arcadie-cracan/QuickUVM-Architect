@@ -1302,10 +1302,8 @@ test("walk: the register model's bus agent, a passive responder, a clock the DUT
   assert.deepEqual(rm("mode: responder,"), [["error", "responder"]]);
   assert.deepEqual(rm("mode: responder, proactive: true,"), []);
   assert.deepEqual(rm("replicas: 2,"), [["error", "replicated"]]);
-  assert.deepEqual(rm("active: no,"), [["warning", "passive"]]);
-  assert.deepEqual(rm("active: false,", "", ", reg_test: false"), []);
-  assert.deepEqual(rm("active: false,", "", ", reg_test: false, csr_tests: [ rw ]"), [["warning", "passive"]]);
-  assert.deepEqual(rm("active: false,", "", ", reg_test_door: backdoor"), []);
+  assert.deepEqual(rm("active: no,"), [["error", "passive"]]);
+  assert.deepEqual(rm("active: false,", "", ", reg_test: false"), [["error", "passive"]], "the map is given its sequencer in every test");
   assert.deepEqual(rm("from_vip: v.qvip,"), []);
   assert.deepEqual(found("bus-agent", WALK("  - { name: z }", "register_model: { bus_agent: a }\n")).map(([, p]) => p.why), ["unknown"]);
   assert.deepEqual(rm("<<: { proactive: true }, mode: responder,"), [], "a merge key is not judged");

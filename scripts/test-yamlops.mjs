@@ -4657,9 +4657,9 @@ test("walk: the register model's bus agent is not deleted, made passive, a respo
   assert.doesNotThrow(() => ops.setAgentActive(ral, "a", false));
   assert.doesNotThrow(() => ops.removeAgent(ral, "a"));
   assert.doesNotThrow(() => ops.setAgentActive(t, "b", false));
-  // without a test that sends an access, a passive bus agent only follows the bus
+  // a model without the register test is given the agent's sequencer all the same
   const quiet = ops.setRegisterModelField(ral, "reg_test", false);
-  assert.doesNotThrow(() => ops.setAgentActive(quiet, "b", false));
+  assert.throws(() => ops.setAgentActive(quiet, "b", false), /passive agent has no sequencer/);
   // a file that is wrong already is repaired, and edited elsewhere
   const wrong = ral.replace("bus_agent: b", "bus_agent: gone");
   assert.doesNotThrow(() => ops.setAgentActive(wrong, "a", false));

@@ -946,7 +946,7 @@ function findingMessage(f: Finding): string {
         case "replicated":
           return vscode.l10n.t("The register model's bus agent \"{0}\" is replicated: it has one sequencer per replica, and the register model one map — quick-uvm refuses the configuration.", String(p.agent));
         default:
-          return vscode.l10n.t("The register model's bus agent \"{0}\" is passive: it has no sequencer, and the generated register tests send their accesses through it. Make it active, choose another bus agent, or generate no register test.", String(p.agent));
+          return vscode.l10n.t("The register model's bus agent \"{0}\" is passive: it has no sequencer, and the register model needs one in every test. Make it active, or choose another bus agent.", String(p.agent));
       }
     case "passive-responder":
       return vscode.l10n.t("Agent \"{0}\" is a responder and passive: a responder drives its responses — quick-uvm refuses the configuration. Make it active, or make it an initiator.", String(p.agent));
