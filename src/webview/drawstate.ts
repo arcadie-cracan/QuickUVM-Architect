@@ -9,7 +9,7 @@
 // webview's mirror of the sidecar, and the message that persists it. A step of the
 // history is a list of these values as they were BEFORE the gesture.
 
-import type { SidecarView, WebviewMessage } from "../protocol";
+import type { SidecarNode, SidecarView, WebviewMessage } from "../protocol";
 
 export type DrawValue =
   /** the sides swapped (h), the order of the pins reversed (v) */
@@ -99,6 +99,52 @@ export function drawMessage(viewId: string, val: DrawValue): WebviewMessage {
     case "pins":
       return { v: 1, type: "view/pins", viewId, hidden: val.hidden };
   }
+}
+
+/**
+ * What the sidecar keeps about blocks whose ids changed (a rename, docs/08 R14):
+ * `pairs` = [old, new]. Each new id gets what the OLD one had, and nothing of what
+ * was under the new id before: ids shift (`sb:x#2` is `sb:x` once the first `x` has
+ * another name), and merged into the entry it found there, the second scoreboard
+ * came out flipped and collapsed like the first. All are read before any is written.
+ *
+ * `nodes` = the entries to put in place; `seats` = the positions to persist; `draws` =
+ * the toggles to persist, only where the file says something else. The colours are
+ * the annotations' (`renameIds`): an entry keeps the one it had.
+ */
+export function carryNodes(
+  from: Record<string, SidecarNode>,
+  to: Record<string, SidecarNode>,
+  pairs: readonly (readonly [string, string])[]
+): {
+  nodes: Record<string, SidecarNode>;
+  seats: Record<string, { x: number; y: number }>;
+  draws: DrawValue[];
+} {
+  const out: ReturnType<typeof carryNodes> = { nodes: {}, seats: {}, draws: [] };
+  for (const [oldId, newId] of pairs) {
+    const old = from[oldId];
+    const was = to[newId];
+    if (!old && !was) {
+      continue;
+    }
+    const next: SidecarNode = { ...old };
+    delete next.color;
+    if (was?.color) {
+      next.color = was.color;
+    }
+    out.nodes[newId] = next;
+    if (next.x !== undefined && next.y !== undefined) {
+      out.seats[newId] = { x: next.x, y: next.y };
+    }
+    if (Boolean(next.flipH) !== Boolean(was?.flipH) || Boolean(next.flipV) !== Boolean(was?.flipV)) {
+      out.draws.push({ kind: "flip", id: newId, h: Boolean(next.flipH), v: Boolean(next.flipV) });
+    }
+    if ((next.collapsed === true) !== (was?.collapsed === true)) {
+      out.draws.push({ kind: "collapse", id: newId, on: next.collapsed === true });
+    }
+  }
+  return out;
 }
 
 export const sameDraw = (a: DrawValue, b: DrawValue): boolean =>
