@@ -343,16 +343,23 @@ function unpaired(code: string): string | null {
   return open.pop() ?? null;
 }
 
-/** the names an enumeration or a struct (its members' enumerations included)
- *  brings; false where a user type is among them — its values are not in this file */
-function symbolsOf(port: Record<string, unknown>, names: Set<string>): boolean {
+/** the names an enumeration or a struct (its members' included) brings: the values,
+ *  and the typedefs quick-uvm writes for it — `<port>_e`, `<port>_t`, and
+ *  `<port>_<member>_e` / `_t` for the members. False where a user type is among
+ *  them — its values are not in this file */
+function symbolsOf(port: Record<string, unknown>, names: Set<string>, path = String(port.name ?? "")): boolean {
   if (port.type !== undefined && port.type !== null) {
     return false;
   }
   if (port.enum && typeof port.enum === "object") {
     Object.keys(port.enum).forEach((label) => names.add(label));
+    names.add(`${path}_e`);
   }
-  return mappings<Record<string, unknown>>(port.struct).every((m) => symbolsOf(m, names));
+  const members = mappings<Record<string, unknown>>(port.struct);
+  if (members.length) {
+    names.add(`${path}_t`);
+  }
+  return members.every((m) => symbolsOf(m, names, `${path}_${String(m.name ?? "")}`));
 }
 
 /**
@@ -414,6 +421,7 @@ export function constraintDoubt(
     known.add(m[1]);
   }
   const words = code
+    .replace(/"[^"]*"/g, " ") // a string's text names nothing (`svBlank` leaves `_`)
     .replace(/\d*\s*'\s*[sS]?[bodhBODH]\s*[0-9a-fA-FxXzZ?_]+|'[01xXzZ]\b/g, " ") // 4'hF, '1
     .replace(/(?<![\w$])\d[\w.]*/g, " "); // 10, 1.5e3, 10ns
   for (const m of words.matchAll(/(?<![\w$])[A-Za-z_$][\w$]*/g)) {

@@ -4779,6 +4779,38 @@ test("review: the width next to a `type:` is said, not left out", () => {
   assert.throws(() => ops.setAgentPortField(type(t, "b", "int"), "a", "b", "enum", { P: 0, Q: 2 }), /does not fit 1 bit/);
 });
 
+test("review: a sequence takes no name of UVM's sequence members; a test takes them all", () => {
+  const t = seqBench();
+  for (const name of ["do_print", "get_name", "start_item", "finish_item", "pre_body", "lock", "type_id", "do_item", "copy"]) {
+    assert.throws(() => ops.addAgentSequence(t, "a", { name, kind: "random", count: 1 }), /something of its own/, name);
+    assert.throws(() => ops.addVirtualSequence(t, { name, mode: "sequential", agents: ["a", "b"] }), /something of its own/, name);
+    assert.doesNotThrow(() => ops.addTest(t, name), name);
+  }
+  assert.doesNotThrow(() => ops.addAgentSequence(t, "a", { name: "get_ready", kind: "random", count: 1 }));
+});
+
+test("review: an enumeration's value is not named like a generated class", () => {
+  const t = ops.addAgentSequence(seqBench(), "a", { name: "smoke", kind: "random", count: 1 });
+  const en = (name, text = t, opts) => ops.setAgentPortField(text, "a", "f", "enum", { P: 0, [name]: 1 }, opts);
+  for (const name of ["a_driver", "a_cfg", "a_seq", "a_seq_item", "smoke", "f_e", "b_driver", "b_seq_item", "s_test", "soc_top_env"]) {
+    assert.throws(() => en(name), new RegExp(`"${name}" is a class or a type`), name);
+  }
+  for (const name of ["a_if", "a_pkg", "b_if", "A_DRIVER", "x_e"]) {
+    assert.doesNotThrow(() => en(name), name);
+  }
+  // a package per agent: only the agent's own
+  const packaged = ops.setBenchField(t, "layout", "packaged");
+  for (const text of [[packaged], [t, { composedChild: true }]]) {
+    assert.throws(() => en("a_driver", ...text), /a class or a type/);
+    assert.doesNotThrow(() => en("b_driver", ...text));
+    assert.doesNotThrow(() => en("s_test", ...text));
+  }
+  // one written by hand is repaired a name at a time
+  const byHand = t.replace("Q: 1", "a_driver: 1");
+  assert.notEqual(byHand, t);
+  assert.doesNotThrow(() => ops.setAgentPortField(byHand, "a", "f", "enum", { P: 0, a_driver: 1, R: 2 }));
+});
+
 if (failures) {
   console.error(`\n${failures} tests failed`);
   process.exit(1);

@@ -122,6 +122,8 @@ import {
 // mutations and their rules are one import for the host and the tests
 export {
   SEQUENCE_KINDS,
+  UVM_SEQUENCE_METHODS,
+  UVM_SEQUENCE_VARIABLES,
   incrementableFields,
   itemsUnread,
   nestableSteps,
@@ -3693,6 +3695,44 @@ function stringNode(value: string): Scalar {
 }
 
 /**
+ * Throws when a value name an edit gives an enumeration is a name the generated
+ * package has already: a class of the port's own agent, its sequence item, a
+ * library sequence, the enumeration's typedef — and, where the bench is ONE package
+ * (the flat layout), the other agents', a test, the environment. (Each generated
+ * and elaborated: `redefinition` with quick-uvm 1.12.0; the release after it
+ * refuses most.)
+ */
+function assertEnumNoClass(
+  config: QuvmConfig,
+  agent: string,
+  port: string,
+  names: readonly string[],
+  composedChild: boolean
+): void {
+  const classes = (a: QuvmAgent | undefined): string[] =>
+    a?.name && a.from_vip === undefined
+      ? [
+          ...["cfg", "driver", "monitor", "sequencer", "agent", "cov", "seq"].map((s) => `${a.name}_${s}`),
+          ...(typeof a.sequence_item === "string" ? [a.sequence_item] : []),
+          ...sequencesOf(a).flatMap((s) => (typeof s.name === "string" ? [s.name] : [])),
+        ]
+      : [];
+  const agents = mappings<QuvmAgent>(config.agents);
+  const taken = new Set([...classes(agents.find((a) => a.name === agent)), `${port}_e`]);
+  if (!composedChild && config.layout !== "packaged") {
+    agents.flatMap(classes).forEach((n) => taken.add(n));
+    mappings<{ name?: unknown }>(config.tests).forEach((t) => typeof t.name === "string" && taken.add(t.name));
+    taken.add(`${config.dut?.name ?? ""}_env`);
+  }
+  const hit = names.find((n) => taken.has(n));
+  if (hit !== undefined) {
+    throw new Error(
+      `port "${port}": the value name "${hit}" is a class or a type of the generated package, where a name can exist once — give the value another name, for example ${port.toUpperCase()}_${hit.toUpperCase()}`
+    );
+  }
+}
+
+/**
  * Refuses an `enum` edit that makes two enumerations of one package share a
  * value name (`enumClashes`: both typedefs would declare it in one package, and
  * quick-uvm refuses the configuration). Only what THIS edit introduces stops it — a name
@@ -3850,6 +3890,14 @@ export function setAgentPortField(
           }
         }
         p.set("enum", node);
+        const had = new Set(Object.keys((was.enum as object | null | undefined) ?? {}));
+        assertEnumNoClass(
+          configOf(doc),
+          agent,
+          port,
+          Object.keys(value as object).filter((n) => !had.has(n)),
+          opts.composedChild === true
+        );
         assertNoNewEnumClash(text, doc, agent, port, opts.composedChild === true);
       } else {
         const was = p.get("type");

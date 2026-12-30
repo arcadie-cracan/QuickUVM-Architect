@@ -1411,4 +1411,15 @@ test("review: a built-in `type:` with no written width is no width this file say
   assert.deepEqual(at("{ name: x }"), ["width-mismatch"]);
 });
 
+test("review: a string's text and the struct's typedefs are no unknown names", () => {
+  const doubt = (c) =>
+    found(
+      "constraint-suspect",
+      WALK(`  - { name: a, constraints: [], ports: { inputs: [ { name: s, struct: [ { name: op, width: 2, enum: { X0: 0 } }, { name: in, struct: [ { name: v } ] } ] }, { name: x, width: 8, constraint: ${JSON.stringify(c)} } ] } }`, "")
+    ).map(([, p]) => p.what);
+  assert.deepEqual(doubt('x != 0 || $test$plusargs("some_thing")'), []);
+  assert.deepEqual(doubt("s != s_t'(0); s_op_e'(x) == X0; s_in_t'(0) == 0"), []);
+  assert.deepEqual(doubt("s != t_t'(0)"), ["t_t"]);
+});
+
 console.log(`\ntest-configcheck: ${passed} tests passed.`);
