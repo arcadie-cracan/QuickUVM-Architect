@@ -2329,6 +2329,17 @@ export class Actions {
         iface ?? agent
       );
     }
+    if (conflict.kind === "level-differs") {
+      const [high, low] = [vscode.l10n.t("active high"), vscode.l10n.t("active low")];
+      return vscode.l10n.t(
+        "QuickUVM Architect: the VIP agent {0} waits for the reset {1} as {2} (its manifest), and this bench drives it as {3} — the agent's driver and monitor would wait for a release that never comes, or drive through the reset. Give this bench's reset the VIP's level (`active_low: {4}`), or generate the VIP with this one's.",
+        agent,
+        conflict.bench ?? "",
+        conflict.benchActiveLow ? high : low,
+        conflict.benchActiveLow ? low : high,
+        String(!conflict.benchActiveLow)
+      );
+    }
     if (conflict.kind === "takes-none") {
       return vscode.l10n.t(
         "QuickUVM Architect: the VIP agent {0} takes no reset, and this bench's top drives one into every interface — tb_top would connect it to a port {1} does not have, and quick-uvm refuses the bench. Generate the VIP with a top-driven reset (`dut.reset` and `reset: {external: true}` in its configuration), or give this bench no reset.",

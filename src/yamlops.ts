@@ -5488,9 +5488,12 @@ export function vipAgentResetActiveLow(manifestText: string, agent: string): boo
 
 /** what `vipResetConflict` found: the kind, and the reset the bench connects */
 export interface VipResetConflict {
-  kind: "composition" | "needs-reset" | "takes-none" | "name-differs";
+  kind: "composition" | "needs-reset" | "takes-none" | "name-differs" | "level-differs";
   /** the reset the generated top connects on the agent's interface, if any */
   bench?: string;
+  /** `level-differs`: whether the bench's reset is active low (the VIP's is not,
+   *  or the other way round) */
+  benchActiveLow?: boolean;
 }
 
 /**
@@ -5510,8 +5513,12 @@ export interface VipResetConflict {
  *     port floats, every sequence on the agent waits for it;
  *   - `takes-none` — the interface takes NO reset, the bench connects one:
  *     `.<reset>(<reset>)` on a port the VIP's `(input clk)` does not have;
- *   - `name-differs` — both have a reset, by different names: the same.
- * quick-uvm refuses all four since 1.5.0 (QuickUVM#147; 1.4.0 refused the first
+ *   - `name-differs` — both have a reset, by different names: the same;
+ *   - `level-differs` — one reset, two levels: the VIP's code, compiled for its
+ *     own, waits for a release the bench never makes (or drives through its reset).
+ *     quick-uvm 1.12.0 generates that, the release after it refuses it. Nothing is
+ *     said when the manifest gives no level.
+ * quick-uvm refuses the first four since 1.5.0 (QuickUVM#147; 1.4.0 refused the first
  * two for a VIP whose manifest says so, and generated the last two, exit 0 —
  * `takes-none` compiled: it does not elaborate; `name-differs` read in tb_top
  * only); up to 1.7.0 it refused `composition` for every VIP with a reset. The rule stays, to refuse BEFORE the agent is written; `test:e2e`
@@ -5549,24 +5556,37 @@ export function vipResetConflict(
     }
   }
   const cfg = { ...(config ?? {}), agents } as QuvmConfig;
-  const bench = benchInterfaceReset(cfg, agent);
+  const net = benchInterfaceReset(cfg, agent);
+  const bench = net?.name ?? null;
   if (reset === null) {
     return bench === null ? null : { kind: "takes-none", bench };
   }
-  if (bench === null) {
+  if (net === null || bench === null) {
     return { kind: "needs-reset" };
   }
-  return bench === reset ? null : { kind: "name-differs", bench };
+  if (bench !== reset) {
+    return { kind: "name-differs", bench };
+  }
+  return typeof resetActiveLow === "boolean" && resetActiveLow !== net.activeLow
+    ? { kind: "level-differs", bench, benchActiveLow: net.activeLow }
+    : null;
 }
 
-/** the reset the generated top connects on `agent`'s interface, or null (see
- *  `vipResetConflict`; QuickUVM's `ProjectConfig._interface_reset`) */
-function benchInterfaceReset(cfg: QuvmConfig, agent: QuvmAgent | null): string | null {
+/** the reset the generated top connects on `agent`'s interface and its level, or
+ *  null (see `vipResetConflict`; QuickUVM's `ProjectConfig._interface_reset`) */
+function benchInterfaceReset(
+  cfg: QuvmConfig,
+  agent: QuvmAgent | null
+): { name: string; activeLow: boolean } | null {
+  const net = (name: string, of: unknown): { name: string; activeLow: boolean } => ({
+    name,
+    activeLow: !no((of as { active_low?: unknown } | null | undefined)?.active_low),
+  });
   const driver = resetDriverOf(cfg);
   const dut = (cfg?.dut ?? {}) as { reset?: unknown };
   const dutReset = typeof dut.reset === "string" && dut.reset !== "" ? dut.reset : "rst_n";
   if ((cfg as { kind?: unknown }).kind === "selftest") {
-    return driver === "top" ? dutReset : null;
+    return driver === "top" ? net(dutReset, Array.isArray(cfg.reset) ? null : cfg.reset) : null;
   }
   // A reset LIST is asked first: the generator connects the agent's entry to
   // its interface whatever `dut.reset` says (`effective_resets`). `resetDriver`
@@ -5578,11 +5598,12 @@ function benchInterfaceReset(cfg: QuvmConfig, agent: QuvmAgent | null): string |
       r !== null && typeof r === "object" && typeof (r as { name?: unknown }).name === "string"
   );
   if (!list.length) {
-    return driver === "top" ? dutReset : null;
+    return driver === "top" ? net(dutReset, cfg.reset) : null;
   }
+  const entry = (r: { name: string }): { name: string; activeLow: boolean } => net(r.name, r);
   const own = agent && typeof agent.reset === "string" ? agent.reset : undefined;
   if (own) {
-    return (list.find((r) => r.name === own) ?? list[0]).name;
+    return entry(list.find((r) => r.name === own) ?? list[0]);
   }
   const clocks = Array.isArray(cfg.clock) ? cfg.clock : [];
   const firstClock =
@@ -5592,7 +5613,7 @@ function benchInterfaceReset(cfg: QuvmConfig, agent: QuvmAgent | null): string |
   const named = agent && typeof agent.clock === "string" ? agent.clock : undefined;
   const clock =
     named && clocks.some((c) => (c as { name?: unknown } | null)?.name === named) ? named : firstClock;
-  return (list.find((r) => r.clock === clock) ?? list[0]).name;
+  return entry(list.find((r) => r.clock === clock) ?? list[0]);
 }
 
 /** the configuration a VIP manifest records for an agent, under the name the

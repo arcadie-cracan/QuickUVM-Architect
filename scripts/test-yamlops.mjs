@@ -4833,6 +4833,22 @@ test("review: a reset is not moved onto a clock the DUT drives", () => {
   assert.doesNotThrow(() => ops.setResetDomainField(t, "rst_n", "clock", ""));
 });
 
+test("review: vipResetConflict compares the reset's level with the manifest's", () => {
+  const io = { name: "io", interface: "io_if", ports: { inputs: [{ name: "din" }] } };
+  const bench = (reset, extra = {}) => ({ dut: { name: "buf", reset: "rst_n" }, agents: [{ name: "io", from_vip: "v" }], ...(reset === undefined ? {} : { reset }), ...extra });
+  const c = (cfg, low, vip = io, name = "rst_n") => ops.vipResetConflict(cfg, name, vip, low);
+  assert.deepEqual(c(bench(), false), { kind: "level-differs", bench: "rst_n", benchActiveLow: true });
+  assert.deepEqual(c(bench({ active_low: false }), true), { kind: "level-differs", bench: "rst_n", benchActiveLow: false });
+  assert.equal(c(bench({ active_low: "no" }), false), null);
+  assert.equal(c(bench(), true), null);
+  assert.equal(c(bench({ active_low: false }), null), null, "a manifest that does not say");
+  assert.equal(c(bench({ active_low: false }, { kind: "selftest" }), true)?.kind, "level-differs");
+  // a list: the agent's own entry
+  const list = bench([{ name: "rst_n", clock: "clk" }, { name: "por", clock: "clk2", active_low: false }], { clock: [{ name: "clk" }, { name: "clk2" }] });
+  assert.equal(c(list, false, { ...io, clock: "clk2" }, "por"), null);
+  assert.deepEqual(c(list, true, { ...io, clock: "clk2" }, "por"), { kind: "level-differs", bench: "por", benchActiveLow: false });
+});
+
 if (failures) {
   console.error(`\n${failures} tests failed`);
   process.exit(1);
