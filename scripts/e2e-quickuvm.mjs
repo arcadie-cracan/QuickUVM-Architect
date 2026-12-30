@@ -3257,7 +3257,7 @@ endpackage
   wall("a single-stream scoreboard", (t) => ops.addScoreboard(t, { name: "sb1", source: "cmd" }),
     /single-stream scoreboard "sb1"/, /composition scoreboard is two-stream/);
   wall("an out-of-order scoreboard",
-    (t) => ops.setScoreboardField(ops.setScoreboardField(twoStream(t), "sb1", "match", "out_of_order"), "sb1", "match_key", "x"),
+    (t) => ops.setScoreboardField(ops.setScoreboardField(twoStream(t), "sb1", "match", "out_of_order"), "sb1", "match_key", "y"),
     /scoreboard "sb1" with match: out_of_order/, CUSTOM); // (on a composition the first of the two edits is refused)
   wall("a scoreboard with max_latency", (t) => ops.setScoreboardField(twoStream(t), "sb1", "max_latency", 4),
     /scoreboard "sb1" with max_latency/, CUSTOM);

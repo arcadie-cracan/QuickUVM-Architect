@@ -888,6 +888,53 @@ function findingMessage(f: Finding): string {
         'Coverage names agent "{0}", which does not exist in this configuration',
         String(p.agent)
       );
+    case "coverpoint-refused":
+      return p.why === "needs-bins"
+        ? vscode.l10n.t("Coverpoint \"{0}\" of agent \"{1}\" has no bins: the field has {2} bits, and quick-uvm writes automatic bins only for a single bit and for an enumeration — it refuses the configuration. Add a bin.", String(p.field), String(p.agent), String(p.bits))
+        : p.why === "range"
+          ? vscode.l10n.t("Coverpoint \"{0}\" of agent \"{1}\": bin \"{2}\" has the value {3}, which does not fit {4} bit(s) — quick-uvm refuses the configuration.", String(p.field), String(p.agent), String(p.bin), String(p.value), String(p.bits))
+          : vscode.l10n.t("Coverpoint \"{0}\" of agent \"{1}\": bin \"{2}\" has the value {3}, which is none of the enumeration's — quick-uvm refuses the configuration.", String(p.field), String(p.agent), String(p.bin), String(p.value));
+    case "waived-bench-net":
+      return p.net === "clock"
+        ? vscode.l10n.t("Port \"{0}\" is waived (dut.unverified_ports), and it is a clock of the bench: the bench drives it, so there is nothing to waive — quick-uvm refuses the configuration.", String(p.port))
+        : vscode.l10n.t("Port \"{0}\" is waived (dut.unverified_ports), and it is a reset of the bench: the bench drives it, so there is nothing to waive — quick-uvm refuses the configuration.", String(p.port));
+    case "port-direction":
+      return p.dir === "inout"
+        ? vscode.l10n.t("Port \"{0}\" of agent \"{1}\" is bidirectional in the design (`inout`), and the agent has it under `{2}` — move it to `inouts`.", String(p.port), String(p.agent), String(p.side))
+        : p.side === "inputs"
+          ? vscode.l10n.t("Port \"{0}\" is an output of the design, and agent \"{1}\" has it under `inputs`, the pins the bench drives — move it to `outputs`.", String(p.port), String(p.agent))
+          : vscode.l10n.t("Port \"{0}\" is an input of the design, and agent \"{1}\" has it under `outputs`, the pins the bench only samples: nothing drives it — move it to `inputs`.", String(p.port), String(p.agent));
+    case "bus-agent":
+      switch (p.why) {
+        case "unknown":
+          return vscode.l10n.t("The register model names the bus agent \"{0}\", which does not exist in this configuration — quick-uvm refuses the configuration.", String(p.agent));
+        case "responder":
+          return vscode.l10n.t("The register model's bus agent \"{0}\" is a responder: its sequencer is owned by its responder sequence — quick-uvm refuses the configuration.", String(p.agent));
+        case "replicated":
+          return vscode.l10n.t("The register model's bus agent \"{0}\" is replicated: it has one sequencer per replica, and the register model one map — quick-uvm refuses the configuration.", String(p.agent));
+        default:
+          return vscode.l10n.t("The register model's bus agent \"{0}\" is passive: it has no sequencer, and the generated register tests send their accesses through it. Make it active, choose another bus agent, or generate no register test.", String(p.agent));
+      }
+    case "passive-responder":
+      return vscode.l10n.t("Agent \"{0}\" is a responder and passive: a responder drives its responses — quick-uvm refuses the configuration. Make it active, or make it an initiator.", String(p.agent));
+    case "clock-source":
+      return p.why === "none-left"
+        ? vscode.l10n.t("Clock \"{0}\" is an output of the DUT (`source: dut`), and the testbench would drive no clock at all — quick-uvm refuses the configuration. Declare the DUT's output as a clock domain of its own, next to the clock the testbench drives.", String(p.clock))
+        : p.why === "own-input"
+          ? vscode.l10n.t("Clock \"{0}\" is the DUT's own clock input (dut.clock), so the DUT cannot be its source — quick-uvm refuses the configuration.", String(p.clock))
+          : vscode.l10n.t("Clock \"{0}\" is an output of the DUT (`source: dut`), and the reset \"{1}\" is released on it: the DUT drives that clock only once it is out of reset — quick-uvm refuses the configuration.", String(p.clock), String(p.reset));
+    case "enum-refused":
+      return p.why === "width"
+        ? vscode.l10n.t("The enumeration of port \"{0}\" (agent \"{1}\"): {2}={3} does not fit {4} bit(s) — quick-uvm refuses the configuration.", String(p.port), String(p.agent), String(p.label), String(p.value), String(p.bits))
+        : vscode.l10n.t("The enumeration of port \"{0}\" (agent \"{1}\"): {2} and {3} are both {4} — quick-uvm refuses the configuration.", String(p.port), String(p.agent), String(p.other), String(p.label), String(p.value));
+    case "scoreboard-port":
+      return p.field === "match_key"
+        ? vscode.l10n.t("Scoreboard \"{0}\": the match key \"{1}\" is no port of the monitor agent \"{2}\" that can tag a response (a plain port of at most 64 bits) — quick-uvm refuses the configuration.", String(p.sb), String(p.port), String(p.agent))
+        : vscode.l10n.t("Scoreboard \"{0}\": the window closes on \"{1}\", which is no 1-bit output of the source agent \"{2}\" — quick-uvm refuses the configuration.", String(p.sb), String(p.port), String(p.agent));
+    case "constraint-suspect":
+      return p.why === "bracket"
+        ? vscode.l10n.t("The constraint of port \"{0}\" (agent \"{1}\") has a \"{2}\" with no partner. quick-uvm copies the text into the sequence item, and the bench would not compile.", String(p.port), String(p.agent), String(p.what))
+        : vscode.l10n.t("The constraint of port \"{0}\" (agent \"{1}\") names \"{2}\", which is no field of the agent and nothing else this configuration knows. quick-uvm copies the text into the sequence item: unless you declare that name there, the bench does not compile.", String(p.port), String(p.agent), String(p.what));
     case "sequence-unusable": {
       const reason = ((): string => {
         switch (String(p.why)) {
@@ -1078,6 +1125,9 @@ function findingMessage(f: Finding): string {
         return p.block
           ? vscode.l10n.t("quick-uvm refuses this composition: the boundary agent \"{0}\" has a port named \"{1}\", the reset of block \"{2}\" (`block: {2}`), which its interface takes as an input — the interface would declare it twice. Rename or remove the port.", names, String(p.port), String(p.block))
           : vscode.l10n.t("quick-uvm refuses this composition: the boundary agent \"{0}\" has a port named \"{1}\", the name of the reset the top generates for its boundary agents (released once the clocked blocks are out of theirs), which its interface takes as an input — the interface would declare it twice. Rename or remove the port.", names, String(p.port));
+      }
+      if (p.what === "block-no-agent") {
+        return vscode.l10n.t("Block \"{0}\" has no agent yet, and quick-uvm refuses the composition. Open {1}, the block's own configuration, and add an agent.", String(p.block), names);
       }
       if (p.what === "block-probes") {
         return vscode.l10n.t("quick-uvm refuses this composition: the configuration of block \"{0}\" has probes ({1}), and the top of a composition connects no probe interface. Keep the probes in a configuration of the block's own bench, and compose one without them.", String(p.block), names);

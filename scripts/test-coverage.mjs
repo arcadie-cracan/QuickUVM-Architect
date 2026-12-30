@@ -104,4 +104,18 @@ test("crossBlockers: >= 2 fields, all DECLARED coverpoints, unique name", () => 
   assert.deepEqual(cov.crossBlockers({ ...model, coverpoints: [...model.coverpoints, { field: "c" }] }, ["a", "c"]), []);
 });
 
+test("coverpointProblem: automatic bins only for one bit and an enumeration; a value the field can hold", () => {
+  const agent = { name: "a", ports: { inputs: [{ name: "x", width: 8 }, { name: "b" }, { name: "f", width: 2, enum: { P: 0, Q: 1 } }], outputs: [{ name: "w", width_param: "W" }] } };
+  const why = (cp) => cov.coverpointProblem(agent, cp)?.why ?? null;
+  assert.equal(why({ field: "x" }), "needs-bins");
+  assert.equal(why({ field: "b" }), null);
+  assert.equal(why({ field: "f" }), null);
+  assert.equal(why({ field: "w" }), null, "a parameter's width is not known");
+  assert.equal(why({ field: "nobody" }), null);
+  assert.equal(why({ field: "x", bins: [{ name: "b", values: [1, 256] }] }), "range");
+  assert.equal(why({ field: "x", bins: [{ name: "b", range: [0, 255] }] }), null);
+  assert.equal(cov.binProblem(agent, "x", { value: 300 }).value, 300);
+  assert.match(cov.coverpointWhy("x", cov.binProblem(agent, "x", { value: 300 })), /300 does not fit "x" \(8 bits: 0\.\.255\)/);
+});
+
 console.log(`\ntest-coverage: ${passed} tests passed.`);

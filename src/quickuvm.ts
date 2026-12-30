@@ -13,6 +13,7 @@ export interface QuvmPort {
   /** defaults to 1 in QuickUVM; the extension omits width on 1-bit ports */
   width?: number;
   randomize?: boolean;
+  constraint?: string;
   /** the shapes whose effective width is NOT `width` (schema reference §1.5.1):
    *  a width from a declared parameter, packed dimensions, an inline struct, a
    *  user type — a reader must treat the width as unknown, not as 1 */
@@ -235,10 +236,18 @@ export interface QuvmRegisterModel {
 }
 
 export interface QuvmRegress {
+  /** more runs of the tests, each with plusargs of its own (hand-written) */
+  runs?: { name?: string; test?: string }[];
   simulator?: string;
   filelist?: string;
   seeds?: number;
   coverage?: boolean;
+}
+
+/** the regression's own runs (`regress.runs`), of whatever the file holds */
+export function regressRuns(config: QuvmConfig | null | undefined): { name?: string; test?: string }[] {
+  const rg: unknown = config?.regress;
+  return rg && typeof rg === "object" ? mappings((rg as QuvmRegress).runs) : [];
 }
 
 /** two enumerations that declare the same value name in one package */
@@ -407,7 +416,7 @@ function endsInBareBraces(text: string): boolean {
  * (so an index means the same in both): `//` comments to the end of their
  * line, block comments (slash-star … star-slash), the content of string literals.
  */
-function svBlank(text: string): string {
+export function svBlank(text: string): string {
   let out = "";
   let i = 0;
   while (i < text.length) {

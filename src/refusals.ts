@@ -1,0 +1,442 @@
+// Rules of quick-uvm that a gesture could walk into without a word (found by the
+// walk of Dec 2026) — PURE, one function each, shared by the mutation that
+// refuses the edit (src/yamlops.ts), the finding that reports the hand-written
+// file (src/configcheck.ts) and the panel that does not offer the choice
+// (src/webview/inspector-view.ts). Every rule was asked of quick-uvm 1.12.0; a
+// value the file does not show (a VIP's agent, a parameter's width) is no problem.
+
+import { SV_KEYWORDS } from "./heuristics";
+import {
+  dutClockPorts,
+  isComposition,
+  mappings,
+  resetDriver,
+  sameFileName,
+  svBlank,
+  type QuvmAgent,
+  type QuvmConfig,
+  type QuvmPort,
+  type QuvmScoreboard,
+} from "./quickuvm";
+import { no, yes } from "./sequences";
+
+const isText = (v: unknown): v is string => typeof v === "string" && v !== "";
+
+// ------------------------------------------------ the port waiver and the nets
+
+/**
+ * The DUT ports the bench itself drives — its clocks and its resets — which
+ * `dut.unverified_ports` may not name ("only DUT data ports can be waived").
+ * Empty for a composition's top, a VIP and a selftest: they connect no DUT of
+ * their own.
+ */
+export function benchNets(config: QuvmConfig | null | undefined): Map<string, "clock" | "reset"> {
+  const out = new Map<string, "clock" | "reset">();
+  const dut = config?.dut;
+  if (!config || !dut || typeof dut !== "object" || (config.kind ?? "bench") !== "bench" || isComposition(config)) {
+    return out;
+  }
+  for (const port of dutClockPorts(config)) {
+    out.set(port, "clock");
+  }
+  const reset = dut.reset === undefined || dut.reset === null ? "rst_n" : dut.reset;
+  const list: unknown = config.reset;
+  const names = Array.isArray(list) ? mappings<{ name?: unknown }>(list).map((r) => r.name) : [];
+  for (const port of [reset, ...names]) {
+    if (isText(port) && !out.has(port)) {
+      out.set(port, "reset");
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------- the register model's bus agent
+
+/** `unknown`, `responder` and `replicated` are refused by quick-uvm; `passive` is
+ *  generated: the map is then given the sequencer of an agent that builds none */
+export type BusAgentWhy = "unknown" | "responder" | "replicated" | "passive";
+
+export const BUS_AGENT_WHY: Record<BusAgentWhy, string> = {
+  unknown: "there is no such agent",
+  responder: "a responder's sequencer is owned by its responder sequence",
+  replicated: "a replicated agent has one sequencer per replica, and the register model one map",
+  passive: "a passive agent has no sequencer to send the register accesses through",
+};
+
+/** why this agent cannot carry the register accesses, or null (also: a VIP's
+ *  agent, whose role is in its manifest) */
+export function busAgentWhy(agent: QuvmAgent | undefined): BusAgentWhy | null {
+  if (!agent) {
+    return "unknown";
+  }
+  if (agent.from_vip !== undefined) {
+    return null;
+  }
+  if (agent.mode === "responder" && !yes(agent.proactive)) {
+    return "responder";
+  }
+  if (typeof agent.replicas === "number" && agent.replicas > 1) {
+    return "replicated";
+  }
+  return no(agent.active) ? "passive" : null;
+}
+
+/**
+ * What is wrong with `register_model.bus_agent`, or null. A PASSIVE one is a
+ * problem only where a generated test sends register accesses through the front
+ * door (`reg_test`, unless it goes through the back door, and the `csr_tests`):
+ * without them a model that only follows the monitored traffic is a legal use.
+ */
+export function busAgentProblem(
+  config: QuvmConfig | null | undefined
+): { agent: string; why: BusAgentWhy } | null {
+  const rm = config?.register_model;
+  if (!config || !rm || typeof rm !== "object" || !isText(rm.bus_agent)) {
+    return null;
+  }
+  const why = busAgentWhy(mappings<QuvmAgent>(config.agents).find((a) => a.name === rm.bus_agent));
+  const front =
+    (!no(rm.reg_test) && rm.reg_test_door !== "backdoor") ||
+    (Array.isArray(rm.csr_tests) && rm.csr_tests.length > 0);
+  return why === null || (why === "passive" && !front) ? null : { agent: rm.bus_agent, why };
+}
+
+/** the agents a register model can be given to, in the file's order */
+export function busAgentCandidates(config: QuvmConfig | null | undefined): string[] {
+  return mappings<QuvmAgent>(config?.agents)
+    .filter((a) => isText(a.name) && busAgentWhy(a) === null)
+    .map((a) => a.name as string);
+}
+
+/** why making `agent` passive / a responder is not offered, or null: it answers
+ *  what the mutation refuses, before the choice is made */
+export function agentRoleForbids(
+  config: QuvmConfig | null | undefined,
+  agent: QuvmAgent,
+  change: { active?: boolean; mode?: "initiator" | "responder" }
+): string | null {
+  const next: QuvmAgent = { ...agent, ...change };
+  if (next.mode === "responder" && no(next.active)) {
+    return PASSIVE_RESPONDER;
+  }
+  const before = busAgentProblem(config)?.why;
+  const after = busAgentProblem({
+    ...config,
+    agents: mappings<QuvmAgent>(config?.agents).map((a) => (a.name === agent.name ? next : a)),
+  });
+  return after && after.why !== before ? `it carries the register model: ${BUS_AGENT_WHY[after.why]}` : null;
+}
+
+/** a responder drives its responses (`mode: responder` requires `active: true`) */
+export const PASSIVE_RESPONDER = "a responder drives its responses, so it cannot be passive";
+
+// ------------------------------------------------ a clock the DUT drives
+
+/** `none-left`: no clock the testbench drives would remain; `own-input`: it is
+ *  the DUT's clock input; `reset`: a reset the bench generates is released on it */
+export interface DutClockProblem {
+  why: "none-left" | "own-input" | "reset";
+  reset?: string;
+}
+
+/**
+ * Why the clock `name` cannot be `source: dut` (an output of the DUT the bench
+ * only follows), or null. On a single clock the name is not looked at.
+ */
+export function dutClockProblem(config: QuvmConfig | null | undefined, name: string): DutClockProblem | null {
+  if (!config) {
+    return null;
+  }
+  const clocks = Array.isArray(config.clock) ? mappings<{ name?: unknown; source?: unknown }>(config.clock) : [];
+  if (!clocks.some((c) => c.name !== name && c.source !== "dut")) {
+    return { why: "none-left" };
+  }
+  if (name === (config.dut?.clock ?? "clk")) {
+    return { why: "own-input" };
+  }
+  const resets: unknown = config.reset;
+  const follows = Array.isArray(resets)
+    ? mappings<{ name?: unknown; clock?: unknown }>(resets).find((r) => r.clock === name)?.name
+    : resetDriver(config) === "top" && clocks[0]?.name === name
+      ? (config.dut?.reset ?? "rst_n")
+      : undefined;
+  return follows !== undefined ? { why: "reset", reset: String(follows) } : null;
+}
+
+export function dutClockWhy(p: DutClockProblem): string {
+  return p.why === "none-left"
+    ? "the testbench would drive no clock at all, and a test's length is counted in its clocks — add a clock domain for the DUT's output"
+    : p.why === "own-input"
+      ? "it is the DUT's own clock input (dut.clock), and a DUT cannot drive the clock it runs on"
+      : `the reset "${p.reset ?? ""}" is released on it, and the DUT drives it only once it is out of reset`;
+}
+
+/** the clocks written `source: dut` where they cannot be, by index (0 for a
+ *  single clock) */
+export function dutClockSources(
+  config: QuvmConfig | null | undefined
+): { index: number; name: string; problem: DutClockProblem }[] {
+  const raw: unknown = config?.clock;
+  const list = Array.isArray(raw) ? (raw as unknown[]) : [raw];
+  return list.flatMap((c, index) => {
+    const clock = c as { name?: unknown; source?: unknown } | null | undefined;
+    if (!clock || typeof clock !== "object" || clock.source !== "dut") {
+      return [];
+    }
+    const name = isText(clock.name) ? clock.name : "clk";
+    const problem = dutClockProblem(config, name);
+    return problem ? [{ index, name, problem }] : [];
+  });
+}
+
+// ------------------------------------------------------------- enumerations
+
+/** an enumeration's value quick-uvm refuses: outside the port's width, or the
+ *  value another label already has */
+export interface EnumProblem {
+  why: "width" | "twice";
+  label: string;
+  value: number;
+  bits: number;
+  other?: string;
+}
+
+export function enumProblem(port: Pick<QuvmPort, "width"> & { enum?: unknown }): EnumProblem | null {
+  const map = port.enum;
+  const bits = port.width ?? 1;
+  if (!map || typeof map !== "object" || Array.isArray(map) || !Number.isInteger(bits) || bits < 1) {
+    return null;
+  }
+  const seen = new Map<number, string>();
+  for (const [label, value] of Object.entries(map as Record<string, unknown>)) {
+    if (typeof value !== "number") {
+      continue; // half-typed
+    }
+    if (value < 0 || value >= 2 ** bits) {
+      return { why: "width", label, value, bits };
+    }
+    const other = seen.get(value);
+    if (other !== undefined) {
+      return { why: "twice", label, value, bits, other };
+    }
+    seen.set(value, label);
+  }
+  return null;
+}
+
+export function enumWhy(p: EnumProblem): string {
+  return p.why === "width"
+    ? `${p.label}=${p.value} does not fit ${p.bits} bit${p.bits === 1 ? "" : "s"} (0..${2 ** p.bits - 1})`
+    : `${p.other} and ${p.label} are both ${p.value} — each name needs a value of its own`;
+}
+
+// ------------------------------------------------ what a scoreboard names
+
+const scalar = (p: QuvmPort): boolean => p.struct === undefined && p.packed_dims === undefined;
+
+/** the ports of the monitor agent that can tag a response (`match_key`): plain
+ *  ones of at most 64 bits. null where this file does not show them (a composed
+ *  block's agent, a VIP's) */
+export function matchKeyPorts(config: QuvmConfig | null | undefined, monitor: string | undefined): string[] | null {
+  const agent = mappings<QuvmAgent>(config?.agents).find((a) => a.name === monitor);
+  if (!agent || agent.from_vip !== undefined) {
+    return null;
+  }
+  return [...mappings<QuvmPort>(agent.ports?.inputs), ...mappings<QuvmPort>(agent.ports?.outputs)]
+    .filter((p) => isText(p.name) && scalar(p) && !((p.width ?? 1) > 64))
+    .map((p) => p.name as string);
+}
+
+/** the outputs of the source agent that can close a window: 1-bit strobes;
+ *  null as for `matchKeyPorts` */
+export function windowPorts(config: QuvmConfig | null | undefined, source: string | undefined): string[] | null {
+  const agent = mappings<QuvmAgent>(config?.agents).find((a) => a.name === source);
+  if (!agent || agent.from_vip !== undefined) {
+    return null;
+  }
+  return mappings<QuvmPort>(agent.ports?.outputs)
+    .filter((p) => isText(p.name) && scalar(p) && (p.width ?? 1) === 1)
+    .map((p) => p.name as string);
+}
+
+/** a port this scoreboard names that the agent at that end does not have */
+export interface ScoreboardPortProblem {
+  field: "match_key" | "window";
+  port: string;
+  agent: string;
+}
+
+export function scoreboardPortProblem(
+  config: QuvmConfig | null | undefined,
+  sb: QuvmScoreboard | undefined
+): ScoreboardPortProblem | null {
+  const keys = isText(sb?.monitor) && isText(sb.match_key) ? matchKeyPorts(config, sb.monitor) : null;
+  if (keys && !keys.includes(sb?.match_key as string)) {
+    return { field: "match_key", port: sb?.match_key as string, agent: sb?.monitor as string };
+  }
+  const boundary = sb?.window?.boundary;
+  const strobes = isText(boundary) ? windowPorts(config, sb?.source) : null;
+  return strobes && !strobes.includes(boundary as string)
+    ? { field: "window", port: boundary as string, agent: String(sb?.source) }
+    : null;
+}
+
+export function scoreboardPortWhy(p: ScoreboardPortProblem): string {
+  return p.field === "match_key"
+    ? `the match key "${p.port}" is no port of the monitor agent "${p.agent}" that can tag a response — choose one of its ports, or set Match to In order before changing the monitor`
+    : `the window closes on "${p.port}", which is no 1-bit output of the source agent "${p.agent}" — remove the window before changing the source`;
+}
+
+// ------------------------------------------------------- the top's module name
+
+/** why `top_name` cannot be this name, or null: it is a module in a file of its
+ *  own, next to the DUT's and the interfaces' */
+export function topNameTaken(config: QuvmConfig | null | undefined, name: string): string | null {
+  const dut = config?.dut?.name;
+  if (isText(dut) && sameFileName(dut, name)) {
+    return `"${name}" is the DUT's module — the testbench top needs a name of its own`;
+  }
+  const agent = mappings<QuvmAgent>(config?.agents).find(
+    (a) => isText(a.interface) && sameFileName(a.interface, name)
+  );
+  return agent ? `"${name}" is the interface of agent "${agent.name}"` : null;
+}
+
+// ----------------------------------------------------------- composed blocks
+
+/** the composed blocks whose configuration has no agent yet (what "Create subenv"
+ *  writes): quick-uvm refuses the composition. A block that was not read, and one
+ *  that is itself a composition, is not judged. */
+export function blocksWithoutAgent(
+  config: QuvmConfig | null | undefined,
+  blocks: Record<string, QuvmConfig | null | undefined> | undefined
+): { index: number; block: string; file: string }[] {
+  const subenvs: unknown = config?.subenvs;
+  return (Array.isArray(subenvs) ? (subenvs as unknown[]) : []).flatMap((raw, index) => {
+    const s = raw as { name?: unknown; config?: unknown } | null;
+    const block = s && isText(s.name) ? blocks?.[s.name] : undefined;
+    if (!s || !block || typeof block !== "object" || isComposition(block)) {
+      return [];
+    }
+    const agents: unknown = block.agents;
+    const none = agents === undefined || agents === null || (Array.isArray(agents) && agents.length === 0);
+    return none ? [{ index, block: String(s.name), file: isText(s.config) ? s.config : "" }] : [];
+  });
+}
+
+// ------------------------------------------------------------- constraints
+
+/** what looks wrong in a constraint: `bracket` — one that has no partner;
+ *  `name` — a word that is nothing this file knows */
+export interface ConstraintDoubt {
+  why: "bracket" | "name";
+  what: string;
+}
+
+const PARTNER: Record<string, string> = { ")": "(", "]": "[", "}": "{" };
+
+function unpaired(code: string): string | null {
+  const open: string[] = [];
+  for (const c of code) {
+    if ("([{".includes(c)) {
+      open.push(c);
+    } else if (c in PARTNER && open.pop() !== PARTNER[c]) {
+      return c;
+    }
+  }
+  return open.pop() ?? null;
+}
+
+/** the names an enumeration or a struct (its members' enumerations included)
+ *  brings; false where a user type is among them — its values are not in this file */
+function symbolsOf(port: Record<string, unknown>, names: Set<string>): boolean {
+  if (port.type !== undefined && port.type !== null) {
+    return false;
+  }
+  if (port.enum && typeof port.enum === "object") {
+    Object.keys(port.enum).forEach((label) => names.add(label));
+  }
+  return mappings<Record<string, unknown>>(port.struct).every((m) => symbolsOf(m, names));
+}
+
+/**
+ * What looks like a slip in the constraint of a port, or null. quick-uvm copies
+ * the text into the sequence item, where only the simulator reads it. This is NOT
+ * a SystemVerilog parser, and it stays silent wherever a name may come from
+ * somewhere else: an imported package, a user type (its values), a macro, a
+ * member after `.`, a scoped name, a called function, a loop's own variable. What
+ * is left — a word that is no field, value, parameter or keyword — is doubtful,
+ * not refused: a marked section of the item may declare it.
+ */
+export function constraintDoubt(
+  config: QuvmConfig | null | undefined,
+  agent: QuvmAgent | undefined,
+  constraint: unknown
+): ConstraintDoubt | null {
+  if (typeof constraint !== "string") {
+    return null;
+  }
+  const code = svBlank(constraint);
+  if (/[`\\]/.test(code)) {
+    return null; // a macro's text, or an escaped identifier
+  }
+  const bracket = unpaired(code);
+  if (bracket) {
+    return { why: "bracket", what: bracket };
+  }
+  const imports: unknown = (config?.project as { imports?: unknown } | undefined)?.imports;
+  if (!agent || agent.from_vip !== undefined || (Array.isArray(imports) ? imports.length > 0 : Boolean(imports))) {
+    return null;
+  }
+  const known = new Set<string>(["this", "super", "std", "item"]);
+  const own = agent as unknown as Record<string, unknown>;
+  for (const a of mappings<QuvmAgent>(config?.agents)) {
+    const mine = a === agent || a.name === agent.name;
+    for (const side of ["inputs", "outputs", "inouts"] as const) {
+      for (const p of mappings<Record<string, unknown>>(a.ports?.[side])) {
+        if (!symbolsOf(p, known)) {
+          return null;
+        }
+        if (mine && isText(p.name)) {
+          [p.name, `${p.name}_o`, `${p.name}_oe`, `${p.name}_e`].forEach((n) => known.add(n));
+        }
+      }
+    }
+  }
+  for (const key of ["fields", "parameters"]) {
+    for (const f of mappings<Record<string, unknown>>(own[key])) {
+      if (isText(f.name)) {
+        known.add(f.name);
+      }
+    }
+  }
+  // the loop variables of `foreach (a[i, j])`, an iterator's own name
+  for (const m of code.matchAll(/\bforeach\s*\(\s*[\w.$]+\s*\[([^\]]*)\]/g)) {
+    m[1].split(",").forEach((v) => known.add(v.trim()));
+  }
+  for (const m of code.matchAll(/\.\s*\w+\s*\(\s*(\w+)\s*\)\s*with\b/g)) {
+    known.add(m[1]);
+  }
+  const words = code
+    .replace(/\d*\s*'\s*[sS]?[bodhBODH]\s*[0-9a-fA-FxXzZ?_]+|'[01xXzZ]\b/g, " ") // 4'hF, '1
+    .replace(/(?<![\w$])\d[\w.]*/g, " "); // 10, 1.5e3, 10ns
+  for (const m of words.matchAll(/(?<![\w$])[A-Za-z_$][\w$]*/g)) {
+    const word = m[0];
+    const before = words.slice(0, m.index).trimEnd();
+    const after = words.slice(m.index + word.length).trimStart();
+    if (
+      known.has(word) ||
+      SV_KEYWORDS.has(word) ||
+      word.startsWith("$") ||
+      /^uvm_/i.test(word) ||
+      before.endsWith(".") ||
+      before.endsWith("::") ||
+      after.startsWith("::") ||
+      after.startsWith("(")
+    ) {
+      continue;
+    }
+    return { why: "name", what: word };
+  }
+  return null;
+}

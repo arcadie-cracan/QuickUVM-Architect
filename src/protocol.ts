@@ -412,6 +412,8 @@ export type StatusDeco =
   // suffix (`sbd#2` on a repeated name), absent when the entry is not drawn
   | { scope: "scoreboard"; name: string; key?: string; severity: StatusSeverity; message: string; fixes?: StatusFix[] }
   | { scope: "coverage"; agent: string; severity: StatusSeverity; message: string; fixes?: StatusFix[] }
+  // a composed block's box (`sub:<name>`)
+  | { scope: "subenv"; name: string; severity: StatusSeverity; message: string; fixes?: StatusFix[] }
   | { scope: "env"; tests?: string[]; severity: StatusSeverity; message: string; fixes?: StatusFix[] };
 
 export type StatusSeverity = "error" | "warning";

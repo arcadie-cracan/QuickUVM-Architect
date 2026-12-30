@@ -279,6 +279,27 @@ export function refusedItems(config: QuvmConfig, test: unknown): "sequence" | "v
   return count === undefined || count === null || Number(count) === 100 ? null : itemsUnread(config, test);
 }
 
+/**
+ * Names a generated sequence, or the test that starts it, uses inside itself:
+ * its item handles (`req`, `rsp`), UVM's members (`m_sequencer`, `body`, `start`,
+ * `print`, `randomize`), the `run_phase` argument (`phase`), the test's `seq`,
+ * its environment `e` and `env_cfg`. A class of that name is hidden there, and the
+ * bench does not elaborate (each name generated and elaborated, Dec 2026:
+ * quick-uvm 1.12.0 accepts them, a later one refuses some). A virtual sequence
+ * has a `p_sequencer` as well. A TEST may have these names: nothing names a
+ * test's class inside a class.
+ */
+const SEQUENCE_MEMBERS: ReadonlySet<string> = new Set([
+  "req", "rsp", "m_sequencer", "body", "start", "print", "randomize", "phase", "seq", "e", "env_cfg",
+]);
+
+/** why a sequence (`virtual`: a virtual one) cannot have this name, or null */
+export function sequenceMemberBlocker(name: string, virtual = false): string | null {
+  return SEQUENCE_MEMBERS.has(name) || (virtual && name === "p_sequencer")
+    ? `"${name}" is a name the generated sequence, or the test that starts it, uses for something of its own — a class of that name is hidden there, and the bench does not elaborate`
+    : null;
+}
+
 /** the classes QuickUVM generates for an agent, by name: `<agent>_seq` (the
  *  default sequence), the components, the package — a library sequence cannot
  *  take one of these names, and an agent cannot take a name that makes one of

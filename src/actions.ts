@@ -20,15 +20,18 @@ import { ConfigService, TbEditTarget, docLineEnd } from "./config";
 // the name-based heuristics (including the _ni/_bi pitfall) live in heuristics (pure, tested)
 import { kindBlockers, layoutBlockers } from "./benchid";
 import {
+  binProblem,
   coveredAgent,
   coverpointCandidates,
+  coverpointWhy,
   crossBlockers,
   isRich,
   parseBinSpec,
   scoreboardEndpoints,
 } from "./coverage";
 import { CLOCK_RE, isSvName, resetIsActiveLow } from "./heuristics";
-import { sequencesOf } from "./sequences";
+import { benchNets, busAgentCandidates, enumProblem, enumWhy } from "./refusals";
+import { sequenceMemberBlocker, sequencesOf } from "./sequences";
 import { MULTI_FIELDS } from "./inspector";
 import { Instance, ModuleDef, Port, ProjectModel } from "./model";
 import type { FileChange } from "./preview";
@@ -39,6 +42,7 @@ import type { ProposalApply } from "./protocol";
 import {
   compositionForbids,
   compositionGeneratedNames,
+  regressRuns,
   vseqForbids,
   scoreboardNodeIds,
   type QuvmAgent,
@@ -660,6 +664,12 @@ export class Actions {
     for (const p of ports) {
       if (roles[p.name] === "clock" || roles[p.name] === "reset") {
         skipped.push(vscode.l10n.t("{0} (role {1})", p.name, roles[p.name]));
+        continue;
+      }
+      // a waived pin is not swept into an agent by a selection around it: quick-uvm
+      // refuses a port that is both
+      if (roles[p.name] === "ignored") {
+        skipped.push(vscode.l10n.t("{0} (waived — stop ignoring it first)", p.name));
         continue;
       }
       // SV `ref` ports have no QuickUVM equivalent (the schema's port kinds are
@@ -1865,7 +1875,7 @@ export class Actions {
                 ? vscode.l10n.t(
                     "another generated file of this composition has this name — a composition is one folder and one name space"
                   )
-                : undefined,
+                : (sequenceMemberBlocker(v, true) ?? undefined),
     });
     if (!name) {
       return;
@@ -2408,17 +2418,24 @@ export class Actions {
       }
       if (args.field === "enum.add") {
         // docs/09 — "+" on Enum: one name or the whole list, added to what is there
+        const at = this.portOf(cfg, agent, port);
+        const have = enumOf(at);
         const typed = await vscode.window.showInputBox({
           title: vscode.l10n.t("Enumeration of {0}: names to add", port),
           prompt: vscode.l10n.t("NAME=value; several, separated by commas"),
           placeHolder: "IDLE=0, BUSY=1",
-          validateInput: (v) =>
-            v.trim() && !parseEnumPairs(v) ? vscode.l10n.t("NAME=value; several, separated by commas") : undefined,
+          validateInput: (v) => {
+            const added = parseEnumPairs(v);
+            if (v.trim() && !added) {
+              return vscode.l10n.t("NAME=value; several, separated by commas");
+            }
+            const bad = added ? enumProblem({ ...at, enum: { ...have, ...added } }) : null;
+            return bad && !enumProblem({ ...at, enum: have }) ? enumWhy(bad) : undefined;
+          },
         });
         if (!typed?.trim()) {
           return;
         }
-        const have = enumOf(this.portOf(cfg, agent, port));
         args = { ...args, field: "enum" };
         raw = [...Object.entries(have).map(([k, v]) => `${k}=${v}`), typed].join(", ");
       }
@@ -2648,17 +2665,22 @@ export class Actions {
           break;
         }
         case "askBin": {
+          const covered = (cfg.current.agents ?? []).find((a) => a?.name === agent);
           const typed = await vscode.window.showInputBox({
             title: vscode.l10n.t("New bin of {0}", field),
             prompt: vscode.l10n.t("name = one value (5), an inclusive range (0..7) or a list (1, 2, 3)"),
             placeHolder: "low = 0..7",
             validateInput: (v) => {
-              const [bin, spec] = splitNamed(v);
-              return !isSvName(bin)
-                ? vscode.l10n.t("not a SystemVerilog identifier, or a reserved word")
-                : parseBinSpec(spec)
-                  ? undefined
-                  : vscode.l10n.t("name = one value (5), an inclusive range (0..7) or a list (1, 2, 3)");
+              const [bin, text] = splitNamed(v);
+              const spec = parseBinSpec(text);
+              if (!isSvName(bin)) {
+                return vscode.l10n.t("not a SystemVerilog identifier, or a reserved word");
+              }
+              if (!spec) {
+                return vscode.l10n.t("name = one value (5), an inclusive range (0..7) or a list (1, 2, 3)");
+              }
+              const bad = binProblem(covered, field, spec);
+              return bad ? coverpointWhy(field, bad) : undefined;
             },
           });
           const [bin, raw] = splitNamed(typed ?? "");
@@ -2729,6 +2751,7 @@ export class Actions {
     }
     const taken = new Set((cfg.current.tests ?? []).map((t) => t.name));
     const sequences = this.librarySequenceNames(cfg);
+    const runs = new Set(regressRuns(cfg.current).map((r) => r.name));
     const name = await vscode.window.showInputBox({
       title: vscode.l10n.t("New test"),
       value: `${cfg.current.dut?.name ?? "dut"}_test`,
@@ -2739,7 +2762,9 @@ export class Actions {
             ? vscode.l10n.t("a test with this name already exists")
             : Actions.hasFileName(sequences, v)
               ? vscode.l10n.t("a sequence has this name — a test and a sequence are both classes")
-              : undefined,
+              : Actions.hasFileName(runs, v)
+                ? vscode.l10n.t("a run of the regression has this name (`regress.runs`)")
+                : undefined,
     });
     if (!name) {
       return;
@@ -2759,6 +2784,7 @@ export class Actions {
       return;
     }
     const last = (cfg.current.tests ?? []).length <= 1;
+    const runs = regressRuns(cfg.current).filter((r) => r.test === name).length;
     const mutate = (t: string): string => ops.removeTest(t, name);
     const go = await this.confirmMutation(cfg, mutate, {
       message: last
@@ -2767,6 +2793,9 @@ export class Actions {
             name
           )
         : vscode.l10n.t("Remove the test {0}?", name),
+      detail: runs
+        ? vscode.l10n.t("The regression's own runs of it (`regress.runs`) go too: {0}.", String(runs))
+        : undefined,
       verb: vscode.l10n.t("Remove"),
       title: vscode.l10n.t("Remove the test {0}", name),
     });
@@ -3245,13 +3274,11 @@ export class Actions {
     if (!cfg.configUri) {
       return this.warnNoConfig();
     }
-    const initiators = (cfg.current.agents ?? [])
-      .filter((a) => a.mode !== "responder" && a.name)
-      .map((a) => a.name as string);
+    const initiators = busAgentCandidates(cfg.current);
     if (!initiators.length) {
       void vscode.window.showWarningMessage(
         vscode.l10n.t(
-          "QuickUVM Architect: a register model needs an initiator agent to carry the bus traffic — create one first."
+          "QuickUVM Architect: a register model needs an agent that drives the bus (active, an initiator, not replicated) — create one first."
         )
       );
       return;
@@ -4183,6 +4210,15 @@ export class Actions {
     const names = pinIds.map((id) => id.replace(/^<port>\./, ""));
     if (names.length === 0) {
       return;
+    }
+    if (ignore) {
+      const nets = benchNets(this.config.current);
+      const kept = names.filter((n) => nets.has(n));
+      if (kept.length) {
+        void vscode.window.showWarningMessage(
+          vscode.l10n.t("QuickUVM Architect: {0} is not waived — the bench drives it as a clock or a reset, and quick-uvm waives only data ports.", kept.join(", "))
+        );
+      }
     }
     await this.config.apply((t) =>
       ignore ? ops.ignorePorts(t, names) : ops.unignorePorts(t, names)
