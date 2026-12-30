@@ -16,6 +16,7 @@ import {
   formatBinSpec,
   isRich,
   scoreboardEndpoints,
+  binsAdvised,
   coverpointProblem,
   coverpointWhy,
 } from "../coverage";
@@ -57,6 +58,7 @@ import type {
 } from "../quickuvm";
 import {
   autoVseqOffBlocker,
+  builtinType,
   resetDriver,
   testChoiceRemovalBlocker,
   replicasForbids,
@@ -615,7 +617,7 @@ function tbCoverageEditor(agentName: string): void {
             name: field,
             text: bins.length
               ? `${bins.length} bin${bins.length === 1 ? "" : "s"}`
-              : bad?.why === "needs-bins"
+              : bad?.why === "needs-bins" || binsAdvised(agent, cp)
                 ? "needs a bin"
                 : "automatic bins",
             add: { label: `Add bin to ${field}…`, run: () => send("askBin", { field }) },
@@ -652,6 +654,8 @@ function tbCoverageEditor(agentName: string): void {
         );
         if (bad) {
           put(h("div", "note", `${coverpointWhy(field, bad)} — quick-uvm refuses the configuration`));
+        } else if (binsAdvised(agent, cp)) {
+          put(h("div", "note", `"${field}" has a \`type:\` and no written width: add a bin, or write the port's width — quick-uvm releases after 1.12.0 take the type's size, and write automatic bins only for a single bit`));
         }
       }
       link("back to routing only", () => send("downgrade"));
@@ -1880,7 +1884,20 @@ function tbAgentPorts(agent: QuvmAgent): void {
             (v) => send("width", v),
             false
           );
+          const builtin = builtinType(p.type);
+          if (builtin && p.width == null) {
+            wIn.placeholder = "from the type";
+          }
           put(prow("Width", wIn));
+          if (builtin && p.width == null) {
+            put(
+              h(
+                "div",
+                "note",
+                `no width next to \`type: ${p.type}\`: one wire up to quick-uvm 1.12.0, the type's ${builtin.bits} bit${builtin.bits === 1 ? "" : "s"} in later releases — write the width the DUT's port has`
+              )
+            );
+          }
           break;
         }
         case "randomize":

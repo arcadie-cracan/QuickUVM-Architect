@@ -25,6 +25,7 @@ import {
   isCrossBlockSb,
   latencyWithoutMonitor,
   portRefusals,
+  portWidth,
   dutClockPorts,
   unlistedDutClock,
   ownNamesBlocker,
@@ -407,8 +408,8 @@ export function checkConfig(
           });
         } else if (def) {
           const expected = modelPorts.get(p.name);
-          const declared = p.width ?? 1;
-          if (typeof expected === "number" && expected !== declared) {
+          const declared = portWidth(p); // null: not a number this file says
+          if (typeof expected === "number" && declared !== null && expected !== declared) {
             findings.push({
               kind: "width-mismatch",
               span,

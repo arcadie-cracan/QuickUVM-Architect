@@ -477,4 +477,10 @@ test("summaries: what the entry is, then only what is not ordinary", () => {
   assert.equal(sequenceSummary({ name: "s", kind: "nested", steps: 5 }), "nested · 0 steps", "junk while typing");
 });
 
+test("review: a width next to a built-in type has no reset glyph", () => {
+  const width = (p) => fieldGroups(portRows(p, "in"), p, PORT_SPEC).declared.find((f) => f.id === "width");
+  assert.equal(width({ name: "x", type: "int", width: 1 }).resettable, false);
+  assert.equal(width({ name: "x", width: 8 }).resettable, true);
+});
+
 console.log(`\ntest-inspector: ${passed} tests passed.`);

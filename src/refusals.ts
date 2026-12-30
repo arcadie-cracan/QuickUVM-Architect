@@ -10,6 +10,7 @@ import {
   dutClockPorts,
   isComposition,
   mappings,
+  portWidth,
   resetDriver,
   sameFileName,
   svBlank,
@@ -196,10 +197,10 @@ export interface EnumProblem {
   other?: string;
 }
 
-export function enumProblem(port: Pick<QuvmPort, "width"> & { enum?: unknown }): EnumProblem | null {
+export function enumProblem(port: Pick<QuvmPort, "width" | "type"> & { enum?: unknown }): EnumProblem | null {
   const map = port.enum;
-  const bits = port.width ?? 1;
-  if (!map || typeof map !== "object" || Array.isArray(map) || !Number.isInteger(bits) || bits < 1) {
+  const bits = portWidth(port);
+  if (!map || typeof map !== "object" || Array.isArray(map) || bits === null) {
     return null;
   }
   const seen = new Map<number, string>();
@@ -238,7 +239,7 @@ export function matchKeyPorts(config: QuvmConfig | null | undefined, monitor: st
     return null;
   }
   return [...mappings<QuvmPort>(agent.ports?.inputs), ...mappings<QuvmPort>(agent.ports?.outputs)]
-    .filter((p) => isText(p.name) && scalar(p) && !((p.width ?? 1) > 64))
+    .filter((p) => isText(p.name) && scalar(p) && !((portWidth(p) ?? 1) > 64))
     .map((p) => p.name as string);
 }
 
@@ -250,7 +251,7 @@ export function windowPorts(config: QuvmConfig | null | undefined, source: strin
     return null;
   }
   return mappings<QuvmPort>(agent.ports?.outputs)
-    .filter((p) => isText(p.name) && scalar(p) && (p.width ?? 1) === 1)
+    .filter((p) => isText(p.name) && scalar(p) && (portWidth(p) ?? 1) === 1)
     .map((p) => p.name as string);
 }
 

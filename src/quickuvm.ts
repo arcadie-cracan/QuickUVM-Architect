@@ -23,6 +23,64 @@ export interface QuvmPort {
   type?: string;
 }
 
+const TYPE_BITS: Readonly<Record<string, number>> = {
+  byte: 8,
+  shortint: 16,
+  int: 32,
+  integer: 32,
+  longint: 64,
+  time: 64,
+};
+
+/**
+ * The size of a built-in integral type as text — `byte`, `int unsigned`,
+ * `logic signed [7:0]`, `[3:0]` — or null for what the YAML cannot size: a type of
+ * a package, a range that is not two numbers, `real`. (`_builtin_type` of the
+ * generator that follows 1.12.0.) `ranged`: the type says its size itself.
+ */
+export function builtinType(type: unknown): { bits: number; ranged: boolean } | null {
+  if (typeof type !== "string") {
+    return null;
+  }
+  const m = /^([a-z]+)?\s*(\b(?:signed|unsigned)\b)?\s*((?:\[\s*\d+\s*:\s*\d+\s*\]\s*)*)$/.exec(type.trim());
+  if (!m) {
+    return null;
+  }
+  const base = m[1] === "signed" || m[1] === "unsigned" ? undefined : m[1];
+  const dims = m[3];
+  if (base !== undefined && Object.hasOwn(TYPE_BITS, base)) {
+    return dims ? null : { bits: TYPE_BITS[base], ranged: false };
+  }
+  if (base === undefined ? !dims : !["bit", "logic", "reg"].includes(base)) {
+    return null;
+  }
+  const bits = [...dims.matchAll(/(\d+)\s*:\s*(\d+)/g)].reduce(
+    (n, [, left, right]) => n * (Math.abs(Number(left) - Number(right)) + 1),
+    1
+  );
+  return { bits, ranged: dims !== "" };
+}
+
+/**
+ * How many bits a port has, or null where this file does not say: a width from a
+ * parameter, packed dimensions, a struct — and a built-in `type:` with no written
+ * `width:`, which quick-uvm 1.12.0 makes ONE wire and the release after it as wide
+ * as the type. (A type of a package with no width is one wire in both.) Every rule
+ * that looks at a width asks here; on null it says nothing.
+ */
+export function portWidth(
+  port: Pick<QuvmPort, "width" | "width_param" | "packed_dims" | "struct" | "type"> | null | undefined
+): number | null {
+  const there = (v: unknown): boolean => v !== undefined && v !== null;
+  if (!port || there(port.width_param) || there(port.packed_dims) || there(port.struct)) {
+    return null;
+  }
+  if (!there(port.width)) {
+    return builtinType(port.type) ? null : 1;
+  }
+  return typeof port.width === "number" && Number.isInteger(port.width) && port.width >= 1 ? port.width : null;
+}
+
 /** one library sequence of an agent (`agents[].sequences[]`) */
 export interface QuvmSequence {
   name?: string;
@@ -1932,7 +1990,8 @@ function itemContent(agent: QuvmAgent): string {
     v !== null && typeof v === "object" && !Array.isArray(v)
       ? Object.fromEntries(
           Object.entries(v)
-            .filter(([k, x]) => !(k === "width" && x === 1) && !(Array.isArray(x) && x.length === 0))
+            // (next to a built-in `type:` a written width of 1 is not the unwritten one)
+            .filter(([k, x]) => !(k === "width" && x === 1 && !builtinType((v as QuvmPort).type)) && !(Array.isArray(x) && x.length === 0))
             .sort(([a], [b]) => (a < b ? -1 : 1))
         )
       : v

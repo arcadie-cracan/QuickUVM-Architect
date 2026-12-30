@@ -57,6 +57,7 @@ import {
   dutClockPorts,
   mappings,
   regressRuns,
+  builtinType,
 } from "./quickuvm";
 // the rule is quickuvm.ts's (the panel uses it too); re-exported for the host and the tests
 export {
@@ -3818,10 +3819,20 @@ export function setAgentPortField(
         );
       }
     }
+    // `width: 1` is written next to a `type:` only (`setAgentPortWidth`): without
+    // it the generators do not agree on how wide the port is
+    const untype = (): void => {
+      if (p.delete("type") && p.get("width") === 1) {
+        p.delete("width");
+      }
+    };
     if (empty) {
-      p.delete(field);
+      if (field === "type") {
+        untype();
+      } else {
+        p.delete(field);
+      }
     } else {
-      p.delete(field === "enum" ? "type" : "enum"); // exclusive specifiers
       if (field === "enum") {
         const was = p.toJS(doc) as QuvmPort & { enum?: unknown };
         const bad = enumProblem({ width: was.width, enum: value });
@@ -3829,6 +3840,7 @@ export function setAgentPortField(
         if (bad && !enumProblem(was)) {
           throw new Error(`port "${port}": ${enumWhy(bad)}`);
         }
+        untype(); // exclusive specifiers
         const node = doc.createNode(value) as YAMLMap;
         node.flow = true; // `enum: { IDLE: 0, BUSY: 1 }`
         for (const pair of node.items) {
@@ -3840,7 +3852,22 @@ export function setAgentPortField(
         p.set("enum", node);
         assertNoNewEnumClash(text, doc, agent, port, opts.composedChild === true);
       } else {
+        const was = p.get("type");
+        if (was === value) {
+          return text; // the same type again: its width is the user's
+        }
+        p.delete("enum");
         p.set("type", value);
+        const old = builtinType(was);
+        const now = builtinType(value);
+        const width = p.get("width");
+        if (now && p.get("width_param") === undefined) {
+          if (now.ranged && (width === undefined || (old?.ranged && width === old.bits))) {
+            p.set("width", now.bits);
+          } else if (width === undefined && !old) {
+            p.set("width", 1); // the port's own until now
+          }
+        }
       }
     }
     return textOrOriginal(text, doc);
@@ -5158,7 +5185,9 @@ export function setAgentPortWidth(
           if (bad?.why === "width" && enumProblem(was)?.why !== "width") {
             throw new Error(`port "${portName}": its enumeration needs more bits — ${enumWhy(bad)}`);
           }
-          if (width > 1) {
+          // next to a `type:` a width of 1 is said, not left out: quick-uvm 1.12.0
+          // makes the unwritten width one wire, the release after it the type's
+          if (width > 1 || p.get("type") !== undefined) {
             p.set("width", width);
           } else {
             p.delete("width");

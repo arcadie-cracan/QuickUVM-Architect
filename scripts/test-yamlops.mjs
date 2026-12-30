@@ -4751,6 +4751,34 @@ test("walk: a coverage bin outside its field is refused", () => {
   assert.doesNotThrow(() => ops.setCoverageBin(t, "a", "x", "all", { range: [0, 15] }));
 });
 
+// ---- the independent review of Dec 2026 (30 Dec)
+
+test("review: the width next to a `type:` is said, not left out", () => {
+  const port = (t, n = "x") => ops.parseQuvm(t).agents[0].ports.inputs.find((p) => p.name === n);
+  const t = ops.createAgent(ops.setDut(ops.newConfigText("s"), DUT), { name: "a", inputs: [{ name: "x", width: 8 }, { name: "b", width: 1 }], outputs: [] });
+  const type = (text, p, v) => ops.setAgentPortField(text, "a", p, "type", v);
+  // a type of no size of its own takes the port's; one with a range, the range's
+  assert.deepEqual(port(type(t, "b", "int"), "b"), { name: "b", type: "int", width: 1 });
+  assert.deepEqual(port(type(t, "b", "logic [7:0]"), "b"), { name: "b", type: "logic [7:0]", width: 8 });
+  assert.deepEqual(port(type(t, "b", "bit signed [3:0][1:0]"), "b").width, 8);
+  assert.equal(port(type(t, "x", "byte")).width, 8, "a written width stays");
+  assert.deepEqual(port(type(t, "b", "my_pkg::op_t"), "b"), { name: "b", type: "my_pkg::op_t" }, "a package's type has no size here");
+  // 1 is a width to write there, and to keep
+  const byHand = type(t, "b", "int").replace(", width: 1", "").replace("width: 1, ", "");
+  assert.equal(port(byHand, "b").width, undefined);
+  assert.equal(type(byHand, "b", "int"), byHand, "the same type again is no edit");
+  assert.equal(port(type(byHand, "b", "byte"), "b").width, undefined, "an unwritten width is not guessed");
+  assert.equal(port(ops.setAgentPortWidth(byHand, "a", "b", 1), "b").width, 1);
+  assert.equal(port(ops.setAgentPortWidth(type(t, "x", "byte"), "a", "x", 1)).width, 1);
+  assert.equal(port(ops.setAgentPortWidth(t, "a", "x", 1)).width, undefined, "without a type 1 is the default");
+  // a new range moves the width that was the old one's, and only that
+  assert.equal(port(type(type(t, "b", "logic [7:0]"), "b", "logic [3:0]"), "b").width, 4);
+  // the type goes: so does the width of 1
+  assert.deepEqual(port(type(type(t, "b", "int"), "b", ""), "b"), { name: "b" });
+  assert.deepEqual(port(ops.setAgentPortField(type(t, "b", "int"), "a", "b", "enum", { P: 0, Q: 1 }), "b"), { name: "b", enum: { P: 0, Q: 1 } });
+  assert.throws(() => ops.setAgentPortField(type(t, "b", "int"), "a", "b", "enum", { P: 0, Q: 2 }), /does not fit 1 bit/);
+});
+
 if (failures) {
   console.error(`\n${failures} tests failed`);
   process.exit(1);

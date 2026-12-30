@@ -1394,4 +1394,21 @@ test("walk: a composed block with no agent is said on the block's own entry", ()
   assert.deepEqual(none({ u: { agents: 5 }, v: full }), [], "half typed");
 });
 
+// ---- the independent review of Dec 2026 (30 Dec)
+
+test("review: a built-in `type:` with no written width is no width this file says", () => {
+  const model = { modules: { d: { ports: [{ name: "clk", width: 1, dir: "in" }, { name: "x", width: 8, dir: "in" }, { name: "y", width: 8, dir: "in" }] } } };
+  const at = (port, more = "") =>
+    kinds(check(`dut: { name: d, reset: '' }\nagents:\n  - { name: a, ports: { inputs: [ ${port} ] } }\n${more}`, model));
+  const cov = "analysis: { coverage: [ { agent: a, coverpoints: [ { field: x } ] } ] }\n";
+  for (const type of ["byte", "'logic [7:0]'", "int unsigned", "'[7:0]'"]) {
+    assert.deepEqual(at(`{ name: x, type: ${type} }`, cov), [], type);
+  }
+  assert.deepEqual(at("{ name: x, width_param: W }"), [], "a parameter's");
+  assert.deepEqual(at("{ name: x, type: byte, width: 8 }"), []);
+  assert.deepEqual(at("{ name: x, type: byte, width: 1 }"), ["width-mismatch"], "written, it is known");
+  assert.deepEqual(at("{ name: x, type: 'p::t' }"), ["width-mismatch"], "a package's type without a width is one wire in every release");
+  assert.deepEqual(at("{ name: x }"), ["width-mismatch"]);
+});
+
 console.log(`\ntest-configcheck: ${passed} tests passed.`);
