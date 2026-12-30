@@ -1829,58 +1829,59 @@ designs — do not reintroduce the name collision.
   every fold combination (all of them up to five folds) with every net forced
   to a wire, or a recompile orphans the routes of a view shown with one fold
   expanded, or of a net currently shown as a label. A `tb:` level is never
-  invalidated: a route whose edge is gone stays inert. From the two adversarial
-  reviews, each locked by a test or noted where it cannot be: (1) the wide hit
-  stroke (`.wire-hit`) is what makes a 1.3 px wire grabbable, and in the
-  verification view the wires are drawn ABOVE the boxes — it covered the port
-  hotspot its own stub ends in, and a press there became a segment drag instead
-  of R10's temporary wire: `wireStartAt` / `wireTargetAt` / the hover cursor
-  look through `belowWires` (harness-proved, no pure test). It is
-  `non-scaling-stroke` (9 px on screen at any zoom) and `.tb-preview .wire-hit`
-  takes no pointer events — an explicit `pointer-events` on a child beats the
-  group's `none`, the `.tb-name` trap again; (2) a junction dot is drawn over
-  its wire: `.junction { pointer-events: none }`, or a press on it starts a
-  lasso; (3) a DORMANT edge is drawn from the router's line, so a gesture on a
-  sibling froze that line and wrote it over the skeleton that was waiting —
-  `WireGeom.asleep`, and `dragWire` leaves such an edge out of `routes` unless
-  it is itself moved; (4) "a frozen automatic route must never be invalid":
-  three walls broke it — the select / concat chip of the wire's OWN pin (with a
-  bus label of three characters it ends 2 px from the stub tip, inside
-  `WALL_CLEAR`; the chip rect carries its node's id now), a TB boundary flag
-  (no obstacle of the router's, so a wire may bend right at it: `WireRect.flag`
-  exempts the edges that end there), and the TB anchors being 2 px off the grid
-  (a bend at the pin reads as 2 px backwards: `REVERSE_SLACK`); (5) the level
-  branch of a fan is one straight line with a trunk WITHOUT length — frozen at
-  mid-span, the trunk appeared twice once the pins stopped being level:
-  `trunkThrough` puts it on the group-mate's vertical that touches its row, and
-  that zero-length segment is in `runOf` (not pressable, `d = Infinity`) so it
-  moves with the trunk; (6) the corner test picked its two segments from the
-  first edge only, so a junction was a corner or not by edge order — the
-  nearest vertical and horizontal are taken over the whole group; (7) a drag of
-  less than half a cell on an axis moves nothing on it (an off-grid line was
-  pulled onto the grid by a drag that went nowhere, and committed); (8) a
-  result the file form cannot say (a jog on a 41-segment skeleton, an offset
-  over 100000) is NOT made — read back as nothing, it deleted the stored route
-  at the host (`fitsFile`); (9) `LayoutStore.relayout` clears the routes and
-  must ANNOUNCE it (`annotEmitter`): the other surfaces draw from their own
-  mirror and the sidebar's Net section counts the routes; (10) a render under a
-  wire drag (`resetCanvas` -> `cancelWireDrag(false, true)`) drops the drag AND
-  swallows the release's click — the pointer is still captured, and the click
-  cleared the selection; (11) a `connections` edge is `e:conn:<from>-><to>`,
-  not positional — a route is stored by edge id, and removing one connection
-  moved its route onto the next; (12) in the `contextmenu` handler the wire
-  check comes FIRST: an interface / reference edge has no `data-id`, and the
+  invalidated: a route whose edge is gone stays inert. From the two
+  adversarial reviews, each locked by a test or noted where it cannot be: (1)
+  the wide hit stroke (`.wire-hit`) is what makes a 1.3 px wire grabbable, and
+  in the verification view the wires are drawn ABOVE the boxes — it covered
+  the port hotspot its own stub ends in, and a press there became a segment
+  drag instead of R10's temporary wire: `wireStartAt` / `wireTargetAt` / the
+  hover cursor look through `belowWires` (harness-proved, no pure test). It is
+  `non-scaling-stroke` (9 px on screen at any zoom) and `.tb-preview
+  .wire-hit` takes no pointer events — an explicit `pointer-events` on a child
+  beats the group's `none`, the `.tb-name` trap again; (2) a junction dot is
+  drawn over its wire: `.junction { pointer-events: none }`, or a press on it
+  starts a lasso; (3) a DORMANT edge is drawn from the router's line, so a
+  gesture on a sibling froze that line and wrote it over the skeleton that was
+  waiting — `WireGeom.asleep`, and `dragWire` leaves such an edge out of
+  `routes` unless it is itself moved; (4) "a frozen automatic route must never
+  be invalid": three walls broke it — the select / concat chip of the wire's
+  OWN pin (with a bus label of three characters it ends 2 px from the stub
+  tip, inside `WALL_CLEAR`; the chip rect carries its node's id now), a TB
+  boundary flag (no obstacle of the router's, so a wire may bend right at it:
+  `WireRect.flag` exempts the edges that end there), and the TB anchors being
+  2 px off the grid (a bend at the pin reads as 2 px backwards:
+  `REVERSE_SLACK`); (5) the level branch of a fan is one straight line with a
+  trunk WITHOUT length — frozen at mid-span, the trunk appeared twice once the
+  pins stopped being level: `trunkThrough` puts it on the group-mate's
+  vertical that touches its row, and that zero-length segment is in `runOf`
+  (not pressable, `d = Infinity`) so it moves with the trunk; (6) the corner
+  test picked its two segments from the first edge only, so a junction was a
+  corner or not by edge order — the nearest vertical and horizontal are taken
+  over the whole group; (7) a drag of less than half a cell on an axis moves
+  nothing on it (an off-grid line was pulled onto the grid by a drag that went
+  nowhere, and committed); (8) a result the file form cannot say (a jog on a
+  41-segment skeleton, an offset over 100000) is NOT made — read back as
+  nothing, it deleted the stored route at the host (`fitsFile`); (9)
+  `LayoutStore.relayout` clears the routes and must ANNOUNCE it
+  (`annotEmitter`): the other surfaces draw from their own mirror and the
+  sidebar's Net section counts the routes; (10) a render under a wire drag
+  (`resetCanvas` -> `cancelWireDrag(false, true)`) drops the drag AND swallows
+  the release's click — the pointer is still captured, and the click cleared
+  the selection; (11) a `connections` edge is `e:conn:<from>-><to>`, not
+  positional — a route is stored by edge id, and removing one connection moved
+  its route onto the next; (12) in the `contextmenu` handler the wire check
+  comes FIRST: an interface / reference edge has no `data-id`, and the
   annotations branch takes anything without one for the background. Also: a
-  wire gesture pins an un-arranged view first (`pinViewIfUnseeded`, D21); a net
-  with a hand-placed edge is never redrawn as a comb; `route()` takes the
+  wire gesture pins an un-arranged view first (`pinViewIfUnseeded`, D21); a
+  net with a hand-placed edge is never redrawn as a comb; `route()` takes the
   hand-placed polylines as `fixed` occupancy so automatic wires keep off them;
-  Shift (the cone) and Ctrl (the toggle) presses are never drags; the candidate
-  is dropped on a `pointermove` with no button down (the release happened
-  outside the canvas, before the capture). Known and accepted: a TB rename
-  leaves the old edge ids' routes inert; a trunk shared by edges with no common
-  pin (two drivers, two sinks) can split when one block moves; two hand-placed
-  wires of different nets on one line are not prevented; `validEdgeIds`' mixed
-  fold combinations have no fixture (the regression view has one fold).
+  Shift (the cone) and Ctrl (the toggle) presses are never drags; the
+  candidate is dropped on a `pointermove` with no button down (the release
+  happened outside the canvas, before the capture). Known and accepted: a
+  trunk shared by edges with no common pin (two drivers, two sinks) can split
+  when one block moves; two hand-placed wires of different nets on one line
+  are not prevented; `validEdgeIds`' mixed fold combinations have no fixture
+  (the regression view has one fold).
 
 - **Simulation results on the diagram (docs/08 R25)**: the extension READS
   what `make regress` left under `<outputDir>/out` and never runs or waits
@@ -2988,10 +2989,51 @@ designs — do not reintroduce the name collision.
   the whole bench. (3) `asRelativePath` counts from the INNERMOST workspace
   folder and `quickuvm.configFile` is read from the FIRST; a stub that answers
   more simply than VS Code hides that. (4) Paths of configurations are
-  compared normalised, case-folded on Windows and macOS (`openDoc`). (5) Ids
-  that SHIFT (`sb:x#2` -> `sb:x`) are moved by replacing, all read before any
-  is written (`carryNodes`, `test:drawstate`), and the state goes to the file
-  with its own messages: `layout/snapshot` carries positions only.
+  compared normalised, case-folded on Windows and macOS (`openDoc`). (5) A
+  rename is a move (`renameInView`, below).
+- **`composedChild` moves a rule, it does not switch it off** (review, 30 Dec
+  2026): "another block may drive this reset" and "a composition runs in the
+  finest unit of its blocks" were written as reasons to say nothing in a
+  composed block. The second is false (both generators refuse clocked blocks
+  of different units, so a period of one unit hangs there too; only a
+  COMBINATIONAL block generates no clock), and the first is true only where a
+  `connections:` entry feeds the port, which nobody looked at: "Wire
+  connections" made the reset's agent passive and the DUT was never reset,
+  without a word. An exemption for a composed block needs the check that takes
+  its place on the TOP, where the blocks and the connections are both known
+  (`idleBlockResets`, `clocksWithoutHalf` with `blocks`; `src/refusals.ts`,
+  `src/quickuvm.ts`), and a gesture that writes several files asks it of the
+  result it is about to write (`planWireEdits`, `WirePlan.idleResets`). With
+  it: a problem is "new" when neither the index nor the name had it before (a
+  rename changes one, a removal the other); `portWidth` is unknown only for a
+  built-in type of SEVERAL bits (`widthDisputed`); a written width and a type
+  are compared by one rule (`typeWidthClash`, the generator's
+  `_take_type_width`), and since each can refuse the other, removing the type
+  must always stay possible; the names an enumeration's value may meet depend
+  on the layout (`enumTakenNames`: every class of a flat bench, but with a
+  package per agent only the classes the environment's and the tests' packages
+  NAME), so a list of "generated classes" is wrong in both directions: probe
+  it name by name, the legal ones included.
+- **A rename MOVES what the layout file keeps, and one function does it on
+  both sides** (`renameInView` / `renameView`, `src/webview/drawstate.ts`,
+  `test:drawstate`; the message `layout/renamed`): copied, the seat stayed
+  under the old id and the next `sbd` was drawn exactly on the renamed one,
+  for ever (a `tb:` view is never invalidated). A new key that is kept per
+  block goes into `renameInView`. A move has three consequences a copy hid:
+  the undo steps of the view name dead ids, on EVERY surface
+  (`layout/full.renamed`); the YAML's own undo gives the old id back and must
+  take the seat along (`renameTakenBack`); and another surface that drew the
+  new id first sends a place it FOUND, which must not win over the file's
+  (`layout/snapshot.found`). A deleted component keeps its seat on purpose,
+  for that same undo, so a newcomer whose seat somebody else has by now is
+  placed anew (`takenSeats`). (2) **`quick-uvm status` calls a file edited by
+  hand outside its sections "to change" as well**: before another element's
+  file is written because of it, a SHARED file must be about to change too
+  (`leftBehind`, `src/genstate.ts`); that is what makes the bench
+  inconsistent. (3) A cache key says when an answer is old, not when to ask:
+  every file added to `savedKey` that is no `*.quickuvm.yaml` of the workspace
+  must also be in `unwatchedFiles`, and a setting the answers depend on calls
+  `config.refresh()`, never only the parser.
 
 ## Current phase
 

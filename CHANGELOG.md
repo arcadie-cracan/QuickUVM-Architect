@@ -23,13 +23,17 @@
   pinned configuration that was renamed or deleted is said once and no longer hides the
   others.
 - The command "Ignore the selected ports" takes only the DUT's own ports.
-- The U / M badges watch the new folder after `quickuvm.outputDir` changes.
+- The U / M badges watch the new folder after `quickuvm.outputDir` changes, and ask
+  again after `quickuvm.quickUvm` or `quickuvm.python` does, also without a top module
+  or while the design does not compile.
 - The runs of a regression with names of their own (`regress.runs`) are shown by those
   names.
 - The M badge appears sooner after a save, and unsaved edits no longer start the
   generator, also when quick-uvm refuses the saved file or the edit is in a composed
   block. A save followed at once by typing is no longer missed: the badges and the
   inferred components stayed one save behind.
+- A VIP generated again outside the window, or a composed block with another file name
+  changed there, brings the M badge to the bench that uses it.
 - A coverpoint that needs bins says so, and a bin outside its field's range is refused
   when it is typed.
 - Sequences and virtual sequences can no longer take a name that a UVM sequence, or the
@@ -58,26 +62,43 @@
   configuration knows.
 - A composed block that has no agent yet is reported on its own box and its own entry,
   with the file to open.
-- A port with a built-in `type:` (`byte`, `int`, `logic [7:0]`) and no written width is
-  no longer taken for one bit: no false width warning. Setting such a type writes the port's width with it, and a width of 1 is kept
-  there: quick-uvm releases do not agree on what an unwritten width means.
-- A value of an enumeration can no longer be named like a class of the generated
-  package.
+- A port with a built-in `type:` of several bits (`byte`, `int`, `logic [7:0]`) and no
+  written width is no longer taken for one bit: no false width warning, and a width of 1
+  is kept there, because quick-uvm releases do not agree on what an unwritten width
+  means. `logic`, `bit` and `reg` are one bit in all of them.
+- Setting a built-in type on a port writes the width it needs. Where the port has
+  another width already, the type's is written if the design's port has it (or if the
+  width came from the old type), else the edit is refused and says why; a width that the
+  port's type contradicts is refused too. Written by hand, such a pair is a warning:
+  quick-uvm 1.12.0 loses bits, later releases refuse it.
+- A value of an enumeration can no longer be given the name of a class it would meet in
+  the generated bench: the agent's own classes and, in a flat bench, those of the other
+  agents, the environment, the scoreboards, the tests and the virtual sequences; with a
+  package per agent, those the environment and the tests use. (Written by hand, it is
+  not reported.)
 - "Add VIP agent" refuses a VIP that waits for the reset at the other level (active low
   against active high), and names both levels.
 - New errors, in Problems, on the diagram and at the edit that would cause them, for
   benches that generate and cannot run: the DUT's reset left to a passive agent, or
   listed among an agent's outputs; an active-low reset that its agent holds at 0
   (`randomize: false`); an agent's port that is also the DUT's clock port; a clock with
-  a period of one time unit, which hangs the simulation.
+  a period of one time unit, which hangs the simulation, in a composed block too. A
+  clock that has such a period can still be renamed, and another added next to it.
+- "Wire connections" and "Connect" warn when they leave a block's DUT without a reset:
+  the agent that has the reset becomes passive and no connection feeds the port. The
+  confirmation and the message name the block, the port and what to do, and the
+  composition's top shows it as an error until it is repaired.
 - A reset domain can no longer be moved onto a clock the DUT drives.
 - "Generate This Item" and "Regenerate This Item" save the bench first and then ask
-  which files the element has. When files of other elements are not there yet, the whole
-  testbench is generated and the message says so: the shared files named components that
-  nobody had written.
-- After a rename, a block keeps its flips and its collapsed state in the layout file
-  too, and of two scoreboards with one name the second no longer takes those of the
-  first.
+  which files the element has. When files of other elements are not there yet, or have
+  to change together with a shared file, the whole testbench is generated and the
+  message says so: the shared files named components nobody had written, or connected a
+  port that the other agent's interface did not have yet.
+- A renamed block takes its position, flips, collapsed state, frame and hand-placed
+  wires with it, and leaves nothing under its old name: the next scoreboard called `sbd`
+  was drawn exactly on top of the renamed one. Undoing the rename in the YAML gives them
+  back. A component added again under a deleted one's name is no longer drawn over the
+  one that took its place.
 - Most of the shapes above that quick-uvm refuses are also an error in Problems and on
   the diagram when they are written by hand. The names of sequences, `top_name`, the
   regression's simulator and its runs are checked when they are edited in the panel;
