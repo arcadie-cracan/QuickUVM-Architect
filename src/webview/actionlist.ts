@@ -11,6 +11,7 @@
 import type { ActionKind } from "../protocol";
 import { rtlActionTarget } from "../inspector";
 import {
+  compositionBlockers,
   compositionForbids,
   scoreboardNodeIds,
   vipForbids,
@@ -617,6 +618,12 @@ function rtlActions(i: ActionInput): { rows: ActionRow[]; primary: string | null
   const roles: Record<string, string | undefined> = matches ? (state.overlay?.roles ?? {}) : {};
   const waived = own.length > 0 && own.every((p) => roles[p.port] === "ignored");
   const noProbe = compositionForbids(state.config, "probe");
+  // what the host refuses first on this bench (`compositionRefusal`), said before the
+  // click. Not on another module: there the host offers a configuration of its own
+  const uncomposable =
+    matches && state.config && !(Array.isArray(state.config.subenvs) && state.config.subenvs.length)
+      ? compositionBlockers(state.config)
+      : [];
   const isTop = Boolean(state.viewId && state.model?.tops.includes(state.viewId));
 
   const row = (
@@ -649,7 +656,10 @@ function rtlActions(i: ActionInput): { rows: ActionRow[]; primary: string | null
     row(
       "createSubenv",
       `Create subenv${blocks.length ? ` (${blocks.length})` : ""}`,
-      blocks.length === 0 && "select one or more blocks in a schematic",
+      blocks.length === 0
+        ? "select one or more blocks in a schematic"
+        : uncomposable.length > 0 &&
+            `remove first what a composition's top cannot have: ${uncomposable.join("; ")}`,
       true,
       { nodes: blocks.map((n) => n.id) }
     ),

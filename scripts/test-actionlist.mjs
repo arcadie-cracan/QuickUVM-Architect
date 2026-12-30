@@ -380,6 +380,24 @@ test("a cross-block scoreboard is deleted and renamed like the others, by its ow
   assert.equal(renamedIds(cfg, "agent:cmd", "agent", "y").length, 3);
 });
 
+test("Create subenv says what the bench has that a composition's top cannot have", () => {
+  const [block] = buildSchematicScene(model, SOC, new Set(), new Map()).nodes.filter((n) => n.kind === "instance");
+  const at = (config, ov = overlay("soc_top")) => {
+    const l = actionList(rtl({ select: [block.id], ov, config }));
+    return [find(l, "createSubenv").blocked, l.primary];
+  };
+  const covered = { dut: { name: "soc_top" }, agents: [{ name: "cmd" }], analysis: { coverage: ["cmd"] } };
+  const [why, primary] = at(covered);
+  assert.match(why, /^remove first what a composition's top cannot have: coverage on cmd/);
+  assert.notEqual(primary, "createSubenv");
+  assert.deepEqual(at({ dut: { name: "soc_top" }, agents: [{ name: "cmd" }] }), [null, "createSubenv"], "nothing written that is in the way");
+  // another module's configuration is not the one the blocks go into
+  assert.equal(at(covered, overlay("other"))[0], null);
+  // already a composition: the host does not refuse there
+  assert.equal(at({ ...covered, subenvs: [{ name: "u", config: "u.quickuvm.yaml" }] })[0], null);
+  assert.equal(at({ agents: [null], analysis: { scoreboards: [null, 5], coverage: 5 } })[0]?.length !== 0, true, "a half-typed file does not throw");
+});
+
 test("every row that cannot be pressed has a reason, in every state; nothing is listed twice", () => {
   const states = [
     rtl({ mode: "symbol" }), rtl({}), rtl({ viewId: undefined }), rtl({ viewId: "gone", mode: "symbol" }),

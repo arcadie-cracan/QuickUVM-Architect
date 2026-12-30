@@ -1244,7 +1244,10 @@ confirmation) adds its messages here as well, at implementation time.
    composition, where the panel's button is disabled. A cross-block scoreboard
    (`xsb:`) is edited, renamed and deleted like the others (Dec 2026): the
    entry is found by its ordinal (`scoreboardOfNode`), and `deleteComponent`
-   carries the box's `id` for the host to do the same.
+   carries the box's `id` for the host to do the same. "Create subenv" gives
+   the reason in the Actions row when the bench has something a composition's
+   top cannot have; what quick-uvm only INFERS is in no file and refuses
+   nothing, so the gesture says that it goes, in its list and after it.
    **The rules follow the installed generator** (Nov 2026). The minimum
    supported quick-uvm is **1.10.0** (D38, 29 Dec 2026; it was 1.9.0 from 23 Dec 2026, D34, 1.8.0 from 22 Dec
    2026, D33, 1.7.0 from the same day, D32, 1.6.0 from 20 Dec 2026, D31, 1.5.0 from 2 Dec 2026, D30, and
