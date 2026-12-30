@@ -64,8 +64,8 @@ export async function start({ ws, folders, settings = {}, answer = {}, asset = (
     workspace: over({
       workspaceFolders: wf, get textDocuments() { return Object.values(G.docs); },
       onDidChangeTextDocument: G.changedDoc.event, onDidSaveTextDocument: G.savedDoc.event, onDidChangeConfiguration: G.changedCfg.event, onDidCloseTextDocument: () => ({ dispose() {} }),
-      // VS Code: with several folders the folder's NAME is put in front unless told not to
-      asRelativePath: (u, inc) => { const p = path.resolve(u.fsPath ?? u); const f = wf.find((x) => inside(p, x.uri.fsPath)); if (!f) return p.replace(/\\\\/g, "/"); const r = path.relative(f.uri.fsPath, p).replace(/\\\\/g, "/"); return (inc ?? wf.length > 1) ? f.name + "/" + r : r; },
+      // VS Code: relative to the INNERMOST folder that holds the file; with several folders its NAME is put in front unless told not to
+      asRelativePath: (u, inc) => { const p = path.resolve(u.fsPath ?? u); const f = wf.filter((x) => inside(p, x.uri.fsPath)).sort((a, b) => b.uri.fsPath.length - a.uri.fsPath.length)[0]; if (!f) return p.replace(/\\\\/g, "/"); const r = path.relative(f.uri.fsPath, p).replace(/\\\\/g, "/"); return (inc ?? wf.length > 1) ? f.name + "/" + r : r; },
       getConfiguration: () => ({ get: (k, d) => (k in G.settings ? G.settings[k] : d), inspect: () => undefined, update: async (k, v) => { G.settings[k] = v; G.changedCfg.fire({ affectsConfiguration: (s) => s === "quickuvm" || s === "quickuvm." + k }); } }),
       findFiles: async (p) => { const pat = String(p.pattern ?? p); const roots = p.base ? [(p.base.uri ?? p.base).fsPath] : wf.map((f) => f.uri.fsPath); const ext = pat.includes("quickuvm.yaml") ? ".quickuvm.yaml" : ".sv"; const out = String(G.settings.outputDir ?? "tb"); return roots.flatMap(walk).filter((f) => f.endsWith(ext) && !(ext === ".sv" && inside(f, path.resolve(roots[0], out)))).map(file); },
       openTextDocument: async (u) => docOf(u),

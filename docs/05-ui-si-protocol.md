@@ -539,7 +539,12 @@ confirmation) adds its messages here as well, at implementation time.
   it is inferred and asks nothing. The data is requested on demand
   (`card/request` → `card/full`, one per dwell) and cached until the YAML or the
   generation state changes; the host answers from the config text and the
-  CACHED manifest — the generator is never run for a card. The card leaves with
+  CACHED manifest — the generator is never run for a card. (The manifest is asked
+  for when the files on the disk have changed — the configuration's, a composed
+  block's, a VIP manifest's — whether or not the document is being edited, and for
+  every "Generate This Item": that saves the bench, asks which files the element
+  has NOW, and generates the whole bench when files of other elements are not there
+  either.) The card leaves with
   the pointer (onto the card itself it stays, for its buttons), on a press, on a
   wheel and on every render (it is anchored to a box that is redrawn).
 - **Action palette** (docs/08 R17, Oct 2026): Ctrl+Space / Ctrl+/ (or the
@@ -1311,7 +1316,7 @@ JSON, versioned (`v: 1`), typed in TypeScript in a single shared file
 | type | payload | meaning |
 |---|---|---|
 | `model/full` | `{model}` | the full model (first load / re-compilation) |
-| `model/stale` | `{errors: n}` | no model came out: keep the last one, show the banner. When no error has a place in a source (a top module that does not exist), Problems is empty and the host says the parser's own reason in a message, once; when Python itself does not start, only that is said and nothing is sent |
+| `model/stale` | `{errors: n, reason?}` | no model came out: keep the last one, show the banner. When no error has a place in a source (a top module that does not exist), Problems is empty: `reason` is the parser's own, the banner shows it, and the host says it in a message, once until a design is read again; when Python itself does not start, only that is said and nothing is sent |
 | `layout/full` | `{sidecar}` | the sidecar's content (doc. 04): `{schema_version, views: {<viewId>: {nodes: {<nodeId>: {x?, y?, collapsed?, flipH?, flipV?}}}}, orphans[]}` — sent at `ready` and on the changes not initiated by the webview (an external edit of the file, graceful invalidation, cleaning the orphans); its own gestures get no echo, the webview has already applied them locally. The webview applies the positions as overrides over the computed layout |
 | `overlay/config` | `{dut, configPath, agents[], roles{}, coverage, orphans[]}` | the state derived from the YAML: who the DUT is, the agents' colours, the pins' roles, the coverage |
 | `view/show` | `{viewId, mode?}` | navigate to the requested view (from the tree view / the editor); `mode` is optional (`symbol` \| `schematic`) — absent: the webview keeps the current mode (the symbol by default); `schematic` on a LEAF — a module that instantiates nothing, so the model has no view of it — draws the module from the inside: its ports as boundary flags around an empty interior, the header saying "ports only" (it does not fall back to the symbol — the module from OUTSIDE, which the tree shows only on its "top module" root; an explicit "Open symbol" on a selected block, or the "Open Symbol View" command, still shows any instance's) |

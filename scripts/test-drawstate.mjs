@@ -26,7 +26,7 @@ const load = async (entry, name) => {
   });
   return import(pathToFileURL(outfile));
 };
-const { drawMessage, readDraw, sameDraw, undoableOnSymbol, writeDraw } = await load(
+const { carryNodes, drawMessage, readDraw, sameDraw, undoableOnSymbol, writeDraw } = await load(
   "src/webview/drawstate.ts",
   "drawstate"
 );
@@ -122,6 +122,33 @@ test("the two meanings of `collapsed`: true on a TB block, false on a generate g
   writeDraw(view, { kind: "collapse", id: "a", on: false }, suggestion);
   writeDraw(view, { kind: "fold", id: "g", expanded: false }, suggestion);
   assert.deepEqual(view.nodes, { a: {}, g: {} }, "both defaults are an absent key");
+});
+
+test("a rename carries what each block had, and merges it with nothing", () => {
+  // two scoreboards named x: the first gets another name, and `sb:x#2` becomes `sb:x`
+  const first = { x: 8, y: 16, flipH: true, collapsed: true, color: "red" };
+  const pairs = [["sb:x", "sb:y"], ["sb:x#2", "sb:x"]];
+  const run = (nodes, to = nodes) => carryNodes(nodes, to, pairs);
+  for (const order of [pairs, [...pairs].reverse()]) {
+    const c = carryNodes({ "sb:x": first, "sb:x#2": { x: 80, y: 160 } }, { "sb:x": first, "sb:x#2": { x: 80, y: 160 } }, order);
+    assert.deepEqual(c.nodes["sb:y"], { x: 8, y: 16, flipH: true, collapsed: true });
+    assert.deepEqual(c.nodes["sb:x"], { x: 80, y: 160, color: "red" }, "the colours are renameIds', which moves this one");
+    assert.deepEqual(c.seats, { "sb:y": { x: 8, y: 16 }, "sb:x": { x: 80, y: 160 } });
+  }
+  // the FILE says the same after the messages: the first's state was left under `sb:x`
+  const nodes = { "sb:x": { ...first }, "sb:x#2": { x: 80, y: 160, flipV: true } };
+  const file = host.parseSidecar(host.serializeSidecar({ schema_version: 1, views: { v: { nodes } }, orphans: [] }));
+  const c = run(nodes);
+  host.setPositions(file, "v", c.seats);
+  for (const d of c.draws) {
+    atHost(file, drawMessage("v", d));
+  }
+  const { color, ...kept } = file.views.v.nodes["sb:x"];
+  assert.deepEqual(kept, { x: 80, y: 160, flipV: true });
+  assert.deepEqual(file.views.v.nodes["sb:y"], { x: 8, y: 16, flipH: true, collapsed: true });
+  // a block with nothing of its own takes nothing from the one it replaces
+  assert.deepEqual(run({ "sb:x": { flipH: true } }).nodes["sb:x"], {});
+  assert.deepEqual(run({}), { nodes: {}, seats: {}, draws: [] });
 });
 
 test("the symbol takes back the hidden pins only: the rest of the history is the schematic's", () => {

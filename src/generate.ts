@@ -6,12 +6,22 @@
 import { spawn } from "child_process";
 import * as path from "path";
 import * as vscode from "vscode";
+import { benchFiles, openDoc } from "./benchfiles";
 import { ConfigService } from "./config";
 import { cannotStartPython, offerInstall } from "./install";
 import { GenerateStatus } from "./protocol";
 import { MIN_GENERATOR, generatorBelowMinimum, generatorVersion } from "./quickuvm";
 import { NO_PYTHON } from "./requirements";
-import { parseQuvm } from "./yamlops";
+
+/** what a generation of one element would write (`GenStateService.plan`) */
+export interface ItemPlan {
+  /** its files and the ones every element shares; null = quick-uvm lists none for it */
+  files: string[] | null;
+  /** files the bench names that are not there and that this run would not write */
+  others: string[];
+  /** quick-uvm did not answer: its own words */
+  failure?: { code: number; enoent: boolean; err: string };
+}
 
 export class Generator {
   /** the result of the last run, for the status chip in the diagram
@@ -30,7 +40,9 @@ export class Generator {
     private readonly reprobe?: () => Promise<void>,
     /** hears which elements ("all" = the bench) were just generated. Called HERE,
      *  after every successful run: left to the callers, the Generate button did not */
-    private readonly generated?: (nodeIds: readonly string[] | "all") => Promise<void>
+    private readonly generated?: (nodeIds: readonly string[] | "all") => Promise<void>,
+    /** the files of one element, asked of quick-uvm for the configuration as SAVED now */
+    private readonly plan?: (nodeId: string) => Promise<ItemPlan>
   ) {}
 
   /**
@@ -124,8 +136,10 @@ export class Generator {
     this.statusEmitter.fire(this.status);
   }
 
-  /** @returns true when quick-uvm ran and succeeded. */
-  async generate(): Promise<boolean> {
+  /** @param item the element the user asked for, when the whole bench is written
+   *  because of it (`generateItem`)
+   *  @returns true when quick-uvm ran and succeeded. */
+  async generate(item?: string): Promise<boolean> {
     const uri = this.config.configUri;
     if (!uri) {
       void vscode.window.showWarningMessage(
@@ -193,14 +207,22 @@ export class Generator {
       this.log.appendLine(r.err.trimEnd());
     }
     const detail = this.publishDiagnostics(uri, r.code, r.err);
+    if (r.code === 0) {
+      await this.generated?.("all"); // before the status, whose listeners ask again
+    }
     this.setStatus(r.code === 0, r.code, detail);
 
     if (r.code === 0) {
-      await this.generated?.("all");
       // not awaited: a notification that hides by itself never answers
       void vscode.window
         .showInformationMessage(
-          vscode.l10n.t("QuickUVM Architect: testbench generated in {0}.", abs),
+          item === undefined
+            ? vscode.l10n.t("QuickUVM Architect: testbench generated in {0}.", abs)
+            : vscode.l10n.t(
+                "QuickUVM Architect: the whole testbench was generated in {0}, because the files of {1} need others that were not there yet.",
+                abs,
+                item
+              ),
           vscode.l10n.t("Show Files")
         )
         .then((pick) =>
@@ -220,13 +242,19 @@ export class Generator {
     return r.code === 0;
   }
 
-  /** docs/07 line 2 — regenerate just the given output files (one element's files
-   *  + the aggregate co-regen set), via `generate --only`. Reuses the same
-   *  diagnostics + status as a full generate (so the gen-state badges refresh),
-   *  with a lighter prompt. `label` names the element in the confirmation toast. */
-  async generateItem(nodeId: string, label: string, files: string[]): Promise<boolean> {
+  /**
+   * docs/07 line 2 — regenerate one element's files + the aggregate co-regen set, via
+   * `generate --only`. Reuses the same diagnostics + status as a full generate (so
+   * the gen-state badges refresh), with a lighter prompt. `label` names the element.
+   *
+   * The bench is saved FIRST and the list of files asked for after: made before the
+   * save, it was the list of the old configuration, and the shared files then named
+   * an agent whose own files nobody wrote — under a message of success. A bench that
+   * lacks files of OTHER elements is generated whole for the same reason.
+   */
+  async generateItem(nodeId: string, label: string): Promise<boolean> {
     const uri = this.config.configUri;
-    if (!uri || files.length === 0) {
+    if (!uri) {
       return false;
     }
     if (await this.refuseOldGenerator()) {
@@ -237,6 +265,27 @@ export class Generator {
     }
     const root = vscode.workspace.workspaceFolders?.[0];
     const cfg = vscode.workspace.getConfiguration("quickuvm", root?.uri);
+    forgetCommands();
+    const { files, others, failure } = (await this.plan?.(nodeId)) ?? { files: null, others: [] };
+    if (failure) {
+      if (!this.notInstalled(failure, cfg)) {
+        this.itemFailed(uri, failure);
+      }
+      return false;
+    }
+    if (!files) {
+      void vscode.window.showWarningMessage(
+        vscode.l10n.t(
+          "QuickUVM Architect: quick-uvm lists no files of its own for {0} — run Generate Testbench.",
+          label
+        )
+      );
+      return false;
+    }
+    if (others.length) {
+      this.log.appendLine(`[generate-item] ${label}: not there yet, so the whole bench: ${others.join(", ")}`);
+      return this.generate(label);
+    }
     const outDir = cfg.get<string>("outputDir", "tb");
     const cwd = root?.uri.fsPath ?? path.dirname(uri.fsPath);
     const args = [
@@ -248,7 +297,6 @@ export class Generator {
       ...files.flatMap((f) => ["--only", f]),
     ];
     this.log.appendLine(`[generate-item] ${label}: ${files.length} file(s)`);
-    forgetCommands();
     const r = await invokeQuickUvm(args, cwd, cfg);
     if (this.notInstalled(r, cfg)) {
       return false;
@@ -259,23 +307,28 @@ export class Generator {
     if (r.err.trim()) {
       this.log.appendLine(r.err.trimEnd());
     }
-    const detail = this.publishDiagnostics(uri, r.code, r.err);
-    this.setStatus(r.code === 0, r.code, detail);
-    if (r.code === 0) {
-      await this.generated?.([nodeId]);
-      void vscode.window.showInformationMessage(
-        vscode.l10n.t("QuickUVM Architect: generated {0}.", label)
-      );
-    } else {
-      void vscode.window.showErrorMessage(
-        vscode.l10n.t(
-          "QuickUVM Architect: quick-uvm failed (code {0}) — see the Problems panel.",
-          r.code
-        )
-      );
-      this.log.show(true);
+    if (r.code !== 0) {
+      this.itemFailed(uri, r);
+      return false;
     }
-    return r.code === 0;
+    this.publishDiagnostics(uri, 0, "");
+    this.setStatus(true, 0, "");
+    await this.generated?.([nodeId]);
+    void vscode.window.showInformationMessage(
+      vscode.l10n.t("QuickUVM Architect: generated {0}.", label)
+    );
+    return true;
+  }
+
+  private itemFailed(uri: vscode.Uri, r: { code: number; err: string }): void {
+    this.setStatus(false, r.code, this.publishDiagnostics(uri, r.code, r.err));
+    void vscode.window.showErrorMessage(
+      vscode.l10n.t(
+        "QuickUVM Architect: quick-uvm failed (code {0}) — see the Problems panel.",
+        r.code
+      )
+    );
+    this.log.show(true);
   }
 
   /** The validation/CLI errors, as a diagnostic on the configuration file;
@@ -307,40 +360,6 @@ export class Generator {
     this.diagnostics.set(uri, [d]);
     return short;
   }
-}
-
-function openDoc(uri: vscode.Uri): vscode.TextDocument | undefined {
-  return vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString());
-}
-
-/** a configuration and the blocks it composes, nested ones included: as the editors
- *  show them, else as on the disk. A file that is not there is left to quick-uvm. */
-async function benchFiles(top: vscode.Uri): Promise<vscode.Uri[]> {
-  const files = [top];
-  const seen = new Set([top.toString()]);
-  for (const uri of files) {
-    let text: string;
-    try {
-      text =
-        openDoc(uri)?.getText() ??
-        Buffer.from(await vscode.workspace.fs.readFile(uri)).toString("utf8");
-    } catch {
-      continue;
-    }
-    const subs: unknown = parseQuvm(text).subenvs;
-    for (const s of Array.isArray(subs) ? subs : []) {
-      const block = (s as { config?: unknown } | null)?.config;
-      if (typeof block !== "string" || !block) {
-        continue;
-      }
-      const child = vscode.Uri.file(path.resolve(path.dirname(uri.fsPath), block));
-      if (!seen.has(child.toString())) {
-        seen.add(child.toString());
-        files.push(child);
-      }
-    }
-  }
-  return files;
 }
 
 function run(

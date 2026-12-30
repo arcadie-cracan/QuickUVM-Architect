@@ -136,6 +136,7 @@ import {
   type PinLink,
 } from "./arrange";
 import {
+  carryNodes,
   drawMessage,
   readDraw,
   sameDraw,
@@ -671,7 +672,7 @@ window.addEventListener("message", (e: MessageEvent) => {
       break;
     case "model/stale":
       showBanner(
-        `View out of date (${m.errors} ${m.errors === 1 ? "error" : "errors"}) — ` +
+        `View out of date (${m.reason || `${m.errors} ${m.errors === 1 ? "error" : "errors"}`}) — ` +
           "showing the last valid model."
       );
       break;
@@ -3858,6 +3859,18 @@ function commitRename(
   });
 }
 
+/** the seat AND the view state (flips, docs/08 R18's collapse) of renamed blocks, in
+ *  the mirror and in the file (the state was in the mirror only) */
+function carrySeats(from: string, to: string, pairs: readonly (readonly [string, string])[]): void {
+  const view = (sidecar.views[to] ??= {});
+  const c = carryNodes(sidecar.views[from]?.nodes ?? {}, view.nodes ?? {}, pairs);
+  Object.assign((view.nodes ??= {}), c.nodes);
+  if (Object.keys(c.seats).length) {
+    post({ v: 1, type: "layout/snapshot", viewId: to, nodes: c.seats });
+  }
+  storeDraw(to, c.draws);
+}
+
 /**
  * The render that shows the renamed id finishes the rename: the sidecar
  * positions follow the new ids — without a seed the renamed box would land
@@ -3878,22 +3891,7 @@ function applyPendingRename(scene: TbScene): void {
     return;
   }
   pendingRename = undefined;
-  const nodes = sidecar.views[pr.key]?.nodes ?? {};
-  const moved: Record<string, { x: number; y: number }> = {};
-  for (const [oldId, newId] of pr.pairs) {
-    const o = nodes[oldId];
-    // the seat AND the view state (flips, docs/08 R18's collapse) travel; only
-    // the seat is a snapshot entry
-    if (o && (o.x !== undefined || o.collapsed || o.flipH || o.flipV || o.color)) {
-      Object.assign(sidecarNode(pr.key, newId), o);
-      if (o.x !== undefined && o.y !== undefined) {
-        moved[newId] = { x: o.x, y: o.y };
-      }
-    }
-  }
-  if (Object.keys(moved).length) {
-    post({ v: 1, type: "layout/snapshot", viewId: pr.key, nodes: moved });
-  }
+  carrySeats(pr.key, pr.key, pr.pairs);
   // docs/08 R21 — the frame memberships and the colours follow the new ids
   const carried = renameIds(viewAnnots(pr.key), pr.pairs);
   if (!sameAnnotations(viewAnnots(pr.key), carried)) {
@@ -3913,19 +3911,8 @@ function applyPendingRename(scene: TbScene): void {
       storeAnnots(pr.level.from, emptyAnnotations());
     }
     posHistory.delete(pr.level.from);
-    const oldLevel = sidecar.views[pr.level.from];
-    if (oldLevel?.nodes) {
-      const all: Record<string, { x: number; y: number }> = {};
-      for (const [id, o] of Object.entries(oldLevel.nodes)) {
-        Object.assign(sidecarNode(pr.level.to, id), o);
-        if (o.x !== undefined && o.y !== undefined) {
-          all[id] = { x: o.x, y: o.y };
-        }
-      }
-      if (Object.keys(all).length) {
-        post({ v: 1, type: "layout/snapshot", viewId: pr.level.to, nodes: all });
-      }
-    }
+    const inside = Object.keys(sidecar.views[pr.level.from]?.nodes ?? {});
+    carrySeats(pr.level.from, pr.level.to, inside.map((id) => [id, id]));
   }
   state.selection = new Set([pr.select]);
   postSelection(); // the host's copy of the selection follows (palette commands read it)

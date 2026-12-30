@@ -432,7 +432,7 @@ export interface GenerateStatus {
 
 export type HostMessage =
   | { v: 1; type: "model/full"; model: ProjectModel }
-  | { v: 1; type: "model/stale"; errors: number }
+  | { v: 1; type: "model/stale"; errors: number; reason?: string }
   | { v: 1; type: "layout/full"; sidecar: SidecarData }
   | {
       v: 1;

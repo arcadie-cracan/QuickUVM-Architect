@@ -20,8 +20,10 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import * as vscode from "vscode";
+import { savedKey } from "./benchfiles";
 import { forgetCommands, invokeQuickUvm } from "./generate";
 import { MIN_GENERATOR, parseGeneratorVersion } from "./quickuvm";
+import { NO_PYTHON, missingTool } from "./requirements";
 import { crashed, parseResolved, refusalReason, type LiveResolve, type ResolvedConfig } from "./resolved";
 
 /** a gesture waits for this answer: a Python that hangs must not hang it */
@@ -36,6 +38,9 @@ export class ResolveService implements vscode.Disposable {
    *  cache would pair one bench's ghosts with another's diagram — the very thing
    *  travelling with `config/full` is meant to prevent. */
   private readonly cache = new Map<string, ResolvedConfig | null>();
+  /** per uri, what the last question was about: the files on the disk (`savedKey`)
+   *  and the generator asked. Answered, or on its way */
+  private readonly of = new Map<string, string>();
   private readonly emitter = new vscode.EventEmitter<vscode.Uri>();
   /** fires with the config whose resolve just changed */
   readonly onDidChange = this.emitter.event;
@@ -136,6 +141,12 @@ export class ResolveService implements vscode.Disposable {
     return this.cache.get(uri.toString()) ?? null;
   }
 
+  /** The next refresh asks again: the user has just run quick-uvm, and it may not be
+   *  the one that answered last. */
+  forget(): void {
+    this.of.clear();
+  }
+
   async refresh(configUri: vscode.Uri | undefined, active = true): Promise<void> {
     if (active) {
       this.active = configUri?.toString();
@@ -144,17 +155,16 @@ export class ResolveService implements vscode.Disposable {
       return;
     }
     const key = configUri.toString();
-    // `resolve` reads the file on DISK. While the document is dirty the disk is
-    // what it was at the last save, so a cached answer is still its answer — and
-    // ConfigService refreshes on every 200 ms-debounced keystroke, which would
-    // otherwise spawn a ~0.8 s Python process per burst only to repeat it. Never
-    // skipped: the first answer (nothing cached yet) and a clean document.
-    const open = vscode.workspace.textDocuments.find(
-      (d) => d.uri.toString() === key
-    );
-    if (open?.isDirty && this.cache.has(key)) {
+    // `resolve` reads the files on the DISK: as long as they are the same, so is the
+    // answer — and ConfigService refreshes on every 200 ms-debounced keystroke, which
+    // would otherwise spawn a ~0.8 s Python process per burst only to repeat it. The
+    // files are compared, not the document's dirty flag: a save typed over before its
+    // debounce looked like an edit, and the ghosts stayed those of the save before.
+    const about = `${this.generatorNow ?? ""}\n${await savedKey(configUri)}`;
+    if (this.of.get(key) === about) {
       return;
     }
+    this.of.set(key, about);
     const mine = (this.seq.get(key) ?? 0) + 1;
     this.seq.set(key, mine);
 
@@ -165,6 +175,9 @@ export class ResolveService implements vscode.Disposable {
     const r = await invokeQuickUvm(["resolve", "-c", configUri.fsPath], cwd, cfg);
     if (this.seq.get(key) !== mine) {
       return; // a newer refresh for this config started while we waited — it wins
+    }
+    if (r.enoent || r.code === NO_PYTHON || missingTool(r.err)) {
+      this.of.delete(key); // quick-uvm did not run: nothing was said about these files
     }
     if (r.code !== 0) {
       // an invalid config, or a quick-uvm without `resolve`. Either way: no ghosts,

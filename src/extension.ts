@@ -80,7 +80,17 @@ export function activate(context: vscode.ExtensionContext): void {
     log,
     generateDiags,
     () => resolve.probeGenerator(),
-    (ids) => genState.generated(ids)
+    async (ids) => {
+      await genState.generated(ids);
+      if (ids === "all") {
+        genState.forget();
+        resolve.forget();
+      }
+    },
+    async (id) => {
+      await genState.refresh(config.configUri, readableConfig(config.current), true);
+      return genState.plan(id);
+    }
   );
   const layout = new LayoutStore(log);
   // docs/07 line 1 — the "not generated" star on the verification tree, driven by
@@ -1030,8 +1040,12 @@ export function activate(context: vscode.ExtensionContext): void {
     return resolveLoc(entries, line0 + 1); // the model counts lines from 1
   };
 
+  // the reason last shown, so that every save does not show it again; a design that
+  // was read in between makes the next one news
+  let failure = "";
   backend.onModel((m) => {
     model = m;
+    failure = "";
     rebuildLocIndex(m);
     tree.setModel(m);
     config.setModel(m);
@@ -1069,9 +1083,8 @@ export function activate(context: vscode.ExtensionContext): void {
       void resolve.probeGenerator();
     })
   );
-  let failure = ""; // the last one shown, so that every save does not show it again
   backend.onStale(({ errors, reason }) => {
-    DiagramPanel.current?.postStale(errors);
+    DiagramPanel.current?.postStale(errors, reason);
     if (reason) {
       // no error has a place in a source: Problems is empty, and the reason is here
       if (reason !== failure) {
@@ -1410,25 +1423,7 @@ export function activate(context: vscode.ExtensionContext): void {
         if (!node?.id) {
           return;
         }
-        const nodeId = node.id.replace(/^v:/, "");
-        // The manifest may not be cached yet (never refreshed, or stale) — load it
-        // on demand and retry before giving up.
-        let files = genState.scopedFiles(nodeId);
-        if (!files) {
-          await genState.refresh(config.configUri, readableConfig(config.current));
-          void resolve.refresh(config.configUri);
-          files = genState.scopedFiles(nodeId);
-        }
-        if (!files) {
-          void vscode.window.showWarningMessage(
-            vscode.l10n.t(
-              "QuickUVM Architect: could not resolve the files for this element — see the QuickUVM Architect output channel (needs quick-uvm >= 1.1.0)."
-            )
-          );
-          log.show(true);
-          return;
-        }
-        await generator.generateItem(nodeId, node.label ?? "item", files);
+        await generator.generateItem(node.id.replace(/^v:/, ""), node.label ?? "item");
       }
     ),
 
@@ -1445,7 +1440,7 @@ export function activate(context: vscode.ExtensionContext): void {
         const find = () => genState.configurationFile(nodeId);
         let at = find();
         if (!at) {
-          await genState.refresh(config.configUri, readableConfig(config.current));
+          await genState.refresh(config.configUri, readableConfig(config.current), true);
           at = find();
         }
         if (!at?.exists) {
@@ -1466,7 +1461,8 @@ export function activate(context: vscode.ExtensionContext): void {
         if (!at) {
           void vscode.window.showWarningMessage(
             vscode.l10n.t(
-              "QuickUVM Architect: could not resolve the files for this element — see the QuickUVM Architect output channel (needs quick-uvm >= 1.1.0)."
+              "QuickUVM Architect: quick-uvm lists no files of its own for {0} — run Generate Testbench.",
+              node.label ?? "item"
             )
           );
           return;
@@ -1515,10 +1511,10 @@ export function activate(context: vscode.ExtensionContext): void {
         const label = node.label ?? "item";
         // load the manifest on demand if it is not cached yet (as generateItem)
         if (!genState.primaryFilePath(nodeId)) {
-          await genState.refresh(config.configUri, readableConfig(config.current));
+          await genState.refresh(config.configUri, readableConfig(config.current), true);
           void resolve.refresh(config.configUri);
         }
-        const primary = genState.primaryFilePath(nodeId);
+        let primary = genState.primaryFilePath(nodeId);
         if (!primary) {
           void vscode.window.showWarningMessage(
             vscode.l10n.t(
@@ -1537,13 +1533,10 @@ export function activate(context: vscode.ExtensionContext): void {
             { modal: true },
             vscode.l10n.t("Generate")
           );
-          if (!go) {
+          if (!go || !(await generator.generateItem(nodeId, label))) {
             return;
           }
-          const files = genState.scopedFiles(nodeId);
-          if (files) {
-            await generator.generateItem(nodeId, label, files);
-          }
+          primary = genState.primaryFilePath(nodeId) ?? primary; // of the saved file now
         }
         try {
           await vscode.window.showTextDocument(
@@ -1808,9 +1801,12 @@ export function activate(context: vscode.ExtensionContext): void {
           .getConfiguration("quickuvm")
           .update(
             "configFile",
-            // without the folder's name, which is put in front when several are open:
-            // the setting is read from the first folder, and named a missing file
-            vscode.workspace.asRelativePath(pick.uri, false),
+            // relative to the FIRST folder, which is where it is read from.
+            // `asRelativePath` counts from the innermost one that holds the file
+            path.relative(
+              vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? "",
+              pick.uri.fsPath
+            ).replace(/\\/g, "/"),
             vscode.ConfigurationTarget.Workspace
           );
       }
