@@ -931,8 +931,8 @@ function netsGuarded(before: string, after: string, opts: { composedChild?: bool
   const problems = (text: string): Map<string, string> => {
     const cfg = configOf(parse(text));
     const out = new Map<string, string>();
-    const idle = opts.composedChild ? null : idleResetPort(cfg);
-    if (idle) {
+    const idle = idleResetPort(cfg);
+    if (idle && !(opts.composedChild && idle.why === "passive")) {
       out.set(`idle ${idle.agent} ${idle.port}`, idleResetWhy(idle));
     }
     for (const p of portRefusals(cfg)) {
@@ -948,9 +948,6 @@ function netsGuarded(before: string, after: string, opts: { composedChild?: bool
         );
       }
     }
-    for (const c of opts.composedChild ? [] : clocksWithoutHalf(cfg)) {
-      out.set(`half ${c.name}`, `clock "${c.name}": ${clockHalfWhy(c)}`);
-    }
     return out;
   };
   const now = problems(after);
@@ -960,6 +957,15 @@ function netsGuarded(before: string, after: string, opts: { composedChild?: bool
       if (!was.has(key)) {
         throw new Error(why);
       }
+    }
+  }
+  // the same clock under another name, or in another place of the list, is not new
+  const halves = clocksWithoutHalf(configOf(parse(after)), opts);
+  if (halves.length) {
+    const had = clocksWithoutHalf(configOf(parse(before)), opts);
+    const fresh = halves.find((c) => !had.some((h) => h.index === c.index || h.name === c.name));
+    if (fresh) {
+      throw new Error(`clock "${fresh.name}": ${clockHalfWhy(fresh)}`);
     }
   }
   return after;
@@ -4179,8 +4185,8 @@ export function setClockDomainField(
   name: string,
   field: ClockField,
   value: string | number | undefined,
-  /** `composedChild`: a block another bench composes, whose timescale is the
-   *  parent's — the period is then judged there */
+  /** `composedChild`: a block another bench composes — a combinational one
+   *  generates no clock there (`clocksWithoutHalf`) */
   opts: { composedChild?: boolean } = {}
 ): string {
   const doc = parse(text);

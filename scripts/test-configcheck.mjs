@@ -1404,6 +1404,9 @@ test("review: a built-in `type:` with no written width is no width this file say
   for (const type of ["byte", "'logic [7:0]'", "int unsigned", "'[7:0]'"]) {
     assert.deepEqual(at(`{ name: x, type: ${type} }`, cov), [], type);
   }
+  for (const type of ["logic", "bit", "reg", "'logic signed'", "'logic [0:0]'"]) {
+    assert.deepEqual(at(`{ name: x, type: ${type} }`), ["width-mismatch"], `${type}: one wire in every release`);
+  }
   assert.deepEqual(at("{ name: x, width_param: W }"), [], "a parameter's");
   assert.deepEqual(at("{ name: x, type: byte, width: 8 }"), []);
   assert.deepEqual(at("{ name: x, type: byte, width: 1 }"), ["width-mismatch"], "written, it is known");
@@ -1461,8 +1464,44 @@ test("review: the DUT's clock port in an agent, a clock period with no half", ()
   assert.deepEqual(clock("[ { name: a, unit: us }, { name: b, period: 1 } ]"), [["b", "ns", "ps", "1"]]);
   assert.deepEqual(clock("[ { name: a }, { name: b, period: 1, source: dut } ]"), [], "a hint there");
   assert.deepEqual(clock("{ period: 1 }", "kind: vip\n"), []);
-  assert.deepEqual(clock("{ period: 1 }", "", { composedChild: true }), []);
-  assert.deepEqual(clock("{ period: 1 }", "subenvs: [ { name: u, config: u.yaml }, { name: v, config: v.yaml } ]\n"), []);
+  // composed: a clocked block's clock is generated as it is (all of them share one
+  // unit); a combinational one generates none
+  assert.deepEqual(clock("{ period: 1 }", "", { composedChild: true }), [["clk", "ns", "ps", "1"]]);
+  const comb = { dut: { name: "u", combinational: true, reset: "" } };
+  assert.deepEqual(check("dut: { name: u, combinational: true, reset: '' }\nclock: { period: 1 }\n", undefined, { composedChild: true }).findings, []);
+  // the top's own `clk` runs its boundary agents and the combinational blocks
+  const two = "subenvs: [ { name: u, config: u.yaml }, { name: v, config: v.yaml } ]\n";
+  const clocked = { dut: { name: "v" }, agents: [{ name: "v_a" }] };
+  assert.deepEqual(clock("{ period: 1 }", two), [], "blocks that were not read");
+  assert.deepEqual(clock("{ period: 1 }", two, { blocks: { u: clocked, v: clocked } }), [], "no clock of its own");
+  assert.equal(clock("{ period: 1 }", two, { blocks: { u: comb, v: clocked } }).length, 1);
+  assert.deepEqual(clock("{ period: 1 }", two, { blocks: { u: comb, v: clocked }, composedChild: true }), []);
+  assert.equal(clock("{ period: 1 }", `${two}agents: [ { name: b } ]\n`).length, 1);
+  assert.deepEqual(clock("{ period: 1 }", `${two}agents: [ { name: b, block: v } ]\n`), []);
+});
+
+test("review: a composed block's reset that nobody drives is said on the top", () => {
+  const block = (side, active = false) => ({ dut: { name: "v", reset: "rst_n" }, agents: [{ name: "v_a", active, ports: { [side]: [{ name: "rst_n" }] } }] });
+  const top = (connections, v, opts = {}) =>
+    check(
+      `dut: { name: t, combinational: true, reset: '' }\nsubenvs:\n  - { name: u, config: u.yaml }\n  - { name: v, config: v.yaml }\n${connections}`,
+      undefined,
+      { blocks: { u: { dut: { name: "u" }, agents: [{ name: "u_a" }] }, v }, ...opts }
+    ).findings.filter((f) => /^block-reset/.test(f.params.what)).map((f) => [f.params.what, f.params.block, f.params.port, f.params.names]);
+  const wire = (key, port) => `connections: [ { ${key === "to" ? "from" : "src"}: u.q, ${key}: v.${port} } ]\n`;
+  assert.deepEqual(top(wire("to", "i"), block("inputs")), [["block-reset", "v", "rst_n", "v_a"]]);
+  assert.deepEqual(top("", block("inputs")), [["block-reset", "v", "rst_n", "v_a"]]);
+  assert.deepEqual(top(wire("to", "rst_n"), block("inputs")), [], "a connection drives it");
+  assert.deepEqual(top(wire("dst", "rst_n"), block("inputs")), []);
+  assert.deepEqual(top("", block("inputs", true)), []);
+  assert.deepEqual(top("", { ...block("inputs"), reset: { external: true } }), [], "the top drives it");
+  assert.deepEqual(top("", block("inputs"), { composedChild: true }), [], "a connection above may feed it");
+  assert.deepEqual(top("", null), [], "a block that was not read");
+  assert.deepEqual(top(wire("to", "rst_n"), block("outputs", true)), [["block-reset-output", "v", "rst_n", "v_a"]]);
+  // under `outputs` no other block can drive it: said in the block's own file too
+  const own = (side) => check(`dut: { name: v }\nagents:\n  - { name: a }\n  - { name: v_a, active: false, ports: { ${side}: [ { name: rst_n } ] } }\n`, undefined, { composedChild: true });
+  assert.deepEqual(kinds(own("inputs")), []);
+  assert.deepEqual(kinds(own("outputs")), ["reset-undriven"]);
 });
 
 console.log(`\ntest-configcheck: ${passed} tests passed.`);

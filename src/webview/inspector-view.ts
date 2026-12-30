@@ -60,6 +60,7 @@ import type {
 import {
   autoVseqOffBlocker,
   builtinType,
+  widthDisputed,
   heldReset,
   resetDriver,
   testChoiceRemovalBlocker,
@@ -1893,16 +1894,17 @@ function tbAgentPorts(agent: QuvmAgent): void {
             false
           );
           const builtin = builtinType(p.type);
-          if (builtin && p.width == null) {
+          const disputed = builtin && widthDisputed(p.type) && p.width == null;
+          if (disputed) {
             wIn.placeholder = "from the type";
           }
           put(prow("Width", wIn));
-          if (builtin && p.width == null) {
+          if (disputed) {
             put(
               h(
                 "div",
                 "note",
-                `no width next to \`type: ${p.type}\`: one wire up to quick-uvm 1.12.0, the type's ${builtin.bits} bit${builtin.bits === 1 ? "" : "s"} in later releases — write the width the DUT's port has`
+                `no width next to \`type: ${p.type}\`: one wire up to quick-uvm 1.12.0, the type's ${builtin.bits} bits in later releases — write the width the DUT's port has`
               )
             );
           }

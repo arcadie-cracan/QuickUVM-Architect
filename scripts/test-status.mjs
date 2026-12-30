@@ -547,6 +547,9 @@ test("review: the clock and reset findings say what happens, and where", () => {
   const clk = say("port-refused", { agent: "a", port: "ck", key: "dut-clock", side: "inputs" });
   assert.match(clk[0].message, /connect twice/);
   assert.deepEqual(clk[0].fixes, []);
+  const block = decosFromFindings([F("composition-refused", "error", { what: "block-reset", block: "v", names: "v_a", port: "rst_n" })]);
+  assert.deepEqual(block.map((d) => [d.scope, d.name]), [["subenv", "v"]]);
+  assert.match(block[0].message, /DUT of block "v" is never reset: its reset "rst_n" is a port of agent "v_a", which is passive/);
   const half = say("clock-period", { clock: "clk", unit: "ns", finer: "ps" });
   assert.equal(scopes(half), "env");
   assert.match(half[0].message, /hang at time 0 — write the same clock as 1000 ps/);

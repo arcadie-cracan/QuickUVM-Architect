@@ -8,6 +8,7 @@
 import { SV_KEYWORDS } from "./heuristics";
 import {
   dutClockPorts,
+  idleResetPort,
   isComposition,
   mappings,
   portWidth,
@@ -357,6 +358,46 @@ export function blocksWithoutAgent(
     const none = agents === undefined || agents === null || (Array.isArray(agents) && agents.length === 0);
     return none ? [{ index, block: String(s.name), file: isText(s.config) ? s.config : "" }] : [];
   });
+}
+
+/** a composed block whose DUT is never reset: its reset is a port of an agent
+ *  that does not drive it, and no connection feeds the port */
+export interface IdleBlockReset {
+  index: number;
+  block: string;
+  agent: string;
+  port: string;
+  why: "passive" | "output";
+}
+
+/**
+ * `idleResetPort` asked of the blocks of a composition: there another block may
+ * drive the port, and only a `connections:` entry to it says so. quick-uvm 1.12.0
+ * generates the rest, the release after it refuses it. "Wire connections" makes
+ * agents passive, so it asks this of its result. A block that was not read, or is
+ * a composition itself, says nothing.
+ */
+export function idleBlockResets(
+  config: Pick<QuvmConfig, "subenvs" | "connections"> | null | undefined,
+  blocks: Record<string, QuvmConfig | null | undefined> | null | undefined
+): IdleBlockReset[] {
+  const fed = new Set(
+    mappings<{ to?: unknown; dst?: unknown }>(config?.connections).map((c) => String(c.to ?? c.dst ?? ""))
+  );
+  const subenvs: unknown = config?.subenvs;
+  return (Array.isArray(subenvs) ? (subenvs as ({ name?: unknown } | null)[]) : []).flatMap((s, index) => {
+    const block = s && isText(s.name) ? s.name : "";
+    const idle = block ? idleResetPort(blocks?.[block]) : null;
+    return idle && !(idle.why === "passive" && fed.has(`${block}.${idle.port}`))
+      ? [{ index, block, agent: idle.agent, port: idle.port, why: idle.why }]
+      : [];
+  });
+}
+
+export function idleBlockResetWhy(p: IdleBlockReset): string {
+  return p.why === "passive"
+    ? `the DUT of block "${p.block}" is never reset: its reset "${p.port}" is a port of agent "${p.agent}", which is passive, and no connection feeds it — remove the port from the agent in the block's configuration (the testbench top then generates the reset, unless \`external: false\` is written there), or connect ${p.block}.${p.port}`
+    : `the DUT of block "${p.block}" is never reset: agent "${p.agent}" has its reset "${p.port}" under \`outputs\`, the pins the bench only samples — remove the port from the agent in the block's configuration (the testbench top then generates the reset), or move it to \`inputs\``;
 }
 
 // ------------------------------------------------------------- constraints

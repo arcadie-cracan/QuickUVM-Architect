@@ -4872,7 +4872,17 @@ test("review: the gestures do not leave the DUT without a clock or a reset", () 
   // a period of one unit has no half
   const period = (t, v, o) => ops.setClockDomainField(t, "ck", "period", v, o);
   assert.throws(() => period(two, 1), /a period of 1 ns has no half.*1000 ps/);
-  assert.doesNotThrow(() => period(two, 1, { composedChild: true }));
+  assert.throws(() => period(two, 1, { composedChild: true }), /no half.*and the other clocks of the composition in ps too/);
+  const comb = two.replace("dut:\n", "dut:\n  combinational: true\n");
+  assert.notEqual(comb, two);
+  assert.doesNotThrow(() => period(comb, 1, { composedChild: true }), "a combinational block generates no clock there");
+  // a clock that has it already is renamed, moved, and joined by another
+  const half = two.replace(/^clock:.*\n(?: .*\n)*/m, "") + "clock: [ { name: ck, period: 1 }, { name: b, period: 4 } ]\n";
+  assert.doesNotThrow(() => ops.setClockDomainField(half, "ck", "name", "sys"));
+  assert.throws(() => ops.setClockDomainField(half, "b", "period", 1), /clock "b": a period of 1 ns has no half/);
+  assert.doesNotThrow(() => ops.removeClockDomain(half.replace("period: 1 }, { name: b, period: 4", "period: 4 }, { name: b, period: 1"), "ck"));
+  const one = half.replace("[ { name: ck, period: 1 }, { name: b, period: 4 } ]", "{ period: 1 }");
+  assert.deepEqual(ops.parseQuvm(ops.addClockDomain(one, "b")).clock.map((c) => [c.name, c.period]), [["ck", 1], ["b", undefined]]);
   assert.doesNotThrow(() => period(two, 2));
   const ps = ops.setClockDomainField(period(two, 1000), "ck", "unit", "ps");
   assert.equal(ops.parseQuvm(ps).clock.unit, "ps");

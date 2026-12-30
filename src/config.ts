@@ -25,6 +25,7 @@ import { QuvmConfig } from "./quickuvm";
 import { docParseError, parseQuvm, type QuvmParseError } from "./yamlops";
 import { isComposedChild, newConfigText, topConfigPaths, vipAgentConfig } from "./yamlops";
 import { vipKey } from "./teststart";
+import { idleBlockResets } from "./refusals";
 import { clocksWithoutHalf, enumClashes, idleResetPort, probeNames, replicatedAgents } from "./quickuvm";
 import { refusedItems } from "./sequences";
 
@@ -555,7 +556,8 @@ export class ConfigService implements vscode.Disposable {
         // two rules quick-uvm asks of a bench of its own only (1.9.0)
         passiveResetAgent(this.current) !== null ||
         idleResetPort(this.current) !== null ||
-        clocksWithoutHalf(this.current).length > 0 ||
+        clocksWithoutHalf(this.current, { blocks: this.childConfigs }).length > 0 ||
+        idleBlockResets(this.current, this.childConfigs).length > 0 ||
         (Array.isArray(this.current.tests) ? this.current.tests : []).some(
           (t) => refusedItems(this.current, t) !== null
         )
@@ -914,6 +916,14 @@ function findingMessage(f: Finding): string {
       }
     }
     case "clock-period":
+      if (p.finer && p.shared) {
+        return vscode.l10n.t(
+          'Clock "{0}": a period of 1 {1} has no half — the bench runs in whole {1}, and the simulation hangs at time 0. Write the same clock as `period: 1000, unit: {2}`, and the other clocks of the composition in {2} too: they share one unit.',
+          String(p.clock),
+          String(p.unit),
+          String(p.finer)
+        );
+      }
       return p.finer
         ? vscode.l10n.t(
             'Clock "{0}": a period of 1 {1} has no half — the bench runs in whole {1}, and the simulation hangs at time 0. Write the same clock as `period: 1000, unit: {2}`.',
@@ -1186,6 +1196,22 @@ function findingMessage(f: Finding): string {
         return p.block
           ? vscode.l10n.t("quick-uvm refuses this composition: the boundary agent \"{0}\" has a port named \"{1}\", the reset of block \"{2}\" (`block: {2}`), which its interface takes as an input — the interface would declare it twice. Rename or remove the port.", names, String(p.port), String(p.block))
           : vscode.l10n.t("quick-uvm refuses this composition: the boundary agent \"{0}\" has a port named \"{1}\", the name of the reset the top generates for its boundary agents (released once the clocked blocks are out of theirs), which its interface takes as an input — the interface would declare it twice. Rename or remove the port.", names, String(p.port));
+      }
+      if (p.what === "block-reset") {
+        return vscode.l10n.t(
+          'The DUT of block "{0}" is never reset: its reset "{1}" is a port of agent "{2}", which is passive, and no connection feeds it. Remove the port from the agent in the block\'s configuration (the testbench top then generates the reset, unless `external: false` is written there), or connect {0}.{1}.',
+          String(p.block),
+          String(p.port),
+          names
+        );
+      }
+      if (p.what === "block-reset-output") {
+        return vscode.l10n.t(
+          'The DUT of block "{0}" is never reset: agent "{2}" has its reset "{1}" under `outputs`, the pins the bench only samples. Remove the port from the agent in the block\'s configuration (the testbench top then generates the reset), or move it to `inputs`.',
+          String(p.block),
+          String(p.port),
+          names
+        );
       }
       if (p.what === "block-no-agent") {
         return vscode.l10n.t("Block \"{0}\" has no agent yet, and quick-uvm refuses the composition. Open {1}, the block's own configuration, and add an agent.", String(p.block), names);

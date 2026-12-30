@@ -7,7 +7,7 @@
 import type { Finding } from "./configcheck";
 import { coverpointWhy, type CoverpointProblem } from "./coverage";
 import { clockHalfWhy, idleResetWhy } from "./quickuvm";
-import { BUS_AGENT_WHY, dutClockWhy, enumWhy, PASSIVE_RESPONDER, scoreboardPortWhy } from "./refusals";
+import { BUS_AGENT_WHY, dutClockWhy, enumWhy, idleBlockResetWhy, PASSIVE_RESPONDER, scoreboardPortWhy } from "./refusals";
 import type { BusAgentWhy, DutClockProblem, EnumProblem, ScoreboardPortProblem } from "./refusals";
 import type { StatusDeco, StatusFix, StatusSeverity } from "./protocol";
 
@@ -193,7 +193,7 @@ export function decosFromFindings(
         break;
       }
       case "clock-period": {
-        const p = { unit: String(f.params.unit), finer: f.params.finer ? String(f.params.finer) : null };
+        const p = { unit: String(f.params.unit), finer: f.params.finer ? String(f.params.finer) : null, shared: Boolean(f.params.shared) };
         out.push({
           scope: "env",
           severity: f.severity,
@@ -530,13 +530,15 @@ export function decosFromFindings(
               ? `quick-uvm refuses this composition: block "${String(f.params.block)}" has probes (${names}) — compose a configuration of it without them`
               : what === "block-no-agent"
                 ? `block "${String(f.params.block)}" has no agent yet, and quick-uvm refuses the composition: open ${names || "its configuration"} and add one`
+              : what === "block-reset" || what === "block-reset-output"
+                ? idleBlockResetWhy({ index: 0, block: String(f.params.block), agent: names, port, why: what === "block-reset" ? "passive" : "output" })
               : what === "reset-port"
                 ? `quick-uvm refuses this composition: the boundary agent "${names}" has a port named "${port}", the reset its interface takes as an input — rename or remove the port`
               : what === "vseq-name"
                 ? `quick-uvm refuses this composition: the virtual sequence "${names}" is named like another generated file — give it a name of its own`
                 : `quick-uvm refuses this composition: the top's clock is in ${top} and its clocked blocks' in ${blocks} — give the top its clock in ${blocks}`
         );
-        if (what === "block-probes" || what === "block-no-agent") {
+        if (what.startsWith("block-")) {
           out.push({ scope: "subenv", name: String(f.params.block), severity: f.severity, message: msg, fixes: [] });
           break;
         }

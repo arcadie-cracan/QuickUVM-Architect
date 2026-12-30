@@ -62,9 +62,19 @@ export function builtinType(type: unknown): { bits: number; ranged: boolean } | 
 }
 
 /**
+ * Whether quick-uvm releases disagree on the width of a port of this `type:` whose
+ * `width:` is not written: a built-in type of more than one bit. (A one-bit one —
+ * `logic`, `bit`, `reg` — is one wire in all of them.)
+ */
+export function widthDisputed(type: unknown): boolean {
+  const t = builtinType(type);
+  return t !== null && t.bits !== 1;
+}
+
+/**
  * How many bits a port has, or null where this file does not say: a width from a
- * parameter, packed dimensions, a struct — and a built-in `type:` with no written
- * `width:`, which quick-uvm 1.12.0 makes ONE wire and the release after it as wide
+ * parameter, packed dimensions, a struct — and a built-in `type:` of several bits
+ * with no written `width:` (`widthDisputed`), which quick-uvm 1.12.0 makes ONE wire and the release after it as wide
  * as the type. (A type of a package with no width is one wire in both.) Every rule
  * that looks at a width asks here; on null it says nothing.
  */
@@ -76,7 +86,7 @@ export function portWidth(
     return null;
   }
   if (!there(port.width)) {
-    return builtinType(port.type) ? null : 1;
+    return widthDisputed(port.type) ? null : 1;
   }
   return typeof port.width === "number" && Number.isInteger(port.width) && port.width >= 1 ? port.width : null;
 }
@@ -1930,19 +1940,37 @@ const CLOCK_UNITS = ["s", "ms", "us", "ns", "ps", "fs"];
  * The clocks of a period of ONE unit of the bench's timescale — the finest unit of
  * its clocks: half of it is no time at all, `clkgen` gets `forever #0`, and the
  * simulation hangs at time 0. quick-uvm 1.12.0 generates that, the release after it
- * refuses it. Not a clock the DUT drives, nor a VIP's (no top). Asked of a bench
- * of its own: a composition runs in the finest unit of ALL its blocks.
+ * refuses it. Not a clock the DUT drives, nor a VIP's (no top).
  * `finer`: the next smaller unit, in which the same clock has a period of 1000.
+ *
+ * A composition changes nothing for a CLOCKED block: quick-uvm takes only blocks
+ * of one time unit, so its period is one unit there too. A COMBINATIONAL block
+ * generates no clock there (`composedChild`), and the top's own `clock:` is one
+ * for its boundary agents and its combinational blocks only (`blocks`: the block
+ * configurations the host read; one that was not read says nothing).
+ * `shared`: the clocks of the other blocks must take the finer unit too.
  */
 export function clocksWithoutHalf(
-  config: QuvmConfig | null | undefined
-): { index: number; name: string; unit: string; finer: string | null }[] {
+  config: QuvmConfig | null | undefined,
+  opts: { composedChild?: boolean; blocks?: Record<string, QuvmConfig | null | undefined> | null } = {}
+): { index: number; name: string; unit: string; finer: string | null; shared: boolean }[] {
   if (!config || config.kind === "vip") {
     return [];
   }
-  if (isComposition(config)) {
-    return []; // its timescale is that of its blocks, which are other files
+  const combinational = (c: QuvmConfig | null | undefined): boolean =>
+    !!c && !isComposition(c) && yes((c.dut as { combinational?: unknown } | null | undefined)?.combinational);
+  const composition = isComposition(config);
+  if (composition) {
+    const onTop =
+      mappings<{ block?: unknown }>(config.agents).some((a) => !a.block) ||
+      mappings<{ name?: unknown }>(config.subenvs).some((s) => combinational(opts.blocks?.[String(s.name)]));
+    if (opts.composedChild || !onTop || compositionClockUnitMismatch(config, opts.blocks)) {
+      return []; // not generated from here, or refused for its unit
+    }
+  } else if (opts.composedChild && combinational(config)) {
+    return [];
   }
+  const shared = composition || opts.composedChild === true;
   const raw: unknown = config.clock;
   const all: unknown[] = Array.isArray(raw) ? raw : [raw];
   const clocks = all.map((c) =>
@@ -1962,6 +1990,7 @@ export function clocksWithoutHalf(
             name: typeof c.name === "string" && c.name ? c.name : "clk",
             unit: CLOCK_UNITS[finest],
             finer: CLOCK_UNITS[finest + 1] ?? null,
+            shared,
           },
         ]
       : []
@@ -1969,9 +1998,11 @@ export function clocksWithoutHalf(
 }
 
 /** that problem in words */
-export function clockHalfWhy(p: { unit: string; finer: string | null }): string {
+export function clockHalfWhy(p: { unit: string; finer: string | null; shared?: boolean }): string {
   return `a period of 1 ${p.unit} has no half, the bench runs in whole ${p.unit}: the simulation would hang at time 0 — ${
-    p.finer ? `write the same clock as 1000 ${p.finer}` : "give it a longer period"
+    p.finer
+      ? `write the same clock as 1000 ${p.finer}${p.shared ? `, and the other clocks of the composition in ${p.finer} too (they share one unit)` : ""}`
+      : "give it a longer period"
   }`;
 }
 
@@ -2139,8 +2170,8 @@ function itemContent(agent: QuvmAgent): string {
     v !== null && typeof v === "object" && !Array.isArray(v)
       ? Object.fromEntries(
           Object.entries(v)
-            // (next to a built-in `type:` a written width of 1 is not the unwritten one)
-            .filter(([k, x]) => !(k === "width" && x === 1 && !builtinType((v as QuvmPort).type)) && !(Array.isArray(x) && x.length === 0))
+            // (next to a built-in `type:` of several bits a written 1 is not the unwritten one)
+            .filter(([k, x]) => !(k === "width" && x === 1 && !widthDisputed((v as QuvmPort).type)) && !(Array.isArray(x) && x.length === 0))
             .sort(([a], [b]) => (a < b ? -1 : 1))
         )
       : v

@@ -43,6 +43,7 @@ import {
   constraintDoubt,
   dutClockSources,
   enumProblem,
+  idleBlockResets,
   scoreboardPortProblem,
 } from "./refusals";
 import { no, refusedItems, sequenceIssues } from "./sequences";
@@ -98,7 +99,7 @@ export type FindingKind =
    *  allow — {agent, port, key, side} (`portRefusals`); quick-uvm 1.9.0 refuses
    *  it. On the key. The gestures do not write it. */
   | "port-refused"
-  /** a clock whose period is one unit of the timescale — {clock, unit, finer?}
+  /** a clock whose period is one unit of the timescale — {clock, unit, finer?, shared?}
    *  (`clocksWithoutHalf`): half of it is `#0`, and the simulation hangs at time 0.
    *  quick-uvm 1.12.0 generates it. On the period. */
   | "clock-period"
@@ -167,7 +168,10 @@ export type FindingKind =
    *  not its clocked blocks'; names: `top`, `blocks`), `block-probes` (a
    *  composed block's configuration has probes; names: the probes, `block`:
    *  the subenv — `probedBlocks`, 1.10.0), `block-no-agent` (a composed block's
-   *  configuration has no agent yet; `block`, names: its file). The mutations refuse to
+   *  configuration has no agent yet; `block`, names: its file), `block-reset` /
+   *  `block-reset-output` (nobody drives the reset of a composed block's DUT —
+   *  `idleBlockResets`; `block`, `port`, names: the agent; quick-uvm 1.12.0
+   *  generates it). The mutations refuse to
    *  WRITE the first two (`compGuarded`); this reports them where a removal,
    *  a passivation or a hand edit put them (review of #91). No repair. */
   | "composition-refused"
@@ -670,13 +674,13 @@ export function checkConfig(
       params: { agent: p.agent, port: p.port, key: p.key, side: p.side, ...(p.by ? { by: p.by } : {}) },
     });
   }
-  for (const c of usesMerge || opts.composedChild ? [] : clocksWithoutHalf(cfg)) {
+  for (const c of usesMerge ? [] : clocksWithoutHalf(cfg, opts)) {
     const at = Array.isArray(cfg.clock) ? ["clock", c.index] : ["clock"];
     findings.push({
       kind: "clock-period",
       span: spanOf(ydoc.getIn([...at, "period"], true)) ?? spanOf(ydoc.getIn(at, true)),
       severity: "error",
-      params: { clock: c.name, unit: c.unit, ...(c.finer ? { finer: c.finer } : {}) },
+      params: { clock: c.name, unit: c.unit, ...(c.finer ? { finer: c.finer } : {}), ...(c.shared ? { shared: 1 } : {}) },
     });
   }
   const unlisted = usesMerge ? null : unlistedDutClock(cfg);
@@ -841,6 +845,15 @@ export function checkConfig(
       params: { what: "block-no-agent", names: b.file, block: b.block },
     });
   }
+  // (where this composition is a block itself, a connection above may feed the port)
+  for (const b of usesMerge || opts.composedChild ? [] : idleBlockResets(cfg, opts.blocks)) {
+    findings.push({
+      kind: "composition-refused",
+      span: spanOf(ydoc.getIn(["subenvs", b.index], true)),
+      severity: "error",
+      params: { what: b.why === "passive" ? "block-reset" : "block-reset-output", names: b.agent, block: b.block, port: b.port },
+    });
+  }
   // probes and a composition (quick-uvm 1.10.0), said on both files
   if (!usesMerge) {
     for (const b of probedBlocks(cfg, opts.blocks)) {
@@ -955,8 +968,9 @@ export function checkConfig(
       params: { port: passive.port, agent: passive.agent, repair: "none", why: "passive" },
     });
   }
-  const idle = usesMerge || opts.composedChild || passive ? null : idleResetPort(cfg);
-  if (idle) {
+  const idle = usesMerge || passive ? null : idleResetPort(cfg);
+  // (another block may feed a passive agent's port: `idleBlockResets`, on the top)
+  if (idle && !(opts.composedChild && idle.why === "passive")) {
     findings.push({
       kind: "reset-undriven",
       span:
