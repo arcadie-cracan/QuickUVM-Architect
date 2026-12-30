@@ -59,6 +59,11 @@ import {
   mappings,
   regressRuns,
   builtinType,
+  clockHalfWhy,
+  clocksWithoutHalf,
+  portRefusals,
+  idleResetPort,
+  idleResetWhy,
 } from "./quickuvm";
 // the rule is quickuvm.ts's (the panel uses it too); re-exported for the host and the tests
 export {
@@ -596,7 +601,7 @@ export function createAgent(text: string, spec: AgentSpec): string {
   // carries that agent's fields; a replicated agent must stay the only one
   return takenIntoUse(
     text,
-    packagedReplicasGuarded(text, cGuarded(text, serialize(doc))),
+    netsGuarded(text, packagedReplicasGuarded(text, cGuarded(text, serialize(doc)))),
     [...spec.inputs, ...spec.outputs, ...(spec.inouts ?? [])].map((p) => p.name)
   );
 }
@@ -721,7 +726,7 @@ export function addAgentPorts(
   return added
     ? takenIntoUse(
         text,
-        cGuarded(text, serialize(doc)),
+        netsGuarded(text, cGuarded(text, serialize(doc))),
         [...spec.inputs, ...spec.outputs, ...(spec.inouts ?? [])].map((p) => p.name)
       )
     : text;
@@ -873,12 +878,15 @@ export function addConnections(text: string, conns: ConnSpec[]): string {
  * must be passive — an input port driven by a wire cannot also be driven by
  * its own agent). `active=false` writes `active: false`; `active=true` deletes
  * the key (the QuickUVM default is active). Throws if the agent is missing; byte-identical
- * no-op if it is already at the requested value.
+ * no-op if it is already at the requested value. `composedChild`: the file is a
+ * block another bench composes, where another block may drive this one's reset —
+ * a bench of its own is refused a passive agent that has it (`idleResetPort`).
  */
 export function setAgentActive(
   text: string,
   agentName: string,
-  active: boolean
+  active: boolean,
+  opts: { composedChild?: boolean } = {}
 ): string {
   const doc = parse(text);
   const agents = doc.getIn(["agents"]);
@@ -901,11 +909,60 @@ export function setAgentActive(
           }
           item.set("active", false);
         }
-        return busAgentGuarded(text, serialize(doc));
+        return netsGuarded(text, busAgentGuarded(text, serialize(doc)), opts);
       }
     }
   }
   throw new Error(`agent "${agentName}" does not exist in the configuration`);
+}
+
+/**
+ * `after`, unless this edit makes one of the shapes where the bench's own clock or
+ * reset is broken: a reset no agent drives (`idleResetPort`), an active-low reset
+ * held at 0 by its own agent and a DUT clock port that is an agent's too
+ * (`portRefusals`), a clock period with no half (`clocksWithoutHalf`). quick-uvm
+ * 1.12.0 generates each and the simulation is lost; the release after it refuses
+ * them. What the file had before stays editable.
+ */
+function netsGuarded(before: string, after: string, opts: { composedChild?: boolean } = {}): string {
+  if (after === before) {
+    return after;
+  }
+  const problems = (text: string): Map<string, string> => {
+    const cfg = configOf(parse(text));
+    const out = new Map<string, string>();
+    const idle = opts.composedChild ? null : idleResetPort(cfg);
+    if (idle) {
+      out.set(`idle ${idle.agent} ${idle.port}`, idleResetWhy(idle));
+    }
+    for (const p of portRefusals(cfg)) {
+      if (p.key === "dut-clock") {
+        out.set(
+          `clock ${p.agentIndex} ${p.port}`,
+          `"${p.port}" is the DUT's clock port and a port of agent "${p.agent}": the testbench top would connect it twice, and the bench would not elaborate — take it out of the agent first`
+        );
+      } else if (p.key === "reset-held") {
+        out.set(
+          `held ${p.agentIndex} ${p.port}`,
+          `agent "${p.agent}" drives the active-low reset "${p.port}": not random, the field stays 0 and the DUT never leaves reset`
+        );
+      }
+    }
+    for (const c of opts.composedChild ? [] : clocksWithoutHalf(cfg)) {
+      out.set(`half ${c.name}`, `clock "${c.name}": ${clockHalfWhy(c)}`);
+    }
+    return out;
+  };
+  const now = problems(after);
+  if (now.size) {
+    const was = problems(before);
+    for (const [key, why] of now) {
+      if (!was.has(key)) {
+        throw new Error(why);
+      }
+    }
+  }
+  return after;
 }
 
 /**
@@ -3930,7 +3987,7 @@ export function setAgentPortField(
   } else {
     p.set(field, field === "constraint" && typeof value === "string" ? stringNode(value) : value);
   }
-  return textOrOriginal(text, doc);
+  return netsGuarded(text, textOrOriginal(text, doc), opts);
 }
 
 // -------------------------------------- multi-clock domains (docs/07 line 3, P4)
@@ -4038,7 +4095,7 @@ export function addClockDomain(text: string, name: string): string {
     const node = doc.createNode({ name }) as YAMLMap;
     node.flow = true;
     clock.add(node);
-    return takenIntoUse(text, compGuarded(text, serialize(doc)));
+    return takenIntoUse(text, netsGuarded(text, compGuarded(text, serialize(doc))));
   }
   // mapping (or absent) -> a two-domain list: the existing single clock + the new one
   const first: Record<string, unknown> = { name: firstDomainName(doc) };
@@ -4061,7 +4118,7 @@ export function addClockDomain(text: string, name: string): string {
     (item as YAMLMap).flow = true;
   }
   doc.setIn(["clock"], seq);
-  return takenIntoUse(text, compGuarded(text, serialize(doc)));
+  return takenIntoUse(text, netsGuarded(text, compGuarded(text, serialize(doc))));
 }
 
 /**
@@ -4121,7 +4178,10 @@ export function setClockDomainField(
   text: string,
   name: string,
   field: ClockField,
-  value: string | number | undefined
+  value: string | number | undefined,
+  /** `composedChild`: a block another bench composes, whose timescale is the
+   *  parent's — the period is then judged there */
+  opts: { composedChild?: boolean } = {}
 ): string {
   const doc = parse(text);
   const clock = doc.getIn(["clock"]);
@@ -4175,7 +4235,7 @@ export function setClockDomainField(
       }
     }
   }
-  return takenIntoUse(text, textOrOriginal(text, doc));
+  return takenIntoUse(text, netsGuarded(text, textOrOriginal(text, doc), opts));
 }
 
 /**
@@ -4196,7 +4256,7 @@ export function setDutClock(text: string, port: string): string {
   }
   setNameIn(doc, ["dut", "clock"], port);
   keepClockPort(doc, port);
-  return takenIntoUse(text, textOrOriginal(text, doc));
+  return takenIntoUse(text, netsGuarded(text, textOrOriginal(text, doc)));
 }
 
 /**

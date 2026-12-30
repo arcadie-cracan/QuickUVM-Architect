@@ -60,6 +60,7 @@ import type {
 import {
   autoVseqOffBlocker,
   builtinType,
+  heldReset,
   resetDriver,
   testChoiceRemovalBlocker,
   replicasForbids,
@@ -1264,19 +1265,24 @@ function tbClockDomains(cfg: QuvmConfig): void {
     perIn.min = "1";
     perIn.value = d.period != null ? String(d.period) : "";
     perIn.placeholder = "10";
-    perIn.addEventListener("change", () => send("period", perIn.value));
+    perIn.addEventListener("change", () => {
+      const typed = perIn.value;
+      perIn.value = d.period != null ? String(d.period) : ""; // the host may refuse it
+      if (!perIn.validity.badInput) {
+        send("period", typed);
+      }
+    });
     put(tbPropRow("Period", perIn));
 
-    put(
-      tbPropRow(
-        "Unit",
-        tbSelect(
-          ["fs", "ps", "ns", "us", "ms", "s"].map((u) => [u, u] as const),
-          d.unit ?? "ns",
-          (v) => send("unit", v)
-        )
-      )
+    const unit = tbSelect(
+      ["fs", "ps", "ns", "us", "ms", "s"].map((u) => [u, u] as const),
+      d.unit ?? "ns",
+      (v) => {
+        unit.value = d.unit ?? "ns"; // as above
+        send("unit", v);
+      }
     );
+    put(tbPropRow("Unit", unit));
     const fromDut = dutClockProblem(cfg, name);
     put(
       tbPropRow(
@@ -1914,9 +1920,13 @@ function tbAgentPorts(agent: QuvmAgent): void {
                 p.randomize === false ? "false" : "true",
                 (v) => send("randomize", v),
                 (v) =>
-                  v === "false" && rich.constraint && groups.some(([k, ps]) => k !== "out" && ps.includes(p))
-                    ? "the port has a constraint, which needs a random field — remove it first"
-                    : null
+                  v !== "false" || !groups.some(([k, ps]) => k !== "out" && ps.includes(p))
+                    ? null
+                    : rich.constraint
+                      ? "the port has a constraint, which needs a random field — remove it first"
+                      : heldReset(ctx.state.config ?? {}, agent) === port
+                        ? "the agent drives this active-low reset: not random, it stays 0 and the DUT never leaves reset"
+                        : null
               )
             )
           );
@@ -2334,22 +2344,23 @@ function tbAgentEditor(agent: QuvmAgent): void {
   const row = (id: string, info?: FieldInfo): void => {
     cur = info;
     switch (id) {
-      case "active":
-        put(
-          prow(
-            "Role",
-            tbSelect(
-              ROLE_OPTIONS,
-              agent.active === false ? "false" : "true",
-              (v) => send("active", v),
-              (v) => (v === "false" ? passiveWhy : null)
-            )
-          )
+      case "active": {
+        const now = agent.active === false ? "false" : "true";
+        const role = tbSelect(
+          ROLE_OPTIONS,
+          now,
+          (v) => {
+            role.value = now; // the host may refuse it (the DUT's reset is its port)
+            send("active", v);
+          },
+          (v) => (v === "false" ? passiveWhy : null)
         );
+        put(prow("Role", role));
         if (passiveWhy) {
           put(h("div", "note", `Passive: ${passiveWhy}`));
         }
         break;
+      }
       case "mode":
         // the discovery point for every responder knob below
         put(

@@ -4849,6 +4849,35 @@ test("review: vipResetConflict compares the reset's level with the manifest's", 
   assert.deepEqual(c(list, true, { ...io, clock: "clk2" }, "por"), { kind: "level-differs", bench: "por", benchActiveLow: false });
 });
 
+test("review: the gestures do not leave the DUT without a clock or a reset", () => {
+  const base = ops.setDut(ops.newConfigText("s"), { ...DUT, clock: "ck" });
+  const two = ops.createAgent(ops.createAgent(base, { name: "a", inputs: [{ name: "x", width: 1 }], outputs: [] }), { name: "b", inputs: [{ name: "ck2", width: 1 }], outputs: [] });
+  // the DUT's clock port, from both sides
+  assert.throws(() => ops.addAgentPorts(two, "a", { inputs: [{ name: "ck", width: 1 }], outputs: [] }), /"ck" is the DUT's clock port and a port of agent "a"/);
+  assert.throws(() => ops.setDutClock(two, "ck2"), /"ck2" is the DUT's clock port and a port of agent "b"/);
+  // an agent that has the DUT's reset
+  const own = two.replace(/^reset:.*\n(?: .*\n)*/m, "").replace("- { name: ck2 }", "- { name: ck2 }\n        - { name: rst_n }");
+  assert.equal(ops.resetDriver(ops.parseQuvm(own)), "agent");
+  assert.throws(() => ops.setAgentActive(own, "b", false), /passive, the agent drives nothing/);
+  assert.doesNotThrow(() => ops.setAgentActive(own, "b", false, { composedChild: true }), "another block may drive it");
+  assert.doesNotThrow(() => ops.setAgentActive(own, "a", false));
+  assert.throws(() => ops.setAgentPortField(own, "b", "rst_n", "randomize", false), /never leaves reset/);
+  assert.doesNotThrow(() => ops.setAgentPortField(own, "b", "ck2", "randomize", false));
+  const high = `${own}reset: { active_low: false }\n`;
+  assert.doesNotThrow(() => ops.setAgentPortField(high, "b", "rst_n", "randomize", false), "0 releases an active-high reset");
+  // what is wrong already is edited, and repaired
+  const wrong = own.replace("{ name: rst_n }", "{ name: rst_n, randomize: false }");
+  assert.doesNotThrow(() => ops.setAgentPortField(wrong, "b", "ck2", "randomize", false));
+  assert.equal(ops.setAgentPortField(wrong, "b", "rst_n", "randomize", undefined), own);
+  // a period of one unit has no half
+  const period = (t, v, o) => ops.setClockDomainField(t, "ck", "period", v, o);
+  assert.throws(() => period(two, 1), /a period of 1 ns has no half.*1000 ps/);
+  assert.doesNotThrow(() => period(two, 1, { composedChild: true }));
+  assert.doesNotThrow(() => period(two, 2));
+  const ps = ops.setClockDomainField(period(two, 1000), "ck", "unit", "ps");
+  assert.equal(ops.parseQuvm(ps).clock.unit, "ps");
+});
+
 if (failures) {
   console.error(`\n${failures} tests failed`);
   process.exit(1);

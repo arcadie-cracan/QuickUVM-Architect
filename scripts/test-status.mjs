@@ -532,4 +532,24 @@ test("the walk of Dec 2026: each finding has a box and a text, and a composed bl
   assert.match(port.message, /boundary agent "ap" has a port named "rst_n"/);
 });
 
+test("review: the clock and reset findings say what happens, and where", () => {
+  const say = (kind, params) => decosFromFindings([F(kind, "error", params)]);
+  const scopes = (ds) => ds.map((d) => d.scope).join("+");
+  const beside = say("reset-undriven", { port: "rst_n", agent: "rsp", repair: "none", why: "beside" });
+  assert.equal(scopes(beside), "port+agent+env");
+  assert.match(beside[0].message, /passive, the agent drives nothing/);
+  assert.deepEqual(beside[0].fixes, []);
+  assert.match(say("reset-undriven", { port: "rst_n", agent: "rsp", repair: "none", why: "output" })[0].message, /under `outputs`: nobody drives it/);
+  const held = say("port-refused", { agent: "a", port: "rst_n", key: "reset-held", by: "randomize", side: "inputs" });
+  assert.match(held[0].message, /never leaves reset/);
+  assert.deepEqual(held[0].fixes[0].args, { agent: "a", port: "rst_n", field: "randomize", value: "" });
+  assert.deepEqual(say("port-refused", { agent: "a", port: "rst_n", key: "reset-held", by: "rand_mode", side: "inputs" })[0].fixes, []);
+  const clk = say("port-refused", { agent: "a", port: "ck", key: "dut-clock", side: "inputs" });
+  assert.match(clk[0].message, /connect twice/);
+  assert.deepEqual(clk[0].fixes, []);
+  const half = say("clock-period", { clock: "clk", unit: "ns", finer: "ps" });
+  assert.equal(scopes(half), "env");
+  assert.match(half[0].message, /hang at time 0 — write the same clock as 1000 ps/);
+});
+
 console.log(`\ntest-status: ${passed} tests passed.`);

@@ -26,6 +26,8 @@ import {
   latencyWithoutMonitor,
   portRefusals,
   portWidth,
+  idleResetPort,
+  clocksWithoutHalf,
   dutClockPorts,
   unlistedDutClock,
   ownNamesBlocker,
@@ -96,6 +98,10 @@ export type FindingKind =
    *  allow — {agent, port, key, side} (`portRefusals`); quick-uvm 1.9.0 refuses
    *  it. On the key. The gestures do not write it. */
   | "port-refused"
+  /** a clock whose period is one unit of the timescale — {clock, unit, finer?}
+   *  (`clocksWithoutHalf`): half of it is `#0`, and the simulation hangs at time 0.
+   *  quick-uvm 1.12.0 generates it. On the period. */
+  | "clock-period"
   /** an analysis.coverage entry names no agent of this config — {agent} */
   | "cov-unknown-agent"
   /** a coverpoint quick-uvm refuses — {agent, field, why, bits, bin?, value?}
@@ -656,11 +662,21 @@ export function checkConfig(
   }
   for (const p of usesMerge ? [] : portRefusals(cfg)) {
     const path = ["agents", p.agentIndex, "ports", p.side, p.portIndex];
+    const key = p.key === "not-random" ? "constraint" : p.key === "reset-held" ? (p.by ?? "randomize") : p.key === "dut-clock" ? "name" : p.key;
     findings.push({
       kind: "port-refused",
-      span: spanOf(ydoc.getIn([...path, p.key === "not-random" ? "constraint" : p.key], true)) ?? spanOf(ydoc.getIn(path, true)) ?? spanOf(ydoc.getIn(["agents", p.agentIndex], true)),
+      span: spanOf(ydoc.getIn([...path, key], true)) ?? spanOf(ydoc.getIn(path, true)) ?? spanOf(ydoc.getIn(["agents", p.agentIndex], true)),
       severity: "error",
-      params: { agent: p.agent, port: p.port, key: p.key, side: p.side },
+      params: { agent: p.agent, port: p.port, key: p.key, side: p.side, ...(p.by ? { by: p.by } : {}) },
+    });
+  }
+  for (const c of usesMerge || opts.composedChild ? [] : clocksWithoutHalf(cfg)) {
+    const at = Array.isArray(cfg.clock) ? ["clock", c.index] : ["clock"];
+    findings.push({
+      kind: "clock-period",
+      span: spanOf(ydoc.getIn([...at, "period"], true)) ?? spanOf(ydoc.getIn(at, true)),
+      severity: "error",
+      params: { clock: c.name, unit: c.unit, ...(c.finer ? { finer: c.finer } : {}) },
     });
   }
   const unlisted = usesMerge ? null : unlistedDutClock(cfg);
@@ -939,6 +955,17 @@ export function checkConfig(
       params: { port: passive.port, agent: passive.agent, repair: "none", why: "passive" },
     });
   }
+  const idle = usesMerge || opts.composedChild || passive ? null : idleResetPort(cfg);
+  if (idle) {
+    findings.push({
+      kind: "reset-undriven",
+      span:
+        spanOf(ydoc.getIn(["agents", idle.agentIndex, "ports", idle.side, idle.portIndex], true)) ??
+        spanOf(ydoc.getIn(["dut", "reset"], true)),
+      severity: "error",
+      params: { port: idle.port, agent: idle.agent, repair: "none", why: idle.why === "passive" ? "beside" : "output" },
+    });
+  }
   const undriven = undrivenReset(cfg);
   const noPort = Boolean(undriven && def) && !modelPorts.has(undriven?.port ?? "");
   // a reset the top drives (written, or an `external` left unset — inferred
@@ -965,6 +992,7 @@ export function checkConfig(
 }
 
 /**
+ * (Beside an agent that drives: `idleResetPort`, src/quickuvm.ts.)
  * The agent whose port is the DUT's reset on a bench where EVERY agent is
  * passive, or null: nothing drives that reset, and quick-uvm 1.9.0 refuses the
  * bench (`_check_passive_reset`; until then the tests ran on an unreset DUT). A

@@ -425,7 +425,7 @@ export function planWireEdits(
       continue;
     }
     for (const agent of owners) {
-      text = setAgentActive(text, agent.name as string, false);
+      text = setAgentActive(text, agent.name as string, false, { composedChild: true });
       plan.passivated.push(`${sink}.${agent.name}`);
     }
     evolving.set(child.key, text);
