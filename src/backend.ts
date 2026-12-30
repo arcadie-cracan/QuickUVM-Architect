@@ -9,9 +9,17 @@ import * as vscode from "vscode";
 import { resolveFileList } from "./filelist";
 import { cannotStartPython, offerInstall, toolFound } from "./install";
 import { ProjectModel, validateModel } from "./model";
+import { NO_PYTHON, failureLine } from "./requirements";
 
 /** a slang diagnostic line: file:line:column: severity: message */
 const DIAG_RE = /^(.+?):(\d+):(\d+): (error|warning|note): (.*)$/;
+
+/** a run that gave no model. `reason`: the parser's own words when no error has a
+ *  place in a source (a top module that does not exist) — Problems is empty then */
+export interface Failure {
+  errors: number;
+  reason: string;
+}
 
 const SEVERITY: Record<string, vscode.DiagnosticSeverity> = {
   error: vscode.DiagnosticSeverity.Error,
@@ -21,7 +29,7 @@ const SEVERITY: Record<string, vscode.DiagnosticSeverity> = {
 
 export class Backend implements vscode.Disposable {
   private readonly modelEmitter = new vscode.EventEmitter<ProjectModel>();
-  private readonly staleEmitter = new vscode.EventEmitter<number>();
+  private readonly staleEmitter = new vscode.EventEmitter<Failure>();
   /** new, validated model */
   readonly onModel = this.modelEmitter.event;
   /** compilation failed: the error count; the old model stays */
@@ -115,42 +123,61 @@ export class Backend implements vscode.Disposable {
     let err = "";
     proc.stdout.on("data", (d: Buffer) => (out += d.toString("utf8")));
     proc.stderr.on("data", (d: Buffer) => (err += d.toString("utf8")));
+    let starts = true;
     proc.on("error", (e) => {
       this.log.appendLine(`[backend] failed to start: ${String(e)}`);
-      cannotStartPython(python);
-      this.proc = undefined;
+      starts = false; // `close` follows
     });
     proc.on("close", (code) => {
       this.proc = undefined;
-      const errors = this.publishDiagnostics(err, root);
-      if (err.trim()) {
-        this.log.appendLine(err.trimEnd());
-      }
-      if (code === 0) {
-        toolFound("pyslang");
-        try {
-          const model = validateModel(JSON.parse(out));
-          this.log.appendLine(
-            `[backend] model OK in ${Date.now() - started} ms: ` +
-              `${model.instances.length} instances, ` +
-              `${Object.keys(model.views).length} views, ${errors} errors`
-          );
-          this.modelEmitter.fire(model);
-        } catch (e) {
-          this.log.appendLine(`[backend] invalid model: ${String(e)}`);
-          this.staleEmitter.fire(Math.max(errors, 1));
-        }
-      } else {
-        this.log.appendLine(`[backend] exited with code ${code}; model kept`);
-        if (offerInstall(err, python, () => this.schedule(0))) {
-          return; // nothing was compiled: "errors in the sources" would be false
-        }
-        this.staleEmitter.fire(Math.max(errors, 1));
-      }
+      this.finished(starts ? code : NO_PYTHON, out, err, python, root, started);
       if (this.rerunAfter) {
         this.rerunAfter = false;
         this.schedule(0);
       }
+    });
+  }
+
+  private finished(
+    code: number | null,
+    out: string,
+    err: string,
+    python: string,
+    root: vscode.WorkspaceFolder,
+    started: number
+  ): void {
+    const errors = this.publishDiagnostics(err, root);
+    if (err.trim()) {
+      this.log.appendLine(err.trimEnd());
+    }
+    if (code === 0) {
+      toolFound("pyslang");
+      try {
+        const model = validateModel(JSON.parse(out));
+        this.log.appendLine(
+          `[backend] model OK in ${Date.now() - started} ms: ` +
+            `${model.instances.length} instances, ` +
+            `${Object.keys(model.views).length} views, ${errors} errors`
+        );
+        this.modelEmitter.fire(model);
+      } catch (e) {
+        this.log.appendLine(`[backend] invalid model: ${String(e)}`);
+        this.staleEmitter.fire({ errors: Math.max(errors, 1), reason: errors ? "" : String(e) });
+      }
+      return;
+    }
+    // nothing was compiled in these two: "errors in the sources" would be false
+    if (code === NO_PYTHON) {
+      cannotStartPython(python);
+      return;
+    }
+    this.log.appendLine(`[backend] exited with code ${code}; model kept`);
+    if (offerInstall(err, python, () => this.schedule(0))) {
+      return;
+    }
+    this.staleEmitter.fire({
+      errors: Math.max(errors, 1),
+      reason: errors ? "" : failureLine(err) || `exit ${code}`,
     });
   }
 

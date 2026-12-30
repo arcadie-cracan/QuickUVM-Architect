@@ -20,7 +20,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import * as vscode from "vscode";
-import { invokeQuickUvm } from "./generate";
+import { forgetCommands, invokeQuickUvm } from "./generate";
 import { MIN_GENERATOR, parseGeneratorVersion } from "./quickuvm";
 import { crashed, parseResolved, refusalReason, type LiveResolve, type ResolvedConfig } from "./resolved";
 
@@ -78,6 +78,7 @@ export class ResolveService implements vscode.Disposable {
   async probeGenerator(): Promise<void> {
     const root = vscode.workspace.workspaceFolders?.[0];
     const cfg = vscode.workspace.getConfiguration("quickuvm", root?.uri);
+    forgetCommands();
     const stop = new AbortController();
     const timer = setTimeout(() => stop.abort(), PROBE_TIMEOUT_MS);
     let version: string | null = null;

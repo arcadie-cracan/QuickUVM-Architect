@@ -627,6 +627,7 @@
     "test:webview-load": "node scripts/test-webview-load.mjs",
     "test:probe": "node scripts/test-probe.mjs",
     "test:composed": "node scripts/test-composed.mjs",
+    "test:host": "node scripts/test-host.mjs",
     "test:compose": "node scripts/test-compose.mjs",
     "test:sidecar": "node scripts/test-sidecar.mjs",
     "test:yamlops": "node scripts/test-yamlops.mjs",

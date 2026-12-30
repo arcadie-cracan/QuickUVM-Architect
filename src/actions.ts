@@ -63,6 +63,7 @@ import {
   inferenceIsReal,
   inferredComponents,
   keepOnFirstAnalysis,
+  inferenceLost,
   type FirstAnalysisGesture,
   type KeepPlan,
   type LiveResolve,
@@ -1206,9 +1207,15 @@ export class Actions {
     const picked = await vscode.window.showQuickPick(items, {
       canPickMany: true,
       title: vscode.l10n.t("Create subenvs in {0}", inst.module),
-      placeHolder: vscode.l10n.t(
-        "Confirm the subenvs to add (docs/03); params require the block agent to declare `parameters:`"
-      ),
+      // nothing is written for what quick-uvm adds by itself, so nothing refuses the
+      // gesture: that it goes is said here, and again after it
+      placeHolder: inferenceLost(this.config.current, proposals.length)
+        ? vscode.l10n.t(
+            "A composition does not have the scoreboard and coverage quick-uvm adds by itself to this bench"
+          )
+        : vscode.l10n.t(
+            "Confirm the subenvs to add (docs/03); params require the block agent to declare `parameters:`"
+          ),
     });
     if (!picked || picked.length === 0) {
       return;
@@ -1300,6 +1307,7 @@ export class Actions {
     // (quick-uvm refuses a clocked top on a composition), and what a
     // composition's top cannot have was refused above.
 
+    const lost = inferenceLost(this.config.current, specs.length);
     // 2. the subenvs entries into the top config (a single WorkspaceEdit)
     if (await this.config.apply((t) => ops.createSubenvs(t, specs))) {
       const notes: string[] = [];
@@ -1311,6 +1319,13 @@ export class Actions {
         notes.push(
           vscode.l10n.t(
             "the top is now a combinational shell — a composition instantiates the blocks' DUTs, not its own"
+          )
+        );
+      }
+      if (lost) {
+        notes.push(
+          vscode.l10n.t(
+            "the scoreboard and coverage quick-uvm added by itself to this bench are gone — a composition gets none by itself; its top can have a scoreboard with two streams (Add scoreboard)"
           )
         );
       }
@@ -1994,7 +2009,9 @@ export class Actions {
   async deleteComponent(
     kind: string,
     name: string,
-    cfg: TbEditTarget = this.config
+    cfg: TbEditTarget = this.config,
+    /** the diagram node id — a scoreboard is addressed by ORDINAL (`sb:x#2`) */
+    id?: string
   ): Promise<void> {
     if (!cfg.configUri) {
       return this.warnNoConfig();
@@ -2009,10 +2026,12 @@ export class Actions {
     let detail: string | undefined;
     let mutate: (t: string) => string;
     switch (kind) {
-      case "scoreboard":
+      case "scoreboard": {
+        const index = id ? scoreboardNodeIds(cfg.current).findIndex((n) => n?.id === id) : -1;
         label = vscode.l10n.t('scoreboard "{0}"', name);
-        mutate = (t) => ops.removeScoreboard(t, name);
+        mutate = (t) => ops.removeScoreboard(t, name, index >= 0 ? index : undefined);
         break;
+      }
       case "coverage":
         label = vscode.l10n.t('the coverage collector for "{0}"', name);
         mutate = (t) => ops.removeCoverage(t, name);
@@ -4223,6 +4242,28 @@ export class Actions {
     await this.config.apply((t) =>
       ignore ? ops.ignorePorts(t, names) : ops.unignorePorts(t, names)
     );
+  }
+
+  /**
+   * The command "Ignore the selected ports", which the palette offers whatever is
+   * selected: only the ports of the DUT, in the DUT's own view, are waived — not the
+   * pins of another module, nor the name of a block or of an agent.
+   */
+  async ignoreSelection(viewId: string | undefined, ids: string[]): Promise<void> {
+    const inst = this.getModel()?.instances.find((i) => i.path === viewId);
+    const known = new Set((this.getModel()?.modules[inst?.module ?? ""]?.ports ?? []).map((p) => p.name));
+    const own = ids.filter((id) => id.startsWith("<port>.") && known.has(id.slice("<port>.".length)));
+    if (!inst || own.length === 0) {
+      void vscode.window.showInformationMessage(
+        vscode.l10n.t(
+          "QuickUVM Architect: select ports of the DUT first — its pins in the symbol view, or its ports in the schematic view."
+        )
+      );
+      return;
+    }
+    if (await this.checkDut(inst)) {
+      await this.ignorePorts(own, true);
+    }
   }
 
   async fixPortWidth(agent: string, port: string, width: number): Promise<void> {

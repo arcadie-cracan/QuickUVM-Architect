@@ -453,7 +453,9 @@ export function activate(context: vscode.ExtensionContext): void {
         case "deleteComponent":
           void actions.deleteComponent(
             typeof args.kind === "string" ? args.kind : "",
-            typeof args.name === "string" ? args.name : ""
+            typeof args.name === "string" ? args.name : "",
+            undefined,
+            typeof args.id === "string" ? args.id : undefined
           );
           break;
         case "renameComponent":
@@ -1067,9 +1069,17 @@ export function activate(context: vscode.ExtensionContext): void {
       void resolve.probeGenerator();
     })
   );
-  backend.onStale((errors) => {
+  let failure = ""; // the last one shown, so that every save does not show it again
+  backend.onStale(({ errors, reason }) => {
     DiagramPanel.current?.postStale(errors);
-    if (!model) {
+    if (reason) {
+      // no error has a place in a source: Problems is empty, and the reason is here
+      if (reason !== failure) {
+        void vscode.window.showWarningMessage(
+          vscode.l10n.t("QuickUVM Architect: the design could not be read — {0}", reason)
+        );
+      }
+    } else if (!model) {
       // without a previous model, the failure would otherwise be invisible (the tree stays
       // on the welcome screen, the errors only in Problems)
       void vscode.window.showWarningMessage(
@@ -1083,6 +1093,7 @@ export function activate(context: vscode.ExtensionContext): void {
             )
       );
     }
+    failure = reason;
   });
   config.onOverlay((overlay) => {
     // Menu gating: actions that need a QuickUVM config must not be OFFERED before one
@@ -1376,7 +1387,8 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
 
     vscode.commands.registerCommand("quickuvm.ignoreSelection", () => {
-      void actions.ignorePorts(DiagramPanel.current?.selection ?? [], true);
+      const panel = DiagramPanel.current;
+      void actions.ignoreSelection(panel?.currentView, panel?.selection ?? []);
     }),
 
     vscode.commands.registerCommand("quickuvm.generate", () => generator.generate()),
@@ -1796,7 +1808,9 @@ export function activate(context: vscode.ExtensionContext): void {
           .getConfiguration("quickuvm")
           .update(
             "configFile",
-            vscode.workspace.asRelativePath(pick.uri),
+            // without the folder's name, which is put in front when several are open:
+            // the setting is read from the first folder, and named a missing file
+            vscode.workspace.asRelativePath(pick.uri, false),
             vscode.ConfigurationTarget.Workspace
           );
       }
@@ -1825,6 +1839,10 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.workspace.onDidSaveTextDocument((doc) => {
       if (/\.(sv|svh)$/i.test(doc.fileName)) {
         backend.schedule();
+      } else if (doc.fileName.endsWith(".quickuvm.yaml")) {
+        // what a generation would change is asked at once, with the list at hand: the
+        // refresh waits for the typing to stop, then runs three processes together
+        void genState.recompute();
       }
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {

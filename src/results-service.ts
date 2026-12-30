@@ -122,7 +122,7 @@ export class ResultsService implements vscode.Disposable {
   private sig(): string {
     const r = this.raw;
     return r
-      ? `${r.dir}|${r.at}|${r.runs.map((x) => `${x.test}.${x.seed}:${x.status}`).join(",")}`
+      ? `${r.dir}|${r.at}|${r.runs.map((x) => `${x.run}.${x.seed}:${x.status}`).join(",")}`
       : "";
   }
 

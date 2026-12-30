@@ -10,6 +10,8 @@ import { ConfigService } from "./config";
 import { cannotStartPython, offerInstall } from "./install";
 import { GenerateStatus } from "./protocol";
 import { MIN_GENERATOR, generatorBelowMinimum, generatorVersion } from "./quickuvm";
+import { NO_PYTHON } from "./requirements";
+import { parseQuvm } from "./yamlops";
 
 export class Generator {
   /** the result of the last run, for the status chip in the diagram
@@ -65,11 +67,11 @@ export class Generator {
   /** quick-uvm did not run at all: its command is not found, and the Python tried
    *  after it either does not start or does not have the package */
   private notInstalled(
-    r: { enoent: boolean; err: string },
+    r: { code: number; enoent: boolean; err: string },
     cfg: vscode.WorkspaceConfiguration
   ): boolean {
     const python = cfg.get<string>("python", "python");
-    if (r.enoent) {
+    if (r.enoent || r.code === NO_PYTHON) {
       cannotStartPython(python);
     } else if (offerInstall(r.err, python, () => void this.reprobe?.(), true)) {
       this.log.appendLine(r.err.trimEnd());
@@ -78,6 +80,42 @@ export class Generator {
     }
     // the status chip also shows the launch failure (EN message — docs/05)
     this.setStatus(false, -1, "quick-uvm is not installed");
+    return true;
+  }
+
+  /**
+   * quick-uvm reads the disk: the configuration and every block it composes, at any
+   * depth, are saved first. "Connect" and the port gestures leave a block's file
+   * unsaved, and the bench was then refused for what the editor already showed as
+   * done — or generated, with success, from the block as it was before.
+   * @returns false when a file could not be saved (said): nothing is generated then
+   */
+  private async saveBench(uri: vscode.Uri): Promise<boolean> {
+    for (const u of await benchFiles(uri)) {
+      const doc = openDoc(u);
+      if (!doc?.isDirty) {
+        continue;
+      }
+      const name = path.basename(u.fsPath);
+      let saved = false;
+      try {
+        saved = await doc.save();
+      } catch (e) {
+        this.log.appendLine(`[generate] ${name}: ${String(e)}`);
+      }
+      if (!saved) {
+        void vscode.window.showErrorMessage(
+          vscode.l10n.t(
+            "QuickUVM Architect: {0} could not be saved, and quick-uvm reads the saved files — nothing was generated.",
+            name
+          )
+        );
+        return false;
+      }
+      if (u.fsPath !== uri.fsPath) {
+        this.log.appendLine(`[generate] saved the composed block ${name}`);
+      }
+    }
     return true;
   }
 
@@ -126,9 +164,7 @@ export class Generator {
       }
     }
 
-    // quick-uvm reads from disk: the dirty document is saved first
-    const doc = await vscode.workspace.openTextDocument(uri);
-    if (doc.isDirty && !(await doc.save())) {
+    if (!(await this.saveBench(uri))) {
       return false;
     }
 
@@ -139,16 +175,13 @@ export class Generator {
     const args = ["generate", "-c", uri.fsPath, "-o", outDir];
     const abs = path.isAbsolute(outDir) ? outDir : path.join(cwd, outDir);
 
-    const command = cfg.get<string>("quickUvm", "quick-uvm");
-    this.log.appendLine(`[generate] ${command} ${args.join(" ")}`);
-    let r = await run(command, args, cwd);
-    if (r.enoent) {
-      // fallback: the installed module, through the same Python as the backend
-      const python = cfg.get<string>("python", "python");
-      const shim = "from quick_uvm.cli import main; main()";
-      this.log.appendLine(`[generate] fallback: ${python} -c "${shim}" …`);
-      r = await run(python, ["-c", shim, ...args], cwd);
-    }
+    this.log.appendLine(
+      `[generate] ${cfg.get<string>("quickUvm", "quick-uvm")} ${args.join(" ")}`
+    );
+    forgetCommands(); // it may have been installed since it was last looked for
+    const r = await invokeQuickUvm(args, cwd, cfg, undefined, (line) =>
+      this.log.appendLine(`[generate] ${line}`)
+    );
     if (this.notInstalled(r, cfg)) {
       return false;
     }
@@ -199,9 +232,7 @@ export class Generator {
     if (await this.refuseOldGenerator()) {
       return false;
     }
-    // quick-uvm reads from disk: save the dirty document first
-    const doc = await vscode.workspace.openTextDocument(uri);
-    if (doc.isDirty && !(await doc.save())) {
+    if (!(await this.saveBench(uri))) {
       return false;
     }
     const root = vscode.workspace.workspaceFolders?.[0];
@@ -217,6 +248,7 @@ export class Generator {
       ...files.flatMap((f) => ["--only", f]),
     ];
     this.log.appendLine(`[generate-item] ${label}: ${files.length} file(s)`);
+    forgetCommands();
     const r = await invokeQuickUvm(args, cwd, cfg);
     if (this.notInstalled(r, cfg)) {
       return false;
@@ -277,6 +309,40 @@ export class Generator {
   }
 }
 
+function openDoc(uri: vscode.Uri): vscode.TextDocument | undefined {
+  return vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString());
+}
+
+/** a configuration and the blocks it composes, nested ones included: as the editors
+ *  show them, else as on the disk. A file that is not there is left to quick-uvm. */
+async function benchFiles(top: vscode.Uri): Promise<vscode.Uri[]> {
+  const files = [top];
+  const seen = new Set([top.toString()]);
+  for (const uri of files) {
+    let text: string;
+    try {
+      text =
+        openDoc(uri)?.getText() ??
+        Buffer.from(await vscode.workspace.fs.readFile(uri)).toString("utf8");
+    } catch {
+      continue;
+    }
+    const subs: unknown = parseQuvm(text).subenvs;
+    for (const s of Array.isArray(subs) ? subs : []) {
+      const block = (s as { config?: unknown } | null)?.config;
+      if (typeof block !== "string" || !block) {
+        continue;
+      }
+      const child = vscode.Uri.file(path.resolve(path.dirname(uri.fsPath), block));
+      if (!seen.has(child.toString())) {
+        seen.add(child.toString());
+        files.push(child);
+      }
+    }
+  }
+  return files;
+}
+
 function run(
   cmd: string,
   args: string[],
@@ -334,13 +400,29 @@ export async function invokeQuickUvm(
   args: string[],
   cwd: string,
   cfg: vscode.WorkspaceConfiguration,
-  stop?: AbortSignal
+  stop?: AbortSignal,
+  note?: (line: string) => void
 ): Promise<{ code: number; out: string; err: string; enoent: boolean }> {
   const command = cfg.get<string>("quickUvm", "quick-uvm");
-  const r = await run(command, args, cwd, stop);
-  if (!r.enoent) {
-    return r;
+  if (!absent.has(command)) {
+    const r = await run(command, args, cwd, stop);
+    if (!r.enoent) {
+      return r;
+    }
+    absent.add(command);
   }
   const python = cfg.get<string>("python", "python");
-  return run(python, ["-c", "from quick_uvm.cli import main; main()", ...args], cwd, stop);
+  const shim = "from quick_uvm.cli import main; main()";
+  note?.(`fallback: ${python} -c "${shim}" …`);
+  return run(python, ["-c", shim, ...args], cwd, stop);
+}
+
+/** the commands that were not found: three processes run after every save, and each
+ *  began with a start that failed */
+const absent = new Set<string>();
+
+/** Look for the command again: the setting changed, quick-uvm may have been
+ *  installed (the version probe), or the user asked for a generation. */
+export function forgetCommands(): void {
+  absent.clear();
 }

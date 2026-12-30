@@ -26,6 +26,18 @@ export function pipCommand(tool: Tool, python: string): string {
   return `${quoted} -m pip install "${PIP_SPEC[tool]}"`;
 }
 
+/** what `python` exits with on a Windows without Python: it is the Microsoft Store's
+ *  alias, which starts, says "Python was not found" and stops */
+export const NO_PYTHON = 9009;
+
+/** Why the parser failed when no error has a place in a source: its first `error:`
+ *  line, else the last line it wrote (a Python exception's) */
+export function failureLine(stderr: string): string {
+  const lines = stderr.split(/\r?\n/).filter((l) => l.trim());
+  const error = lines.find((l) => l.startsWith("error: "));
+  return (error?.slice("error: ".length) ?? lines.at(-1) ?? "").trim();
+}
+
 /** which of the tools a Python process says it does not have. A missing submodule
  *  (`pyslang.driver`) is a version too old to have it: the same installation */
 export function missingTool(stderr: string): Tool | null {
