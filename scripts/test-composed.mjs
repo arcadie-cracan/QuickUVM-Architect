@@ -110,6 +110,7 @@ async function host(disk, active, settings = {}) {
   return {
     cfg,
     actions: new Actions(() => model, cfg, log, {}),
+    all: (re) => shown.map((d) => d.message).filter((m) => re.test(m)),
     problems: () => shown.map((d) => d.message).filter((m) => /probes/.test(m)),
     settle: () => new Promise((r) => setTimeout(r, 350)), // the refresh is debounced
   };
@@ -221,6 +222,24 @@ await test("composing a bench that declares no `analysis:` says what goes with i
   await d.actions.createSubenv("demo_top.u_soc", ["u_add", "u_inv"]);
   assert.match(G.lists[0].hint, /Confirm the subenvs to add/);
   assert.doesNotMatch(G.said.at(-1).message, /by itself/);
+});
+
+await test("a wire that leaves a block's reset undriven is a warning, and stays one on the top", async () => {
+  const U = "/ws/a.quickuvm.yaml", V = "/ws/b.quickuvm.yaml";
+  const block = (name, more = "", own = "") =>
+    `dut: { name: ${name}, clock: clk, reset: rst_n }\n${more}agents:\n  - name: ${name}_a\n    ports: { inputs: [ { name: i }${own} ], outputs: [ { name: q } ] }\n`;
+  const text = top("a.quickuvm.yaml", "b.quickuvm.yaml");
+  const h = await host({ [T]: text, [U]: block("a", "reset: { external: true }\n"), [V]: block("b", "", ", { name: rst_n }") }, T);
+  assert.deepEqual(h.all(/never reset/), []);
+  await h.actions.addConnection("b0.q", "b1.i");
+  assert.equal(parseQuvm(G.open[V].getText()).agents[0].active, false);
+  assert.equal(G.said.at(-1).kind, "warning");
+  assert.match(G.said.at(-1).message, /The DUT of block "b1" is never reset: its reset "rst_n" is a port of agent "b_a"/);
+  assert.equal(h.all(/The DUT of block "b1" is never reset/).length, 1);
+  // connected: a message, and no finding
+  await h.actions.addConnection("b0.q", "b1.rst_n");
+  assert.equal(G.said.at(-1).kind, "info");
+  assert.deepEqual(h.all(/never reset/), []);
 });
 
 await test("a scoreboard is deleted by its own entry: the box pressed, not the first of its name", async () => {
