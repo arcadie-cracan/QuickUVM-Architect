@@ -40,6 +40,8 @@ export class GenStateService implements vscode.Disposable {
   private manifest: Manifest | undefined; // cached; refreshed on config change
   private outDirAbs: string | undefined;
   private watcher: vscode.FileSystemWatcher | undefined;
+  /** the folder the watcher is on: the setting can change */
+  private watched: string | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
   /** the files a generation would change, as `quick-uvm status` last said */
   private changed: ReadonlySet<string> = new Set();
@@ -306,7 +308,7 @@ export class GenStateService implements vscode.Disposable {
 
   /** (Re)watch the output dir; a debounced create/delete recomputes. */
   private retarget(absDir: string): void {
-    if (this.watcher && this.outDirAbs === absDir) {
+    if (this.watcher && this.watched === absDir) {
       return;
     }
     this.watcher?.dispose();
@@ -318,6 +320,7 @@ export class GenStateService implements vscode.Disposable {
         clearTimeout(this.timer);
       }
       this.timer = setTimeout(() => void this.recompute(), 300);
+    this.watched = absDir;
     };
     this.watcher.onDidCreate(bounce);
     this.watcher.onDidDelete(bounce);

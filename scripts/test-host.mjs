@@ -222,5 +222,16 @@ await test("Ignore the selected ports: the DUT's own ports, and nothing else tha
   assert.match(doc.getText(), /unverified_ports:\s*(\[ din \]|- din)/);
 });
 
+await test("the output folder changed: the badges watch the new one", async () => {
+  const G = await open({ "soc.quickuvm.yaml": bench() });
+  await ready(G);
+  const watched = () => G.watch.filter((w) => w.g === "**" && !w.gone).map((w) => basename(String(w.base)));
+  assert.deepEqual(watched(), ["tb"]);
+  G.settings.outputDir = "sim";
+  G.changedCfg.fire({ affectsConfiguration: (s) => s === "quickuvm" || s === "quickuvm.outputDir" });
+  await until(() => watched().includes("sim"), 5000);
+  assert.deepEqual(watched(), ["sim"]);
+});
+
 console.log(`\ntest-host: ${passed} tests passed.`);
 process.exit(0); // the watchers and timers of the hosts
