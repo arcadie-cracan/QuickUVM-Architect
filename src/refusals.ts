@@ -68,19 +68,29 @@ export const BUS_AGENT_WHY: Record<BusAgentWhy, string> = {
 /** why this agent cannot carry the register accesses, or null (also: a VIP's
  *  agent, whose role is in its manifest) */
 export function busAgentWhy(agent: QuvmAgent | undefined): BusAgentWhy | null {
+  return busAgentWhys(agent)[0] ?? null;
+}
+
+/** ALL the reasons, the one quick-uvm gives first: an edit is judged by what it
+ *  adds to them, or the repair of the first would "introduce" the second */
+function busAgentWhys(agent: QuvmAgent | undefined): BusAgentWhy[] {
   if (!agent) {
-    return "unknown";
+    return ["unknown"];
   }
   if (agent.from_vip !== undefined) {
-    return null;
+    return [];
   }
+  const out: BusAgentWhy[] = [];
   if (agent.mode === "responder" && !yes(agent.proactive)) {
-    return "responder";
+    out.push("responder");
   }
   if (typeof agent.replicas === "number" && agent.replicas > 1) {
-    return "replicated";
+    out.push("replicated");
   }
-  return no(agent.active) ? "passive" : null;
+  if (no(agent.active)) {
+    out.push("passive");
+  }
+  return out;
 }
 
 /**
@@ -89,12 +99,30 @@ export function busAgentWhy(agent: QuvmAgent | undefined): BusAgentWhy | null {
 export function busAgentProblem(
   config: QuvmConfig | null | undefined
 ): { agent: string; why: BusAgentWhy } | null {
+  const { agent, whys } = busAgentProblems(config);
+  return whys.length ? { agent, why: whys[0] } : null;
+}
+
+function busAgentProblems(config: QuvmConfig | null | undefined): { agent: string; whys: BusAgentWhy[] } {
   const rm = config?.register_model;
   if (!config || !rm || typeof rm !== "object" || !isText(rm.bus_agent)) {
-    return null;
+    return { agent: "", whys: [] };
   }
-  const why = busAgentWhy(mappings<QuvmAgent>(config.agents).find((a) => a.name === rm.bus_agent));
-  return why === null ? null : { agent: rm.bus_agent, why };
+  return {
+    agent: rm.bus_agent,
+    whys: busAgentWhys(mappings<QuvmAgent>(config.agents).find((a) => a.name === rm.bus_agent)),
+  };
+}
+
+/** what an edit ADDS to the problems of the register model's bus agent, or null */
+export function newBusAgentProblem(
+  before: QuvmConfig | null | undefined,
+  after: QuvmConfig | null | undefined
+): { agent: string; why: BusAgentWhy } | null {
+  const was = busAgentProblems(before).whys;
+  const { agent, whys } = busAgentProblems(after);
+  const why = whys.find((w) => !was.includes(w));
+  return why === undefined ? null : { agent, why };
 }
 
 /** the agents a register model can be given to, in the file's order */
@@ -115,12 +143,11 @@ export function agentRoleForbids(
   if (next.mode === "responder" && no(next.active)) {
     return PASSIVE_RESPONDER;
   }
-  const before = busAgentProblem(config)?.why;
-  const after = busAgentProblem({
+  const after = newBusAgentProblem(config, {
     ...config,
     agents: mappings<QuvmAgent>(config?.agents).map((a) => (a.name === agent.name ? next : a)),
   });
-  return after && after.why !== before ? `it carries the register model: ${BUS_AGENT_WHY[after.why]}` : null;
+  return after ? `it carries the register model: ${BUS_AGENT_WHY[after.why]}` : null;
 }
 
 /** a responder drives its responses (`mode: responder` requires `active: true`) */
@@ -157,6 +184,18 @@ export function dutClockProblem(config: QuvmConfig | null | undefined, name: str
       ? (config.dut?.reset ?? "rst_n")
       : undefined;
   return follows !== undefined ? { why: "reset", reset: String(follows) } : null;
+}
+
+/** why a reset cannot be released on this clock domain, or null: the DUT drives
+ *  the clock (`source: dut`), and only once it is out of reset */
+export function resetOnDutClock(config: QuvmConfig | null | undefined, clock: string): string | null {
+  const raw: unknown = config?.clock;
+  const driven = mappings<{ name?: unknown; source?: unknown }>(Array.isArray(raw) ? raw : []).some(
+    (c) => c.name === clock && c.source === "dut"
+  );
+  return driven
+    ? `clock "${clock}" is an output of the DUT, which drives it only once it is out of reset — a reset released on it would never be released`
+    : null;
 }
 
 export function dutClockWhy(p: DutClockProblem): string {

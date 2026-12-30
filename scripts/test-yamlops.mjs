@@ -4811,6 +4811,28 @@ test("review: an enumeration's value is not named like a generated class", () =>
   assert.doesNotThrow(() => ops.setAgentPortField(byHand, "a", "f", "enum", { P: 0, a_driver: 1, R: 2 }));
 });
 
+test("review: the bus agent's problems are judged one by one — a repair is not a new one", () => {
+  // two at once, by hand: a passive responder. Each step of the repair is taken
+  const ral = ops.addRegisterModel(seqBench(), { package: "p", block: "b", bus_agent: "b" });
+  const both = ral.replace("  - name: b\n", "  - name: b\n    active: false\n    mode: responder\n    request_valid: bx\n");
+  assert.notEqual(both, ral);
+  assert.doesNotThrow(() => ops.setAgentField(both, "b", "mode", "initiator"));
+  assert.doesNotThrow(() => ops.setAgentActive(both, "b", true));
+  // and a second one is still refused on a file that has the first
+  const passive = ral.replace("  - name: b\n", "  - name: b\n    active: false\n");
+  assert.throws(() => ops.setAgentField(passive, "b", "replicas", 2), /carries the register model|only agent|one agent/);
+});
+
+test("review: a reset is not moved onto a clock the DUT drives", () => {
+  const t = b190with({}, "clock:\n  - { name: clk_i }\n  - { name: sck, source: dut }\n").replace(/^reset:.*\n(?: .*\n)*/m, "") + "reset:\n  - { name: rst_n, clock: clk_i }\n";
+  assert.throws(() => ops.setResetDomainField(t, "rst_n", "clock", "sck"), /"sck" is an output of the DUT/);
+  const wrong = t.replace("rst_n, clock: clk_i", "rst_n, clock: sck");
+  assert.notEqual(wrong, t);
+  assert.equal(ops.setResetDomainField(wrong, "rst_n", "clock", "sck"), wrong);
+  assert.equal(ops.parseQuvm(ops.setResetDomainField(wrong, "rst_n", "clock", "clk_i")).reset[0].clock, "clk_i");
+  assert.doesNotThrow(() => ops.setResetDomainField(t, "rst_n", "clock", ""));
+});
+
 if (failures) {
   console.error(`\n${failures} tests failed`);
   process.exit(1);

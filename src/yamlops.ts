@@ -23,7 +23,8 @@ import { binProblem, coverpointWhy } from "./coverage";
 import {
   benchNets,
   BUS_AGENT_WHY,
-  busAgentProblem,
+  newBusAgentProblem,
+  resetOnDutClock,
   dutClockProblem,
   dutClockWhy,
   enumProblem,
@@ -916,8 +917,8 @@ function busAgentGuarded(before: string, after: string): string {
   if (after === before) {
     return after;
   }
-  const now = busAgentProblem(configOf(parse(after)));
-  if (now && now.why !== busAgentProblem(configOf(parse(before)))?.why) {
+  const now = newBusAgentProblem(configOf(parse(before)), configOf(parse(after)));
+  if (now) {
     throw new Error(
       `agent "${now.agent}" carries the register model: ${BUS_AGENT_WHY[now.why]} — choose another bus agent, or remove the register model, first`
     );
@@ -4477,6 +4478,12 @@ export function setResetDomainField(
     const why = externalBlocker(doc);
     if (why) {
       throw new Error(`the testbench top cannot drive this reset: ${why}`);
+    }
+  }
+  if (field === "clock" && typeof value === "string" && value && target.get("clock") !== value) {
+    const why = resetOnDutClock(configOf(doc), value);
+    if (why) {
+      throw new Error(`reset domain "${name}": ${why}`);
     }
   }
   // the no-op invariant: nothing to change => the ORIGINAL text, byte-identical

@@ -28,6 +28,7 @@ import {
   dutClockProblem,
   dutClockWhy,
   matchKeyPorts,
+  resetOnDutClock,
   windowPorts,
 } from "../refusals";
 import {
@@ -1094,7 +1095,8 @@ function tbResetDomains(cfg: QuvmConfig): void {
             tbSelect(
               [["", "— none —"], ...clocks.map((c) => [c, c] as const)],
               d.clock ?? "",
-              (v) => send("clock", v)
+              (v) => send("clock", v),
+              (v) => (v && v !== d.clock ? resetOnDutClock(cfg, v) : null)
             )
           )
         );
