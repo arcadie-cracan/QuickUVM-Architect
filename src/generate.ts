@@ -67,11 +67,11 @@ export class Generator {
   /** quick-uvm did not run at all: its command is not found, and the Python tried
    *  after it either does not start or does not have the package */
   private notInstalled(
-    r: { enoent: boolean; err: string },
+    r: { code: number; enoent: boolean; err: string },
     cfg: vscode.WorkspaceConfiguration
   ): boolean {
     const python = cfg.get<string>("python", "python");
-    if (r.enoent) {
+    if (r.enoent || r.code === NO_PYTHON) {
       cannotStartPython(python);
     } else if (offerInstall(r.err, python, () => void this.reprobe?.(), true)) {
       this.log.appendLine(r.err.trimEnd());

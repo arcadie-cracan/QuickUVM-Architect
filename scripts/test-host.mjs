@@ -106,5 +106,44 @@ await test("Generate saves the blocks the configuration composes, nested ones to
   assert.equal(G.doc(G.at("b.quickuvm.yaml")).isDirty, true);
 });
 
+await test("no Python: one message, about Python; the compilation is not blamed", async () => {
+  const none = await open({}, { settings: { python: "no-such-python" } });
+  await until(() => none.said.length);
+  await wait(400);
+  assert.equal(none.said.length, 1, none.said.join("\n"));
+  assert.match(none.said[0], /cannot start "no-such-python"/);
+  // a Windows without Python has the Store's alias: it starts, and exits with 9009.
+  // (Elsewhere an exit code has 8 bits: the case does not exist.)
+  if (process.platform === "win32") {
+    const alias = await open({}, { parser: 'console.error("Python was not found; run without arguments to install"); process.exit(9009);' });
+    await until(() => alias.said.length);
+    await wait(400);
+    assert.equal(alias.said.length, 1, alias.said.join("\n"));
+    assert.match(alias.said[0], /cannot start .*Open Settings/);
+  }
+});
+
+await test("a top module that does not exist: the reason, not an empty Problems panel", async () => {
+  const fail = (text) => `process.stderr.write(${JSON.stringify(text)}); process.exit(1);`;
+  const G = await open({}, { parser: fail("error: 'sco' is not a valid top-level module\nerror: the compilation has 1 error(s)\n") });
+  await until(() => G.said.length);
+  assert.match(G.said[0], /could not be read — 'sco' is not a valid top-level module$/);
+  // said once, not after every save
+  const run = async () => {
+    const ran = G.log.length;
+    G.changedCfg.fire({ affectsConfiguration: (s) => s === "quickuvm" });
+    await until(() => G.log.slice(ran).some((l) => /exited with code/.test(l)));
+    await wait(100);
+  };
+  await run();
+  assert.equal(G.said.length, 1);
+  // an error with a place in a source is in Problems, and the message sends there
+  writeFileSync(G.at("parser.cjs"), fail("a.sv:3:7: error: expected ')'\n"));
+  await run();
+  assert.equal(G.said.length, 2);
+  assert.match(G.said[1], /compilation failed \(1 error\) - see the Problems panel/);
+  assert.equal([...G.diags.quickuvm.values()].flat().length, 1);
+});
+
 console.log(`\ntest-host: ${passed} tests passed.`);
 process.exit(0); // the watchers and timers of the hosts

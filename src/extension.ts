@@ -1069,9 +1069,17 @@ export function activate(context: vscode.ExtensionContext): void {
       void resolve.probeGenerator();
     })
   );
-  backend.onStale((errors) => {
+  let failure = ""; // the last one shown, so that every save does not show it again
+  backend.onStale(({ errors, reason }) => {
     DiagramPanel.current?.postStale(errors);
-    if (!model) {
+    if (reason) {
+      // no error has a place in a source: Problems is empty, and the reason is here
+      if (reason !== failure) {
+        void vscode.window.showWarningMessage(
+          vscode.l10n.t("QuickUVM Architect: the design could not be read — {0}", reason)
+        );
+      }
+    } else if (!model) {
       // without a previous model, the failure would otherwise be invisible (the tree stays
       // on the welcome screen, the errors only in Problems)
       void vscode.window.showWarningMessage(
@@ -1085,6 +1093,7 @@ export function activate(context: vscode.ExtensionContext): void {
             )
       );
     }
+    failure = reason;
   });
   config.onOverlay((overlay) => {
     // Menu gating: actions that need a QuickUVM config must not be OFFERED before one
