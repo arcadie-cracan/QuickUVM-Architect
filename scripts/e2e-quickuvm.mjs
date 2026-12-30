@@ -1118,7 +1118,7 @@ endpackage
   const bareCov = readFileSync(
     listFiles(join(dirBare, "tb")).find((f) => basename(f) === "cmd_cov.svh"), "utf8"
   );
-  assert.ok(!/low\b/.test(bareCov), "the bare entry should have no named bins");
+  assert.ok(!/\bbins\s+low\b/.test(bareCov), "the bare entry should have no named bins");
 
   // upgrade + author: coverpoints, bins in all three forms, a cross, a goal
   let rich = ops.upgradeCoverage(t, "cmd", "din");
