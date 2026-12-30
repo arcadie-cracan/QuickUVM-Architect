@@ -2946,6 +2946,52 @@ designs — do not reintroduce the name collision.
   scoreboard's box is found by its ordinal (`scoreboardOfNode`), never by its
   label: `sb:x` and `xsb:x` can both exist, and a rename moves up the `#n` ids
   after it.
+- **A width is asked of `portWidth`, never read as `width ?? 1`**
+  (`src/quickuvm.ts`, Dec 2026): next to a built-in `type:` an unwritten width
+  is one wire in quick-uvm 1.12.0 and the type's size in the release after it,
+  and both call themselves 1.12.0, so no version limit can tell them apart.
+  There the width is UNKNOWN (null): no rule says anything, the gestures WRITE
+  it (`width: 1` included, which elsewhere is the default and is left out),
+  and the panel asks for a bin (`binsAdvised`). A package's type with no width
+  is one wire in both, so it is known. Where two releases differ, write the
+  key that makes them agree.
+- **The bench's own clock and reset have one wall, `netsGuarded`**
+  (`src/yamlops.ts`): `idleResetPort`, `portRefusals` (`dut-clock`,
+  `reset-held`) and `clocksWithoutHalf`, each also a finding. A mutation that
+  touches agents, their role, a port's `randomize` or a clock returns through
+  it. It refuses only what the edit adds, and takes `composedChild`: in a
+  block another bench composes, another block may drive the reset, and "Wire
+  connections" makes agents passive there. A new bench-only rule goes into the
+  list in `src/config.ts` that decides whether to ask if the file is composed.
+- **A guard compares the SET of reasons, not the first one**
+  (`newBusAgentProblem`): a rule that returns only the first wall makes the
+  repair of that wall look like the introduction of the next.
+- **The names no sequence can have are the generator's**
+  (`UVM_SEQUENCE_VARIABLES` / `UVM_SEQUENCE_METHODS`, `src/sequences.ts`):
+  scenario 30 of `test:e2e` compares them with quick-uvm's own lists where it
+  has them; change them there, not by hand.
+- **What quick-uvm said is kept with WHAT IT WAS ABOUT, never with the
+  document's dirty flag** (`savedKey`, `src/benchfiles.ts`; `test:host`, Dec
+  2026): the manifest and `resolve` read the DISK, and "the document is dirty,
+  so the disk has not moved" is false for a save typed over before its 200 ms
+  debounce: the badges, the ghosts and "Generate This Item" stayed one save
+  behind, or for good. The key is the hash of the saved bytes of every file
+  read (the configuration, its blocks at any depth, the VIP manifests), with
+  the generator's version. Refusals are kept too (a refused file is repaired
+  by typing); a quick-uvm that did NOT RUN is not an answer and is not kept,
+  or an install would change nothing. A user's own generation asks again. A
+  new file quick-uvm reads for an answer is added to `savedKey`. (2) A gesture
+  that saves and then generates asks for its file list AFTER the save
+  (`Generator.generateItem`, `GenStateService.plan`): made before, `--only`
+  rewrote the shared files so that they named an agent whose files nobody
+  wrote, exit 0 and "generated". Files of other elements that are not there =
+  the whole bench. (3) `asRelativePath` counts from the INNERMOST workspace
+  folder and `quickuvm.configFile` is read from the FIRST; a stub that answers
+  more simply than VS Code hides that. (4) Paths of configurations are
+  compared normalised, case-folded on Windows and macOS (`openDoc`). (5) Ids
+  that SHIFT (`sb:x#2` -> `sb:x`) are moved by replacing, all read before any
+  is written (`carryNodes`, `test:drawstate`), and the state goes to the file
+  with its own messages: `layout/snapshot` carries positions only.
 
 ## Current phase
 

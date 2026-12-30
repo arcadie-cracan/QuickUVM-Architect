@@ -5,7 +5,9 @@
 - "Generate testbench" saves the blocks a configuration composes, nested ones too,
   before it runs: after "Connect" the bench was refused for what the editor already
   showed as done, and an unsaved width generated the old block with success. A file that
-  cannot be saved stops the generation and is named.
+  cannot be saved stops the generation and is named. A block whose name in the
+  configuration differs only by letter case from its file is saved too, where the file
+  system ignores case.
 - A cross-block scoreboard can be edited, renamed and deleted like the others, and of
   two scoreboards with one name the box pressed is the one deleted.
 - "Create subenv" says in the Actions section what the bench has that a composition's
@@ -13,22 +15,27 @@
   coverage quick-uvm added by itself go.
 - Without a working Python (the Microsoft Store's alias included), or with a top module
   that does not exist, the first message gives the reason instead of pointing at an
-  empty Problems panel.
+  empty Problems panel. The reason is said again when the same mistake comes back, and
+  the diagram's "View out of date" banner shows it.
 - "Generate testbench" works from the palette of a configuration's own editor, and an
   action that editor cannot do says so.
-- "Choose Active Config" works with several folders open; a pinned configuration that
-  was renamed or deleted is said once and no longer hides the others.
+- "Choose Active Config" works with several folders open, one inside another included; a
+  pinned configuration that was renamed or deleted is said once and no longer hides the
+  others.
 - The command "Ignore the selected ports" takes only the DUT's own ports.
 - The U / M badges watch the new folder after `quickuvm.outputDir` changes.
 - The runs of a regression with names of their own (`regress.runs`) are shown by those
   names.
 - The M badge appears sooner after a save, and unsaved edits no longer start the
-  generator.
+  generator, also when quick-uvm refuses the saved file or the edit is in a composed
+  block. A save followed at once by typing is no longer missed: the badges and the
+  inferred components stayed one save behind.
 - A coverpoint that needs bins says so, and a bin outside its field's range is refused
   when it is typed.
-- Sequences and virtual sequences can no longer take a name the generated classes use
-  inside themselves (`req`, `rsp`, `body`, `start`, `phase`, ...): such a bench did not
-  elaborate.
+- Sequences and virtual sequences can no longer take a name that a UVM sequence, or the
+  test that starts it, has for something of its own (`req`, `body`, `start`, `copy`,
+  `lock`, `get_name`, `type_id`, `phase`, ...): such a bench does not elaborate, or is
+  refused by quick-uvm. A test may still have these names.
 - "Ignore" no longer waives the bench's clocks and resets, and a waived pin that becomes
   a clock, a reset or an agent's port is no longer waived.
 - The agent that carries the register model cannot be deleted, made passive, made a
@@ -51,8 +58,30 @@
   configuration knows.
 - A composed block that has no agent yet is reported on its own box and its own entry,
   with the file to open.
-- Each of the shapes above that quick-uvm refuses is an error in Problems and on the
-  diagram when it is written by hand.
+- A port with a built-in `type:` (`byte`, `int`, `logic [7:0]`) and no written width is
+  no longer taken for one bit: no false width warning. Setting such a type writes the port's width with it, and a width of 1 is kept
+  there: quick-uvm releases do not agree on what an unwritten width means.
+- A value of an enumeration can no longer be named like a class of the generated
+  package.
+- "Add VIP agent" refuses a VIP that waits for the reset at the other level (active low
+  against active high), and names both levels.
+- New errors, in Problems, on the diagram and at the edit that would cause them, for
+  benches that generate and cannot run: the DUT's reset left to a passive agent, or
+  listed among an agent's outputs; an active-low reset that its agent holds at 0
+  (`randomize: false`); an agent's port that is also the DUT's clock port; a clock with
+  a period of one time unit, which hangs the simulation.
+- A reset domain can no longer be moved onto a clock the DUT drives.
+- "Generate This Item" and "Regenerate This Item" save the bench first and then ask
+  which files the element has. When files of other elements are not there yet, the whole
+  testbench is generated and the message says so: the shared files named components that
+  nobody had written.
+- After a rename, a block keeps its flips and its collapsed state in the layout file
+  too, and of two scoreboards with one name the second no longer takes those of the
+  first.
+- Most of the shapes above that quick-uvm refuses are also an error in Problems and on
+  the diagram when they are written by hand. The names of sequences, `top_name`, the
+  regression's simulator and its runs are checked when they are edited in the panel;
+  written by hand, quick-uvm refuses them at "Generate testbench".
 
 ## 0.2.0 — tests in the diagram, and your own settings
 
