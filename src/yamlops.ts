@@ -28,6 +28,7 @@ import {
   dutClockProblem,
   dutClockWhy,
   enumProblem,
+  enumTakenNames,
   enumWhy,
   PASSIVE_RESPONDER,
   scoreboardPortProblem,
@@ -3762,11 +3763,7 @@ function stringNode(value: string): Scalar {
 
 /**
  * Throws when a value name an edit gives an enumeration is a name the generated
- * package has already: a class of the port's own agent, its sequence item, a
- * library sequence, the enumeration's typedef — and, where the bench is ONE package
- * (the flat layout), the other agents', a test, the environment. (Each generated
- * and elaborated: `redefinition` with quick-uvm 1.12.0; the release after it
- * refuses most.)
+ * bench has already where the value would stand (`enumTakenNames`).
  */
 function assertEnumNoClass(
   config: QuvmConfig,
@@ -3775,25 +3772,11 @@ function assertEnumNoClass(
   names: readonly string[],
   composedChild: boolean
 ): void {
-  const classes = (a: QuvmAgent | undefined): string[] =>
-    a?.name && a.from_vip === undefined
-      ? [
-          ...["cfg", "driver", "monitor", "sequencer", "agent", "cov", "seq"].map((s) => `${a.name}_${s}`),
-          ...(typeof a.sequence_item === "string" ? [a.sequence_item] : []),
-          ...sequencesOf(a).flatMap((s) => (typeof s.name === "string" ? [s.name] : [])),
-        ]
-      : [];
-  const agents = mappings<QuvmAgent>(config.agents);
-  const taken = new Set([...classes(agents.find((a) => a.name === agent)), `${port}_e`]);
-  if (!composedChild && config.layout !== "packaged") {
-    agents.flatMap(classes).forEach((n) => taken.add(n));
-    mappings<{ name?: unknown }>(config.tests).forEach((t) => typeof t.name === "string" && taken.add(t.name));
-    taken.add(`${config.dut?.name ?? ""}_env`);
-  }
+  const taken = enumTakenNames(config, agent, port, composedChild);
   const hit = names.find((n) => taken.has(n));
   if (hit !== undefined) {
     throw new Error(
-      `port "${port}": the value name "${hit}" is a class or a type of the generated package, where a name can exist once — give the value another name, for example ${port.toUpperCase()}_${hit.toUpperCase()}`
+      `port "${port}": the value name "${hit}" is a class or a type of the generated bench, where one name cannot stand for both — give the value another name, for example ${port.toUpperCase()}_${hit.toUpperCase()}`
     );
   }
 }

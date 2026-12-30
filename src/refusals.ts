@@ -20,7 +20,7 @@ import {
   type QuvmPort,
   type QuvmScoreboard,
 } from "./quickuvm";
-import { no, yes } from "./sequences";
+import { no, sequencesOf, yes } from "./sequences";
 
 const isText = (v: unknown): v is string => typeof v === "string" && v !== "";
 
@@ -258,6 +258,95 @@ export function enumProblem(port: Pick<QuvmPort, "width" | "type"> & { enum?: un
     seen.set(value, label);
   }
   return null;
+}
+
+/**
+ * The names a value of this port's enumeration cannot have: the typedef puts it into
+ * the package of the port's agent, next to that agent's classes — and
+ *  - in the flat layout next to EVERY class of the bench, which is one package;
+ *  - with a package per agent (`layout: packaged`, a composed block) next to the
+ *    classes the environment's and the tests' packages NAME: they import all the
+ *    agents' packages, and the name is ambiguous there. A class they do not name
+ *    (another agent's driver) is no clash.
+ * Each name was generated and elaborated with quick-uvm 1.12.0 and the release after
+ * it, which refuses them (`_check_bench_handles`, `_check_imported_names`).
+ */
+export function enumTakenNames(
+  config: QuvmConfig,
+  agent: string,
+  port: string,
+  composedChild = false
+): Set<string> {
+  const taken = new Set<string>();
+  const add = (...names: unknown[]): void => names.forEach((n) => isText(n) && taken.add(n));
+  const agents = mappings<QuvmAgent>(config.agents).filter((a) => isText(a.name));
+  const classesOf = (a: QuvmAgent | undefined): void => {
+    if (a && a.from_vip === undefined) {
+      add(...["cfg", "driver", "monitor", "sequencer", "agent", "cov", "seq"].map((s) => `${a.name}_${s}`));
+      add(a.sequence_item, ...sequencesOf(a).map((s) => s.name));
+    }
+  };
+  classesOf(agents.find((a) => a.name === agent));
+  add(`${port}_e`);
+
+  const dut = isText(config.dut?.name) ? config.dut.name : "";
+  const boards = mappings<QuvmScoreboard>(config.analysis?.scoreboards);
+  const vseqs = mappings<{ name?: unknown; body?: unknown }>(config.virtual_sequences);
+  const tests = mappings<{ name?: unknown; vseq?: unknown; sequence?: unknown }>(config.tests);
+  const sends = agents.filter((a) => !no(a.active) && (a.mode !== "responder" || yes(a.proactive)));
+  const auto = !vseqs.length && !no(config.auto_virtual_sequences) && sends.length > 1;
+  const coordinated = vseqs.length > 0 || auto;
+
+  if (!composedChild && config.layout !== "packaged") {
+    agents.forEach(classesOf);
+    add(...(config.tests === undefined ? ["test1"] : tests.map((t) => t.name)), ...vseqs.map((v) => v.name));
+    add(...["env", "env_cfg", "base_test"].map((s) => `${dut}_${s}`));
+    if (coordinated) {
+      add(`${dut}_virtual_sequencer`, `${dut}_base_vseq`, auto ? `${dut}_vseq` : null);
+    }
+    // each of several scoreboards, and each replica, has a set of its own
+    const several = agents.some((a) => (a.replicas ?? 1) > 1 || (a as { instances?: unknown }).instances !== undefined);
+    const sets = boards.length > 1 ? boards.map((sb) => `${dut}_${sb.name ?? ""}`) : several ? [] : [dut];
+    sets.forEach((s) => add(`${s}_scoreboard`, `${s}_predictor`, `${s}_comparator`));
+    return taken;
+  }
+  add(`${dut}_env`, `${dut}_env_cfg`);
+  const primary = isText(agents[0]?.name) ? [agents[0].name] : [];
+  const declared = config.analysis !== undefined && config.analysis !== null;
+  const covered = declared && Array.isArray(config.analysis?.coverage)
+    ? (config.analysis.coverage as unknown[]).map((c) => (isText(c) ? c : (c as { agent?: unknown } | null)?.agent))
+    : declared ? [] : primary;
+  const compared: unknown[] = boards.length ? boards.flatMap((sb) => [sb.source, sb.monitor]) : primary;
+  const rm = config.register_model as { bus_agent?: unknown; block?: unknown; frontdoor?: unknown } | null | undefined;
+  if (rm && typeof rm === "object") {
+    compared.push(rm.bus_agent);
+    add(rm.block, rm.frontdoor);
+  }
+  for (const a of agents) {
+    add(`${a.name}_agent`, `${a.name}_cfg`);
+    if (!no(a.active) && (coordinated || composedChild)) {
+      add(`${a.name}_sequencer`);
+    }
+    if (covered.includes(a.name)) {
+      add(`${a.name}_cov`);
+    }
+    if (compared.includes(a.name)) {
+      add(a.sequence_item);
+    }
+  }
+  if (auto || composedChild) {
+    sends.forEach((a) => add(`${a.name}_seq`));
+  }
+  for (const v of vseqs) {
+    mappings<{ sequence?: unknown }>(v.body).forEach((s) => add(s.sequence));
+  }
+  if (!composedChild) {
+    for (const t of tests) {
+      const own = (t.sequence as { name?: unknown } | null | undefined)?.name;
+      add(t.vseq ?? own ?? (auto ? `${dut}_vseq` : sends[0] ? `${sends[0].name}_seq` : null));
+    }
+  }
+  return taken;
 }
 
 export function enumWhy(p: EnumProblem): string {

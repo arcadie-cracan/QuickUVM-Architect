@@ -4820,10 +4820,37 @@ test("review: an enumeration's value is not named like a generated class", () =>
   for (const name of ["a_if", "a_pkg", "b_if", "A_DRIVER", "x_e"]) {
     assert.doesNotThrow(() => en(name), name);
   }
+  // the environment's classes, as this bench has them
+  const flat = ["env_cfg", "base_test", "base_vseq", "virtual_sequencer", "vseq", "scoreboard", "predictor", "comparator"].map((s) => `soc_top_${s}`);
+  for (const name of flat) {
+    assert.throws(() => en(name), /a class or a type/, name);
+  }
+  const more = ops.addVirtualSequence(ops.addScoreboard(ops.addScoreboard(t, { name: "s1", source: "a" }), { name: "s2", source: "b" }), { name: "both", mode: "sequential", steps: ["a", "b"].map((agent) => ({ agent, sequence: `${agent}_seq` })) });
+  for (const name of ["both", "soc_top_s1_scoreboard", "soc_top_s2_predictor", "soc_top_virtual_sequencer"]) {
+    assert.throws(() => en(name, more), /a class or a type/, name);
+  }
+  for (const name of ["soc_top_vseq", "soc_top_scoreboard"]) {
+    assert.doesNotThrow(() => en(name, more), `${name}: not generated there`);
+  }
+  // a package per agent: what the environment names of agent b there
+  const split = ops.addCoverage(ops.setBenchField(more, "layout", "packaged"), "b");
+  for (const name of ["b_cov", "b_seq_item", "b_seq"]) {
+    assert.throws(() => en(name, split), /a class or a type/, name);
+  }
+  for (const name of ["both", "soc_top_s1_scoreboard", "b_driver"]) {
+    assert.doesNotThrow(() => en(name, split), name);
+  }
   // a package per agent: only the agent's own
   const packaged = ops.setBenchField(t, "layout", "packaged");
   for (const text of [[packaged], [t, { composedChild: true }]]) {
     assert.throws(() => en("a_driver", ...text), /a class or a type/);
+    // … and the classes the environment and the tests name, which import every agent's
+    for (const name of ["b_cfg", "b_agent", "b_sequencer", "b_seq", "soc_top_env", "soc_top_env_cfg"]) {
+      assert.throws(() => en(name, ...text), /a class or a type/, name);
+    }
+    for (const name of ["b_monitor", "b_cov", "soc_top_base_test", "soc_top_scoreboard", "soc_top_virtual_sequencer"]) {
+      assert.doesNotThrow(() => en(name, ...text), name);
+    }
     assert.doesNotThrow(() => en("b_driver", ...text));
     assert.doesNotThrow(() => en("s_test", ...text));
   }
