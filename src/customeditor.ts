@@ -625,6 +625,26 @@ export class QuvmConfigEditor implements vscode.CustomTextEditorProvider {
           beside: true,
         });
         break;
+      case "generate":
+        // a generation is of the ACTIVE configuration
+        if (target.configUri && this.cardInfo?.(target.configUri, "").manifest === "inactive") {
+          const choose = vscode.l10n.t("Choose Active Config");
+          void vscode.window
+            .showWarningMessage(
+              vscode.l10n.t(
+                "QuickUVM Architect: \"Generate testbench\" works on the active configuration, and this file is not it."
+              ),
+              choose
+            )
+            .then((pick) =>
+              pick === choose
+                ? vscode.commands.executeCommand("quickuvm.chooseConfig")
+                : undefined
+            );
+          break;
+        }
+        void vscode.commands.executeCommand("quickuvm.generate");
+        break;
       case "openConfiguration":
         // the generated files are the ACTIVE configuration's: for another document
         // the name could be another bench's file
@@ -670,6 +690,11 @@ export class QuvmConfigEditor implements vscode.CustomTextEditorProvider {
       default:
         this.log.appendLine(
           `[customeditor] action not available in the config editor: ${action}`
+        );
+        void vscode.window.showInformationMessage(
+          vscode.l10n.t(
+            "QuickUVM Architect: this editor shows the file only — open the verification view from the design for this action."
+          )
         );
     }
   }

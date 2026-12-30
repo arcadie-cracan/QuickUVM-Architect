@@ -145,5 +145,24 @@ await test("a top module that does not exist: the reason, not an empty Problems 
   assert.equal([...G.diags.quickuvm.values()].flat().length, 1);
 });
 
+await test("a configuration's own editor: Generate runs, or says whose the generation is", async () => {
+  const G = await open({ "a.quickuvm.yaml": bench(), "b.quickuvm.yaml": bench() }, { settings: { configFile: "a.quickuvm.yaml" } });
+  await ready(G);
+  const other = G.openFile(G.at("b.quickuvm.yaml"));
+  G.act("generate", {}, other.send);
+  await until(() => G.said.length);
+  assert.match(G.said.at(-1), /works on the active configuration, and this file is not it\.  \[Choose Active Config\]/);
+  assert.ok(!G.runs().includes("generate"));
+  const own = G.openFile(G.at("a.quickuvm.yaml"));
+  G.answer.message = (_, b) => (b.includes("Generate") ? "Generate" : undefined);
+  G.act("generate", {}, own.send);
+  await until(() => G.runs().includes("generate"));
+  assert.ok(G.runs().includes("generate"));
+  const said = G.said.length;
+  G.act("createSubenv", {}, own.send);
+  await wait(50);
+  assert.match(G.said.slice(said).join("\n"), /this editor shows the file only/);
+});
+
 console.log(`\ntest-host: ${passed} tests passed.`);
 process.exit(0); // the watchers and timers of the hosts
