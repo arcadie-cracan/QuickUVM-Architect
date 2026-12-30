@@ -200,5 +200,27 @@ await test("the pinned configuration is renamed: said once, and another one of t
   assert.equal(basename(G.posts.filter((m) => m.type === "config/full").at(-1).configPath), "z.quickuvm.yaml");
 });
 
+await test("Ignore the selected ports: the DUT's own ports, and nothing else that is selected", async () => {
+  const G = await open({ "soc.quickuvm.yaml": bench() });
+  await ready(G);
+  const doc = G.doc(G.at("soc.quickuvm.yaml"));
+  await Promise.race([G.commands["quickuvm.openSymbolView"](SOC), wait(500)]);
+  const press = async (view, ids) => {
+    G.said.length = 0;
+    G.panelSend({ v: 1, type: "nav/drill", instancePath: view, mode: "symbol" });
+    G.panelSend({ v: 1, type: "select/changed", ids });
+    await wait(50);
+    await Promise.race([G.commands["quickuvm.ignoreSelection"](), wait(300)]);
+    await wait(100);
+    return G.said.join("\n");
+  };
+  assert.match(await press(`${SOC}.u_inv`, ["<port>.din"]), /the configured DUT is "soc_top", but the current view shows "inverter"/);
+  assert.match(await press(SOC, ["u_inv"]), /select ports of the DUT first/);
+  assert.match(await press("tb:soc.quickuvm.yaml", ["agent:x"]), /select ports of the DUT first/);
+  assert.equal(doc.getText(), bench(), "nothing was written");
+  assert.equal(await press(SOC, ["<port>.din", "u_inv"]), "");
+  assert.match(doc.getText(), /unverified_ports:\s*(\[ din \]|- din)/);
+});
+
 console.log(`\ntest-host: ${passed} tests passed.`);
 process.exit(0); // the watchers and timers of the hosts

@@ -1387,7 +1387,8 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
 
     vscode.commands.registerCommand("quickuvm.ignoreSelection", () => {
-      void actions.ignorePorts(DiagramPanel.current?.selection ?? [], true);
+      const panel = DiagramPanel.current;
+      void actions.ignoreSelection(panel?.currentView, panel?.selection ?? []);
     }),
 
     vscode.commands.registerCommand("quickuvm.generate", () => generator.generate()),

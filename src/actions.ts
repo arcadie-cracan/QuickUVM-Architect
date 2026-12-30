@@ -4208,6 +4208,28 @@ export class Actions {
     );
   }
 
+  /**
+   * The command "Ignore the selected ports", which the palette offers whatever is
+   * selected: only the ports of the DUT, in the DUT's own view, are waived — not the
+   * pins of another module, nor the name of a block or of an agent.
+   */
+  async ignoreSelection(viewId: string | undefined, ids: string[]): Promise<void> {
+    const inst = this.getModel()?.instances.find((i) => i.path === viewId);
+    const known = new Set((this.getModel()?.modules[inst?.module ?? ""]?.ports ?? []).map((p) => p.name));
+    const own = ids.filter((id) => id.startsWith("<port>.") && known.has(id.slice("<port>.".length)));
+    if (!inst || own.length === 0) {
+      void vscode.window.showInformationMessage(
+        vscode.l10n.t(
+          "QuickUVM Architect: select ports of the DUT first — its pins in the symbol view, or its ports in the schematic view."
+        )
+      );
+      return;
+    }
+    if (await this.checkDut(inst)) {
+      await this.ignorePorts(own, true);
+    }
+  }
+
   async fixPortWidth(agent: string, port: string, width: number): Promise<void> {
     await this.config.apply((t) => ops.setAgentPortWidth(t, agent, port, width));
   }
