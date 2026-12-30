@@ -42,7 +42,7 @@ import { SV_KEYWORDS } from "../heuristics";
 import type { State } from "./state";
 import type { TbNode, TbScene } from "./tbscene";
 import { buildTbScene, canCollapse, STIMULUS_ID, testId } from "./tbscene";
-import { anchor, drawTb, drawTbEdges, drawTestFrame, layoutTb, placeNew, placeStimulus, TbLayout, testFrame, type UserFrame } from "./tbschematic";
+import { anchor, drawTb, drawTbEdges, drawTestFrame, layoutTb, placeNew, placeStimulus, takenSeats, TbLayout, testFrame, type UserFrame } from "./tbschematic";
 import { nextShown, shownTest, testsOf, testStart, testStartLine } from "../teststart";
 import {
   dragWire,
@@ -219,6 +219,8 @@ let currentScene: SchematicScene | null = null;
 
 /** the scene+layout of the verification (TB) view (hierarchical), for the inspector */
 let currentTbScene: TbScene | null = null;
+/** the level last drawn and what was on it: a component that is not there is a new one */
+let drawnTb: { key?: string; ids: Set<string> } = { ids: new Set() };
 let currentTbLayout: TbLayout | null = null;
 /** the group of TB edges, re-routed live on drag (like `currentEdgesGroup` in RTL) */
 let currentTbEdgesGroup: SVGGElement | null = null;
@@ -8831,6 +8833,8 @@ async function renderTb(refit: boolean): Promise<void> {
   const elkX = new Map(
     [...layout.nodes, ...layout.boundary].map(([id, p]) => [id, p.x] as const)
   );
+  const taken = drawnTb.key === key ? takenSeats(layout, seeds, drawnTb.ids) : [];
+  taken.forEach((id) => seeds.delete(id));
   // the seeds are forced exactly (interactive ELK can move them slightly);
   // the ports are relative, so the anchors follow the forced position
   for (const [id, s] of seeds) {
@@ -8919,14 +8923,16 @@ async function renderTb(refit: boolean): Promise<void> {
       pin(id, p.x, p.y);
     }
     if (Object.keys(fresh).length) {
-      // (a drop point is a gesture: it wins over what the file has under that id)
-      post({ v: 1, type: "layout/snapshot", viewId: key, nodes: fresh, found: !dropped });
+      // (a drop point, or another place than the taken one, wins over the file's)
+      const found = !dropped && !taken.length;
+      post({ v: 1, type: "layout/snapshot", viewId: key, nodes: fresh, ...(found ? { found } : {}) });
     }
   }
   currentScene = null;
   currentLayout = null;
   currentEdgesGroup = null;
   currentTbScene = scene;
+  drawnTb = { key, ids: new Set(scene.nodes.map((n) => n.id)) };
   currentTbLayout = layout;
   const vp = resetCanvas();
   currentTbEdgesGroup = drawTb(scene, layout, vp, wireOpts());
