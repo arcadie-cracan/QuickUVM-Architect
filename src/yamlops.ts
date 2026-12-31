@@ -4254,7 +4254,14 @@ export function setClockDomainField(
   opts: { composedChild?: boolean } = {}
 ): string {
   const doc = parse(text);
-  const clock = doc.getIn(["clock"]);
+  let clock = doc.getIn(["clock"]);
+  // a file without a `clock:` block has the default clock, and the panel shows
+  // it with its fields: the block is made for the first value that is not a default
+  const made = clock === undefined || clock === null;
+  if (made) {
+    doc.setIn(["clock"], doc.createNode({}));
+    clock = doc.getIn(["clock"]);
+  }
   const target = isSeq(clock)
     ? clock.items.find((d) => isMap(d) && d.get("name") === name)
     : isMap(clock)
@@ -4304,6 +4311,9 @@ export function setClockDomainField(
         doc.setIn(["dut", "clock"], value);
       }
     }
+  }
+  if (made && target.items.length === 0) {
+    return text;
   }
   return takenIntoUse(text, netsGuarded(text, textOrOriginal(text, doc), opts));
 }

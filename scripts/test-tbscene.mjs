@@ -741,4 +741,17 @@ test("the test on screen (D37): a frame around the Env, its sequence wired in, w
   assert.equal(buildTbScene(cfg, "env", "x", null, undefined, "t1").test, undefined);
 });
 
+test("the interface has the name written in the YAML at both levels; the ids keep the agent's", () => {
+  const at = (iface, focus) =>
+    buildTbScene({ dut: { name: "d" }, agents: [{ name: "a", interface: iface, ports: { inputs: [{ name: "x" }] } }], analysis: {} }, focus);
+  const flag = (iface) => at(iface, "env").boundary.find((b) => b.id === "<if>.a").label;
+  assert.equal(flag("bus_if"), "bus_if");
+  assert.equal(flag(undefined), "a_if");
+  assert.equal(flag(7), "a_if");
+  const root = at("bus_if", "");
+  const ports = root.nodes.flatMap((n) => n.ports).filter((p) => /a_if$/.test(p.id));
+  assert.deepEqual(ports.map((p) => p.id).sort(), ["dut.a_if", "env.a_if"]);
+  assert.deepEqual(ports.map((p) => p.label).filter(Boolean), ["bus_if"]);
+});
+
 console.log(`\ntest-tbscene: ${passed} tests passed.`);

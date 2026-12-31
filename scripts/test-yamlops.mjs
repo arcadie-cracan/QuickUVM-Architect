@@ -1237,6 +1237,21 @@ test("createAgent / renameAgent: an agent name that differs from another's by le
   assert.deepEqual([up.name, up.interface, up.sequence_item], ["B", "B_if", "B_seq_item"]);
 });
 
+test("a clock field on a file without a `clock:` block makes the block, and a default makes none", () => {
+  for (const head of ["", "clock:\n", "clock: # the default one\n"]) {
+    const t = `${head}dut: { name: d, clock: clk, reset: '' }\nagents: [ { name: a, ports: { inputs: [ { name: x } ] } } ]\n`;
+    const set = (f, v) => ops.setClockDomainField(t, "clk", f, v);
+    assert.deepEqual(ops.parseQuvm(set("period", 4)).clock, { period: 4 }, head);
+    assert.deepEqual(ops.parseQuvm(set("unit", "ps")).clock, { unit: "ps" }, head);
+    assert.equal(set("period", 10), t);
+    assert.equal(set("unit", undefined), t);
+    // the walls hold on the new block too
+    assert.throws(() => ops.setClockDomainField(set("period", 2), "clk", "drive_offset_pct", 80), /full period of 2/);
+    assert.throws(() => set("period", 1), /./);
+  }
+  assert.throws(() => ops.setClockDomainField("clock: []\ndut: { name: d }\n", "clk", "period", 4), /does not exist/);
+});
+
 test("clock domains: mapping <-> list, add/edit/remove, cascade onto the agents", () => {
   let text = ops.setDut(ops.newConfigText("s"), DUT);
   // newConfigText writes clock: {period, unit} (a MAPPING)

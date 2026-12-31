@@ -16,6 +16,11 @@
 - An agent whose pins would change a full clock period late (a short period next to a
   large `drive_offset_pct`), coverpoints written for the agent of a VIP, and a probe with
   coverage in a selftest are reported too, and the edits that lead there are refused.
+- The clock's fields work on a configuration without a `clock:` block: the edit was
+  refused with "clock domain does not exist".
+- The interface is drawn with the name written in the YAML, not always as `<agent>_if`,
+  and the card of an agent without files of its own (on a composition, or from a VIP)
+  no longer says "generated".
 - "Generate testbench" saves the blocks a configuration composes, nested ones too,
   before it runs: after "Connect" the bench was refused for what the editor already
   showed as done, and an unsaved width generated the old block with success. A file that
