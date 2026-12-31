@@ -288,12 +288,13 @@ export class QuvmConfigEditor implements vscode.CustomTextEditorProvider {
           void webview.postMessage({ v: 1, type: "layout/full", sidecar });
         }
       }),
-      this.layout.onAnnotations(({ origin }) => {
+      this.layout.onAnnotations(({ origin, renamed }) => {
         if (ready && origin !== webview) {
           void webview.postMessage({
             v: 1,
             type: "layout/full",
             sidecar: this.layout.sidecar,
+            ...(renamed ? { renamed } : {}),
           });
         }
       }),
@@ -371,7 +372,7 @@ export class QuvmConfigEditor implements vscode.CustomTextEditorProvider {
         // the layout (drag/flip/fold/re-arrange) goes into the SHARED sidecar,
         // keyed on `tb:<cale>` — the same mechanics as the panel
         case "layout/snapshot":
-          this.layout.positionsSnapshotted(m.viewId, m.nodes);
+          this.layout.positionsSnapshotted(m.viewId, m.nodes, m.found);
           break;
         case "export/result":
           void saveExportedSvg(m.viewId, m.svg);
@@ -399,6 +400,9 @@ export class QuvmConfigEditor implements vscode.CustomTextEditorProvider {
           break;
         case "node/flipped":
           this.layout.nodeFlipped(m.viewId, m.nodeId, m.flipH, m.flipV);
+          break;
+        case "layout/renamed":
+          this.layout.nodesRenamed(m.viewId, m.pairs, m.level, webview);
           break;
         case "edge/override":
           // docs/04 level 3 (D27) — hand-placed wire routes, in the SHARED sidecar
@@ -483,7 +487,7 @@ export class QuvmConfigEditor implements vscode.CustomTextEditorProvider {
         void this.actions.addVirtualSequence(target);
         break;
       case "deleteComponent":
-        void this.actions.deleteComponent(s("kind"), s("name"), target);
+        void this.actions.deleteComponent(s("kind"), s("name"), target, s("id") || undefined);
         break;
       case "renameComponent":
         void this.actions.renameComponent(
@@ -625,6 +629,26 @@ export class QuvmConfigEditor implements vscode.CustomTextEditorProvider {
           beside: true,
         });
         break;
+      case "generate":
+        // a generation is of the ACTIVE configuration
+        if (target.configUri && this.cardInfo?.(target.configUri, "").manifest === "inactive") {
+          const choose = vscode.l10n.t("Choose Active Config");
+          void vscode.window
+            .showWarningMessage(
+              vscode.l10n.t(
+                "QuickUVM Architect: \"Generate testbench\" works on the active configuration, and this file is not it."
+              ),
+              choose
+            )
+            .then((pick) =>
+              pick === choose
+                ? vscode.commands.executeCommand("quickuvm.chooseConfig")
+                : undefined
+            );
+          break;
+        }
+        void vscode.commands.executeCommand("quickuvm.generate");
+        break;
       case "openConfiguration":
         // the generated files are the ACTIVE configuration's: for another document
         // the name could be another bench's file
@@ -670,6 +694,11 @@ export class QuvmConfigEditor implements vscode.CustomTextEditorProvider {
       default:
         this.log.appendLine(
           `[customeditor] action not available in the config editor: ${action}`
+        );
+        void vscode.window.showInformationMessage(
+          vscode.l10n.t(
+            "QuickUVM Architect: this editor shows the file only — open the verification view from the design for this action."
+          )
         );
     }
   }

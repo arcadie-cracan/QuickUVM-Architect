@@ -101,6 +101,152 @@ export function drawMessage(viewId: string, val: DrawValue): WebviewMessage {
   }
 }
 
+/** [old id, new id] of the blocks a rename touched */
+export type IdPairs = readonly (readonly [string, string])[];
+
+/** The id of a wire after its ends were renamed: a wire is named after the block it
+ *  belongs to (`e:sb:x.source`, `e:if:cmd`, `e:vsqr.cmd`, `e:conn:a.p->b.q`). */
+function renameEdge(id: string, to: ReadonlyMap<string, string>): string {
+  const name = (kind: string, old: string): string =>
+    to.get(`${kind}:${old}`)?.slice(kind.length + 1) ?? old;
+  const conn = /^e:conn:([^.]+)\.(.*?)->([^.]+)\.(.*)$/.exec(id);
+  if (conn) {
+    return `e:conn:${name("sub", conn[1])}.${conn[2]}->${name("sub", conn[3])}.${conn[4]}`;
+  }
+  const ofAgent = /^(e:if:|e:vsqr\.)(.*)$/.exec(id);
+  if (ofAgent) {
+    return ofAgent[1] + name("agent", ofAgent[2]);
+  }
+  const own = /^e:([^.]+)(.*)$/.exec(id);
+  return own ? `e:${to.get(own[1]) ?? own[1]}${own[2]}` : id;
+}
+
+/**
+ * A rename (docs/08 R14) is a MOVE of all the sidecar keeps about a block: its seat,
+ * flips, collapse and colour, its place in a frame, the routes of its wires. Each new
+ * id gets what the OLD one had and nothing of what was under the new id before: ids
+ * shift (`sb:x#2` is `sb:x` once the first `x` has another name). An old id that is
+ * nobody's new one keeps nothing: the next block of that name, `sbd` by default, was
+ * drawn exactly on top of the renamed one. Used by the webview on its mirror and by
+ * the host on the file, so that the two cannot differ.
+ */
+export function renameInView(view: SidecarView | undefined, pairs: IdPairs): void {
+  if (!view) {
+    return;
+  }
+  const to = new Map(pairs);
+  const nodes = view.nodes;
+  if (nodes) {
+    const had = pairs.map(([o, n]) => [n, nodes[o]] as const);
+    // (nothing under any old id: there is nothing to move, and the same rename said
+    // twice must not empty what the first one filled)
+    if (had.some(([, n]) => n)) {
+      pairs.forEach((pair) => pair.forEach((id) => delete nodes[id]));
+      had.forEach(([id, n]) => n && (nodes[id] = n));
+    }
+  }
+  if (view.edges) {
+    // (a route under a name that is taken now is a dead block's: the moved one wins)
+    const all = Object.entries(view.edges).map(([id, e]) => [renameEdge(id, to), e, id] as const);
+    view.edges = Object.fromEntries([
+      ...all.filter(([id, , was]) => id === was),
+      ...all.filter(([id, , was]) => id !== was),
+    ].map(([id, e]) => [id, e]));
+  }
+  for (const f of Object.values(view.frames ?? {})) {
+    f.members = [...new Set(f.members.map((m) => to.get(m) ?? m))];
+  }
+}
+
+/** The inside of a renamed agent is a view of its own, keyed by the agent's name: the
+ *  whole view moves, over whatever an earlier agent of the new name left there. With no
+ *  such view there is nothing to move, and nothing is deleted. */
+export function renameView(
+  views: Record<string, SidecarView>,
+  level: { from: string; to: string }
+): void {
+  const view = views[level.from];
+  if (view) {
+    delete views[level.from];
+    views[level.to] = view;
+  }
+}
+
+export interface Rename {
+  /** the layout key of the view the blocks are in */
+  key: string;
+  pairs: IdPairs;
+  /** a renamed agent's own level */
+  level?: { from: string; to: string };
+}
+
+/**
+ * Has the YAML taken a rename back (its undo; or, with the pairs the other way round,
+ * its redo)? The old ids are drawn again, instead of the new ones. NOT when an old id
+ * was drawn already before this render (`before`; null = this view was not the last one
+ * drawn): then it is another block, and the new one was deleted. Nor when something is
+ * kept under an old id or in the old level: that is never written over on a guess (a
+ * note of the user's was, by the review of Dec 2026).
+ */
+export function renameTakenBack(
+  drawn: ReadonlySet<string>,
+  before: ReadonlySet<string> | null,
+  views: Readonly<Record<string, SidecarView>>,
+  r: Rename
+): boolean {
+  const olds = new Set(r.pairs.map(([o]) => o));
+  const news = new Set(r.pairs.map(([, n]) => n));
+  const came = [...news].filter((id) => !olds.has(id));
+  const left = [...olds].filter((id) => !news.has(id));
+  const filled = (o: object | undefined): boolean => Object.keys(o ?? {}).length > 0;
+  const level = Object.values((r.level && views[r.level.from]) ?? {});
+  return (
+    left.some((id) => drawn.has(id)) &&
+    !came.some((id) => drawn.has(id)) &&
+    !left.some((id) => before?.has(id) || filled(views[r.key]?.nodes?.[id])) &&
+    !level.some((v) => (typeof v === "object" ? filled(v) : v))
+  );
+}
+
+const DONE_MAX = 50;
+
+/**
+ * What a render has to move. `arrived` is the rename the user asked for, once the new id
+ * is drawn: it is the only move of that render. A rename BACK to the previous name looks
+ * like the undo of the first one, and both were applied: the second found nothing under
+ * the old id and emptied the new one. Otherwise the renames done here are asked, the
+ * last first, whether the YAML took them back; `done` then holds the way forward again.
+ */
+export function settleRenames(o: {
+  key: string | undefined;
+  drawn: ReadonlySet<string>;
+  before: ReadonlySet<string> | null;
+  views: Readonly<Record<string, SidecarView>>;
+  done: Rename[];
+  arrived: Rename | null;
+  move: (r: Rename) => void;
+}): void {
+  if (o.arrived) {
+    o.done.push(o.arrived);
+    if (o.done.length > DONE_MAX) {
+      o.done.shift();
+    }
+    o.move(o.arrived);
+    return;
+  }
+  for (let i = o.done.length - 1; i >= 0; i--) {
+    const r = o.done[i];
+    if (r.key === o.key && renameTakenBack(o.drawn, o.before, o.views, r)) {
+      o.done[i] = {
+        key: r.key,
+        pairs: r.pairs.map(([a, b]) => [b, a] as const),
+        ...(r.level ? { level: { from: r.level.to, to: r.level.from } } : {}),
+      };
+      o.move(o.done[i]);
+    }
+  }
+}
+
 export const sameDraw = (a: DrawValue, b: DrawValue): boolean =>
   JSON.stringify(a) === JSON.stringify(b);
 

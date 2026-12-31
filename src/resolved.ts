@@ -241,6 +241,26 @@ export function keepOnFirstAnalysis(
 }
 
 /**
+ * Does composing `added` more blocks take away what quick-uvm infers on this bench?
+ * An inferred scoreboard is in no file, so the composition walls, which refuse the
+ * same scoreboard once written, do not see it. The composition starts at two blocks.
+ */
+export function inferenceLost(
+  config: { subenvs?: unknown; kind?: unknown; agents?: unknown; analysis?: unknown },
+  added: number
+): boolean {
+  const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+  const before = list(config.subenvs).length;
+  return (
+    before < 2 &&
+    before + added >= 2 &&
+    (config.analysis === undefined || config.analysis === null) &&
+    list(config.agents).length > 0 &&
+    inferenceIsReal({ ...config, subenvs: [] })
+  );
+}
+
+/**
  * The inferred components of a resolved config, in diagram-node terms.
  *
  * Only `origin: "inferred"` entries are returned: a declared scoreboard is already

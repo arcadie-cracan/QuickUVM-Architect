@@ -135,6 +135,7 @@ npm run test:heuristics  # the name heuristics: clock/reset/active-low (_ni/_bi)
 npm run test:configcheck # the pure core of the model<->YAML validations (hybrid, widths)
 npm run test:probe       # the pure module of the K2 probes (XMR path + width, on the real model)
 npm run test:composed    # the HOST's side of a block another bench composes (ConfigService + Actions over a stub of vscode, files in memory: saved and unsaved)
+npm run test:host        # the host's flows on the WHOLE extension over a stub of vscode (scripts/host-stub.mjs), without Python: what a generation saves, a missing Python, the pinned configuration, a file's own editor, the generator starts around a save (an argument runs the tests whose name contains it)
 npm run test:compose     # the H1 composition: connections + subenvMapping + planWireEdits
 npm run test:sidecar     # the pure mutations of the layout sidecar
 npm run test:router      # the A* grid router + the obstacles from the pin labels
@@ -1828,58 +1829,59 @@ designs — do not reintroduce the name collision.
   every fold combination (all of them up to five folds) with every net forced
   to a wire, or a recompile orphans the routes of a view shown with one fold
   expanded, or of a net currently shown as a label. A `tb:` level is never
-  invalidated: a route whose edge is gone stays inert. From the two adversarial
-  reviews, each locked by a test or noted where it cannot be: (1) the wide hit
-  stroke (`.wire-hit`) is what makes a 1.3 px wire grabbable, and in the
-  verification view the wires are drawn ABOVE the boxes — it covered the port
-  hotspot its own stub ends in, and a press there became a segment drag instead
-  of R10's temporary wire: `wireStartAt` / `wireTargetAt` / the hover cursor
-  look through `belowWires` (harness-proved, no pure test). It is
-  `non-scaling-stroke` (9 px on screen at any zoom) and `.tb-preview .wire-hit`
-  takes no pointer events — an explicit `pointer-events` on a child beats the
-  group's `none`, the `.tb-name` trap again; (2) a junction dot is drawn over
-  its wire: `.junction { pointer-events: none }`, or a press on it starts a
-  lasso; (3) a DORMANT edge is drawn from the router's line, so a gesture on a
-  sibling froze that line and wrote it over the skeleton that was waiting —
-  `WireGeom.asleep`, and `dragWire` leaves such an edge out of `routes` unless
-  it is itself moved; (4) "a frozen automatic route must never be invalid":
-  three walls broke it — the select / concat chip of the wire's OWN pin (with a
-  bus label of three characters it ends 2 px from the stub tip, inside
-  `WALL_CLEAR`; the chip rect carries its node's id now), a TB boundary flag
-  (no obstacle of the router's, so a wire may bend right at it: `WireRect.flag`
-  exempts the edges that end there), and the TB anchors being 2 px off the grid
-  (a bend at the pin reads as 2 px backwards: `REVERSE_SLACK`); (5) the level
-  branch of a fan is one straight line with a trunk WITHOUT length — frozen at
-  mid-span, the trunk appeared twice once the pins stopped being level:
-  `trunkThrough` puts it on the group-mate's vertical that touches its row, and
-  that zero-length segment is in `runOf` (not pressable, `d = Infinity`) so it
-  moves with the trunk; (6) the corner test picked its two segments from the
-  first edge only, so a junction was a corner or not by edge order — the
-  nearest vertical and horizontal are taken over the whole group; (7) a drag of
-  less than half a cell on an axis moves nothing on it (an off-grid line was
-  pulled onto the grid by a drag that went nowhere, and committed); (8) a
-  result the file form cannot say (a jog on a 41-segment skeleton, an offset
-  over 100000) is NOT made — read back as nothing, it deleted the stored route
-  at the host (`fitsFile`); (9) `LayoutStore.relayout` clears the routes and
-  must ANNOUNCE it (`annotEmitter`): the other surfaces draw from their own
-  mirror and the sidebar's Net section counts the routes; (10) a render under a
-  wire drag (`resetCanvas` -> `cancelWireDrag(false, true)`) drops the drag AND
-  swallows the release's click — the pointer is still captured, and the click
-  cleared the selection; (11) a `connections` edge is `e:conn:<from>-><to>`,
-  not positional — a route is stored by edge id, and removing one connection
-  moved its route onto the next; (12) in the `contextmenu` handler the wire
-  check comes FIRST: an interface / reference edge has no `data-id`, and the
+  invalidated: a route whose edge is gone stays inert. From the two
+  adversarial reviews, each locked by a test or noted where it cannot be: (1)
+  the wide hit stroke (`.wire-hit`) is what makes a 1.3 px wire grabbable, and
+  in the verification view the wires are drawn ABOVE the boxes — it covered
+  the port hotspot its own stub ends in, and a press there became a segment
+  drag instead of R10's temporary wire: `wireStartAt` / `wireTargetAt` / the
+  hover cursor look through `belowWires` (harness-proved, no pure test). It is
+  `non-scaling-stroke` (9 px on screen at any zoom) and `.tb-preview
+  .wire-hit` takes no pointer events — an explicit `pointer-events` on a child
+  beats the group's `none`, the `.tb-name` trap again; (2) a junction dot is
+  drawn over its wire: `.junction { pointer-events: none }`, or a press on it
+  starts a lasso; (3) a DORMANT edge is drawn from the router's line, so a
+  gesture on a sibling froze that line and wrote it over the skeleton that was
+  waiting — `WireGeom.asleep`, and `dragWire` leaves such an edge out of
+  `routes` unless it is itself moved; (4) "a frozen automatic route must never
+  be invalid": three walls broke it — the select / concat chip of the wire's
+  OWN pin (with a bus label of three characters it ends 2 px from the stub
+  tip, inside `WALL_CLEAR`; the chip rect carries its node's id now), a TB
+  boundary flag (no obstacle of the router's, so a wire may bend right at it:
+  `WireRect.flag` exempts the edges that end there), and the TB anchors being
+  2 px off the grid (a bend at the pin reads as 2 px backwards:
+  `REVERSE_SLACK`); (5) the level branch of a fan is one straight line with a
+  trunk WITHOUT length — frozen at mid-span, the trunk appeared twice once the
+  pins stopped being level: `trunkThrough` puts it on the group-mate's
+  vertical that touches its row, and that zero-length segment is in `runOf`
+  (not pressable, `d = Infinity`) so it moves with the trunk; (6) the corner
+  test picked its two segments from the first edge only, so a junction was a
+  corner or not by edge order — the nearest vertical and horizontal are taken
+  over the whole group; (7) a drag of less than half a cell on an axis moves
+  nothing on it (an off-grid line was pulled onto the grid by a drag that went
+  nowhere, and committed); (8) a result the file form cannot say (a jog on a
+  41-segment skeleton, an offset over 100000) is NOT made — read back as
+  nothing, it deleted the stored route at the host (`fitsFile`); (9)
+  `LayoutStore.relayout` clears the routes and must ANNOUNCE it
+  (`annotEmitter`): the other surfaces draw from their own mirror and the
+  sidebar's Net section counts the routes; (10) a render under a wire drag
+  (`resetCanvas` -> `cancelWireDrag(false, true)`) drops the drag AND swallows
+  the release's click — the pointer is still captured, and the click cleared
+  the selection; (11) a `connections` edge is `e:conn:<from>-><to>`, not
+  positional — a route is stored by edge id, and removing one connection moved
+  its route onto the next; (12) in the `contextmenu` handler the wire check
+  comes FIRST: an interface / reference edge has no `data-id`, and the
   annotations branch takes anything without one for the background. Also: a
-  wire gesture pins an un-arranged view first (`pinViewIfUnseeded`, D21); a net
-  with a hand-placed edge is never redrawn as a comb; `route()` takes the
+  wire gesture pins an un-arranged view first (`pinViewIfUnseeded`, D21); a
+  net with a hand-placed edge is never redrawn as a comb; `route()` takes the
   hand-placed polylines as `fixed` occupancy so automatic wires keep off them;
-  Shift (the cone) and Ctrl (the toggle) presses are never drags; the candidate
-  is dropped on a `pointermove` with no button down (the release happened
-  outside the canvas, before the capture). Known and accepted: a TB rename
-  leaves the old edge ids' routes inert; a trunk shared by edges with no common
-  pin (two drivers, two sinks) can split when one block moves; two hand-placed
-  wires of different nets on one line are not prevented; `validEdgeIds`' mixed
-  fold combinations have no fixture (the regression view has one fold).
+  Shift (the cone) and Ctrl (the toggle) presses are never drags; the
+  candidate is dropped on a `pointermove` with no button down (the release
+  happened outside the canvas, before the capture). Known and accepted: a
+  trunk shared by edges with no common pin (two drivers, two sinks) can split
+  when one block moves; two hand-placed wires of different nets on one line
+  are not prevented; `validEdgeIds`' mixed fold combinations have no fixture
+  (the regression view has one fold).
 
 - **Simulation results on the diagram (docs/08 R25)**: the extension READS
   what `make regress` left under `<outputDir>/out` and never runs or waits
@@ -2913,6 +2915,130 @@ designs — do not reintroduce the name collision.
   VS Code's default weight, 20 times the others'. (5) The tree and the diagram state
   one rule for the DUT (`hasDut`), in two files. (6) A note under a control is asked of
   the rule that refuses, never written as a constant.
+- **`src/refusals.ts` holds the rules a gesture used to walk into without a
+  word** (the walk of Dec 2026): one pure function each, returning a
+  structured problem, shared by the mutation, the finding and the panel. A new
+  rule of that kind goes there, with a case in `findingMessage` (l10n), in
+  `decosFromFindings`, and a legal neighbour in the test. What is not obvious:
+  (1) a PASSIVE bus agent is an error whatever
+  tests are generated: `set_sequencer(null)` is a UVM error in every test, although
+  quick-uvm 1.12.0 generates the bench (the release after it refuses it). (2) `constraintDoubt` is not a parser: it stays
+  silent wherever a name may come from elsewhere (imports, a user type, a
+  macro, `.`, `::`, a call), and it stays a warning, because a marked section
+  may declare the name. (3) Tests may be named `e` or `env_cfg`, sequences may
+  not: only a class named inside another class is hidden by a member. (4) A
+  waiver is dropped only for the ports THIS edit takes into use
+  (`takenIntoUse`); one that was wrong before is the finding's. (5) The
+  failure gate of `test:yamlops` is the last thing in the file: tests added
+  after it could fail with exit 0.
+- **The host's message routing has a suite now** (`test:host`, Dec 2026): the
+  parser and quick-uvm are node programs of a temporary workspace, so a flow
+  that crosses `extension.ts`, a service and a command is tested in seconds. A
+  new command, or an action of a second surface, gets its case there. Rules it
+  holds: (1) quick-uvm reads the disk, so whatever runs it for the user goes
+  through `saveBench` (the configuration and its blocks, at any depth). (2)
+  After a failed spawn Node still fires `close`: whoever has spoken at `error`
+  must not speak again there; on Windows a missing Python is usually the
+  Store's alias, which STARTS and exits with 9009 (`NO_PYTHON`). (3)
+  `asRelativePath` puts the folder's name in front as soon as two folders are
+  open: pass `false` for a path that is stored and read back from the first
+  folder. (4) A guard that compares a field with the new value must run before
+  the field is assigned (`retarget` never moved its watcher). (5) A
+  scoreboard's box is found by its ordinal (`scoreboardOfNode`), never by its
+  label: `sb:x` and `xsb:x` can both exist, and a rename moves up the `#n` ids
+  after it.
+- **A width is asked of `portWidth`, never read as `width ?? 1`**
+  (`src/quickuvm.ts`, Dec 2026): next to a built-in `type:` an unwritten width
+  is one wire in quick-uvm 1.12.0 and the type's size in the release after it,
+  and both call themselves 1.12.0, so no version limit can tell them apart.
+  There the width is UNKNOWN (null): no rule says anything, the gestures WRITE
+  it (`width: 1` included, which elsewhere is the default and is left out),
+  and the panel asks for a bin (`binsAdvised`). A package's type with no width
+  is one wire in both, so it is known. Where two releases differ, write the
+  key that makes them agree.
+- **The bench's own clock and reset have one wall, `netsGuarded`**
+  (`src/yamlops.ts`): `idleResetPort`, `portRefusals` (`dut-clock`,
+  `reset-held`) and `clocksWithoutHalf`, each also a finding. A mutation that
+  touches agents, their role, a port's `randomize` or a clock returns through
+  it. It refuses only what the edit adds, and takes `composedChild`: in a
+  block another bench composes, another block may drive the reset, and "Wire
+  connections" makes agents passive there. A new bench-only rule goes into the
+  list in `src/config.ts` that decides whether to ask if the file is composed.
+- **A guard compares the SET of reasons, not the first one**
+  (`newBusAgentProblem`): a rule that returns only the first wall makes the
+  repair of that wall look like the introduction of the next.
+- **The names no sequence can have are the generator's**
+  (`UVM_SEQUENCE_VARIABLES` / `UVM_SEQUENCE_METHODS`, `src/sequences.ts`):
+  scenario 30 of `test:e2e` compares them with quick-uvm's own lists where it
+  has them; change them there, not by hand.
+- **What quick-uvm said is kept with WHAT IT WAS ABOUT, never with the
+  document's dirty flag** (`savedKey`, `src/benchfiles.ts`; `test:host`, Dec
+  2026): the manifest and `resolve` read the DISK, and "the document is dirty,
+  so the disk has not moved" is false for a save typed over before its 200 ms
+  debounce: the badges, the ghosts and "Generate This Item" stayed one save
+  behind, or for good. The key is the hash of the saved bytes of every file
+  read (the configuration, its blocks at any depth, the VIP manifests), with
+  the generator's version. Refusals are kept too (a refused file is repaired
+  by typing); a quick-uvm that did NOT RUN is not an answer and is not kept,
+  or an install would change nothing. A user's own generation asks again. A
+  new file quick-uvm reads for an answer is added to `savedKey`. (2) A gesture
+  that saves and then generates asks for its file list AFTER the save
+  (`Generator.generateItem`, `GenStateService.plan`): made before, `--only`
+  rewrote the shared files so that they named an agent whose files nobody
+  wrote, exit 0 and "generated". Files of other elements that are not there =
+  the whole bench. (3) `asRelativePath` counts from the INNERMOST workspace
+  folder and `quickuvm.configFile` is read from the FIRST; a stub that answers
+  more simply than VS Code hides that. (4) Paths of configurations are
+  compared normalised, case-folded on Windows and macOS (`openDoc`). (5) A
+  rename is a move (`renameInView`, below).
+- **`composedChild` moves a rule, it does not switch it off** (review, 30 Dec
+  2026): "another block may drive this reset" and "a composition runs in the
+  finest unit of its blocks" were written as reasons to say nothing in a
+  composed block. The second is false (both generators refuse clocked blocks
+  of different units, so a period of one unit hangs there too; only a
+  COMBINATIONAL block generates no clock), and the first is true only where a
+  `connections:` entry feeds the port, which nobody looked at: "Wire
+  connections" made the reset's agent passive and the DUT was never reset,
+  without a word. An exemption for a composed block needs the check that takes
+  its place on the TOP, where the blocks and the connections are both known
+  (`idleBlockResets`, `clocksWithoutHalf` with `blocks`; `src/refusals.ts`,
+  `src/quickuvm.ts`), and a gesture that writes several files asks it of the
+  result it is about to write (`planWireEdits`, `WirePlan.idleResets`). With
+  it: a problem is "new" when neither the index nor the name had it before (a
+  rename changes one, a removal the other); `portWidth` is unknown only for a
+  built-in type of SEVERAL bits (`widthDisputed`); a written width and a type
+  are compared by one rule (`typeWidthClash`, the generator's
+  `_take_type_width`), and since each can refuse the other, removing the type
+  must always stay possible; the names an enumeration's value may meet depend
+  on the layout (`enumTakenNames`: every class of a flat bench, but with a
+  package per agent only the classes the environment's and the tests' packages
+  NAME), so a list of "generated classes" is wrong in both directions: probe
+  it name by name, the legal ones included.
+- **A rename MOVES what the layout file keeps, and one function does it on
+  both sides** (`renameInView` / `renameView`, `src/webview/drawstate.ts`,
+  `test:drawstate`; the message `layout/renamed`): copied, the seat stayed
+  under the old id and the next `sbd` was drawn exactly on the renamed one,
+  for ever (a `tb:` view is never invalidated). A new key that is kept per
+  block goes into `renameInView`. A move has three consequences a copy hid:
+  the undo steps of the view name dead ids, on EVERY surface
+  (`layout/full.renamed`); the YAML's own undo gives the old id back and must
+  take the seat along (`settleRenames`, which decides what ONE render moves: a
+  rename back to the previous name looks like that undo, both were applied,
+  and the second emptied the block with its notes, so the rename the user
+  asked for is the only move of its render; and an undo is guessed only when
+  the old id was not drawn before and nothing is kept under it: a guess never
+  writes over); and another surface that drew the new id first sends a place
+  it FOUND, which must not win over the file's (`layout/snapshot.found`). A
+  deleted component keeps its seat on purpose, for that same undo, so a
+  newcomer whose seat somebody else has by now is placed anew (`takenSeats`).
+  (2) **`quick-uvm status` calls a file edited by hand outside its sections
+  "to change" as well**: before another element's file is written because of
+  it, a SHARED file must be about to change too (`leftBehind`,
+  `src/genstate.ts`); that is what makes the bench inconsistent. (3) A cache
+  key says when an answer is old, not when to ask: every file added to
+  `savedKey` that is no `*.quickuvm.yaml` of the workspace must also be in
+  `unwatchedFiles`, and a setting the answers depend on calls
+  `config.refresh()`, never only the parser.
 
 ## Current phase
 

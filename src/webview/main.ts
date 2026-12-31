@@ -25,14 +25,24 @@ import {
   h,
   renderInspector as renderInspectorInto,
 } from "./inspector-view";
-import { actionList, configurationRow, deleteTarget, renameTarget, tbTargets, type ActionInput, type Move } from "./actionlist";
+import {
+  actionList,
+  configurationRow,
+  deleteArgs,
+  deleteTarget,
+  renamedIds,
+  renameTarget,
+  tbTargets,
+  type ActionInput,
+  type Move,
+} from "./actionlist";
 import { renderActions } from "./actions-view";
 import { multiGroups } from "../inspector";
 import { SV_KEYWORDS } from "../heuristics";
 import type { State } from "./state";
 import type { TbNode, TbScene } from "./tbscene";
 import { buildTbScene, canCollapse, STIMULUS_ID, testId } from "./tbscene";
-import { anchor, drawTb, drawTbEdges, drawTestFrame, layoutTb, placeNew, placeStimulus, TbLayout, testFrame, type UserFrame } from "./tbschematic";
+import { anchor, drawTb, drawTbEdges, drawTestFrame, layoutTb, placeNew, placeStimulus, takenSeats, TbLayout, testFrame, type UserFrame } from "./tbschematic";
 import { nextShown, shownTest, testsOf, testStart, testStartLine } from "../teststart";
 import {
   dragWire,
@@ -75,7 +85,6 @@ import {
   leaveFrame,
   moveNotes,
   NOTE_W,
-  renameIds,
   sameAnnotations,
   setColor,
   setFrameTitle,
@@ -98,6 +107,7 @@ import {
   countLabel,
   levelResults,
   messageLine,
+  failedRuns,
   resultsChip,
   worstOfNode,
   type NodeResult,
@@ -127,6 +137,10 @@ import {
 import {
   drawMessage,
   readDraw,
+  renameInView,
+  settleRenames,
+  type Rename,
+  renameView,
   sameDraw,
   undoableOnSymbol,
   writeDraw,
@@ -206,6 +220,8 @@ let currentScene: SchematicScene | null = null;
 
 /** the scene+layout of the verification (TB) view (hierarchical), for the inspector */
 let currentTbScene: TbScene | null = null;
+/** the level last drawn and what was on it: a component that is not there is a new one */
+let drawnTb: { key?: string; ids: Set<string> } = { ids: new Set() };
 let currentTbLayout: TbLayout | null = null;
 /** the group of TB edges, re-routed live on drag (like `currentEdgesGroup` in RTL) */
 let currentTbEdgesGroup: SVGGElement | null = null;
@@ -660,7 +676,7 @@ window.addEventListener("message", (e: MessageEvent) => {
       break;
     case "model/stale":
       showBanner(
-        `View out of date (${m.errors} ${m.errors === 1 ? "error" : "errors"}) — ` +
+        `View out of date (${m.reason || `${m.errors} ${m.errors === 1 ? "error" : "errors"}`}) — ` +
           "showing the last valid model."
       );
       break;
@@ -873,6 +889,7 @@ window.addEventListener("message", (e: MessageEvent) => {
         const key = filterPostKey;
         const mine = key !== null ? sidecar.views[key]?.filters : undefined;
         sidecar = m.sidecar;
+        m.renamed?.forEach((view) => posHistory.delete(view));
         if (key !== null) {
           const view = (sidecar.views[key] ??= {});
           if (mine) {
@@ -2365,6 +2382,7 @@ function updateResultsChip(): void {
   chip.title =
     "Simulation results, read from the files the regression left" +
     (r.at !== null ? ` (${new Date(r.at).toLocaleString()})` : "") +
+    (r.snapshot.failed ? ` — failed: ${failedRuns(r.snapshot)}` : "") +
     (r.unparsed ? ` — ${r.unparsed} log(s) not parsed: those runs count by verdict only` : "") +
     (missed ? ` — ${missed} report(s) the simulator counted could not be read: on no block` : "") +
     (r.stale ? " — STALE: the configuration changed after at least one of these runs" : "") +
@@ -3815,31 +3833,13 @@ function startNumberEdit(anchor: SVGElement, current: string, commit: (v: string
   box.select();
 }
 
-/** the new id of a renamed node, plus the ids that follow it (the agent's
- *  coverage node and its `<if>` boundary flag at the Env level) */
-function renamedIds(
-  nodeId: string,
-  kind: "agent" | "scoreboard" | "subenv",
-  newName: string
-): [string, string][] {
-  if (kind === "agent") {
-    const old = nodeId.slice("agent:".length);
-    return [
-      [nodeId, `agent:${newName}`],
-      [`cov:${old}`, `cov:${newName}`],
-      [`<if>.${old}`, `<if>.${newName}`],
-    ];
-  }
-  return [[nodeId, `${kind === "scoreboard" ? "sb" : "sub"}:${newName}`]];
-}
-
 function commitRename(
   nodeId: string,
   target: { kind: "agent" | "scoreboard" | "subenv"; name: string; id?: string },
   newName: string
 ): void {
   const key = layoutKey();
-  const pairs = renamedIds(nodeId, target.kind, newName);
+  const pairs = renamedIds(state.config, nodeId, target.kind, newName);
   pendingRename = key
     ? {
         key,
@@ -3864,76 +3864,58 @@ function commitRename(
   });
 }
 
+/** the renames applied here: the YAML's undo gives the old ids back, and what a block
+ *  had must go back with its name */
+const renames: Rename[] = [];
+
+/** what the sidecar keeps about renamed blocks moves to the new ids, in the mirror and
+ *  in the file (docs/08 R14). The history of the view goes: its steps hold the OLD ids,
+ *  and an undo wrote their seats and colours back under a dead name (review finding) */
+function moveRenamed(r: Rename): void {
+  flushFilterPost(); // rules typed in a view that is about to have another key
+  renameInView(sidecar.views[r.key], r.pairs);
+  posHistory.delete(r.key);
+  if (drawnTb.key === r.key) {
+    // a renamed block is not a new one: its seat stays, also where it covers another
+    const to = new Map(r.pairs);
+    drawnTb.ids = new Set([...drawnTb.ids].map((id) => to.get(id) ?? id));
+  }
+  if (r.level) {
+    renameView(sidecar.views, r.level);
+    posHistory.delete(r.level.from);
+    posHistory.delete(r.level.to);
+  }
+  post({ v: 1, type: "layout/renamed", viewId: r.key, pairs: r.pairs.map(([o, n]) => [o, n]), ...(r.level ? { level: r.level } : {}) });
+}
+
 /**
- * The render that shows the renamed id finishes the rename: the sidecar
- * positions follow the new ids — without a seed the renamed box would land
- * wherever interactive ELK puts a new node — and the selection moves. Called
- * BEFORE the seeds are read, with the new scene; nothing happens while the host
- * has not applied (or has refused) the rename.
+ * The render that shows the renamed id finishes the rename: without its seat the
+ * renamed box would land wherever interactive ELK puts a new node. Called BEFORE the
+ * seeds are read, with the new scene; nothing happens while the host has not applied
+ * (or has refused) the rename.
  */
 function applyPendingRename(scene: TbScene): void {
-  const pr = pendingRename;
-  if (!pr) {
-    return;
+  const key = layoutKey();
+  const drawn = new Set([...scene.nodes, ...scene.boundary].map((n) => n.id));
+  let pr = pendingRename;
+  if (pr && (pr.key !== key || Date.now() - pr.at > 60_000)) {
+    pr = pendingRename = undefined;
   }
-  if (pr.key !== layoutKey() || Date.now() - pr.at > 60_000) {
-    pendingRename = undefined;
-    return;
-  }
-  if (!scene.nodes.some((n) => n.id === pr.select)) {
+  const arrived = pr && scene.nodes.some((n) => n.id === pr!.select) ? pr : undefined;
+  settleRenames({
+    key,
+    drawn,
+    before: drawnTb.key === key ? drawnTb.ids : null,
+    views: sidecar.views,
+    done: renames,
+    arrived: arrived ? { key: arrived.key, pairs: arrived.pairs, ...(arrived.level ? { level: arrived.level } : {}) } : null,
+    move: moveRenamed,
+  });
+  if (!arrived) {
     return;
   }
   pendingRename = undefined;
-  const nodes = sidecar.views[pr.key]?.nodes ?? {};
-  const moved: Record<string, { x: number; y: number }> = {};
-  for (const [oldId, newId] of pr.pairs) {
-    const o = nodes[oldId];
-    // the seat AND the view state (flips, docs/08 R18's collapse) travel; only
-    // the seat is a snapshot entry
-    if (o && (o.x !== undefined || o.collapsed || o.flipH || o.flipV || o.color)) {
-      Object.assign(sidecarNode(pr.key, newId), o);
-      if (o.x !== undefined && o.y !== undefined) {
-        moved[newId] = { x: o.x, y: o.y };
-      }
-    }
-  }
-  if (Object.keys(moved).length) {
-    post({ v: 1, type: "layout/snapshot", viewId: pr.key, nodes: moved });
-  }
-  // docs/08 R21 — the frame memberships and the colours follow the new ids
-  const carried = renameIds(viewAnnots(pr.key), pr.pairs);
-  if (!sameAnnotations(viewAnnots(pr.key), carried)) {
-    storeAnnots(pr.key, carried);
-  }
-  // ...and the history of this view is dropped: its entries hold the OLD ids,
-  // and an undo is a whole replace — Ctrl+Z after a rename took the renamed
-  // box out of its frame and gave its colour back to a dead id (review finding)
-  posHistory.delete(pr.key);
-  if (pr.level) {
-    // ...and the renamed agent's own level takes its frames and notes along —
-    // MOVED, not copied: left under the old key, a later agent of the old name
-    // would open onto them
-    const lv = viewAnnots(pr.level.from);
-    if (!sameAnnotations(lv, emptyAnnotations())) {
-      storeAnnots(pr.level.to, lv);
-      storeAnnots(pr.level.from, emptyAnnotations());
-    }
-    posHistory.delete(pr.level.from);
-    const oldLevel = sidecar.views[pr.level.from];
-    if (oldLevel?.nodes) {
-      const all: Record<string, { x: number; y: number }> = {};
-      for (const [id, o] of Object.entries(oldLevel.nodes)) {
-        Object.assign(sidecarNode(pr.level.to, id), o);
-        if (o.x !== undefined && o.y !== undefined) {
-          all[id] = { x: o.x, y: o.y };
-        }
-      }
-      if (Object.keys(all).length) {
-        post({ v: 1, type: "layout/snapshot", viewId: pr.level.to, nodes: all });
-      }
-    }
-  }
-  state.selection = new Set([pr.select]);
+  state.selection = new Set([arrived.select]);
   postSelection(); // the host's copy of the selection follows (palette commands read it)
 }
 
@@ -7619,7 +7601,7 @@ window.addEventListener("keydown", (e) => {
     const target = nodes.length && !inside ? deleteTarget(state.config, nodes[0]) : null;
     if (target) {
       e.preventDefault();
-      postAction("deleteComponent", { kind: target.kind, name: target.name });
+      postAction("deleteComponent", deleteArgs(target));
     }
     return;
   }
@@ -8057,7 +8039,7 @@ function tbMenuItems(id: string): CtxItem[] {
         items.push({
           label: dt.label,
           danger: true,
-          action: () => postAction("deleteComponent", { kind: dt.kind, name: dt.name }),
+          action: () => postAction("deleteComponent", deleteArgs(dt)),
         });
       }
       return items;
@@ -8091,7 +8073,7 @@ function tbMenuItems(id: string): CtxItem[] {
         label: dt.label,
         danger: true,
         action: () =>
-          postAction("deleteComponent", { kind: dt.kind, name: dt.name }),
+          postAction("deleteComponent", deleteArgs(dt)),
       });
     }
     if (node.kind === "tbvsqr") {
@@ -8838,6 +8820,8 @@ async function renderTb(refit: boolean): Promise<void> {
   const elkX = new Map(
     [...layout.nodes, ...layout.boundary].map(([id, p]) => [id, p.x] as const)
   );
+  const taken = drawnTb.key === key ? takenSeats(layout, seeds, drawnTb.ids) : [];
+  taken.forEach((id) => seeds.delete(id));
   // the seeds are forced exactly (interactive ELK can move them slightly);
   // the ports are relative, so the anchors follow the forced position
   for (const [id, s] of seeds) {
@@ -8926,13 +8910,16 @@ async function renderTb(refit: boolean): Promise<void> {
       pin(id, p.x, p.y);
     }
     if (Object.keys(fresh).length) {
-      post({ v: 1, type: "layout/snapshot", viewId: key, nodes: fresh });
+      // (a drop point, or another place than the taken one, wins over the file's)
+      const found = !dropped && !taken.length;
+      post({ v: 1, type: "layout/snapshot", viewId: key, nodes: fresh, ...(found ? { found } : {}) });
     }
   }
   currentScene = null;
   currentLayout = null;
   currentEdgesGroup = null;
   currentTbScene = scene;
+  drawnTb = { key, ids: new Set(scene.nodes.map((n) => n.id)) };
   currentTbLayout = layout;
   const vp = resetCanvas();
   currentTbEdgesGroup = drawTb(scene, layout, vp, wireOpts());

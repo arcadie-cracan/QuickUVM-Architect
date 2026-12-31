@@ -30,6 +30,7 @@
 //   Android's Declared / Common / All attributes, Qt's bold-and-reset.
 
 import type { ModuleDef } from "./model";
+import { widthDisputed } from "./quickuvm";
 import type { QuvmAgent, QuvmConfig, QuvmPort, QuvmScoreboard, QuvmSequence } from "./quickuvm";
 
 /**
@@ -264,7 +265,9 @@ export const PORT_SPEC: FieldSpec = {
   // the pullup is mandatory once open drain is on (a statement, not a choice): no
   // reset there — written on another port it is a key like any other
   required: [],
-  requiredWhen: { pullup: (m) => m.open_drain === true },
+  // a width next to a built-in `type:` of several bits is said, not reset: without it the
+  // generators do not agree on it (`portWidth`)
+  requiredWhen: { pullup: (m) => m.open_drain === true, width: (m) => widthDisputed(m.type) },
   resetNotes: { open_drain: "the pullup goes too" },
   elsewhere: ["name"],
 };

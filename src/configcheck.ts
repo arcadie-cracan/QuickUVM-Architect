@@ -8,7 +8,7 @@
 
 import { Document, isMap, isScalar, isSeq, visit } from "yaml";
 import type { ProjectModel } from "./model";
-import { coveredAgent } from "./coverage";
+import { coveredAgent, coverpointProblem, isRich } from "./coverage";
 import {
   boundaryResetPortClashes,
   probedBlocks,
@@ -25,14 +25,28 @@ import {
   isCrossBlockSb,
   latencyWithoutMonitor,
   portRefusals,
+  portWidth,
+  typeWidthClash,
+  idleResetPort,
+  clocksWithoutHalf,
   dutClockPorts,
   unlistedDutClock,
   ownNamesBlocker,
   scoreboardNodeIds,
   sharedAgentNames,
 } from "./quickuvm";
-import type { QuvmConfig } from "./quickuvm";
+import type { QuvmConfig, QuvmPort } from "./quickuvm";
 import { isClockPort } from "./heuristics";
+import {
+  benchNets,
+  blocksWithoutAgent,
+  busAgentProblem,
+  constraintDoubt,
+  dutClockSources,
+  enumProblem,
+  idleBlockResets,
+  scoreboardPortProblem,
+} from "./refusals";
 import { no, refusedItems, sequenceIssues } from "./sequences";
 
 /** the prefix of the diagnostic code that carries the width quick-fix */
@@ -86,8 +100,49 @@ export type FindingKind =
    *  allow — {agent, port, key, side} (`portRefusals`); quick-uvm 1.9.0 refuses
    *  it. On the key. The gestures do not write it. */
   | "port-refused"
+  /** a written `width:` that the port's own built-in `type:` contradicts — {agent,
+   *  port, type, bits, width} (`typeWidthClash`); refused after quick-uvm 1.12.0,
+   *  which loses bits. On the width. No repair: either may be the wrong one. */
+  | "type-width"
+  /** a clock whose period is one unit of the timescale — {clock, unit, finer?, shared?}
+   *  (`clocksWithoutHalf`): half of it is `#0`, and the simulation hangs at time 0.
+   *  quick-uvm 1.12.0 generates it. On the period. */
+  | "clock-period"
   /** an analysis.coverage entry names no agent of this config — {agent} */
   | "cov-unknown-agent"
+  /** a coverpoint quick-uvm refuses — {agent, field, why, bits, bin?, value?}
+   *  (`coverpointProblem`, src/coverage.ts): no bins on a field that gets no
+   *  automatic ones, or a bin whose value the field cannot hold. On the
+   *  coverpoint. No repair: which values to cover is the user's choice. */
+  | "coverpoint-refused"
+  /** a waived port (dut.unverified_ports) is a clock or a reset of the bench —
+   *  {port, net: clock|reset} (`benchNets`); quick-uvm refuses it: the bench
+   *  drives that port. Not said where an agent has the port too
+   *  (`ignored-and-mapped`). Its repair stops the waiver. */
+  | "waived-bench-net"
+  /** an agent has the port on the wrong side for the design — {agent, port,
+   *  side, dir}: driven where the DUT drives, sampled where the DUT reads, or a
+   *  bidirectional pin as a plain one. quick-uvm does not read the RTL. */
+  | "port-direction"
+  /** `register_model.bus_agent` cannot carry the register accesses — {agent,
+   *  why} (`busAgentProblem`). No repair: which agent is the user's choice. */
+  | "bus-agent"
+  /** an agent with `mode: responder` is passive — {agent}; quick-uvm refuses it */
+  | "passive-responder"
+  /** a clock is `source: dut` and cannot be — {clock, why, reset?}
+   *  (`dutClockProblem`); quick-uvm refuses it. On the clock's `source`. */
+  | "clock-source"
+  /** an enumeration holds a value its port cannot, or one value twice — {agent,
+   *  port, why, label, value, bits, other?} (`enumProblem`); quick-uvm refuses it */
+  | "enum-refused"
+  /** a scoreboard's match key / window names a port the agent at that end does
+   *  not have — {sb, field, port, agent, node?} (`scoreboardPortProblem`) */
+  | "scoreboard-port"
+  /** the constraint of a port looks wrong — {agent, port, why, what}
+   *  (`constraintDoubt`): a bracket with no partner, or a word that is nothing
+   *  this file knows. A WARNING: quick-uvm copies the text into the sequence
+   *  item, and only the simulator reads it. */
+  | "constraint-suspect"
   /** the DUT's reset port is driven by nobody — {port, repair, why?}: `dut.reset`
    *  names a port, the single-reset mapping is not `external: true` and no agent
    *  declares the port. quick-uvm (1.1.0) accepts it, exits 0 and emits a tb_top
@@ -117,7 +172,11 @@ export type FindingKind =
    *  included through `opts.blocks`) or `clock-unit` (the top's `clock:` unit is
    *  not its clocked blocks'; names: `top`, `blocks`), `block-probes` (a
    *  composed block's configuration has probes; names: the probes, `block`:
-   *  the subenv — `probedBlocks`, 1.10.0). The mutations refuse to
+   *  the subenv — `probedBlocks`, 1.10.0), `block-no-agent` (a composed block's
+   *  configuration has no agent yet; `block`, names: its file), `block-reset` /
+   *  `block-reset-output` (nobody drives the reset of a composed block's DUT —
+   *  `idleBlockResets`; `block`, `port`, names: the agent; quick-uvm 1.12.0
+   *  generates it). The mutations refuse to
    *  WRITE the first two (`compGuarded`); this reports them where a removal,
    *  a passivation or a hand edit put them (review of #91). No repair. */
   | "composition-refused"
@@ -206,7 +265,7 @@ function spanOf(node: unknown): [number, number] | null {
 function getPortNode(
   agentsNode: unknown,
   ai: number,
-  side: "inputs" | "outputs",
+  side: "inputs" | "outputs" | "inouts",
   pi: number
 ): unknown {
   if (!isSeq(agentsNode)) {
@@ -298,7 +357,27 @@ export function checkConfig(
     });
   }
 
+  // YAML merge keys (`<<: *common`) are resolved by the generator's loader and
+  // not by this parser: an agent that takes its library through one looks
+  // empty here. Judging such a file would raise errors on a configuration
+  // that generates — it is not judged (the whole extension reads merge keys
+  // this way; a finding with a repair must not be built on that).
+  // Read from the NODES — a key `<<`, in a block or a flow mapping. The first
+  // cut tested `ydoc.toString()`, which THROWS on a document with a syntax
+  // error ("Document with errors cannot be stringified"): the host calls this
+  // on every edit, so a half-typed file stopped the diagnostics altogether.
+  let usesMerge = false;
+  visit(ydoc, {
+    Pair(_key, pair) {
+      if (isScalar(pair.key) && pair.key.value === "<<") {
+        usesMerge = true;
+        return visit.BREAK;
+      }
+      return undefined;
+    },
+  });
   const modelPorts = new Map((def?.ports ?? []).map((p) => [p.name, p.width]));
+  const modelDirs = new Map((def?.ports ?? []).map((p) => [p.name, p.dir]));
   const claimedBy = new Map<string, string>();
   const agentsNode = ydoc.getIn(["agents"]);
   // (a file being typed: `agents: 5`, a bare `-` entry, `inputs: 5`, a null
@@ -311,7 +390,7 @@ export function checkConfig(
     if (!agentName) {
       return;
     }
-    for (const side of ["inputs", "outputs"] as const) {
+    for (const side of ["inputs", "outputs", "inouts"] as const) {
       const ports = agent.ports?.[side];
       const list = Array.isArray(ports) ? ports : [];
       list.forEach((p, pi) => {
@@ -344,15 +423,29 @@ export function checkConfig(
           });
         } else if (def) {
           const expected = modelPorts.get(p.name);
-          const declared = p.width ?? 1;
-          if (typeof expected === "number" && expected !== declared) {
+          const declared = portWidth(p); // null: not a number this file says
+          if (typeof expected === "number" && declared !== null && expected !== declared) {
+            // (a width its own `type:` contradicts is not one click away: `setAgentPortWidth`)
+            const typed = !typeWidthClash(p) && typeWidthClash({ ...p, width: expected });
             findings.push({
               kind: "width-mismatch",
               span,
               severity: "warning",
-              params: { port: p.name, declared, expected, agent: agentName },
+              params: { port: p.name, declared, expected, agent: agentName, ...(typed ? { type: typed.type } : {}) },
               // the quick-fix reads the target from the code (config -> CodeAction)
-              code: `${WIDTH_CODE}:${agentName}:${p.name}:${expected}`,
+              ...(typed ? {} : { code: `${WIDTH_CODE}:${agentName}:${p.name}:${expected}` }),
+            });
+          }
+          // `inputs` are the pins the bench drives, `outputs` the ones it samples
+          const dir = modelDirs.get(p.name);
+          if (
+            side === "inputs" ? dir === "out" || dir === "inout" : side === "outputs" && (dir === "in" || dir === "inout")
+          ) {
+            findings.push({
+              kind: "port-direction",
+              span,
+              severity: "warning",
+              params: { port: p.name, agent: agentName, side, dir: String(dir) },
             });
           }
         }
@@ -363,7 +456,16 @@ export function checkConfig(
   // quick-uvm >= 1.0.0 REJECTS at generate a waived port that an agent
   // connects ("connected by agent ... Remove it from one side"), so
   // the diagnostic replicates the generator's wall: ERROR severity, not warning.
+  const nets = usesMerge ? new Map<string, string>() : benchNets(cfg);
   for (const ignored of cfg.dut?.unverified_ports ?? []) {
+    if (!claimedBy.has(ignored) && nets.has(ignored)) {
+      findings.push({
+        kind: "waived-bench-net",
+        span: spanOf(ydoc.getIn(["dut", "unverified_ports"], true)),
+        severity: "error",
+        params: { port: ignored, net: nets.get(ignored) ?? "" },
+      });
+    }
     if (claimedBy.has(ignored)) {
       findings.push({
         kind: "ignored-and-mapped",
@@ -423,6 +525,26 @@ export function checkConfig(
         params: { agent },
       });
     }
+    const points = usesMerge || !isRich(entry) ? [] : entry.coverpoints;
+    (Array.isArray(points) ? points : []).forEach((cp, k) => {
+      const bad = coverpointProblem(agents.find((a) => a?.name === agent), cp);
+      if (bad) {
+        findings.push({
+          kind: "coverpoint-refused",
+          span:
+            spanOf(ydoc.getIn(["analysis", "coverage", i, "coverpoints", k], true)) ??
+            spanOf(isSeq(covNode) ? covNode.items[i] : undefined),
+          severity: "error",
+          params: {
+            agent: agent ?? "",
+            field: cp.field ?? "",
+            why: bad.why,
+            bits: bad.bits,
+            ...(bad.value !== undefined ? { value: bad.value, bin: bad.bin ?? "" } : {}),
+          },
+        });
+      }
+    });
   });
   // When the model KNOWS the DUT and it has no port of that name (typically the
   // key left to its `rst_n` default on a DUT without a reset, or a typo), the
@@ -431,25 +553,6 @@ export function checkConfig(
   // decision D28 — the sequences a gesture ELSEWHERE left unusable
   const agentIndex = (name: string): number =>
     (Array.isArray(cfg.agents) ? cfg.agents : []).findIndex((a) => a?.name === name);
-  // YAML merge keys (`<<: *common`) are resolved by the generator's loader and
-  // not by this parser: an agent that takes its library through one looks
-  // empty here. Judging such a file would raise errors on a configuration
-  // that generates — it is not judged (the whole extension reads merge keys
-  // this way; a finding with a repair must not be built on that).
-  // Read from the NODES — a key `<<`, in a block or a flow mapping. The first
-  // cut tested `ydoc.toString()`, which THROWS on a document with a syntax
-  // error ("Document with errors cannot be stringified"): the host calls this
-  // on every edit, so a half-typed file stopped the diagnostics altogether.
-  let usesMerge = false;
-  visit(ydoc, {
-    Pair(_key, pair) {
-      if (isScalar(pair.key) && pair.key.value === "<<") {
-        usesMerge = true;
-        return visit.BREAK;
-      }
-      return undefined;
-    },
-  });
   for (const i of usesMerge ? [] : latencyWithoutMonitor(cfg)) {
     const sb = cfg.analysis?.scoreboards?.[i];
     const node = isSeq(sbsNode) ? sbsNode.items[i] : undefined;
@@ -477,13 +580,130 @@ export function checkConfig(
       });
     }
   });
+  if (!usesMerge) {
+    (cfg.analysis?.scoreboards ?? []).forEach((sb, i) => {
+      const bad = scoreboardPortProblem(cfg, sb);
+      if (bad) {
+        const drawn = sbIds[i];
+        const at = ["analysis", "scoreboards", i];
+        findings.push({
+          kind: "scoreboard-port",
+          span: spanOf(ydoc.getIn([...at, bad.field], true)) ?? spanOf(ydoc.getIn(at, true)),
+          severity: "error",
+          params: {
+            sb: sb.name ?? "sbd",
+            field: bad.field,
+            port: bad.port,
+            agent: bad.agent,
+            ...(drawn ? { node: drawn.id.slice("sb:".length) } : {}),
+          },
+        });
+      }
+    });
+    for (const c of dutClockSources(cfg)) {
+      const at = Array.isArray(cfg.clock) ? ["clock", c.index, "source"] : ["clock", "source"];
+      findings.push({
+        kind: "clock-source",
+        span: spanOf(ydoc.getIn(at, true)) ?? spanOf(ydoc.getIn(["clock"], true)),
+        severity: "error",
+        params: {
+          clock: c.name,
+          why: c.problem.why,
+          ...(c.problem.reset !== undefined ? { reset: c.problem.reset } : {}),
+        },
+      });
+    }
+    const bus = busAgentProblem(cfg);
+    if (bus) {
+      findings.push({
+        kind: "bus-agent",
+        span: spanOf(ydoc.getIn(["register_model", "bus_agent"], true)),
+        severity: "error",
+        params: { agent: bus.agent, why: bus.why },
+      });
+    }
+    agents.forEach((a, ai) => {
+      if (!a?.name || a.from_vip !== undefined) {
+        return;
+      }
+      if (a.mode === "responder" && no(a.active)) {
+        findings.push({
+          kind: "passive-responder",
+          span: spanOf(ydoc.getIn(["agents", ai, "active"], true)),
+          severity: "error",
+          params: { agent: a.name },
+        });
+      }
+      for (const side of ["inputs", "outputs", "inouts"] as const) {
+        (a.ports?.[side] ?? []).forEach((p, pi) => {
+          const path = ["agents", ai, "ports", side, pi];
+          const at = (key: string): [number, number] | null =>
+            spanOf(ydoc.getIn([...path, key], true)) ??
+            spanOf(ydoc.getIn(path, true)) ??
+            spanOf(ydoc.getIn(["agents", ai], true));
+          const about = { agent: String(a.name), port: String(p.name ?? "") };
+          const bad = side === "inouts" ? null : enumProblem(p);
+          if (bad) {
+            findings.push({
+              kind: "enum-refused",
+              span: at("enum"),
+              severity: "error",
+              params: {
+                ...about,
+                why: bad.why,
+                label: bad.label,
+                value: bad.value,
+                bits: bad.bits,
+                ...(bad.other !== undefined ? { other: bad.other } : {}),
+              },
+            });
+          }
+          const doubt = constraintDoubt(cfg, a, p.constraint);
+          if (doubt) {
+            findings.push({
+              kind: "constraint-suspect",
+              span: at("constraint"),
+              severity: "warning",
+              params: { ...about, why: doubt.why, what: doubt.what },
+            });
+          }
+        });
+      }
+    });
+  }
+  for (const [i, a] of usesMerge ? [] : (cfg.agents ?? []).entries()) {
+    for (const side of ["inputs", "outputs"] as const) {
+      const list: unknown = a?.ports?.[side];
+      for (const [j, p] of (Array.isArray(list) ? (list as (QuvmPort | null)[]) : []).entries()) {
+        const clash = typeWidthClash(p);
+        if (clash) {
+          findings.push({
+            kind: "type-width",
+            span: spanOf(ydoc.getIn(["agents", i, "ports", side, j, "width"], true)),
+            severity: "warning",
+            params: { agent: a.name ?? "", port: p?.name ?? "", ...clash },
+          });
+        }
+      }
+    }
+  }
   for (const p of usesMerge ? [] : portRefusals(cfg)) {
     const path = ["agents", p.agentIndex, "ports", p.side, p.portIndex];
+    const key = p.key === "not-random" ? "constraint" : p.key === "reset-held" ? (p.by ?? "randomize") : p.key === "dut-clock" ? "name" : p.key;
     findings.push({
       kind: "port-refused",
-      span: spanOf(ydoc.getIn([...path, p.key === "not-random" ? "constraint" : p.key], true)) ?? spanOf(ydoc.getIn(path, true)) ?? spanOf(ydoc.getIn(["agents", p.agentIndex], true)),
+      span: spanOf(ydoc.getIn([...path, key], true)) ?? spanOf(ydoc.getIn(path, true)) ?? spanOf(ydoc.getIn(["agents", p.agentIndex], true)),
       severity: "error",
-      params: { agent: p.agent, port: p.port, key: p.key, side: p.side },
+      params: { agent: p.agent, port: p.port, key: p.key, side: p.side, ...(p.by ? { by: p.by } : {}) },
+    });
+  }
+  for (const c of usesMerge ? [] : clocksWithoutHalf(cfg, opts)) {
+    const at = Array.isArray(cfg.clock) ? ["clock", c.index] : ["clock"];
+    findings.push({
+      kind: "clock-period",
+      span: spanOf(ydoc.getIn([...at, "period"], true)) ?? spanOf(ydoc.getIn(at, true)),
+      severity: "error",
+      params: { clock: c.name, unit: c.unit, ...(c.finer ? { finer: c.finer } : {}), ...(c.shared ? { shared: 1 } : {}) },
     });
   }
   const unlisted = usesMerge ? null : unlistedDutClock(cfg);
@@ -636,6 +856,27 @@ export function checkConfig(
       });
     }
   }
+  // what "Create subenv" writes is a block with no agent yet: quick-uvm refuses
+  // the composition, in words that name neither the block nor its file
+  for (const b of usesMerge ? [] : blocksWithoutAgent(cfg, opts.blocks)) {
+    findings.push({
+      kind: "composition-refused",
+      span:
+        spanOf(ydoc.getIn(["subenvs", b.index, "config"], true)) ??
+        spanOf(ydoc.getIn(["subenvs", b.index], true)),
+      severity: "error",
+      params: { what: "block-no-agent", names: b.file, block: b.block },
+    });
+  }
+  // (where this composition is a block itself, a connection above may feed the port)
+  for (const b of usesMerge || opts.composedChild ? [] : idleBlockResets(cfg, opts.blocks)) {
+    findings.push({
+      kind: "composition-refused",
+      span: spanOf(ydoc.getIn(["subenvs", b.index], true)),
+      severity: "error",
+      params: { what: b.why === "passive" ? "block-reset" : "block-reset-output", names: b.agent, block: b.block, port: b.port },
+    });
+  }
   // probes and a composition (quick-uvm 1.10.0), said on both files
   if (!usesMerge) {
     for (const b of probedBlocks(cfg, opts.blocks)) {
@@ -750,6 +991,18 @@ export function checkConfig(
       params: { port: passive.port, agent: passive.agent, repair: "none", why: "passive" },
     });
   }
+  const idle = usesMerge || passive ? null : idleResetPort(cfg);
+  // (another block may feed a passive agent's port: `idleBlockResets`, on the top)
+  if (idle && !(opts.composedChild && idle.why === "passive")) {
+    findings.push({
+      kind: "reset-undriven",
+      span:
+        spanOf(ydoc.getIn(["agents", idle.agentIndex, "ports", idle.side, idle.portIndex], true)) ??
+        spanOf(ydoc.getIn(["dut", "reset"], true)),
+      severity: "error",
+      params: { port: idle.port, agent: idle.agent, repair: "none", why: idle.why === "passive" ? "beside" : "output" },
+    });
+  }
   const undriven = undrivenReset(cfg);
   const noPort = Boolean(undriven && def) && !modelPorts.has(undriven?.port ?? "");
   // a reset the top drives (written, or an `external` left unset — inferred
@@ -776,6 +1029,7 @@ export function checkConfig(
 }
 
 /**
+ * (Beside an agent that drives: `idleResetPort`, src/quickuvm.ts.)
  * The agent whose port is the DUT's reset on a bench where EVERY agent is
  * passive, or null: nothing drives that reset, and quick-uvm 1.9.0 refuses the
  * bench (`_check_passive_reset`; until then the tests ran on an unreset DUT). A

@@ -25,7 +25,7 @@ await esbuild.build({
   platform: "node",
   logLevel: "silent",
 });
-const { inferredComponents, parseResolved, keepOnFirstAnalysis, inferenceIsReal, refusalReason, crashed } = await import(pathToFileURL(outFile));
+const { inferredComponents, parseResolved, keepOnFirstAnalysis, inferenceIsReal, inferenceLost, refusalReason, crashed } = await import(pathToFileURL(outFile));
 
 let passed = 0;
 function test(name, fn) {
@@ -260,6 +260,19 @@ test("inferenceIsReal: a half-typed configuration never throws, and unknown mean
     assert.equal(inferenceIsReal(c), true);
   }
   assert.equal(inferenceIsReal({ agents: [null, { replicas: "3" }] }), true, "a string is not a count");
+});
+
+test("inferenceLost: composing takes the inferred pair away, once, at the second block", () => {
+  const agents = [{ name: "pkt" }];
+  const one = [{ name: "a" }];
+  assert.equal(inferenceLost({ agents }, 2), true);
+  assert.equal(inferenceLost({ agents, analysis: null }, 2), true, "`analysis:` with no value infers too");
+  assert.equal(inferenceLost({ agents }, 1), false, "one block is no composition yet");
+  assert.equal(inferenceLost({ agents, subenvs: one }, 1), true, "...and the second makes it one");
+  assert.equal(inferenceLost({ agents, subenvs: [...one, { name: "b" }] }, 1), false, "it was one: nothing was inferred");
+  assert.equal(inferenceLost({ agents, analysis: {} }, 2), false);
+  assert.equal(inferenceLost({ agents: [] }, 2), false);
+  assert.equal(inferenceLost({ subenvs: 5, agents: "x" }, 2), false);
 });
 
 test("inferredComponents: with the live config, nothing on a shape where the reported set is not generated", () => {

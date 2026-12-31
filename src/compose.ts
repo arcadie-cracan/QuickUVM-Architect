@@ -13,6 +13,7 @@
 import { SV_IDENT_RE } from "./heuristics";
 import type { Dir, ProjectModel } from "./model";
 import type { QuvmConfig, QuvmSubenv } from "./quickuvm";
+import { idleBlockResets, type IdleBlockReset } from "./refusals";
 import { addConnections, parseQuvm, setAgentActive } from "./yamlops";
 
 export interface ParentComposition {
@@ -356,6 +357,9 @@ export interface WirePlan {
   passivated: string[];
   /** sinks without config/file/agent — the user configures manually */
   manual: string[];
+  /** blocks this leaves with a DUT nobody resets: the agent that has the reset is
+   *  passive, and no connection feeds the port (`idleBlockResets`) */
+  idleResets: IdleBlockReset[];
 }
 
 /**
@@ -380,6 +384,7 @@ export function planWireEdits(
     childTexts: new Map(),
     passivated: [],
     manual: [],
+    idleResets: [],
   };
   // the evolving text per file (the key = the file identity, not the
   // `config` string — two different relative paths can resolve to the same file)
@@ -425,7 +430,7 @@ export function planWireEdits(
       continue;
     }
     for (const agent of owners) {
-      text = setAgentActive(text, agent.name as string, false);
+      text = setAgentActive(text, agent.name as string, false, { composedChild: true });
       plan.passivated.push(`${sink}.${agent.name}`);
     }
     evolving.set(child.key, text);
@@ -436,5 +441,17 @@ export function planWireEdits(
       plan.childTexts.set(key, text);
     }
   }
+  // the blocks as they will be, under the connections as they will be
+  const blocks: Record<string, QuvmConfig> = {};
+  for (const s of subenvs) {
+    const child = s.config ? children.get(s.config) : undefined;
+    if (s.name && child) {
+      blocks[s.name] = parseQuvm(evolving.get(child.key) ?? child.text);
+    }
+  }
+  plan.idleResets = idleBlockResets(
+    { subenvs: [...subenvs], connections: parseQuvm(plan.topText).connections },
+    blocks
+  );
   return plan;
 }

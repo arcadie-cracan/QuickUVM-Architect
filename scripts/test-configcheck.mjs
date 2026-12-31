@@ -320,8 +320,8 @@ test("reset-undriven: the three driven shapes are clean", () => {
     kinds(check(`dut: { name: buf, clock: clk, reset: rst_n }\nreset: { external: true }\n${AGENT}`, RST_MODEL)),
     []
   );
-  // 2. an agent declares the port, on any side (the interface then has the signal)
-  for (const side of ["inputs", "outputs", "inouts"]) {
+  // 2. an agent declares the port, on a side it can drive (`outputs` is a finding)
+  for (const side of ["inputs", "inouts"]) {
     const r = check(
       `dut: { name: buf, reset: rst_n }
 agents:
@@ -1232,9 +1232,288 @@ ${second}`;
   assert.deepEqual(found(bench("false")), [["error", { port: "rst_n", agent: "a", repair: "none", why: "passive" }, undefined]]);
   assert.deepEqual(found(bench("no")).length, 1, "YAML 1.1's no");
   assert.deepEqual(found(bench("true")), []);
-  assert.deepEqual(found(bench("false", "  - { name: b }\n")), [], "an active agent: the generator does not ask");
+  assert.equal(found(bench("false", "  - { name: b }\n"))[0]?.[1].why, "beside", "next to an agent that drives: 1.12.0 generates it, and nobody drives the reset");
   assert.deepEqual(found(bench("false"), { composedChild: true }), [], "another block drives the port");
   assert.deepEqual(found("kind: selftest\n" + bench("false")), []);
+});
+
+// ------------------------------------------------------------------------
+// what the walk of Dec 2026 found: files quick-uvm refuses (or that do not
+// elaborate) with no finding — each shape was asked of quick-uvm 1.12.0
+
+const WALK = (agents, more = "", dut = "{ name: d, clock: clk, reset: '' }") =>
+  `dut: ${dut}\nagents:\n${agents}\n${more}`;
+const found = (kind, text, model, opts) =>
+  check(text, model, opts).findings.filter((f) => f.kind === kind).map((f) => [f.severity, f.params]);
+const count = (...a) => found(...a).length;
+
+test("walk: a coverpoint that needs bins, a bin its field cannot hold", () => {
+  const cov = (ports, cp, more = "") =>
+    WALK(`  - { name: a, ports: { ${ports} } }`, `analysis: { coverage: [ { agent: a, coverpoints: [ ${cp} ] } ] }\n${more}`);
+  const n = (...a) => found("coverpoint-refused", cov(...a)).map(([, p]) => p.why);
+  assert.deepEqual(n("inputs: [ { name: x, width: 8 } ]", "{ field: x }"), ["needs-bins"]);
+  assert.deepEqual(n("inputs: [ { name: x, width: 8 } ]", "{ field: x, bins: [ { name: b, range: [ 0, 256 ] } ] }"), ["range"]);
+  assert.deepEqual(n("inputs: [ { name: x, width: 8 } ]", "{ field: x, bins: [ { name: b, range: [ 0, 255 ] } ] }"), []);
+  assert.deepEqual(n("inputs: [ { name: x } ]", "{ field: x }"), [], "a single bit has automatic bins");
+  assert.deepEqual(n("inputs: [ { name: x, width: 2, enum: { P: 0, Q: 1 } } ]", "{ field: x }"), [], "so has an enumeration");
+  assert.deepEqual(n("inputs: [ { name: x, width: 8 } ]", "{ field: x, auto_bin_max: 4 }"), []);
+  assert.deepEqual(n("inputs: [ { name: x, width: 8 } ]", "~, 5, { bins: 3 }"), [], "junk");
+});
+
+test("walk: a waived clock or reset; an agent's own port keeps its own finding", () => {
+  const w = (dut, more = "", agents = "  - { name: a, ports: { inputs: [ { name: x } ] } }") =>
+    found("waived-bench-net", WALK(agents, more, dut)).map(([s, p]) => [s, p.port, p.net]);
+  assert.deepEqual(w("{ name: d, clock: clk, reset: rst_n, unverified_ports: [ clk, rst_n, scan ] }"), [
+    ["error", "clk", "clock"], ["error", "rst_n", "reset"],
+  ]);
+  assert.deepEqual(w("{ name: d, unverified_ports: [ rst_n ] }"), [["error", "rst_n", "reset"]], "the default reset");
+  assert.deepEqual(w("{ name: d, reset: '', unverified_ports: [ rst_n ] }"), []);
+  assert.deepEqual(w("{ name: d, reset: '', unverified_ports: [ clk ] }", "kind: vip\n"), []);
+  assert.deepEqual(w("{ name: d, reset: '', unverified_ports: [ clk ] }", "subenvs: [ { name: u, config: u.yaml } ]\n"), []);
+  assert.deepEqual(w("{ name: d, reset: rst_n, unverified_ports: [ rst_n ] }", "", "  - { name: a, ports: { inputs: [ { name: rst_n } ] } }"), []);
+});
+
+test("walk: inouts are checked like the other ports, and the side is compared with the design", () => {
+  const M = { modules: { d: { ports: [
+    { name: "clk", dir: "in", width: 1 }, { name: "i", dir: "in", width: 4 }, { name: "o", dir: "out", width: 1 },
+    { name: "sda", dir: "inout", width: 1 }, { name: "r", dir: "ref", width: 1 },
+  ] } } };
+  const io = (list) => `  - { name: a, ports: { inouts: [ ${list} ] } }`;
+  assert.equal(count("port-orphan", WALK(io("{ name: gone }")), M), 1);
+  assert.equal(count("width-mismatch", WALK(io("{ name: sda, width: 2 }")), M), 1);
+  assert.equal(count("port-claimed", WALK(`${io("{ name: sda }")}\n  - { name: b, ports: { inouts: [ { name: sda } ] } }`), M), 1);
+  assert.equal(count("ignored-and-mapped", WALK(io("{ name: sda }"), "", "{ name: d, reset: '', unverified_ports: [ sda ] }"), M), 1);
+  assert.deepEqual(kinds(check(WALK(io("{ name: sda }")), M)), []);
+  const side = (s, n) => found("port-direction", WALK(`  - { name: a, ports: { ${s}: [ { name: ${n}, width: ${n === "i" ? 4 : 1} } ] } }`), M);
+  assert.deepEqual(side("inputs", "o"), [["warning", { port: "o", agent: "a", side: "inputs", dir: "out" }]]);
+  assert.equal(side("outputs", "i").length, 1);
+  assert.equal(side("inputs", "sda").length, 1);
+  assert.equal(side("outputs", "sda").length, 1);
+  for (const [s, n] of [["inputs", "i"], ["outputs", "o"], ["inouts", "sda"], ["inputs", "r"], ["inouts", "i"]]) {
+    assert.deepEqual(side(s, n), [], `${n} under ${s}`);
+  }
+});
+
+test("walk: the register model's bus agent, a passive responder, a clock the DUT cannot drive", () => {
+  const rm = (agent, more = "", model = "") =>
+    found("bus-agent", WALK(`  - { name: a, ${agent} ports: { inputs: [ { name: x } ] } }`, `register_model: { package: p, block: b, bus_agent: a ${model} }\n${more}`))
+      .map(([s, p]) => [s, p.why]);
+  assert.deepEqual(rm(""), []);
+  assert.deepEqual(rm("mode: responder,"), [["error", "responder"]]);
+  assert.deepEqual(rm("mode: responder, proactive: true,"), []);
+  assert.deepEqual(rm("replicas: 2,"), [["error", "replicated"]]);
+  assert.deepEqual(rm("active: no,"), [["error", "passive"]]);
+  assert.deepEqual(rm("active: false,", "", ", reg_test: false"), [["error", "passive"]], "the map is given its sequencer in every test");
+  assert.deepEqual(rm("from_vip: v.qvip,"), []);
+  assert.deepEqual(found("bus-agent", WALK("  - { name: z }", "register_model: { bus_agent: a }\n")).map(([, p]) => p.why), ["unknown"]);
+  assert.deepEqual(rm("<<: { proactive: true }, mode: responder,"), [], "a merge key is not judged");
+
+  assert.equal(count("passive-responder", WALK("  - { name: a, mode: responder, active: false }")), 1);
+  assert.equal(count("passive-responder", WALK("  - { name: a, mode: responder }\n  - { name: b, active: false }")), 0);
+
+  const clk = (clock, more = "") => found("clock-source", WALK("  - { name: a }", `clock: ${clock}\n${more}`)).map(([, p]) => [p.clock, p.why]);
+  assert.deepEqual(clk("{ period: 10, source: dut }"), [["clk", "none-left"]]);
+  assert.deepEqual(clk("[ { name: clk, source: dut }, { name: sck } ]"), [["clk", "own-input"]]);
+  assert.deepEqual(clk("[ { name: clk }, { name: sck, source: dut } ]"), []);
+  assert.deepEqual(clk("[ { name: clk }, { name: sck, source: dut } ]", "reset: [ { name: r, clock: sck } ]\n"), [["sck", "reset"]]);
+  assert.deepEqual(clk("[ ~, 5 ]"), []);
+});
+
+test("walk: enumerations and the ports a scoreboard names", () => {
+  const en = (port) => found("enum-refused", WALK(`  - { name: a, ports: { inputs: [ { name: f, ${port} } ] } }`)).map(([, p]) => [p.why, p.label]);
+  assert.deepEqual(en("enum: { ADD: 0, MUL: 2 }"), [["width", "MUL"]]);
+  assert.deepEqual(en("width: 2, enum: { ADD: 1, MUL: 1 }"), [["twice", "MUL"]]);
+  assert.deepEqual(en("width: 2, enum: { ADD: 0, MUL: 3 }"), []);
+  assert.deepEqual(en("enum: { ADD: 0, MUL: 1 }"), []);
+  assert.deepEqual(en("enum: 5"), []);
+  const AG = `  - { name: c, ports: { outputs: [ { name: rdy }, { name: id, width: 4 } ] } }
+  - { name: r, ports: { outputs: [ { name: tag, width: 4 } ] } }`;
+  const sb = (e, more = "") => found("scoreboard-port", WALK(AG, `analysis: { scoreboards: [ ${e} ] }\n${more}`)).map(([, p]) => [p.field, p.port, p.node]);
+  assert.deepEqual(sb("{ name: s, source: r, window: { boundary: rdy, length: 2 } }"), [["window", "rdy", "s"]]);
+  assert.deepEqual(sb("{ name: s, source: c, window: { boundary: rdy, length: 2 } }"), []);
+  assert.deepEqual(sb("{ name: s, source: c, monitor: r, match: out_of_order, match_key: id }"), [["match_key", "id", "s"]]);
+  assert.deepEqual(sb("{ name: s, source: c, monitor: r, match: out_of_order, match_key: tag }"), []);
+  assert.deepEqual(sb("{ name: s, source: u.a, monitor: u.b, match_key: tag }", "subenvs: [ { name: u, config: u.yaml } ]\n"), []);
+});
+
+test("walk: a constraint with a bracket too few or a name that is nothing — and no doubt about legal SystemVerilog", () => {
+  const PORTS = `inputs: [ { name: flavor, width: 3, enum: { APPLE: 1, CHERRY: 2 } }, { name: len, width: 8 }, { name: en }, { name: sel, width: 2, struct: [ { name: hi } ] },
+      { name: x, width: 8, constraint: C } ], inouts: [ { name: sda } ]`;
+  const doubt = (constraint, more = "", ports = PORTS) => {
+    const text = WALK(`  - { name: a, fields: [ { name: data } ], parameters: [ { name: W, default: 8 } ], ports: { ${ports.replace("constraint: C", `constraint: ${JSON.stringify(constraint)}`)} } }`, more);
+    const r = found("constraint-suspect", text);
+    r.forEach(([s]) => assert.equal(s, "warning"));
+    return r.map(([, p]) => [p.why, p.what]);
+  };
+  assert.deepEqual(doubt("flavor inside {[1:5]"), [["bracket", "{"]]);
+  assert.deepEqual(doubt("(x < 5"), [["bracket", "("]]);
+  assert.deepEqual(doubt("x inside {[1:5)}"), [["bracket", ")"]]);
+  assert.deepEqual(doubt("flavour != 0"), [["name", "flavour"]]);
+  assert.deepEqual(doubt("x != 0 && flavor != CHERY"), [["name", "CHERY"]]);
+  for (const legal of [
+    "x inside {[1:5], 7, 8'hFF, 'h3a, 4'b1x_0z, 16'sd12}",
+    "x dist { 0 := 1, [1:9] :/ 8 }",
+    "en -> x != 0; !en -> x == '1;",
+    "if (flavor == APPLE) { x < 4; } else { soft x == 9; }",
+    "solve flavor before x; unique { x, len }",
+    "foreach (data[i]) { data[i] < 10; i > 0 -> data[i] > data[i-1]; }",
+    "foreach (data[i, j]) data[i][j] < 10;",
+    "data.size() inside {[1:4]}; data.sum() with (int'(item)) < 100",
+    "data.sum(q) with (q.index) < 100",
+    "x == $countones(len); x < 2 ** W; $onehot(x)",
+    "x == my_pkg::LIMIT; my_pkg::f(x) == 1",
+    "int'(x) + unsigned'(len) < 300; signed'(x) >= 0",
+    "sel.hi == 1; this.x != 0; sda_o == 1; sda_oe -> x == 1",
+    "x != 0; // the flavour ) goes here",
+    "x != 0 /* { nobody */",
+    "f(x) == 1", // a function of a marked section
+    "x < `LIMIT",
+    "x < 1.5e3; x != UVM_HIGH",
+    "disable soft x; x == 5;",
+    "",
+  ]) {
+    assert.deepEqual(doubt(legal), [], legal);
+  }
+  assert.deepEqual(doubt("x < LIMIT", "project: { name: p, imports: [ my_pkg ] }\n"), [], "it may come from the package");
+  assert.deepEqual(doubt("x < LIMIT", "", "inputs: [ { name: m, type: mode_e }, { name: x, constraint: C } ]"), [], "a value of a user type");
+  assert.deepEqual(doubt("sel.lo == Z", "", "inputs: [ { name: sel, struct: [ { name: lo, enum: { Z: 0 } } ] }, { name: x, constraint: C } ]"), []);
+  assert.doesNotThrow(() => check(WALK("  - { name: a, fields: 5, parameters: [ ~ ], ports: { inputs: [ ~, { constraint: 5 } ] } }")));
+});
+
+test("walk: a composed block with no agent is said on the block's own entry", () => {
+  const top = WALK("  - { name: a }", "subenvs:\n  - { name: u, config: u.quickuvm.yaml }\n  - { name: v, config: v.quickuvm.yaml }\n");
+  const none = (blocks) =>
+    check(top, undefined, { blocks }).findings
+      .filter((f) => f.params.what === "block-no-agent")
+      .map((f) => [f.params.block, f.params.names, top.slice(...f.span)]);
+  const full = { agents: [{ name: "b" }] };
+  assert.deepEqual(none({ u: { dut: { name: "u" } }, v: full }), [["u", "u.quickuvm.yaml", "u.quickuvm.yaml"]]);
+  assert.deepEqual(none({ u: { agents: [] }, v: { agents: null } }).map((x) => x[0]), ["u", "v"]);
+  assert.deepEqual(none({ v: full }), [], "a block that was not read");
+  assert.deepEqual(none({ u: { subenvs: [{ name: "w" }] }, v: full }), [], "a composition of its own");
+  assert.deepEqual(none({ u: { agents: 5 }, v: full }), [], "half typed");
+});
+
+// ---- the independent review of Dec 2026 (30 Dec)
+
+test("review: a built-in `type:` with no written width is no width this file says", () => {
+  const model = { modules: { d: { ports: [{ name: "clk", width: 1, dir: "in" }, { name: "x", width: 8, dir: "in" }, { name: "y", width: 8, dir: "in" }] } } };
+  const at = (port, more = "") =>
+    kinds(check(`dut: { name: d, reset: '' }\nagents:\n  - { name: a, ports: { inputs: [ ${port} ] } }\n${more}`, model));
+  const cov = "analysis: { coverage: [ { agent: a, coverpoints: [ { field: x } ] } ] }\n";
+  for (const type of ["byte", "'logic [7:0]'", "int unsigned", "'[7:0]'"]) {
+    assert.deepEqual(at(`{ name: x, type: ${type} }`, cov), [], type);
+  }
+  for (const type of ["logic", "bit", "reg", "'logic signed'", "'logic [0:0]'"]) {
+    assert.deepEqual(at(`{ name: x, type: ${type} }`), ["width-mismatch"], `${type}: one wire in every release`);
+  }
+  // a written width the type contradicts
+  assert.deepEqual(at("{ name: x, type: logic, width: 8 }"), ["type-width"]);
+  assert.deepEqual(at("{ name: x, type: 'logic [3:0]', width: 8 }"), ["type-width"]);
+  assert.deepEqual(at("{ name: x, type: int, width: 8 }"), []);
+  assert.deepEqual(at("{ name: x, type: 'logic [7:0]', width_param: W }"), []);
+  const fix = (port) => check(`dut: { name: d, reset: '' }\nagents:\n  - { name: a, ports: { inputs: [ ${port} ] } }\n`, model).findings.find((f) => f.kind === "width-mismatch");
+  assert.equal(fix("{ name: x, type: 'logic [3:0]', width: 4 }").code, undefined, "the type goes first");
+  assert.equal(fix("{ name: x, type: byte, width: 4 }").code, "quickuvm.width:a:x:8");
+  assert.deepEqual(at("{ name: x, width_param: W }"), [], "a parameter's");
+  assert.deepEqual(at("{ name: x, type: byte, width: 8 }"), []);
+  assert.deepEqual(at("{ name: x, type: byte, width: 1 }"), ["width-mismatch"], "written, it is known");
+  assert.deepEqual(at("{ name: x, type: 'p::t' }"), ["width-mismatch"], "a package's type without a width is one wire in every release");
+  assert.deepEqual(at("{ name: x }"), ["width-mismatch"]);
+});
+
+test("review: a string's text and the struct's typedefs are no unknown names", () => {
+  const doubt = (c) =>
+    found(
+      "constraint-suspect",
+      WALK(`  - { name: a, constraints: [], ports: { inputs: [ { name: s, struct: [ { name: op, width: 2, enum: { X0: 0 } }, { name: in, struct: [ { name: v } ] } ] }, { name: x, width: 8, constraint: ${JSON.stringify(c)} } ] } }`, "")
+    ).map(([, p]) => p.what);
+  assert.deepEqual(doubt('x != 0 || $test$plusargs("some_thing")'), []);
+  assert.deepEqual(doubt("s != s_t'(0); s_op_e'(x) == X0; s_in_t'(0) == 0"), []);
+  assert.deepEqual(doubt("s != t_t'(0)"), ["t_t"]);
+});
+
+test("review: a reset nobody drives beside agents that drive, or held at 0", () => {
+  const bench = (rsp, top = "") => `dut: { name: buf, clock: clk, reset: rst_n }\n${top}agents:
+  - { name: cmd, ports: { inputs: [ { name: din, width: 8 } ] } }
+  - ${rsp}
+`;
+  const why = (text, opts) => undriven(check(text, RST_MODEL, opts)).map((f) => [f.params.why, f.params.agent]);
+  const PASSIVE = "{ name: rsp, active: false, ports: { inputs: [ { name: rst_n } ] } }";
+  assert.deepEqual(why(bench(PASSIVE)), [["beside", "rsp"]]);
+  assert.deepEqual(why(bench(PASSIVE), { composedChild: true }), [], "another block may drive it");
+  assert.deepEqual(why(bench("{ name: rsp, active: false, ports: { inouts: [ { name: rst_n } ] } }")), [], "a pullup may");
+  assert.deepEqual(why(bench("{ name: rsp, ports: { outputs: [ { name: rst_n } ] } }")), [["output", "rsp"]]);
+  assert.deepEqual(why(bench("{ name: rsp, ports: { inputs: [ { name: rst_n } ] } }")), []);
+  assert.deepEqual(why(bench("{ name: rsp, active: false, ports: { inputs: [ { name: other } ] } }")), []);
+  const held = (rsp, top) => check(bench(rsp, top), RST_MODEL).findings.filter((f) => f.kind === "port-refused").map((f) => [f.params.key, f.params.by]);
+  const OWN = (more) => `{ name: rsp, ports: { inputs: [ { name: rst_n, ${more} } ] } }`;
+  assert.deepEqual(held(OWN("randomize: false")), [["reset-held", "randomize"]]);
+  assert.deepEqual(held(OWN("rand_mode: false")), [["reset-held", "rand_mode"]]);
+  assert.deepEqual(held(OWN("randomize: false"), "reset: { active_low: false }\n"), [], "0 releases it");
+  assert.deepEqual(held(OWN("randomize: true")), []);
+});
+
+test("review: the DUT's clock port in an agent, a clock period with no half", () => {
+  const port = (clock, name, top = "") =>
+    check(`dut: { name: d, clock: ${clock}, reset: '' }\n${top}agents:\n  - { name: a, ports: { inputs: [ { name: ${name} } ] } }\n`, undefined)
+      .findings.filter((f) => f.kind === "port-refused").map((f) => f.params.key);
+  assert.deepEqual(port("ck", "ck"), ["dut-clock"]);
+  assert.deepEqual(port("ck", "ck2"), []);
+  assert.deepEqual(port("ck", "ck", "kind: vip\n"), []);
+  const clock = (yaml, more = "", opts) => {
+    const text = `dut: { name: d, reset: '' }\nclock: ${yaml}\n${more}`;
+    return check(text, undefined, opts).findings.filter((f) => f.kind === "clock-period").map((f) => [f.params.clock, f.params.unit, f.params.finer, text.slice(...f.span)]);
+  };
+  assert.deepEqual(clock("{ period: 1 }"), [["clk", "ns", "ps", "1"]]);
+  assert.deepEqual(clock("{ period: 1, unit: fs }"), [["clk", "fs", undefined, "1"]]);
+  assert.deepEqual(clock("{ period: 1000, unit: ps }"), []);
+  assert.deepEqual(clock("[ { name: a, period: 1, unit: us }, { name: b } ]"), [], "in ns it is 1000");
+  assert.deepEqual(clock("[ { name: a, unit: us }, { name: b, period: 1 } ]"), [["b", "ns", "ps", "1"]]);
+  assert.deepEqual(clock("[ { name: a }, { name: b, period: 1, source: dut } ]"), [], "a hint there");
+  assert.deepEqual(clock("{ period: 1 }", "kind: vip\n"), []);
+  // composed: a clocked block's clock is generated as it is (all of them share one
+  // unit); a combinational one generates none
+  assert.deepEqual(clock("{ period: 1 }", "", { composedChild: true }), [["clk", "ns", "ps", "1"]]);
+  const comb = { dut: { name: "u", combinational: true, reset: "" } };
+  assert.deepEqual(check("dut: { name: u, combinational: true, reset: '' }\nclock: { period: 1 }\n", undefined, { composedChild: true }).findings, []);
+  // the top's own `clk` runs its boundary agents and the combinational blocks
+  const two = "subenvs: [ { name: u, config: u.yaml }, { name: v, config: v.yaml } ]\n";
+  const clocked = { dut: { name: "v" }, agents: [{ name: "v_a" }] };
+  assert.deepEqual(clock("{ period: 1 }", two), [], "blocks that were not read");
+  assert.deepEqual(clock("{ period: 1 }", two, { blocks: { u: clocked, v: clocked } }), [], "no clock of its own");
+  assert.equal(clock("{ period: 1 }", two, { blocks: { u: comb, v: clocked } }).length, 1);
+  assert.deepEqual(clock("{ period: 1 }", two, { blocks: { u: comb, v: clocked }, composedChild: true }), []);
+  assert.equal(clock("{ period: 1 }", `${two}agents: [ { name: b } ]\n`).length, 1);
+  assert.deepEqual(clock("{ period: 1 }", `${two}agents: [ { name: b, block: v } ]\n`), []);
+});
+
+test("review: a composed block's reset that nobody drives is said on the top", () => {
+  const block = (side, active = false) => ({ dut: { name: "v", reset: "rst_n" }, agents: [{ name: "v_a", active, ports: { [side]: [{ name: "rst_n" }] } }] });
+  const top = (connections, v, opts = {}) =>
+    check(
+      `dut: { name: t, combinational: true, reset: '' }\nsubenvs:\n  - { name: u, config: u.yaml }\n  - { name: v, config: v.yaml }\n${connections}`,
+      undefined,
+      { blocks: { u: { dut: { name: "u" }, agents: [{ name: "u_a" }] }, v }, ...opts }
+    ).findings.filter((f) => /^block-reset/.test(f.params.what)).map((f) => [f.params.what, f.params.block, f.params.port, f.params.names]);
+  const wire = (key, port) => `connections: [ { ${key === "to" ? "from" : "src"}: u.q, ${key}: v.${port} } ]\n`;
+  assert.deepEqual(top(wire("to", "i"), block("inputs")), [["block-reset", "v", "rst_n", "v_a"]]);
+  assert.deepEqual(top("", block("inputs")), [["block-reset", "v", "rst_n", "v_a"]]);
+  assert.deepEqual(top(wire("to", "rst_n"), block("inputs")), [], "a connection drives it");
+  assert.deepEqual(top(wire("dst", "rst_n"), block("inputs")), []);
+  assert.deepEqual(top("", block("inputs", true)), []);
+  assert.deepEqual(top("", { ...block("inputs"), reset: { external: true } }), [], "the top drives it");
+  assert.deepEqual(top("", block("inputs"), { composedChild: true }), [], "a connection above may feed it");
+  assert.deepEqual(top("", null), [], "a block that was not read");
+  assert.deepEqual(top(wire("to", "rst_n"), block("outputs", true)), [["block-reset-output", "v", "rst_n", "v_a"]]);
+  // under `outputs` no other block can drive it: said in the block's own file too
+  const own = (side, dut = ", reset: rst_n") => check(`dut: { name: v${dut} }\nagents:\n  - { name: a }\n  - { name: v_a, active: false, ports: { ${side}: [ { name: rst_n } ] } }\n`, undefined, { composedChild: true });
+  assert.deepEqual(kinds(own("inputs")), []);
+  assert.deepEqual(kinds(own("outputs")), ["reset-undriven"]);
+  // nobody wrote `dut.reset`: a DUT that MAKES a reset called rst_n is generated
+  assert.deepEqual(kinds(own("outputs", "")), []);
+  assert.deepEqual(top("", { ...block("outputs", true), dut: { name: "v" } }), []);
+  assert.deepEqual(top("", { ...block("inputs"), dut: { name: "v" } }), [["block-reset", "v", "rst_n", "v_a"]]);
 });
 
 console.log(`\ntest-configcheck: ${passed} tests passed.`);

@@ -20,15 +20,18 @@ import { ConfigService, TbEditTarget, docLineEnd } from "./config";
 // the name-based heuristics (including the _ni/_bi pitfall) live in heuristics (pure, tested)
 import { kindBlockers, layoutBlockers } from "./benchid";
 import {
+  binProblem,
   coveredAgent,
   coverpointCandidates,
+  coverpointWhy,
   crossBlockers,
   isRich,
   parseBinSpec,
   scoreboardEndpoints,
 } from "./coverage";
 import { CLOCK_RE, isSvName, resetIsActiveLow } from "./heuristics";
-import { sequencesOf } from "./sequences";
+import { benchNets, busAgentCandidates, enumProblem, enumWhy } from "./refusals";
+import { sequenceMemberBlocker, sequencesOf } from "./sequences";
 import { MULTI_FIELDS } from "./inspector";
 import { Instance, ModuleDef, Port, ProjectModel } from "./model";
 import type { FileChange } from "./preview";
@@ -39,6 +42,7 @@ import type { ProposalApply } from "./protocol";
 import {
   compositionForbids,
   compositionGeneratedNames,
+  regressRuns,
   vseqForbids,
   scoreboardNodeIds,
   type QuvmAgent,
@@ -59,6 +63,7 @@ import {
   inferenceIsReal,
   inferredComponents,
   keepOnFirstAnalysis,
+  inferenceLost,
   type FirstAnalysisGesture,
   type KeepPlan,
   type LiveResolve,
@@ -662,6 +667,12 @@ export class Actions {
         skipped.push(vscode.l10n.t("{0} (role {1})", p.name, roles[p.name]));
         continue;
       }
+      // a waived pin is not swept into an agent by a selection around it: quick-uvm
+      // refuses a port that is both
+      if (roles[p.name] === "ignored") {
+        skipped.push(vscode.l10n.t("{0} (waived — stop ignoring it first)", p.name));
+        continue;
+      }
       // SV `ref` ports have no QuickUVM equivalent (the schema's port kinds are
       // inputs/outputs/inouts) — still skipped. `inout`, by contrast, maps to
       // `ports.inouts[]` (schema §1.5) and is routed below, not dropped.
@@ -1196,9 +1207,15 @@ export class Actions {
     const picked = await vscode.window.showQuickPick(items, {
       canPickMany: true,
       title: vscode.l10n.t("Create subenvs in {0}", inst.module),
-      placeHolder: vscode.l10n.t(
-        "Confirm the subenvs to add (docs/03); params require the block agent to declare `parameters:`"
-      ),
+      // nothing is written for what quick-uvm adds by itself, so nothing refuses the
+      // gesture: that it goes is said here, and again after it
+      placeHolder: inferenceLost(this.config.current, proposals.length)
+        ? vscode.l10n.t(
+            "A composition does not have the scoreboard and coverage quick-uvm adds by itself to this bench"
+          )
+        : vscode.l10n.t(
+            "Confirm the subenvs to add (docs/03); params require the block agent to declare `parameters:`"
+          ),
     });
     if (!picked || picked.length === 0) {
       return;
@@ -1290,6 +1307,7 @@ export class Actions {
     // (quick-uvm refuses a clocked top on a composition), and what a
     // composition's top cannot have was refused above.
 
+    const lost = inferenceLost(this.config.current, specs.length);
     // 2. the subenvs entries into the top config (a single WorkspaceEdit)
     if (await this.config.apply((t) => ops.createSubenvs(t, specs))) {
       const notes: string[] = [];
@@ -1301,6 +1319,13 @@ export class Actions {
         notes.push(
           vscode.l10n.t(
             "the top is now a combinational shell — a composition instantiates the blocks' DUTs, not its own"
+          )
+        );
+      }
+      if (lost) {
+        notes.push(
+          vscode.l10n.t(
+            "the scoreboard and coverage quick-uvm added by itself to this bench are gone — a composition gets none by itself; its top can have a scoreboard with two streams (Add scoreboard)"
           )
         );
       }
@@ -1865,7 +1890,7 @@ export class Actions {
                 ? vscode.l10n.t(
                     "another generated file of this composition has this name — a composition is one folder and one name space"
                   )
-                : undefined,
+                : (sequenceMemberBlocker(v, true) ?? undefined),
     });
     if (!name) {
       return;
@@ -1984,7 +2009,9 @@ export class Actions {
   async deleteComponent(
     kind: string,
     name: string,
-    cfg: TbEditTarget = this.config
+    cfg: TbEditTarget = this.config,
+    /** the diagram node id — a scoreboard is addressed by ORDINAL (`sb:x#2`) */
+    id?: string
   ): Promise<void> {
     if (!cfg.configUri) {
       return this.warnNoConfig();
@@ -1999,10 +2026,12 @@ export class Actions {
     let detail: string | undefined;
     let mutate: (t: string) => string;
     switch (kind) {
-      case "scoreboard":
+      case "scoreboard": {
+        const index = id ? scoreboardNodeIds(cfg.current).findIndex((n) => n?.id === id) : -1;
         label = vscode.l10n.t('scoreboard "{0}"', name);
-        mutate = (t) => ops.removeScoreboard(t, name);
+        mutate = (t) => ops.removeScoreboard(t, name, index >= 0 ? index : undefined);
         break;
+      }
       case "coverage":
         label = vscode.l10n.t('the coverage collector for "{0}"', name);
         mutate = (t) => ops.removeCoverage(t, name);
@@ -2158,8 +2187,11 @@ export class Actions {
             }
             value = n;
           }
+          // (a combinational block another bench composes generates no clock)
+          const composedChild =
+            f === "period" || f === "unit" ? await this.isComposedChild(cfg.configUri) : false;
           done = await cfg.apply((t) =>
-            ops.setClockDomainField(t, args.name ?? "", f, value)
+            ops.setClockDomainField(t, args.name ?? "", f, value, { composedChild })
           );
           break;
         }
@@ -2300,6 +2332,17 @@ export class Actions {
         iface ?? agent
       );
     }
+    if (conflict.kind === "level-differs") {
+      const [high, low] = [vscode.l10n.t("active high"), vscode.l10n.t("active low")];
+      return vscode.l10n.t(
+        "QuickUVM Architect: the VIP agent {0} waits for the reset {1} as {2} (its manifest), and this bench drives it as {3} — the agent's driver and monitor would wait for a release that never comes, or drive through the reset. Give this bench's reset the VIP's level (`active_low: {4}`), or generate the VIP with this one's.",
+        agent,
+        conflict.bench ?? "",
+        conflict.benchActiveLow ? high : low,
+        conflict.benchActiveLow ? low : high,
+        String(!conflict.benchActiveLow)
+      );
+    }
     if (conflict.kind === "takes-none") {
       return vscode.l10n.t(
         "QuickUVM Architect: the VIP agent {0} takes no reset, and this bench's top drives one into every interface — tb_top would connect it to a port {1} does not have, and quick-uvm refuses the bench. Generate the VIP with a top-driven reset (`dut.reset` and `reset: {external: true}` in its configuration), or give this bench no reset.",
@@ -2408,17 +2451,24 @@ export class Actions {
       }
       if (args.field === "enum.add") {
         // docs/09 — "+" on Enum: one name or the whole list, added to what is there
+        const at = this.portOf(cfg, agent, port);
+        const have = enumOf(at);
         const typed = await vscode.window.showInputBox({
           title: vscode.l10n.t("Enumeration of {0}: names to add", port),
           prompt: vscode.l10n.t("NAME=value; several, separated by commas"),
           placeHolder: "IDLE=0, BUSY=1",
-          validateInput: (v) =>
-            v.trim() && !parseEnumPairs(v) ? vscode.l10n.t("NAME=value; several, separated by commas") : undefined,
+          validateInput: (v) => {
+            const added = parseEnumPairs(v);
+            if (v.trim() && !added) {
+              return vscode.l10n.t("NAME=value; several, separated by commas");
+            }
+            const bad = added ? enumProblem({ ...at, enum: { ...have, ...added } }) : null;
+            return bad && !enumProblem({ ...at, enum: have }) ? enumWhy(bad) : undefined;
+          },
         });
         if (!typed?.trim()) {
           return;
         }
-        const have = enumOf(this.portOf(cfg, agent, port));
         args = { ...args, field: "enum" };
         raw = [...Object.entries(have).map(([k, v]) => `${k}=${v}`), typed].join(", ");
       }
@@ -2466,7 +2516,10 @@ export class Actions {
       // an enum's value names meet across AGENTS only in a flat bench of its
       // own: a block another bench composes gets one package per agent
       const composedChild = f === "enum" ? await this.isComposedChild(cfg.configUri) : false;
-      if (await cfg.apply((t) => ops.setAgentPortField(t, agent, port, f, value, { composedChild }))) {
+      const dut = cfg.current.dut?.name;
+      const rtlWidth =
+        (dut ? this.getModel()?.modules[dut]?.ports.find((p) => p.name === port)?.width : null) ?? null;
+      if (await cfg.apply((t) => ops.setAgentPortField(t, agent, port, f, value, { composedChild, rtlWidth }))) {
         this.log.appendLine(`[actions] editAgentPort ${agent}.${port}.${f} = ${raw || "(reset)"}`);
       }
     } catch (e) {
@@ -2648,17 +2701,22 @@ export class Actions {
           break;
         }
         case "askBin": {
+          const covered = (cfg.current.agents ?? []).find((a) => a?.name === agent);
           const typed = await vscode.window.showInputBox({
             title: vscode.l10n.t("New bin of {0}", field),
             prompt: vscode.l10n.t("name = one value (5), an inclusive range (0..7) or a list (1, 2, 3)"),
             placeHolder: "low = 0..7",
             validateInput: (v) => {
-              const [bin, spec] = splitNamed(v);
-              return !isSvName(bin)
-                ? vscode.l10n.t("not a SystemVerilog identifier, or a reserved word")
-                : parseBinSpec(spec)
-                  ? undefined
-                  : vscode.l10n.t("name = one value (5), an inclusive range (0..7) or a list (1, 2, 3)");
+              const [bin, text] = splitNamed(v);
+              const spec = parseBinSpec(text);
+              if (!isSvName(bin)) {
+                return vscode.l10n.t("not a SystemVerilog identifier, or a reserved word");
+              }
+              if (!spec) {
+                return vscode.l10n.t("name = one value (5), an inclusive range (0..7) or a list (1, 2, 3)");
+              }
+              const bad = binProblem(covered, field, spec);
+              return bad ? coverpointWhy(field, bad) : undefined;
             },
           });
           const [bin, raw] = splitNamed(typed ?? "");
@@ -2729,6 +2787,7 @@ export class Actions {
     }
     const taken = new Set((cfg.current.tests ?? []).map((t) => t.name));
     const sequences = this.librarySequenceNames(cfg);
+    const runs = new Set(regressRuns(cfg.current).map((r) => r.name));
     const name = await vscode.window.showInputBox({
       title: vscode.l10n.t("New test"),
       value: `${cfg.current.dut?.name ?? "dut"}_test`,
@@ -2739,7 +2798,9 @@ export class Actions {
             ? vscode.l10n.t("a test with this name already exists")
             : Actions.hasFileName(sequences, v)
               ? vscode.l10n.t("a sequence has this name — a test and a sequence are both classes")
-              : undefined,
+              : Actions.hasFileName(runs, v)
+                ? vscode.l10n.t("a run of the regression has this name (`regress.runs`)")
+                : undefined,
     });
     if (!name) {
       return;
@@ -2759,6 +2820,7 @@ export class Actions {
       return;
     }
     const last = (cfg.current.tests ?? []).length <= 1;
+    const runs = regressRuns(cfg.current).filter((r) => r.test === name).length;
     const mutate = (t: string): string => ops.removeTest(t, name);
     const go = await this.confirmMutation(cfg, mutate, {
       message: last
@@ -2767,6 +2829,9 @@ export class Actions {
             name
           )
         : vscode.l10n.t("Remove the test {0}?", name),
+      detail: runs
+        ? vscode.l10n.t("The regression's own runs of it (`regress.runs`) go too: {0}.", String(runs))
+        : undefined,
       verb: vscode.l10n.t("Remove"),
       title: vscode.l10n.t("Remove the test {0}", name),
     });
@@ -3245,13 +3310,11 @@ export class Actions {
     if (!cfg.configUri) {
       return this.warnNoConfig();
     }
-    const initiators = (cfg.current.agents ?? [])
-      .filter((a) => a.mode !== "responder" && a.name)
-      .map((a) => a.name as string);
+    const initiators = busAgentCandidates(cfg.current);
     if (!initiators.length) {
       void vscode.window.showWarningMessage(
         vscode.l10n.t(
-          "QuickUVM Architect: a register model needs an initiator agent to carry the bus traffic — create one first."
+          "QuickUVM Architect: a register model needs an agent that drives the bus (active, an initiator, not replicated) — create one first."
         )
       );
       return;
@@ -3448,7 +3511,10 @@ export class Actions {
     if (!cfg.configUri || !name) {
       return;
     }
-    const op = this.agentFieldOp(field, raw);
+    // a passive agent may have the reset of a block another bench composes
+    const composedChild =
+      field === "active" && raw === "false" ? await this.isComposedChild(cfg.configUri) : false;
+    const op = this.agentFieldOp(field, raw, composedChild);
     if (op && (await cfg.apply((t) => op(t, name)))) {
       this.log.appendLine(`[actions] editAgent ${name}.${field} = ${raw || "(reset)"}`);
     }
@@ -3459,11 +3525,12 @@ export class Actions {
    *  (an unknown field, a value the field cannot take). */
   private agentFieldOp(
     field: string,
-    raw: string
+    raw: string,
+    composedChild = false
   ): ((text: string, name: string) => string) | null {
     if (field === "active") {
       // one path for `active` (the H1 wiring uses it too) — raw is "true"/"false"
-      return (t, name) => ops.setAgentActive(t, name, raw === "true");
+      return (t, name) => ops.setAgentActive(t, name, raw === "true", { composedChild });
     }
     // derived from AGENT_DEFAULTS, not listed here: a hand-written copy silently
     // dropped `emit_when` for a whole release (see AGENT_FIELDS)
@@ -3505,7 +3572,9 @@ export class Actions {
     if (!cfg.configUri || !(MULTI_FIELDS.agent as readonly string[]).includes(field)) {
       return;
     }
-    const op = this.agentFieldOp(field, raw);
+    const composedChild =
+      field === "active" && raw === "false" ? await this.isComposedChild(cfg.configUri) : false;
+    const op = this.agentFieldOp(field, raw, composedChild);
     const known = new Set(
       (cfg.current.agents ?? []).filter((a) => !a.from_vip).map((a) => a.name)
     );
@@ -3902,6 +3971,21 @@ export class Actions {
       return;
     }
     const { passivated, manual } = plan;
+    const unreset = plan.idleResets.map((p) =>
+      p.why === "passive"
+        ? vscode.l10n.t(
+            'The DUT of block "{0}" is never reset: its reset "{1}" is a port of agent "{2}", which is passive, and no connection feeds it. Remove the port from the agent in the block\'s configuration (the testbench top then generates the reset, unless `external: false` is written there), or connect {0}.{1}.',
+            p.block,
+            p.port,
+            p.agent
+          )
+        : vscode.l10n.t(
+            'The DUT of block "{0}" is never reset: agent "{2}" has its reset "{1}" under `outputs`, the pins the bench only samples. Remove the port from the agent in the block\'s configuration (the testbench top then generates the reset), or move it to `inputs`.',
+            p.block,
+            p.port,
+            p.agent
+          )
+    );
 
     // docs/08 R19: the effect lands in files the user is not looking at (the
     // children's agents go passive) — previewed / confirmed per `previewEdits`
@@ -3922,7 +4006,7 @@ export class Actions {
     if (manual.length) {
       notes.push(vscode.l10n.t("configure and passivate the agent for: {0}", manual.join(", ")));
     }
-    notes.push(...derived.warnings);
+    notes.push(...unreset, ...derived.warnings);
     const go = await confirmGesture(this.preview, {
       kind: "multi-file",
       message: vscode.l10n.t(
@@ -3987,12 +4071,11 @@ export class Actions {
         )
       );
     }
-    for (const w of derived.warnings) {
-      parts.push(w);
-    }
-    void vscode.window.showInformationMessage(
-      `QuickUVM Architect: ${parts.join(" — ")}`
-    );
+    parts.push(...unreset, ...derived.warnings);
+    const said = `QuickUVM Architect: ${parts.join(" — ")}`;
+    void (unreset.length
+      ? vscode.window.showWarningMessage(said)
+      : vscode.window.showInformationMessage(said));
     this.log.appendLine(
       `[actions] ${title}: ${derived.connections.length} conn, ` +
         `${passivated.length} passivated, ${manual.length} manual` +
@@ -4184,9 +4267,40 @@ export class Actions {
     if (names.length === 0) {
       return;
     }
+    if (ignore) {
+      const nets = benchNets(this.config.current);
+      const kept = names.filter((n) => nets.has(n));
+      if (kept.length) {
+        void vscode.window.showWarningMessage(
+          vscode.l10n.t("QuickUVM Architect: {0} is not waived — the bench drives it as a clock or a reset, and quick-uvm waives only data ports.", kept.join(", "))
+        );
+      }
+    }
     await this.config.apply((t) =>
       ignore ? ops.ignorePorts(t, names) : ops.unignorePorts(t, names)
     );
+  }
+
+  /**
+   * The command "Ignore the selected ports", which the palette offers whatever is
+   * selected: only the ports of the DUT, in the DUT's own view, are waived — not the
+   * pins of another module, nor the name of a block or of an agent.
+   */
+  async ignoreSelection(viewId: string | undefined, ids: string[]): Promise<void> {
+    const inst = this.getModel()?.instances.find((i) => i.path === viewId);
+    const known = new Set((this.getModel()?.modules[inst?.module ?? ""]?.ports ?? []).map((p) => p.name));
+    const own = ids.filter((id) => id.startsWith("<port>.") && known.has(id.slice("<port>.".length)));
+    if (!inst || own.length === 0) {
+      void vscode.window.showInformationMessage(
+        vscode.l10n.t(
+          "QuickUVM Architect: select ports of the DUT first — its pins in the symbol view, or its ports in the schematic view."
+        )
+      );
+      return;
+    }
+    if (await this.checkDut(inst)) {
+      await this.ignorePorts(own, true);
+    }
   }
 
   async fixPortWidth(agent: string, port: string, width: number): Promise<void> {

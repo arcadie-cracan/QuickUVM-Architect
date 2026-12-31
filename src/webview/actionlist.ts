@@ -10,7 +10,14 @@
 
 import type { ActionKind } from "../protocol";
 import { rtlActionTarget } from "../inspector";
-import { compositionForbids, scoreboardNodeIds, vipForbids, vseqForbids } from "../quickuvm";
+import {
+  compositionBlockers,
+  compositionForbids,
+  scoreboardNodeIds,
+  vipForbids,
+  vseqForbids,
+  type QuvmScoreboard,
+} from "../quickuvm";
 import { hasSchematic, type SchematicScene } from "./scene";
 import type { State } from "./state";
 import { testsOf, testStart, testStartLine } from "../teststart";
@@ -107,16 +114,32 @@ export function netDrawing(
   };
 }
 
+/** The `analysis.scoreboards` entry a box draws, a cross-block one (`xsb:`) included:
+ *  by its ORDINAL among the boxes, not by its label — duplicates draw as `sb:x#2`,
+ *  and a local and a cross-block scoreboard may share a name. */
+export function scoreboardOfNode(
+  config: State["config"],
+  nodeId: string
+): QuvmScoreboard | undefined {
+  const i = config ? scoreboardNodeIds(config).findIndex((n) => n?.id === nodeId) : -1;
+  return i >= 0 ? config?.analysis?.scoreboards?.[i] : undefined;
+}
+
+/** what `deleteComponent` is sent for a target (`id`: a scoreboard's own entry) */
+export function deleteArgs(t: { kind: string; name: string; id?: string }): Record<string, unknown> {
+  return { kind: t.kind, name: t.name, ...(t.id ? { id: t.id } : {}) };
+}
+
 /**
  * What "Delete" removes for a component — for the Actions row, the Delete key and
  * the context menu at once. `null` for what no single gesture deletes: `tbvsqr` and
  * the probes (they aggregate entries, deleted one by one in Properties), DUT / Env /
- * unit / subenv, the cross-block scoreboards `xsb:` or the ones without a name.
+ * unit / subenv, or a scoreboard without a name.
  */
 export function deleteTarget(
   config: State["config"],
   node: TbScene["nodes"][number]
-): { kind: string; name: string; label: string } | null {
+): { kind: string; name: string; label: string; id?: string } | null {
   if (node.inferred) {
     // A GHOST (docs/07): quick-uvm supplies it, the YAML does not mention it, so
     // there is nothing to delete — the gesture would silently do nothing. Gated
@@ -125,10 +148,10 @@ export function deleteTarget(
     // component is to declare an `analysis:` block, which Properties says.
     return null;
   }
-  if (node.kind === "tbsb" && node.id.startsWith("sb:")) {
-    const sb = config?.analysis?.scoreboards?.find((s) => (s.name ?? "sbd") === node.label);
+  if (node.kind === "tbsb") {
+    const sb = scoreboardOfNode(config, node.id);
     return sb?.name
-      ? { kind: "scoreboard", name: sb.name, label: "Delete scoreboard" }
+      ? { kind: "scoreboard", name: sb.name, label: "Delete scoreboard", id: node.id }
       : null;
   }
   if (node.kind === "tbcov") {
@@ -162,11 +185,8 @@ export function renameTarget(
     const decl = config?.agents?.find((a) => a.name === node.label);
     return decl?.from_vip ? null : { kind: "agent", name: node.label };
   }
-  if (node.kind === "tbsb" && node.id.startsWith("sb:")) {
-    // by ORDINAL, not by label: duplicates draw as `sb:x#2` and must rename
-    // their OWN entry (the id scheme of scoreboardNodeIds)
-    const i = config ? scoreboardNodeIds(config).findIndex((n) => n?.id === node.id) : -1;
-    const sb = i >= 0 ? config?.analysis?.scoreboards?.[i] : undefined;
+  if (node.kind === "tbsb") {
+    const sb = scoreboardOfNode(config, node.id);
     return sb?.name ? { kind: "scoreboard", name: sb.name, id: node.id } : null;
   }
   if (node.id.startsWith("sub:")) {
@@ -175,6 +195,43 @@ export function renameTarget(
     return name.includes("#") ? null : { kind: "subenv", name };
   }
   return null;
+}
+
+/**
+ * The ids a rename changes, `[old, new]`, the renamed box first: what the sidecar
+ * keeps under the old id (its place, its flips, its frame) goes with it. A
+ * cross-block scoreboard stays one (`xsb:`), and the later entries of a repeated
+ * name move up one ordinal each (`sb:x#2` is `sb:x` once the first `x` has another
+ * name) — without that, the second box took the first one's place.
+ */
+export function renamedIds(
+  config: State["config"],
+  nodeId: string,
+  kind: "agent" | "scoreboard" | "subenv",
+  newName: string
+): [string, string][] {
+  if (kind === "agent") {
+    const old = nodeId.slice("agent:".length);
+    return [
+      [nodeId, `agent:${newName}`],
+      [`cov:${old}`, `cov:${newName}`],
+      [`<if>.${old}`, `<if>.${newName}`],
+    ];
+  }
+  if (kind === "subenv") {
+    return [[nodeId, `sub:${newName}`]];
+  }
+  const out: [string, string][] = [
+    [nodeId, `${nodeId.startsWith("xsb:") ? "xsb" : "sb"}:${newName}`],
+  ];
+  const base = nodeId.replace(/#\d+$/, "");
+  const same = (config ? scoreboardNodeIds(config) : [])
+    .map((n) => n?.id)
+    .filter((id): id is string => id === base || Boolean(id?.startsWith(`${base}#`)));
+  for (let i = same.indexOf(nodeId) + 1; i > 0 && i < same.length; i++) {
+    out.push([same[i], same[i - 1]]);
+  }
+  return out;
 }
 
 /**
@@ -561,6 +618,12 @@ function rtlActions(i: ActionInput): { rows: ActionRow[]; primary: string | null
   const roles: Record<string, string | undefined> = matches ? (state.overlay?.roles ?? {}) : {};
   const waived = own.length > 0 && own.every((p) => roles[p.port] === "ignored");
   const noProbe = compositionForbids(state.config, "probe");
+  // what the host refuses first on this bench (`compositionRefusal`), said before the
+  // click. Not on another module: there the host offers a configuration of its own
+  const uncomposable =
+    matches && state.config && !(Array.isArray(state.config.subenvs) && state.config.subenvs.length)
+      ? compositionBlockers(state.config)
+      : [];
   const isTop = Boolean(state.viewId && state.model?.tops.includes(state.viewId));
 
   const row = (
@@ -593,7 +656,10 @@ function rtlActions(i: ActionInput): { rows: ActionRow[]; primary: string | null
     row(
       "createSubenv",
       `Create subenv${blocks.length ? ` (${blocks.length})` : ""}`,
-      blocks.length === 0 && "select one or more blocks in a schematic",
+      blocks.length === 0
+        ? "select one or more blocks in a schematic"
+        : uncomposable.length > 0 &&
+            `remove first what a composition's top cannot have: ${uncomposable.join("; ")}`,
       true,
       { nodes: blocks.map((n) => n.id) }
     ),
@@ -723,7 +789,7 @@ export function actionList(i: ActionInput): ActionList {
       blocked: null,
       onSelection: true,
       action: "deleteComponent",
-      args: { kind: gone.kind, name: gone.name },
+      args: deleteArgs(gone),
     },
     openTb:
       // the diagram's own condition for its "Testbench" button (`tbAvailable`)

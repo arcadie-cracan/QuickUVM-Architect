@@ -427,12 +427,12 @@ test("composition-refused: on the Env box, the generator's reason in words, no r
   assert.match(decos[2].message, /the top's clock is in ns and its clocked blocks' in ps — give the top its clock in ps/);
 });
 
-test("probes and a composition: on the Env box of both files, no repair", () => {
+test("probes and a composition: on the block's box and on the block's own Env, no repair", () => {
   const decos = decosFromFindings([
     F("composition-refused", "error", { what: "block-probes", block: "u_p", names: "st" }),
     F("probes-composed", "warning", { probes: "st" }),
   ]);
-  assert.deepEqual(decos.map((d) => [d.scope, d.severity, d.fixes.length]), [["env", "error", 0], ["env", "warning", 0]]);
+  assert.deepEqual(decos.map((d) => [d.scope, d.severity, d.fixes.length]), [["subenv", "error", 0], ["env", "warning", 0]]);
   assert.match(decos[0].message, /block "u_p" has probes \(st\)/);
   assert.match(decos[1].message, /another bench composes it.*own bench is not affected/);
 });
@@ -490,6 +490,72 @@ test("a finding about a test marks the test too, where it is drawn (D37)", () =>
   const tree = statusIdsTree(idle);
   assert.deepEqual([...tree.keys()].sort(), ["env", "test:t1", "test:t2"]);
   assert.equal(tree.get("env").messages.length, 1);
+});
+
+test("the walk of Dec 2026: each finding has a box and a text, and a composed block's is its own", () => {
+  const params = {
+    "coverpoint-refused": { agent: "a", field: "x", why: "needs-bins", bits: 8 },
+    "waived-bench-net": { port: "clk", net: "clock" },
+    "port-direction": { port: "o", agent: "a", side: "inputs", dir: "out" },
+    "bus-agent": { agent: "a", why: "responder" },
+    "passive-responder": { agent: "a" },
+    "clock-source": { clock: "sck", why: "reset", reset: "rst_n" },
+    "enum-refused": { agent: "a", port: "f", why: "twice", label: "Q", value: 1, bits: 2, other: "P" },
+    "scoreboard-port": { sb: "s", node: "s", field: "window", port: "rdy", agent: "a" },
+    "constraint-suspect": { agent: "a", port: "x", why: "name", what: "flavour" },
+  };
+  const scopes = {};
+  for (const [kind, p] of Object.entries(params)) {
+    const decos = decosFromFindings([F(kind, "error", p)]);
+    scopes[kind] = decos.map((d) => d.scope).join("+");
+    decos.forEach((d) => assert.doesNotMatch(d.message, /undefined|NaN/, d.message));
+  }
+  assert.deepEqual(scopes, {
+    "coverpoint-refused": "coverage",
+    "waived-bench-net": "port+env",
+    "port-direction": "port+agent",
+    "bus-agent": "agent",
+    "passive-responder": "agent",
+    "clock-source": "env",
+    "enum-refused": "port+agent",
+    "scoreboard-port": "scoreboard",
+    "constraint-suspect": "port+agent",
+  });
+  assert.equal(decosFromFindings([F("bus-agent", "error", { agent: "z", why: "unknown" })])[0].scope, "env");
+  const [d] = decosFromFindings([F("composition-refused", "error", { what: "block-no-agent", block: "u", names: "u.yaml" })]);
+  assert.match(d.message, /block "u" has no agent yet.*open u\.yaml/);
+  assert.deepEqual([...statusIdsTb([d], new Set(["env", "sub:u"])).keys()], ["sub:u"]);
+  assert.match(statusIdsTb([d], new Set(["env"])).get("env").messages[0], /^u: /);
+  assert.deepEqual([...statusIdsTree([d]).keys()].sort(), ["env", "sub:u"]);
+  // this one had the clock unit's text
+  const [port] = decosFromFindings([F("composition-refused", "error", { what: "reset-port", names: "ap", port: "rst_n", block: "" })]);
+  assert.match(port.message, /boundary agent "ap" has a port named "rst_n"/);
+});
+
+test("review: the clock and reset findings say what happens, and where", () => {
+  const say = (kind, params) => decosFromFindings([F(kind, "error", params)]);
+  const scopes = (ds) => ds.map((d) => d.scope).join("+");
+  const beside = say("reset-undriven", { port: "rst_n", agent: "rsp", repair: "none", why: "beside" });
+  assert.equal(scopes(beside), "port+agent+env");
+  assert.match(beside[0].message, /passive, the agent drives nothing/);
+  assert.deepEqual(beside[0].fixes, []);
+  assert.match(say("reset-undriven", { port: "rst_n", agent: "rsp", repair: "none", why: "output" })[0].message, /under `outputs`: nobody drives it/);
+  const held = say("port-refused", { agent: "a", port: "rst_n", key: "reset-held", by: "randomize", side: "inputs" });
+  assert.match(held[0].message, /never leaves reset/);
+  assert.deepEqual(held[0].fixes[0].args, { agent: "a", port: "rst_n", field: "randomize", value: "" });
+  assert.deepEqual(say("port-refused", { agent: "a", port: "rst_n", key: "reset-held", by: "rand_mode", side: "inputs" })[0].fixes, []);
+  const clk = say("port-refused", { agent: "a", port: "ck", key: "dut-clock", side: "inputs" });
+  assert.match(clk[0].message, /connect twice/);
+  assert.deepEqual(clk[0].fixes, []);
+  const block = decosFromFindings([F("composition-refused", "error", { what: "block-reset", block: "v", names: "v_a", port: "rst_n" })]);
+  assert.deepEqual(block.map((d) => [d.scope, d.name]), [["subenv", "v"]]);
+  assert.match(block[0].message, /DUT of block "v" is never reset: its reset "rst_n" is a port of agent "v_a", which is passive/);
+  const typed = say("type-width", { agent: "a", port: "x", type: "logic", bits: 1, width: 8 });
+  assert.deepEqual(typed.map((d) => d.scope), ["port", "agent"]);
+  assert.match(typed[0].message, /its type `logic` is 1 bit\(s\) and its width is 8/);
+  const half = say("clock-period", { clock: "clk", unit: "ns", finer: "ps" });
+  assert.equal(scopes(half), "env");
+  assert.match(half[0].message, /hang at time 0 — write the same clock as 1000 ps/);
 });
 
 console.log(`\ntest-status: ${passed} tests passed.`);

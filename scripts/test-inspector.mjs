@@ -341,7 +341,7 @@ test("R9: scoreboards share max_latency; an unset one makes it mixed, a duplicat
     [],
     "neither duplicate counts: one editable scoreboard left"
   );
-  // a cross-block scoreboard (xsb:) has no by-name editor here either
+  // what is edited on several scoreboards, a cross-block one (xsb:) cannot have
   assert.deepEqual(
     multiGroups(MCFG, [node("xsb:sb_a", "tbsb", "sb_a"), node("sb:sb_b", "tbsb", "sb_b")]),
     []
@@ -475,6 +475,12 @@ test("summaries: what the entry is, then only what is not ordinary", () => {
   assert.equal(sequenceSummary({ name: "s", kind: "incrementing", field: "step", count: 1 }), "incrementing · step · 1 item");
   assert.equal(sequenceSummary({ name: "s", kind: "nested", steps: ["a", "b"] }), "nested · 2 steps");
   assert.equal(sequenceSummary({ name: "s", kind: "nested", steps: 5 }), "nested · 0 steps", "junk while typing");
+});
+
+test("review: a width next to a built-in type has no reset glyph", () => {
+  const width = (p) => fieldGroups(portRows(p, "in"), p, PORT_SPEC).declared.find((f) => f.id === "width");
+  assert.equal(width({ name: "x", type: "int", width: 1 }).resettable, false);
+  assert.equal(width({ name: "x", width: 8 }).resettable, true);
 });
 
 console.log(`\ntest-inspector: ${passed} tests passed.`);

@@ -181,6 +181,10 @@ export function verdictOf(log: SimLog): Verdict {
 }
 
 export interface RunResult {
+  /** what the run is CALLED: its folder without the seed. `regress.runs` gives a
+   *  test several runs, each with a name of its own (`slow.1`, `fast.1`), and
+   *  `test` is then the same for all of them; without it, it is the test */
+  run: string;
   test: string;
   seed: string;
   status: Verdict;
@@ -193,8 +197,12 @@ export interface RunResult {
   missed: number;
 }
 
+/** a run as it is shown: its name, with its seed when it has one */
+const runTag = (r: { run: string; seed: string }): string =>
+  r.seed ? `${r.run}.${r.seed}` : r.run;
+
 /**
- * One run from the files of its directory (`<test>.<seed>`). The verdict is the
+ * One run from the files of its directory (`<run or test>.<seed>`). The verdict is the
  * `status` file's and nothing else's: the Makefile writes it AFTER the
  * simulator exits, so a run without one is in flight (or was killed) — UNKNOWN,
  * exactly as the Makefile's own summary skips it. Judging its half-written log
@@ -214,8 +222,10 @@ export function runResult(
   }
   const counts = log?.counts ?? parsed;
   const kept = parsed.warning + parsed.error + parsed.fatal;
+  const run = dot > 0 ? dir.slice(0, dot) : dir;
   return {
-    test: files.test?.trim() || (dot > 0 ? dir.slice(0, dot) : dir),
+    run,
+    test: files.test?.trim() || run,
     seed: files.seed?.trim() || (dot > 0 ? dir.slice(dot + 1) : ""),
     status: said === "PASS" || said === "FAIL" ? said : "UNKNOWN",
     counts,
@@ -470,7 +480,7 @@ export interface CoverageFigure {
 
 /** what the diagram draws: per element, and for the bench as a whole */
 export interface ResultsSnapshot {
-  runs: { test: string; seed: string; status: Verdict }[];
+  runs: { run: string; test: string; seed: string; status: Verdict }[];
   passed: number;
   failed: number;
   /** by diagram id: `agent:cmd`, `agent:cmd:u.monitor`, `sb:pkt_sb`, `env`… */
@@ -561,7 +571,7 @@ export function summarizeResults(
   ownerOfFile?: (file: string) => string | null
 ): ResultsSnapshot {
   const out: ResultsSnapshot = {
-    runs: runs.map((r) => ({ test: r.test, seed: r.seed, status: r.status })),
+    runs: runs.map((r) => ({ run: r.run, test: r.test, seed: r.seed, status: r.status })),
     passed: runs.filter((r) => r.status === "PASS").length,
     failed: runs.filter((r) => r.status === "FAIL").length,
     elements: {},
@@ -571,7 +581,7 @@ export function summarizeResults(
   const at = (id: string): ElementResult =>
     (out.elements[id] ??= { fatals: 0, errors: 0, warnings: 0, messages: [] });
   for (const run of runs) {
-    const tag = run.seed ? `${run.test}.${run.seed}` : run.test;
+    const tag = runTag(run);
     for (const r of run.reports) {
       const where = elementOfPath(r.path, names);
       const byFile = !where?.exact && r.file ? ownerOfFile?.(r.file) ?? null : null;
@@ -759,6 +769,12 @@ export function countLabel(n: Pick<NodeResult, "fatals" | "errors" | "warnings">
   return bad ? `✕ ${bad}` : `! ${n.warnings}`;
 }
 
+/** the runs that failed, by name, for the header's tooltip */
+export function failedRuns(snapshot: ResultsSnapshot, max = 5): string {
+  const bad = snapshot.runs.filter((r) => r.status === "FAIL").map(runTag);
+  return bad.slice(0, max).join(", ") + (bad.length > max ? `, … (+${bad.length - max})` : "");
+}
+
 /** the header's sentence: the VERDICTS of the runs (never an error count: a
  *  passing run can warn, a failing one can fail without a single report) */
 export function resultsChip(
@@ -831,9 +847,11 @@ export function resultsReport(
       `**Partial:** the simulator counted ${s.missed} more warning / error / fatal report${s.missed === 1 ? "" : "s"} than could be read from the logs — ${s.missed === 1 ? "it is" : "they are"} on no block.`
     );
   }
-  lines.push("", "## Runs", "", "| test | seed | status |", "| --- | --- | --- |");
+  lines.push("", "## Runs", "", "| run | seed | status |", "| --- | --- | --- |");
   for (const r of s.runs) {
-    lines.push(`| ${r.test} | ${r.seed || "—"} | ${r.status === "UNKNOWN" ? "no verdict" : r.status} |`);
+    // a named run of `regress.runs`: which test it runs is said beside its name
+    const name = r.run === r.test ? r.run : `${r.run} (${r.test})`;
+    lines.push(`| ${name} | ${r.seed || "—"} | ${r.status === "UNKNOWN" ? "no verdict" : r.status} |`);
   }
   const elements = Object.entries(s.elements)
     .filter(([id]) => !/^agent:[^:]+:u\./.test(id)) // a unit is already in its agent

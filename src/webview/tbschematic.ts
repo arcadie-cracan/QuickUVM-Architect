@@ -366,6 +366,31 @@ const CLASS: Record<string, string> = {
 const PLACE_PAD = 24;
 
 /**
+ * The seats that somebody else has now. A deleted component's seat is kept (the YAML's
+ * undo gives the component back); the next one added is put there, and one of the
+ * deleted name was then drawn on top of it. `drawn` = the ids of the render before: a
+ * component that was not among them and whose seat is on one that was is a new one.
+ */
+export function takenSeats(
+  layout: TbLayout,
+  seeds: ReadonlyMap<string, { x: number; y: number }>,
+  drawn: ReadonlySet<string>
+): string[] {
+  const box = (id: string) => {
+    const at = seeds.get(id);
+    const n = layout.nodes.get(id);
+    return at && n ? { x: at.x, y: at.y, w: n.w, h: n.h } : null;
+  };
+  const there = [...layout.nodes.keys()].filter((id) => drawn.has(id)).map(box);
+  return [...layout.nodes.keys()].filter((id) => {
+    const p = drawn.has(id) ? null : box(id);
+    return p && there.some(
+      (q) => q && p.x < q.x + q.w && q.x < p.x + p.w && p.y < q.y + q.h && q.y < p.y + p.h
+    );
+  });
+}
+
+/**
  * Places the elements an ARRANGED level does not know yet: new from an edit, or
  * left out of a partial sidecar. The others stay exactly where the user has them.
  *

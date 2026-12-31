@@ -29,6 +29,7 @@ import {
   type ViewAnnotations,
   type ViewFilters,
 } from "./protocol";
+import { renameInView, renameView, type IdPairs } from "./webview/drawstate";
 import { sanitizeFilters } from "./webview/filters";
 import { buildLeafScene, buildSchematicScene } from "./webview/scene";
 import { formatRoute, parseRoute } from "./webview/wireroute";
@@ -603,10 +604,31 @@ export function setNetRender(
 export function setPositions(
   data: SidecarData,
   viewId: string,
-  nodes: Record<string, { x: number; y: number }>
+  nodes: Record<string, { x: number; y: number }>,
+  /** the webview FOUND these places for elements it had no position of: one the file
+   *  has (another surface renamed the block meanwhile) is kept */
+  found = false
 ): SidecarData {
   for (const [nodeId, p] of Object.entries(nodes)) {
-    setNodePos(data, viewId, nodeId, p.x, p.y);
+    if (!found || data.views[viewId]?.nodes?.[nodeId]?.x === undefined) {
+      setNodePos(data, viewId, nodeId, p.x, p.y);
+    }
+  }
+  return data;
+}
+
+/** docs/08 R14 — blocks renamed in the YAML: a move of all the file keeps about them
+ *  (`renameInView`), with a renamed agent's own level. */
+export function renameNodes(
+  data: SidecarData,
+  viewId: string,
+  pairs: IdPairs,
+  level?: { from: string; to: string }
+): SidecarData {
+  renameInView(data.views[viewId], pairs);
+  prune(data, viewId, pairs[0]?.[0]);
+  if (level) {
+    renameView(data.views, level);
   }
   return data;
 }

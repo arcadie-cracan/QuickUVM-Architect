@@ -27,7 +27,8 @@ export interface LayoutDeps {
   get(): SidecarData;
   positionsSnapshotted(
     viewId: string,
-    nodes: Record<string, { x: number; y: number }>
+    nodes: Record<string, { x: number; y: number }>,
+    found?: boolean
   ): void;
   foldToggled(viewId: string, foldId: string, collapsed: boolean): void;
   nodeFlipped(
@@ -37,6 +38,12 @@ export interface LayoutDeps {
     flipV: boolean
   ): void;
   relayout(viewId: string): void;
+  /** docs/08 R14 — blocks renamed in the YAML: their entries move to the new ids */
+  nodesRenamed(
+    viewId: string,
+    pairs: [string, string][],
+    level?: { from: string; to: string }
+  ): void;
   netRender(viewId: string, net: string, render: "wire" | "label"): void;
   /** docs/08 R18 — a TB block collapsed to its header; an RTL view's pins hidden */
   nodeCollapsed(viewId: string, nodeId: string, collapsed: boolean): void;
@@ -220,9 +227,9 @@ export class DiagramPanel {
     }
   }
 
-  postStale(errors: number): void {
+  postStale(errors: number, reason = ""): void {
     if (this.ready) {
-      this.post({ v: 1, type: "model/stale", errors });
+      this.post({ v: 1, type: "model/stale", errors, ...(reason ? { reason } : {}) });
     }
   }
 
@@ -282,9 +289,9 @@ export class DiagramPanel {
   }
 
   /** sidecar changed outside the current gesture (external/invalidation/cleanup) */
-  postLayout(sidecar: SidecarData): void {
+  postLayout(sidecar: SidecarData, renamed?: string[]): void {
     if (this.ready) {
-      this.post({ v: 1, type: "layout/full", sidecar });
+      this.post({ v: 1, type: "layout/full", sidecar, ...(renamed ? { renamed } : {}) });
     }
   }
 
@@ -415,7 +422,10 @@ export class DiagramPanel {
         break;
       }
       case "layout/snapshot":
-        this.deps.layout?.positionsSnapshotted(m.viewId, m.nodes);
+        this.deps.layout?.positionsSnapshotted(m.viewId, m.nodes, m.found);
+        break;
+      case "layout/renamed":
+        this.deps.layout?.nodesRenamed(m.viewId, m.pairs, m.level);
         break;
       case "export/result":
         void saveExportedSvg(m.viewId, m.svg);

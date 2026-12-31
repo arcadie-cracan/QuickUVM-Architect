@@ -5,6 +5,10 @@
 // the MVP (D19) — the localized diagnostics stay on the YAML file (config.ts).
 
 import type { Finding } from "./configcheck";
+import { coverpointWhy, type CoverpointProblem } from "./coverage";
+import { clockHalfWhy, idleResetWhy } from "./quickuvm";
+import { BUS_AGENT_WHY, dutClockWhy, enumWhy, idleBlockResetWhy, PASSIVE_RESPONDER, scoreboardPortWhy } from "./refusals";
+import type { BusAgentWhy, DutClockProblem, EnumProblem, ScoreboardPortProblem } from "./refusals";
 import type { StatusDeco, StatusFix, StatusSeverity } from "./protocol";
 
 /**
@@ -54,7 +58,8 @@ export function decosFromFindings(
       case "width-mismatch": {
         const msg = text(`port "${port}": width ${String(f.params.declared)} in YAML, ${String(f.params.expected)} in the design`);
         // docs/08 R3 — the repair the YAML quick-fix offers, reachable from the diagram
-        const fixes: StatusFix[] = [
+        // (none where the port's own `type:` has another size: the type is corrected first)
+        const fixes: StatusFix[] = f.params.type ? [] : [
           {
             label: `Set width of "${port}" to ${String(f.params.expected)}`,
             action: "editAgentPort",
@@ -159,9 +164,13 @@ export function decosFromFindings(
       }
       case "port-refused": {
         const key = String(f.params.key);
-        const field = key === "not-random" ? "constraint" : key;
+        const field = key === "not-random" ? "constraint" : key === "reset-held" ? String(f.params.by) : key;
         const why =
-          key === "name"
+          key === "dut-clock"
+            ? "it is also the DUT's clock port, which the testbench top would connect twice: the bench does not elaborate"
+            : key === "reset-held"
+              ? `the agent drives this active-low reset, and \`${field}: false\` keeps it at 0: the DUT never leaves reset`
+          : key === "name"
             ? "the generated interface has that name already"
             : key === "open_drain"
               ? "open_drain is only for an inout"
@@ -172,16 +181,26 @@ export function decosFromFindings(
                 : key === "constraint"
                   ? `its constraint names the sampled line: constrain ${port}_o or ${port}_oe`
                   : `an inout has no \`${key}\`: the line can read z or x`;
-        const msg = text(`port "${port}" of agent "${agent}": ${why} — quick-uvm refuses the configuration`);
+        const msg = text(`port "${port}" of agent "${agent}": ${why}${key === "dut-clock" || key === "reset-held" ? "" : " — quick-uvm refuses the configuration"}`);
         // the port editor's own reset; a name and a hand-written struct have none
         const fixes: StatusFix[] =
-          agent && key !== "name" && key !== "struct"
+          agent && key !== "name" && key !== "struct" && key !== "dut-clock" && field !== "rand_mode"
             ? [{ label: `Remove ${field} from "${port}"`, action: "editAgentPort", args: { agent, port, field, value: "" } }]
             : [];
         out.push({ scope: "port", port, severity: f.severity, message: msg, fixes });
         if (agent) {
           out.push({ scope: "agent", agent, severity: f.severity, message: msg, fixes });
         }
+        break;
+      }
+      case "clock-period": {
+        const p = { unit: String(f.params.unit), finer: f.params.finer ? String(f.params.finer) : null, shared: Boolean(f.params.shared) };
+        out.push({
+          scope: "env",
+          severity: f.severity,
+          message: text(`clock "${String(f.params.clock)}": ${clockHalfWhy(p)}`),
+          fixes: [],
+        });
         break;
       }
       case "dut-clock-unlisted": {
@@ -203,6 +222,113 @@ export function decosFromFindings(
           ? [{ label: `Connect the clock to "${to}" (dut.clock)`, action: "editClock", args: { op: "port", value: to } }]
           : [];
         out.push({ scope: "env", severity: f.severity, message: msg, fixes });
+        break;
+      }
+      case "coverpoint-refused":
+        out.push({
+          scope: "coverage",
+          agent,
+          severity: f.severity,
+          message: text(
+            `coverpoint "${String(f.params.field)}": ${coverpointWhy(String(f.params.field), f.params as unknown as CoverpointProblem)}`
+          ),
+          fixes: [],
+        });
+        break;
+      case "waived-bench-net": {
+        const msg = text(
+          `port "${port}" is waived, and it is a ${String(f.params.net)} of the bench — quick-uvm refuses it`
+        );
+        const fixes: StatusFix[] = [
+          { label: `Stop ignoring "${port}"`, action: "unignorePort", args: { pins: [port] } },
+        ];
+        out.push({ scope: "port", port, severity: f.severity, message: msg, fixes });
+        out.push({ scope: "env", severity: f.severity, message: msg, fixes });
+        break;
+      }
+      case "type-width": {
+        const msg = text(
+          `port "${port}": its type \`${String(f.params.type)}\` is ${String(f.params.bits)} bit(s) and its width is ${String(f.params.width)} — correct one of them (quick-uvm 1.12.0 loses bits between the pins and the field, later releases refuse it)`
+        );
+        out.push({ scope: "port", port, severity: f.severity, message: msg, fixes: [] });
+        out.push({ scope: "agent", agent, severity: f.severity, message: msg, fixes: [] });
+        break;
+      }
+      case "port-direction": {
+        const msg = text(
+          `port "${port}": ${String(f.params.side)} in the YAML, ${String(f.params.dir)} in the design`
+        );
+        out.push({ scope: "port", port, severity: f.severity, message: msg, fixes: [] });
+        out.push({ scope: "agent", agent, severity: f.severity, message: msg, fixes: [] });
+        break;
+      }
+      case "bus-agent": {
+        const why = String(f.params.why) as BusAgentWhy;
+        const msg = text(`the register model's bus agent "${agent}": ${BUS_AGENT_WHY[why]}`);
+        out.push(
+          why === "unknown"
+            ? { scope: "env", severity: f.severity, message: msg, fixes: [] }
+            : { scope: "agent", agent, severity: f.severity, message: msg, fixes: [] }
+        );
+        break;
+      }
+      case "passive-responder":
+        out.push({
+          scope: "agent",
+          agent,
+          severity: f.severity,
+          message: text(`agent "${agent}": ${PASSIVE_RESPONDER} — quick-uvm refuses it`),
+          fixes: [
+            {
+              label: `Make "${agent}" active`,
+              action: "editAgent",
+              args: { name: agent, field: "active", value: "true" },
+            },
+          ],
+        });
+        break;
+      case "clock-source": {
+        const clock = String(f.params.clock);
+        out.push({
+          scope: "env",
+          severity: f.severity,
+          message: text(
+            `the DUT cannot be the source of the clock "${clock}": ${dutClockWhy(f.params as unknown as DutClockProblem)}`
+          ),
+          fixes: [
+            {
+              label: `Let the testbench drive "${clock}"`,
+              action: "editClock",
+              args: { op: "set", name: clock, field: "source", value: "tb" },
+            },
+          ],
+        });
+        break;
+      }
+      case "enum-refused":
+      case "constraint-suspect": {
+        const msg = text(
+          f.kind === "enum-refused"
+            ? `the enumeration of port "${port}": ${enumWhy(f.params as unknown as EnumProblem)} — quick-uvm refuses it`
+            : f.params.why === "bracket"
+              ? `the constraint of port "${port}" has a "${String(f.params.what)}" with no partner — the generated bench would not compile`
+              : `the constraint of port "${port}" names "${String(f.params.what)}", which is nothing this configuration knows — is it a slip?`
+        );
+        out.push({ scope: "port", port, severity: f.severity, message: msg, fixes: [] });
+        out.push({ scope: "agent", agent, severity: f.severity, message: msg, fixes: [] });
+        break;
+      }
+      case "scoreboard-port": {
+        const key = typeof f.params.node === "string" ? f.params.node : undefined;
+        const sb = String(f.params.sb);
+        out.push({
+          scope: "scoreboard",
+          name: sb,
+          ...(key ? { key } : {}),
+          severity: f.severity,
+          message: text(`scoreboard "${sb}": ${scoreboardPortWhy(f.params as unknown as ScoreboardPortProblem)}`),
+          fixes: [],
+        });
         break;
       }
       case "cov-unknown-agent":
@@ -411,10 +537,20 @@ export function decosFromFindings(
             ? `quick-uvm refuses this composition: with auto_virtual_sequences: false, ${names} would have nothing to start (no active boundary agent) — name the top's own virtual sequence on the test, or leave the automatic sequence on`
             : what === "block-probes"
               ? `quick-uvm refuses this composition: block "${String(f.params.block)}" has probes (${names}) — compose a configuration of it without them`
+              : what === "block-no-agent"
+                ? `block "${String(f.params.block)}" has no agent yet, and quick-uvm refuses the composition: open ${names || "its configuration"} and add one`
+              : what === "block-reset" || what === "block-reset-output"
+                ? idleBlockResetWhy({ index: 0, block: String(f.params.block), agent: names, port, why: what === "block-reset" ? "passive" : "output" })
+              : what === "reset-port"
+                ? `quick-uvm refuses this composition: the boundary agent "${names}" has a port named "${port}", the reset its interface takes as an input — rename or remove the port`
               : what === "vseq-name"
                 ? `quick-uvm refuses this composition: the virtual sequence "${names}" is named like another generated file — give it a name of its own`
                 : `quick-uvm refuses this composition: the top's clock is in ${top} and its clocked blocks' in ${blocks} — give the top its clock in ${blocks}`
         );
+        if (what.startsWith("block-")) {
+          out.push({ scope: "subenv", name: String(f.params.block), severity: f.severity, message: msg, fixes: [] });
+          break;
+        }
         const about = what === "idle" ? { tests: names.split(", ") } : {};
         out.push({ scope: "env", ...about, severity: f.severity, message: msg, fixes: [] });
         break;
@@ -437,6 +573,13 @@ export function decosFromFindings(
             `reset "${port}" is a port of agent "${agent}" and every agent is passive: nothing drives it — quick-uvm refuses the configuration (remove the port from the agent, or make the agent active)`
           );
           out.push({ scope: "port", port, severity: f.severity, message: m, fixes: [] });
+          out.push({ scope: "env", severity: f.severity, message: m, fixes: [] });
+          break;
+        }
+        if (f.params.why === "beside" || f.params.why === "output") {
+          const m = text(idleResetWhy({ agent, port, why: f.params.why === "output" ? "output" : "passive" }));
+          out.push({ scope: "port", port, severity: f.severity, message: m, fixes: [] });
+          out.push({ scope: "agent", agent, severity: f.severity, message: m, fixes: [] });
           out.push({ scope: "env", severity: f.severity, message: m, fixes: [] });
           break;
         }
@@ -579,7 +722,9 @@ export function statusIdsTb(
         ? [d.key ? `sb:${d.key}` : null, d.name]
         : d.scope === "coverage"
           ? [`cov:${d.agent}`, `${d.agent}_cov`]
-          : [`agent:${d.agent}`, d.agent];
+          : d.scope === "subenv"
+            ? [`sub:${d.name}`, d.name]
+            : [`agent:${d.agent}`, d.agent];
     if (id && presentIds.has(id)) {
       addTo(out, id, d.severity, d.message, d.fixes);
     } else if (presentIds.has("env")) {
@@ -613,7 +758,9 @@ export function statusIdsTree(decos: StatusDeco[]): Map<string, ElementStatus> {
         ? [d.key ? `sb:${d.key}` : null, d.name] // undrawn: no row, Env only
         : d.scope === "coverage"
           ? [`cov:${d.agent}`, `${d.agent}_cov`]
-          : [`agent:${d.agent}`, d.agent];
+          : d.scope === "subenv"
+            ? [`sub:${d.name}`, d.name]
+            : [`agent:${d.agent}`, d.agent];
     if (id) {
       addTo(out, id, d.severity, d.message, d.fixes);
     }

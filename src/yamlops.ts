@@ -19,6 +19,23 @@ import {
 } from "yaml";
 import { vipDropped, vipFieldBlocker } from "./benchid";
 import { isSvName, SV_IDENT_RE, SV_KEYWORDS } from "./heuristics";
+import { binProblem, coverpointWhy } from "./coverage";
+import {
+  benchNets,
+  BUS_AGENT_WHY,
+  newBusAgentProblem,
+  resetOnDutClock,
+  dutClockProblem,
+  dutClockWhy,
+  enumProblem,
+  enumTakenNames,
+  enumWhy,
+  PASSIVE_RESPONDER,
+  scoreboardPortProblem,
+  scoreboardPortWhy,
+  topNameTaken,
+  type ScoreboardPortProblem,
+} from "./refusals";
 import {
   AGENT_FILE_NAMES,
   agentNaming,
@@ -40,6 +57,16 @@ import {
   vipForbids,
   portUsers,
   dutClockPorts,
+  mappings,
+  regressRuns,
+  builtinType,
+  typeWidthClash,
+  widthDisputed,
+  clockHalfWhy,
+  clocksWithoutHalf,
+  portRefusals,
+  idleResetPort,
+  idleResetWhy,
 } from "./quickuvm";
 // the rule is quickuvm.ts's (the panel uses it too); re-exported for the host and the tests
 export {
@@ -81,7 +108,7 @@ export {
   resetDriver,
   testChoiceRemovalBlocker,
 } from "./quickuvm";
-import type { CompositionViolation, QuvmAgent, QuvmConfig } from "./quickuvm";
+import type { CompositionViolation, QuvmAgent, QuvmConfig, QuvmPort, QuvmScoreboard } from "./quickuvm";
 import {
   SEQUENCE_DEFAULT_COUNT,
   SEQUENCE_DEFAULT_KIND,
@@ -94,6 +121,7 @@ import {
   yes,
   nestableSteps,
   sequencesOf,
+  sequenceMemberBlocker,
   testSequenceBlocker,
   type SequenceKind,
 } from "./sequences";
@@ -103,6 +131,8 @@ import {
 // mutations and their rules are one import for the host and the tests
 export {
   SEQUENCE_KINDS,
+  UVM_SEQUENCE_METHODS,
+  UVM_SEQUENCE_VARIABLES,
   incrementableFields,
   itemsUnread,
   nestableSteps,
@@ -470,7 +500,7 @@ export function setDut(text: string, spec: DutSpec): string {
     // guard). "Set as DUT" on a composed top used to write the clock and the
     // reset back — the bench "Create subenv" had just repaired (review).
     shellTop(doc);
-    return serialize(doc);
+    return takenIntoUse(text, serialize(doc));
   }
   setNameIn(doc, ["dut", "reset"], spec.reset ?? "");
   setOrDelete(doc, ["dut", "combinational"],
@@ -509,7 +539,7 @@ export function setDut(text: string, spec: DutSpec): string {
       doc.deleteIn(["reset"]);
     }
   }
-  return serialize(doc);
+  return takenIntoUse(text, serialize(doc));
 }
 
 /** Adds a new agent; throws Error on a duplicate name. */
@@ -572,7 +602,11 @@ export function createAgent(text: string, spec: AgentSpec): string {
   }
   // a C scoreboard may already name this agent as its source: the bridge
   // carries that agent's fields; a replicated agent must stay the only one
-  return packagedReplicasGuarded(text, cGuarded(text, serialize(doc)));
+  return takenIntoUse(
+    text,
+    netsGuarded(text, packagedReplicasGuarded(text, cGuarded(text, serialize(doc)))),
+    [...spec.inputs, ...spec.outputs, ...(spec.inouts ?? [])].map((p) => p.name)
+  );
 }
 
 /**
@@ -692,7 +726,13 @@ export function addAgentPorts(
   append("inputs", spec.inputs, false);
   append("outputs", spec.outputs, true);
   append("inouts", spec.inouts ?? [], false);
-  return added ? cGuarded(text, serialize(doc)) : text;
+  return added
+    ? takenIntoUse(
+        text,
+        netsGuarded(text, cGuarded(text, serialize(doc))),
+        [...spec.inputs, ...spec.outputs, ...(spec.inouts ?? [])].map((p) => p.name)
+      )
+    : text;
 }
 
 export interface SubenvSpec {
@@ -841,12 +881,15 @@ export function addConnections(text: string, conns: ConnSpec[]): string {
  * must be passive — an input port driven by a wire cannot also be driven by
  * its own agent). `active=false` writes `active: false`; `active=true` deletes
  * the key (the QuickUVM default is active). Throws if the agent is missing; byte-identical
- * no-op if it is already at the requested value.
+ * no-op if it is already at the requested value. `composedChild`: the file is a
+ * block another bench composes, where another block may drive this one's reset —
+ * a bench of its own is refused a passive agent that has it (`idleResetPort`).
  */
 export function setAgentActive(
   text: string,
   agentName: string,
-  active: boolean
+  active: boolean,
+  opts: { composedChild?: boolean } = {}
 ): string {
   const doc = parse(text);
   const agents = doc.getIn(["agents"]);
@@ -864,13 +907,89 @@ export function setAgentActive(
         if (active) {
           item.delete("active");
         } else {
+          if (item.get("mode") === "responder") {
+            throw new Error(`agent "${agentName}": ${PASSIVE_RESPONDER} — make it an initiator first`);
+          }
           item.set("active", false);
         }
-        return serialize(doc);
+        return netsGuarded(text, busAgentGuarded(text, serialize(doc)), opts);
       }
     }
   }
   throw new Error(`agent "${agentName}" does not exist in the configuration`);
+}
+
+/**
+ * `after`, unless this edit makes one of the shapes where the bench's own clock or
+ * reset is broken: a reset no agent drives (`idleResetPort`), an active-low reset
+ * held at 0 by its own agent and a DUT clock port that is an agent's too
+ * (`portRefusals`), a clock period with no half (`clocksWithoutHalf`). quick-uvm
+ * 1.12.0 generates each and the simulation is lost; the release after it refuses
+ * them. What the file had before stays editable.
+ */
+function netsGuarded(before: string, after: string, opts: { composedChild?: boolean } = {}): string {
+  if (after === before) {
+    return after;
+  }
+  const problems = (text: string): Map<string, string> => {
+    const cfg = configOf(parse(text));
+    const out = new Map<string, string>();
+    const idle = idleResetPort(cfg);
+    if (idle && !(opts.composedChild && idle.why === "passive")) {
+      out.set(`idle ${idle.agent} ${idle.port}`, idleResetWhy(idle));
+    }
+    for (const p of portRefusals(cfg)) {
+      if (p.key === "dut-clock") {
+        out.set(
+          `clock ${p.agentIndex} ${p.port}`,
+          `"${p.port}" is the DUT's clock port and a port of agent "${p.agent}": the testbench top would connect it twice, and the bench would not elaborate — take it out of the agent first`
+        );
+      } else if (p.key === "reset-held") {
+        out.set(
+          `held ${p.agentIndex} ${p.port}`,
+          `agent "${p.agent}" drives the active-low reset "${p.port}": not random, the field stays 0 and the DUT never leaves reset`
+        );
+      }
+    }
+    return out;
+  };
+  const now = problems(after);
+  if (now.size) {
+    const was = problems(before);
+    for (const [key, why] of now) {
+      if (!was.has(key)) {
+        throw new Error(why);
+      }
+    }
+  }
+  // the same clock under another name, or in another place of the list, is not new
+  const halves = clocksWithoutHalf(configOf(parse(after)), opts);
+  if (halves.length) {
+    const had = clocksWithoutHalf(configOf(parse(before)), opts);
+    const fresh = halves.find((c) => !had.some((h) => h.index === c.index || h.name === c.name));
+    if (fresh) {
+      throw new Error(`clock "${fresh.name}": ${clockHalfWhy(fresh)}`);
+    }
+  }
+  return after;
+}
+
+/**
+ * `after`, unless this edit is what leaves the register model without an agent
+ * that can carry its accesses (`busAgentProblem`): deleted, made passive or a
+ * responder, replicated. Nothing is cascaded — the model is the user's input.
+ */
+function busAgentGuarded(before: string, after: string): string {
+  if (after === before) {
+    return after;
+  }
+  const now = newBusAgentProblem(configOf(parse(before)), configOf(parse(after)));
+  if (now) {
+    throw new Error(
+      `agent "${now.agent}" carries the register model: ${BUS_AGENT_WHY[now.why]} — choose another bus agent, or remove the register model, first`
+    );
+  }
+  return after;
 }
 
 /** Throws when `existing` (an agent of the file) and `name` (a new or renamed
@@ -1741,6 +1860,10 @@ export interface VseqSpec {
 
 /** Adds a virtual sequence to `virtual_sequences` (C2); throws on a duplicate name. */
 export function addVirtualSequence(text: string, spec: VseqSpec): string {
+  const member = sequenceMemberBlocker(spec.name, true);
+  if (member) {
+    throw new Error(member);
+  }
   const doc = parse(text);
   if (librarySequenceOwner(doc, spec.name) !== null) {
     throw new Error(
@@ -1783,9 +1906,9 @@ export function addVirtualSequence(text: string, spec: VseqSpec): string {
  *  the block left empty. Idempotent: if it does not exist, returns the ORIGINAL
  *  byte-identical text (apply becomes a no-op; it does not re-serialize, so it does not touch other
  *  hand-written empty blocks). */
-export function removeScoreboard(text: string, name: string): string {
+export function removeScoreboard(text: string, name: string, index?: number): string {
   const doc = parse(text);
-  if (!removeNamedFromSeq(doc, ["analysis", "scoreboards"], name)) {
+  if (!removeNamedFromSeq(doc, ["analysis", "scoreboards"], name, index)) {
     return text; // nothing to delete -> text unchanged
   }
   pruneEmptySeq(doc, ["analysis", "scoreboards"]);
@@ -2016,7 +2139,7 @@ export function removeAgent(
   }
   // guarded like every mutation that touches agents (the bridge carries the
   // SOURCE agent's fields, so a removal alone does not introduce a violation)
-  return cGuarded(text, serialize(doc));
+  return busAgentGuarded(text, cGuarded(text, serialize(doc)));
 }
 
 // ------------------------------------------------ in-place rename (docs/08 R14)
@@ -2355,6 +2478,9 @@ export function setAgentField(
       if (!isMap(item) || item.get("name") !== name) {
         continue;
       }
+      if (field === "mode" && value === "responder" && no(item.get("active")) && item.get("mode") !== "responder") {
+        throw new Error(`agent "${name}": ${PASSIVE_RESPONDER} — make it active first`);
+      }
       const isDefault =
         value === undefined || value === "" || value === AGENT_DEFAULTS[field];
       if (isDefault) {
@@ -2389,7 +2515,10 @@ export function setAgentField(
         }
       }
       // `replicas` is one of the C predictor's walls
-      return packagedReplicasGuarded(text, cGuarded(text, compGuarded(text, textOrOriginal(text, doc))));
+      return busAgentGuarded(
+        text,
+        packagedReplicasGuarded(text, cGuarded(text, compGuarded(text, textOrOriginal(text, doc))))
+      );
     }
   }
   throw new Error(`agent "${name}" does not exist in the configuration`);
@@ -2430,6 +2559,10 @@ export function sequenceNameBlocker(text: string, name: string): string | null {
   }
   if (SV_KEYWORDS.has(name)) {
     return `"${name}" is a SystemVerilog keyword`;
+  }
+  const member = sequenceMemberBlocker(name);
+  if (member) {
+    return member;
   }
   let cfg: QuvmConfig;
   try {
@@ -3081,7 +3214,7 @@ export function addRegisterModel(text: string, spec: RegisterModelSpec): string 
     block: spec.block,
     bus_agent: spec.bus_agent,
   }));
-  return compGuarded(text, serialize(doc));
+  return busAgentGuarded(text, compGuarded(text, serialize(doc)));
 }
 
 /** Deletes the whole `register_model:` block (leaves RAL mode). Idempotent. */
@@ -3131,7 +3264,7 @@ export function setRegisterModelField(
   } else {
     rm.set(field, value);
   }
-  return serialize(doc);
+  return busAgentGuarded(text, serialize(doc));
 }
 
 export type RegressField = "simulator" | "filelist" | "seeds" | "coverage";
@@ -3185,6 +3318,9 @@ export function setRegressField(
   field: RegressField,
   value: string | number | boolean | undefined
 ): string {
+  if (field === "simulator" && value !== undefined && value !== "" && value !== REGRESS_DEFAULTS.simulator) {
+    throw new Error(`the regression runs with ${String(REGRESS_DEFAULTS.simulator)} only — quick-uvm knows no other simulator there`);
+  }
   const doc = parse(text);
   const rg = doc.getIn(["regress"]);
   if (!isMap(rg)) {
@@ -3231,6 +3367,14 @@ export function setBenchField(
   const onVip = toDefault ? null : vipFieldBlocker(configOf(doc), field, value);
   if (onVip) {
     throw new Error(`\`${field}\` is ${onVip}`);
+  }
+  if (field === "top_name" && !toDefault) {
+    const why = !isSvName(String(value))
+      ? `"${String(value)}" cannot name the testbench top: not a SystemVerilog identifier, or a reserved word`
+      : topNameTaken(configOf(doc), String(value));
+    if (why) {
+      throw new Error(why);
+    }
   }
   if (toDefault) {
     doc.deleteIn([field]);
@@ -3307,6 +3451,12 @@ export function addTest(text: string, name: string): string {
       `"${name}" is a sequence of agent "${librarySequenceOwner(doc, name)}" — a test and a sequence are both classes of that name`
     );
   }
+  const run = regressRuns(configOf(doc)).find((r) => sameFileName(String(r.name ?? ""), name));
+  if (run) {
+    throw new Error(
+      `"${run.name}" is a run of the regression (\`regress.runs\`) — a run and a test each have a results folder of their name, so quick-uvm refuses the two`
+    );
+  }
   const existing = ownList(doc, ["tests"]);
   const twin = sameFileEntry(doc, existing, name);
   if (twin === name) {
@@ -3353,6 +3503,24 @@ export function removeTest(text: string, name: string): string {
   seq.delete(idx);
   if (seq.items.length === 0) {
     doc.deleteIn(["tests"]); // NOT `tests: []` — that would be a bench with no test
+  }
+  // the regression's own runs of that test (`regress.runs`): quick-uvm refuses a
+  // run of a test that is not there
+  const runs = listAt(doc, ["regress", "runs"]);
+  if (runs.list) {
+    const of = (r: unknown): boolean => {
+      const run = resolvedItem(doc, r);
+      return isMap(run) && run.get("test") === name;
+    };
+    if (runs.list.items.some(of)) {
+      if (runs.shared) {
+        throw new Error(listShared(["regress", "runs"]));
+      }
+      runs.list.items = runs.list.items.filter((r) => !of(r));
+      if (runs.list.items.length === 0) {
+        doc.deleteIn(["regress", "runs"]);
+      }
+    }
   }
   return serialize(doc);
 }
@@ -3594,6 +3762,26 @@ function stringNode(value: string): Scalar {
 }
 
 /**
+ * Throws when a value name an edit gives an enumeration is a name the generated
+ * bench has already where the value would stand (`enumTakenNames`).
+ */
+function assertEnumNoClass(
+  config: QuvmConfig,
+  agent: string,
+  port: string,
+  names: readonly string[],
+  composedChild: boolean
+): void {
+  const taken = enumTakenNames(config, agent, port, composedChild);
+  const hit = names.find((n) => taken.has(n));
+  if (hit !== undefined) {
+    throw new Error(
+      `port "${port}": the value name "${hit}" is a class or a type of the generated bench, where one name cannot stand for both — give the value another name, for example ${port.toUpperCase()}_${hit.toUpperCase()}`
+    );
+  }
+}
+
+/**
  * Refuses an `enum` edit that makes two enumerations of one package share a
  * value name (`enumClashes`: both typedefs would declare it in one package, and
  * quick-uvm refuses the configuration). Only what THIS edit introduces stops it — a name
@@ -3661,8 +3849,9 @@ export function setAgentPortField(
   /** `composedChild`: the file is a block config composed into a parent bench,
    *  where each agent has its own package whatever this file's `layout` says
    *  — the enum wall then looks inside one agent only (the host knows; a
-   *  mutation is text -> text) */
-  opts: { composedChild?: boolean } = {}
+   *  mutation is text -> text). `rtlWidth`: the bits of the DUT's port, where the
+   *  model knows them */
+  opts: { composedChild?: boolean; rtlWidth?: number | null } = {}
 ): string {
   if (field === "constraint" && typeof value === "string") {
     value = constraintBody(value);
@@ -3720,11 +3909,28 @@ export function setAgentPortField(
         );
       }
     }
+    // `width: 1` is written next to a `type:` only (`setAgentPortWidth`): without
+    // it the generators do not agree on how wide the port is
+    const untype = (): void => {
+      if (p.delete("type") && p.get("width") === 1) {
+        p.delete("width");
+      }
+    };
     if (empty) {
-      p.delete(field);
+      if (field === "type") {
+        untype();
+      } else {
+        p.delete(field);
+      }
     } else {
-      p.delete(field === "enum" ? "type" : "enum"); // exclusive specifiers
       if (field === "enum") {
+        const was = p.toJS(doc) as QuvmPort & { enum?: unknown };
+        const bad = enumProblem({ width: was.width, enum: value });
+        // (one that was refused already is repaired a name at a time)
+        if (bad && !enumProblem(was)) {
+          throw new Error(`port "${port}": ${enumWhy(bad)}`);
+        }
+        untype(); // exclusive specifiers
         const node = doc.createNode(value) as YAMLMap;
         node.flow = true; // `enum: { IDLE: 0, BUSY: 1 }`
         for (const pair of node.items) {
@@ -3734,9 +3940,43 @@ export function setAgentPortField(
           }
         }
         p.set("enum", node);
+        const had = new Set(Object.keys((was.enum as object | null | undefined) ?? {}));
+        assertEnumNoClass(
+          configOf(doc),
+          agent,
+          port,
+          Object.keys(value as object).filter((n) => !had.has(n)),
+          opts.composedChild === true
+        );
         assertNoNewEnumClash(text, doc, agent, port, opts.composedChild === true);
       } else {
+        const was = p.get("type");
+        if (was === value) {
+          return text; // the same type again: its width is the user's
+        }
+        p.delete("enum");
         p.set("type", value);
+        const old = builtinType(was);
+        const now = builtinType(value);
+        const width = p.get("width");
+        if (now && p.get("width_param") === undefined) {
+          const clash = typeWidthClash({ type: value as string, width: width as number });
+          if (width === undefined) {
+            if (now.ranged) {
+              p.set("width", now.bits);
+            } else if (!old && widthDisputed(value)) {
+              p.set("width", 1); // the port's own until now
+            }
+          } else if (now.ranged ? width === 1 || (old?.ranged && width === old.bits) : false) {
+            p.set("width", now.bits); // 1 is the default, the old range's was the type's
+          } else if (clash && (width === old?.bits || opts.rtlWidth === now.bits)) {
+            p.set("width", now.bits);
+          } else if (clash && !typeWidthClash({ type: was as string, width: width as number })) {
+            throw new Error(
+              `port "${port}": \`${String(value)}\` is ${now.bits} bit${now.bits === 1 ? "" : "s"} and the port's width is ${clash.width} — write a type of ${clash.width} bits, for example \`logic [${clash.width - 1}:0]\`, or correct the width first`
+            );
+          }
+        }
       }
     }
     return textOrOriginal(text, doc);
@@ -3750,7 +3990,7 @@ export function setAgentPortField(
   } else {
     p.set(field, field === "constraint" && typeof value === "string" ? stringNode(value) : value);
   }
-  return textOrOriginal(text, doc);
+  return netsGuarded(text, textOrOriginal(text, doc), opts);
 }
 
 // -------------------------------------- multi-clock domains (docs/07 line 3, P4)
@@ -3858,7 +4098,7 @@ export function addClockDomain(text: string, name: string): string {
     const node = doc.createNode({ name }) as YAMLMap;
     node.flow = true;
     clock.add(node);
-    return compGuarded(text, serialize(doc));
+    return takenIntoUse(text, netsGuarded(text, compGuarded(text, serialize(doc))));
   }
   // mapping (or absent) -> a two-domain list: the existing single clock + the new one
   const first: Record<string, unknown> = { name: firstDomainName(doc) };
@@ -3881,7 +4121,7 @@ export function addClockDomain(text: string, name: string): string {
     (item as YAMLMap).flow = true;
   }
   doc.setIn(["clock"], seq);
-  return compGuarded(text, serialize(doc));
+  return takenIntoUse(text, netsGuarded(text, compGuarded(text, serialize(doc))));
 }
 
 /**
@@ -3941,7 +4181,10 @@ export function setClockDomainField(
   text: string,
   name: string,
   field: ClockField,
-  value: string | number | undefined
+  value: string | number | undefined,
+  /** `composedChild`: a block another bench composes — a combinational one
+   *  generates no clock there (`clocksWithoutHalf`) */
+  opts: { composedChild?: boolean } = {}
 ): string {
   const doc = parse(text);
   const clock = doc.getIn(["clock"]);
@@ -3967,6 +4210,12 @@ export function setClockDomainField(
       }
     }
   }
+  if (field === "source" && value === "dut" && target.get("source") !== "dut") {
+    const problem = dutClockProblem(configOf(doc), name);
+    if (problem) {
+      throw new Error(`the DUT cannot be the source of the clock "${name}": ${dutClockWhy(problem)}`);
+    }
+  }
   const defaults: Record<ClockField, string | number> = {
     name: "",
     period: 10,
@@ -3989,7 +4238,7 @@ export function setClockDomainField(
       }
     }
   }
-  return textOrOriginal(text, doc);
+  return takenIntoUse(text, netsGuarded(text, textOrOriginal(text, doc), opts));
 }
 
 /**
@@ -4010,7 +4259,7 @@ export function setDutClock(text: string, port: string): string {
   }
   setNameIn(doc, ["dut", "clock"], port);
   keepClockPort(doc, port);
-  return textOrOriginal(text, doc);
+  return takenIntoUse(text, netsGuarded(text, textOrOriginal(text, doc)));
 }
 
 /**
@@ -4109,7 +4358,7 @@ export function addResetDomain(text: string, name: string): string {
     const node = doc.createNode({ name }) as YAMLMap;
     node.flow = true;
     reset.add(node);
-    return compGuarded(text, serialize(doc));
+    return takenIntoUse(text, compGuarded(text, serialize(doc)));
   }
   const dutReset = doc.getIn(["dut", "reset"]);
   const firstName =
@@ -4135,7 +4384,7 @@ export function addResetDomain(text: string, name: string): string {
   keepClockPort(doc, port);
   // `dut.reset` now selects a DOMAIN; it already reads `firstName`, so the binding
   // survives the mode switch unchanged
-  return compGuarded(text, serialize(doc));
+  return takenIntoUse(text, compGuarded(text, serialize(doc)));
 }
 
 /**
@@ -4269,7 +4518,7 @@ export function setResetDomainField(
         }
       }
     }
-    return serialize(doc);
+    return takenIntoUse(text, serialize(doc));
   }
   if (field === "external" && isList) {
     // the LIST entry schema is {name, active_low, clock} — QuickUVM rejects `external`
@@ -4292,6 +4541,12 @@ export function setResetDomainField(
     const why = externalBlocker(doc);
     if (why) {
       throw new Error(`the testbench top cannot drive this reset: ${why}`);
+    }
+  }
+  if (field === "clock" && typeof value === "string" && value && target.get("clock") !== value) {
+    const why = resetOnDutClock(configOf(doc), value);
+    if (why) {
+      throw new Error(`reset domain "${name}": ${why}`);
     }
   }
   // the no-op invariant: nothing to change => the ORIGINAL text, byte-identical
@@ -4529,6 +4784,15 @@ export function setCoverageBin(
 ): string {
   const doc = parse(text);
   const entry = richCoverage(doc, agent);
+  const config = configOf(doc);
+  const bad = binProblem(
+    (Array.isArray(config.agents) ? config.agents : []).find((a) => a?.name === agent),
+    field,
+    { name: binName, ...spec }
+  );
+  if (bad) {
+    throw new Error(`bin "${binName}": ${coverpointWhy(field, bad)}`);
+  }
   const cps = entry.get("coverpoints");
   if (!isSeq(cps)) {
     throw new Error(`agent "${agent}" has no coverpoints`);
@@ -4704,6 +4968,18 @@ export function setScoreboardField(
   const out = compGuarded(text, raw);
   if (out !== text) {
     assertCPredictors(parse(text), parse(out));
+    // a port the other end of the comparison does not have (a match key, a
+    // window's strobe): only what this edit brings
+    const problem = (t: string): ScoreboardPortProblem | null => {
+      const cfg = configOf(parse(t));
+      const list: unknown = cfg.analysis?.scoreboards;
+      return scoreboardPortProblem(cfg, mappings<QuvmScoreboard>(list).find((s) => s.name === name));
+    };
+    const now = problem(out);
+    const was = problem(text);
+    if (now && !(was && was.field === now.field && was.port === now.port)) {
+      throw new Error(`scoreboard "${name}": ${scoreboardPortWhy(now)}`);
+    }
   }
   return out;
 }
@@ -4958,13 +5234,37 @@ export function ignorePorts(text: string, ports: string[]): string {
     // quick-uvm 1.9.0 refuses the key on a VIP, which connects no DUT
     throw new Error("a VIP has no port waiver: it connects no DUT — waive the port in the consuming bench");
   }
+  // the clocks and the resets are not to be waived: the bench drives them, and
+  // quick-uvm refuses the key ("only DUT data ports can be waived")
+  const nets = benchNets(configOf(doc));
+  const wanted = ports.filter((p) => !nets.has(p));
   const current = readIgnored(doc);
-  if (ports.every((p) => current.includes(p))) {
+  if (wanted.every((p) => current.includes(p))) {
     return text;
   }
-  const merged = [...new Set([...current, ...ports])].sort();
+  const merged = [...new Set([...current, ...wanted])].sort();
   writeIgnored(doc, merged);
   return serialize(doc);
+}
+
+/**
+ * `after`, without the waiver of the ports this edit takes into use: the ones it
+ * made a clock or a reset of the bench, and `ports` (an agent's new ones).
+ * quick-uvm refuses a port that is both, and the gesture says which is meant now.
+ */
+function takenIntoUse(before: string, after: string, ports: readonly string[] = []): string {
+  if (after === before) {
+    return after;
+  }
+  const doc = parse(after);
+  const waived = readIgnored(doc);
+  if (!waived.length) {
+    return after;
+  }
+  const was = benchNets(configOf(parse(before)));
+  const now = benchNets(configOf(doc));
+  const drop = waived.filter((p) => ports.includes(p) || (now.has(p) && !was.has(p)));
+  return drop.length ? unignorePorts(after, drop) : after;
 }
 
 /** Removes ports from the ignored list; the block disappears when it stays empty. */
@@ -4998,7 +5298,20 @@ export function setAgentPortWidth(
       }
       for (const p of list.items) {
         if (isMap(p) && p.get("name") === portName) {
-          if (width > 1) {
+          const was = p.toJS(doc) as QuvmPort & { enum?: unknown };
+          const bad = enumProblem({ ...was, width });
+          if (bad?.why === "width" && enumProblem(was)?.why !== "width") {
+            throw new Error(`port "${portName}": its enumeration needs more bits — ${enumWhy(bad)}`);
+          }
+          const clash = typeWidthClash({ ...was, width });
+          if (clash && !typeWidthClash(was)) {
+            throw new Error(
+              `port "${portName}": its type \`${clash.type}\` is ${clash.bits} bit${clash.bits === 1 ? "" : "s"}, so the width cannot be ${width} — change the type or remove it first`
+            );
+          }
+          // next to a `type:` a width of 1 is said, not left out: quick-uvm 1.12.0
+          // makes the unwritten width one wire, the release after it the type's
+          if (width > 1 || p.get("type") !== undefined) {
             p.set("width", width);
           } else {
             p.delete("width");
@@ -5048,17 +5361,18 @@ function setOrDelete(
   }
 }
 
-/** Deletes from the seq at `path` the first map-entry with the given `name`; returns
+/** Deletes from the seq at `path` the first map-entry with the given `name` (with
+ *  `index`, the entry at that place, if it has the name); returns
  *  `true` if it deleted something (no-op + `false` if the seq is missing or the name
  *  is not found — the caller can short-circuit to unchanged text). */
-function removeNamedFromSeq(doc: Document, path: string[], name: string): boolean {
+function removeNamedFromSeq(doc: Document, path: string[], name: string, index?: number): boolean {
   const { list: seq, shared } = listAt(doc, path);
   if (!seq) {
     return false;
   }
-  const idx = seq.items.findIndex((entry) => {
+  const idx = seq.items.findIndex((entry, at) => {
     const i = resolvedItem(doc, entry); // `- *a`: an entry through an alias is one too
-    return isMap(i) && i.get("name") === name;
+    return isMap(i) && i.get("name") === name && (index === undefined || at === index);
   });
   if (idx < 0) {
     return false;
@@ -5243,9 +5557,12 @@ export function vipAgentResetActiveLow(manifestText: string, agent: string): boo
 
 /** what `vipResetConflict` found: the kind, and the reset the bench connects */
 export interface VipResetConflict {
-  kind: "composition" | "needs-reset" | "takes-none" | "name-differs";
+  kind: "composition" | "needs-reset" | "takes-none" | "name-differs" | "level-differs";
   /** the reset the generated top connects on the agent's interface, if any */
   bench?: string;
+  /** `level-differs`: whether the bench's reset is active low (the VIP's is not,
+   *  or the other way round) */
+  benchActiveLow?: boolean;
 }
 
 /**
@@ -5265,8 +5582,12 @@ export interface VipResetConflict {
  *     port floats, every sequence on the agent waits for it;
  *   - `takes-none` — the interface takes NO reset, the bench connects one:
  *     `.<reset>(<reset>)` on a port the VIP's `(input clk)` does not have;
- *   - `name-differs` — both have a reset, by different names: the same.
- * quick-uvm refuses all four since 1.5.0 (QuickUVM#147; 1.4.0 refused the first
+ *   - `name-differs` — both have a reset, by different names: the same;
+ *   - `level-differs` — one reset, two levels: the VIP's code, compiled for its
+ *     own, waits for a release the bench never makes (or drives through its reset).
+ *     quick-uvm 1.12.0 generates that, the release after it refuses it. Nothing is
+ *     said when the manifest gives no level.
+ * quick-uvm refuses the first four since 1.5.0 (QuickUVM#147; 1.4.0 refused the first
  * two for a VIP whose manifest says so, and generated the last two, exit 0 —
  * `takes-none` compiled: it does not elaborate; `name-differs` read in tb_top
  * only); up to 1.7.0 it refused `composition` for every VIP with a reset. The rule stays, to refuse BEFORE the agent is written; `test:e2e`
@@ -5304,24 +5625,37 @@ export function vipResetConflict(
     }
   }
   const cfg = { ...(config ?? {}), agents } as QuvmConfig;
-  const bench = benchInterfaceReset(cfg, agent);
+  const net = benchInterfaceReset(cfg, agent);
+  const bench = net?.name ?? null;
   if (reset === null) {
     return bench === null ? null : { kind: "takes-none", bench };
   }
-  if (bench === null) {
+  if (net === null || bench === null) {
     return { kind: "needs-reset" };
   }
-  return bench === reset ? null : { kind: "name-differs", bench };
+  if (bench !== reset) {
+    return { kind: "name-differs", bench };
+  }
+  return typeof resetActiveLow === "boolean" && resetActiveLow !== net.activeLow
+    ? { kind: "level-differs", bench, benchActiveLow: net.activeLow }
+    : null;
 }
 
-/** the reset the generated top connects on `agent`'s interface, or null (see
- *  `vipResetConflict`; QuickUVM's `ProjectConfig._interface_reset`) */
-function benchInterfaceReset(cfg: QuvmConfig, agent: QuvmAgent | null): string | null {
+/** the reset the generated top connects on `agent`'s interface and its level, or
+ *  null (see `vipResetConflict`; QuickUVM's `ProjectConfig._interface_reset`) */
+function benchInterfaceReset(
+  cfg: QuvmConfig,
+  agent: QuvmAgent | null
+): { name: string; activeLow: boolean } | null {
+  const net = (name: string, of: unknown): { name: string; activeLow: boolean } => ({
+    name,
+    activeLow: !no((of as { active_low?: unknown } | null | undefined)?.active_low),
+  });
   const driver = resetDriverOf(cfg);
   const dut = (cfg?.dut ?? {}) as { reset?: unknown };
   const dutReset = typeof dut.reset === "string" && dut.reset !== "" ? dut.reset : "rst_n";
   if ((cfg as { kind?: unknown }).kind === "selftest") {
-    return driver === "top" ? dutReset : null;
+    return driver === "top" ? net(dutReset, Array.isArray(cfg.reset) ? null : cfg.reset) : null;
   }
   // A reset LIST is asked first: the generator connects the agent's entry to
   // its interface whatever `dut.reset` says (`effective_resets`). `resetDriver`
@@ -5333,11 +5667,12 @@ function benchInterfaceReset(cfg: QuvmConfig, agent: QuvmAgent | null): string |
       r !== null && typeof r === "object" && typeof (r as { name?: unknown }).name === "string"
   );
   if (!list.length) {
-    return driver === "top" ? dutReset : null;
+    return driver === "top" ? net(dutReset, cfg.reset) : null;
   }
+  const entry = (r: { name: string }): { name: string; activeLow: boolean } => net(r.name, r);
   const own = agent && typeof agent.reset === "string" ? agent.reset : undefined;
   if (own) {
-    return (list.find((r) => r.name === own) ?? list[0]).name;
+    return entry(list.find((r) => r.name === own) ?? list[0]);
   }
   const clocks = Array.isArray(cfg.clock) ? cfg.clock : [];
   const firstClock =
@@ -5347,7 +5682,7 @@ function benchInterfaceReset(cfg: QuvmConfig, agent: QuvmAgent | null): string |
   const named = agent && typeof agent.clock === "string" ? agent.clock : undefined;
   const clock =
     named && clocks.some((c) => (c as { name?: unknown } | null)?.name === named) ? named : firstClock;
-  return (list.find((r) => r.clock === clock) ?? list[0]).name;
+  return entry(list.find((r) => r.clock === clock) ?? list[0]);
 }
 
 /** the configuration a VIP manifest records for an agent, under the name the

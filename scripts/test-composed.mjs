@@ -39,7 +39,7 @@ const stub = `
     window: over({
       showInformationMessage: say("info"), showWarningMessage: say("warning"), showErrorMessage: say("error"),
       showInputBox: async (o) => { G.boxes.push(o.title); return o.value; },
-      showQuickPick: async (items, o) => { G.lists.push({ title: o?.title, items: items.map((i) => (typeof i === "string" ? i : { label: i.label, detail: i.detail, picked: i.picked })) }); return o?.canPickMany ? items.filter((i) => i.picked || G.tickAll) : items[0]; },
+      showQuickPick: async (items, o) => { G.lists.push({ title: o?.title, hint: o?.placeHolder, items: items.map((i) => (typeof i === "string" ? i : { label: i.label, detail: i.detail, picked: i.picked })) }); return o?.canPickMany ? items.filter((i) => i.picked || G.tickAll) : items[0]; },
       visibleTextEditors: [],
     }),
     workspace: over({
@@ -110,6 +110,7 @@ async function host(disk, active, settings = {}) {
   return {
     cfg,
     actions: new Actions(() => model, cfg, log, {}),
+    all: (re) => shown.map((d) => d.message).filter((m) => re.test(m)),
     problems: () => shown.map((d) => d.message).filter((m) => /probes/.test(m)),
     settle: () => new Promise((r) => setTimeout(r, 350)), // the refresh is debounced
   };
@@ -208,6 +209,59 @@ await test("Compose into parent bench: said before the parent's file exists", as
   assert.match(G.said.at(-1).message, /chan\.quickuvm\.yaml has probes \(pr\)/);
   assert.deepEqual(Object.keys(G.disk), [C]);
   assert.equal(h.cfg.configUri.path, C, "and the block's configuration is still the active one");
+});
+
+await test("composing a bench that declares no `analysis:` says what goes with it, before and after", async () => {
+  const h = await host({ [S]: SOC }, S);
+  G.settings.previewEdits = "never";
+  await h.actions.createSubenv("demo_top.u_soc", ["u_add", "u_inv"]);
+  assert.match(G.lists[0].hint, /does not have the scoreboard and coverage quick-uvm adds by itself/);
+  assert.match(G.said.at(-1).message, /quick-uvm added by itself to this bench are gone/);
+  // nothing is inferred on a bench that says what it has
+  const d = await host({ [S]: SOC + "analysis: {}\n" }, S);
+  await d.actions.createSubenv("demo_top.u_soc", ["u_add", "u_inv"]);
+  assert.match(G.lists[0].hint, /Confirm the subenvs to add/);
+  assert.doesNotMatch(G.said.at(-1).message, /by itself/);
+});
+
+await test("a wire that leaves a block's reset undriven is a warning, and stays one on the top", async () => {
+  const U = "/ws/a.quickuvm.yaml", V = "/ws/b.quickuvm.yaml";
+  const block = (name, more = "", own = "") =>
+    `dut: { name: ${name}, clock: clk, reset: rst_n }\n${more}agents:\n  - name: ${name}_a\n    ports: { inputs: [ { name: i }${own} ], outputs: [ { name: q } ] }\n`;
+  const text = top("a.quickuvm.yaml", "b.quickuvm.yaml");
+  const h = await host({ [T]: text, [U]: block("a", "reset: { external: true }\n"), [V]: block("b", "", ", { name: rst_n }") }, T);
+  assert.deepEqual(h.all(/never reset/), []);
+  await h.actions.addConnection("b0.q", "b1.i");
+  assert.equal(parseQuvm(G.open[V].getText()).agents[0].active, false);
+  assert.equal(G.said.at(-1).kind, "warning");
+  assert.match(G.said.at(-1).message, /The DUT of block "b1" is never reset: its reset "rst_n" is a port of agent "b_a"/);
+  assert.equal(h.all(/The DUT of block "b1" is never reset/).length, 1);
+  // connected: a message, and no finding
+  await h.actions.addConnection("b0.q", "b1.rst_n");
+  assert.equal(G.said.at(-1).kind, "info");
+  assert.deepEqual(h.all(/never reset/), []);
+});
+
+await test("a scoreboard is deleted by its own entry: the box pressed, not the first of its name", async () => {
+  const sbs = "analysis:\n  scoreboards:\n    - { name: x, source: cmd, monitor: rsp }\n    - { name: x, source: b0.a, monitor: b1.b }\n    - { name: e2e, source: b0.a, monitor: b1.b }\n";
+  const text = top("a.quickuvm.yaml", "b.quickuvm.yaml") + "agents: [ { name: cmd }, { name: rsp } ]\n" + sbs;
+  const names = () => parseQuvm(G.open[T].getText()).analysis.scoreboards.map((s) => `${s.name}:${s.source}`);
+  for (const [id, name, left] of [
+    ["xsb:e2e", "e2e", ["x:cmd", "x:b0.a"]],
+    ["xsb:x", "x", ["x:cmd", "e2e:b0.a"]],
+    ["sb:x", "x", ["x:b0.a", "e2e:b0.a"]],
+  ]) {
+    const h = await host({ [T]: text }, T);
+    G.answer = true;
+    await h.actions.deleteComponent("scoreboard", name, undefined, id);
+    assert.deepEqual(names(), left, id);
+  }
+  const h = await host({ [T]: text }, T);
+  await h.actions.renameComponent("scoreboard", "x", "y", undefined, "xsb:x");
+  assert.deepEqual(names(), ["x:cmd", "y:b0.a", "e2e:b0.a"]);
+  await h.actions.editScoreboard("e2e", "source", "b1.b");
+  await h.actions.editScoreboard("e2e", "monitor", "b0.a");
+  assert.equal(names()[2], "e2e:b1.b");
 });
 
 console.log(`\ntest-composed: ${passed} tests passed.`);

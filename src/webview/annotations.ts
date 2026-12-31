@@ -317,29 +317,6 @@ export function setColor(
 }
 
 /**
- * Ids renamed in the scene (docs/08 R14: an agent's rename changes `agent:`,
- * its `cov:` and its `<if>.` flag): the frame memberships and the colours follow
- * the new ids. An old id that is not referenced changes nothing.
- */
-export function renameIds(
-  a: ViewAnnotations,
-  pairs: readonly (readonly [string, string])[]
-): ViewAnnotations {
-  const map = new Map(pairs.map(([o, n]) => [o, n]));
-  const out = cloneAnnotations(a);
-  for (const f of Object.values(out.frames)) {
-    f.members = [...new Set(f.members.map((m) => map.get(m) ?? m))];
-  }
-  for (const [o, n] of map) {
-    if (out.colors[o] !== undefined) {
-      out.colors[n] = out.colors[o];
-      delete out.colors[o];
-    }
-  }
-  return sameAnnotations(a, out) ? a : out;
-}
-
-/**
  * The containment test at a drag's end: an item that was MOVED INTO a frame's
  * box — its centre outside before the drag, inside after — and belongs to no
  * frame joins that frame (the smallest one, when boxes overlap). An item

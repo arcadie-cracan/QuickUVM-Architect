@@ -270,6 +270,23 @@ test("planWireEdits: connections on the top + the sink's agent set passive", () 
   assert.match(child, /active: false/);
 });
 
+test("planWireEdits: a block left with a reset nobody drives is in the plan", () => {
+  const block = (more = "") =>
+    `dut:\n  name: v\n  reset: rst_n\n${more}agents:\n  - name: v_a\n    ports:\n      inputs:\n        - { name: i }\n        - { name: rst_n }\n`;
+  const subenvs = [{ name: "u", config: "u.yaml" }, { name: "v", config: "v.yaml" }, { name: "w", config: "v.yaml" }];
+  const wire = (top, connections, text = block()) =>
+    planWireEdits(top, subenvs, { connections, sinks: [...new Set(connections.map((c) => c.to.split(".")[0]))] }, new Map([["v.yaml", { key: "v", text }]]))
+      .idleResets.map((p) => `${p.block}.${p.port} ${p.agent}`);
+  const i = [{ from: "u.q", to: "v.i", width: 1 }, { from: "u.q", to: "w.i", width: 1 }];
+  const rst = (b) => ({ from: "u.r", to: `${b}.rst_n`, width: 1 });
+  assert.deepEqual(wire("dut: { name: t }\n", i), ["v.rst_n v_a", "w.rst_n v_a"]);
+  assert.deepEqual(wire("dut: { name: t }\n", [...i, rst("v"), rst("w")]), [], "a connection drives it");
+  // the file is shared: the instance whose reset is not connected is named
+  assert.deepEqual(wire("dut: { name: t }\n", [...i, rst("v")]), ["w.rst_n v_a"]);
+  assert.deepEqual(wire("connections: [ { from: u.r, to: v.rst_n }, { from: u.r, to: w.rst_n } ]\n", i), [], "one that was there");
+  assert.deepEqual(wire("dut: { name: t }\n", i, block("reset: { external: true }\n")), [], "the testbench top drives it");
+});
+
 test("planWireEdits: two sinks into the SAME child file are FOLDED (#4)", () => {
   // shared block: two `chan` instances reference the same config; the passivations
   // must be folded into ONE single text, not two replacements that corrupt each other

@@ -80,7 +80,17 @@ export function activate(context: vscode.ExtensionContext): void {
     log,
     generateDiags,
     () => resolve.probeGenerator(),
-    (ids) => genState.generated(ids)
+    async (ids) => {
+      await genState.generated(ids);
+      if (ids === "all") {
+        genState.forget();
+        resolve.forget();
+      }
+    },
+    async (id) => {
+      await genState.refresh(config.configUri, readableConfig(config.current), true);
+      return genState.plan(id);
+    }
   );
   const layout = new LayoutStore(log);
   // docs/07 line 1 — the "not generated" star on the verification tree, driven by
@@ -453,7 +463,9 @@ export function activate(context: vscode.ExtensionContext): void {
         case "deleteComponent":
           void actions.deleteComponent(
             typeof args.kind === "string" ? args.kind : "",
-            typeof args.name === "string" ? args.name : ""
+            typeof args.name === "string" ? args.name : "",
+            undefined,
+            typeof args.id === "string" ? args.id : undefined
           );
           break;
         case "renameComponent":
@@ -954,7 +966,8 @@ export function activate(context: vscode.ExtensionContext): void {
       ),
     layout: {
       get: () => layout.sidecar,
-      positionsSnapshotted: (v, nodes) => layout.positionsSnapshotted(v, nodes),
+      positionsSnapshotted: (v, nodes, found) => layout.positionsSnapshotted(v, nodes, found),
+      nodesRenamed: (v, p, l) => layout.nodesRenamed(v, p, l, PANEL_ORIGIN), // docs/08 R14
       foldToggled: (v, f, c) => layout.foldToggled(v, f, c),
       nodeFlipped: (v, n, fh, fv) => layout.nodeFlipped(v, n, fh, fv),
       relayout: (v) => layout.relayout(v, PANEL_ORIGIN),
@@ -1028,8 +1041,12 @@ export function activate(context: vscode.ExtensionContext): void {
     return resolveLoc(entries, line0 + 1); // the model counts lines from 1
   };
 
+  // the reason last shown, so that every save does not show it again; a design that
+  // was read in between makes the next one news
+  let failure = "";
   backend.onModel((m) => {
     model = m;
+    failure = "";
     rebuildLocIndex(m);
     tree.setModel(m);
     config.setModel(m);
@@ -1044,9 +1061,9 @@ export function activate(context: vscode.ExtensionContext): void {
   });
   // docs/08 R21 — annotations written by ANOTHER surface (a per-file editor)
   // refresh the panel's mirror; the sidebar keeps a copy too
-  layout.onAnnotations(({ origin }) => {
+  layout.onAnnotations(({ origin, renamed }) => {
     if (origin !== PANEL_ORIGIN) {
-      DiagramPanel.current?.postLayout(layout.sidecar);
+      DiagramPanel.current?.postLayout(layout.sidecar, renamed);
     }
     propsView.post({ v: 1, type: "layout/full", sidecar: layout.sidecar });
   });
@@ -1067,9 +1084,16 @@ export function activate(context: vscode.ExtensionContext): void {
       void resolve.probeGenerator();
     })
   );
-  backend.onStale((errors) => {
-    DiagramPanel.current?.postStale(errors);
-    if (!model) {
+  backend.onStale(({ errors, reason }) => {
+    DiagramPanel.current?.postStale(errors, reason);
+    if (reason) {
+      // no error has a place in a source: Problems is empty, and the reason is here
+      if (reason !== failure) {
+        void vscode.window.showWarningMessage(
+          vscode.l10n.t("QuickUVM Architect: the design could not be read — {0}", reason)
+        );
+      }
+    } else if (!model) {
       // without a previous model, the failure would otherwise be invisible (the tree stays
       // on the welcome screen, the errors only in Problems)
       void vscode.window.showWarningMessage(
@@ -1083,6 +1107,7 @@ export function activate(context: vscode.ExtensionContext): void {
             )
       );
     }
+    failure = reason;
   });
   config.onOverlay((overlay) => {
     // Menu gating: actions that need a QuickUVM config must not be OFFERED before one
@@ -1376,7 +1401,8 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
 
     vscode.commands.registerCommand("quickuvm.ignoreSelection", () => {
-      void actions.ignorePorts(DiagramPanel.current?.selection ?? [], true);
+      const panel = DiagramPanel.current;
+      void actions.ignoreSelection(panel?.currentView, panel?.selection ?? []);
     }),
 
     vscode.commands.registerCommand("quickuvm.generate", () => generator.generate()),
@@ -1398,25 +1424,7 @@ export function activate(context: vscode.ExtensionContext): void {
         if (!node?.id) {
           return;
         }
-        const nodeId = node.id.replace(/^v:/, "");
-        // The manifest may not be cached yet (never refreshed, or stale) — load it
-        // on demand and retry before giving up.
-        let files = genState.scopedFiles(nodeId);
-        if (!files) {
-          await genState.refresh(config.configUri, readableConfig(config.current));
-          void resolve.refresh(config.configUri);
-          files = genState.scopedFiles(nodeId);
-        }
-        if (!files) {
-          void vscode.window.showWarningMessage(
-            vscode.l10n.t(
-              "QuickUVM Architect: could not resolve the files for this element — see the QuickUVM Architect output channel (needs quick-uvm >= 1.1.0)."
-            )
-          );
-          log.show(true);
-          return;
-        }
-        await generator.generateItem(nodeId, node.label ?? "item", files);
+        await generator.generateItem(node.id.replace(/^v:/, ""), node.label ?? "item");
       }
     ),
 
@@ -1433,7 +1441,7 @@ export function activate(context: vscode.ExtensionContext): void {
         const find = () => genState.configurationFile(nodeId);
         let at = find();
         if (!at) {
-          await genState.refresh(config.configUri, readableConfig(config.current));
+          await genState.refresh(config.configUri, readableConfig(config.current), true);
           at = find();
         }
         if (!at?.exists) {
@@ -1454,7 +1462,8 @@ export function activate(context: vscode.ExtensionContext): void {
         if (!at) {
           void vscode.window.showWarningMessage(
             vscode.l10n.t(
-              "QuickUVM Architect: could not resolve the files for this element — see the QuickUVM Architect output channel (needs quick-uvm >= 1.1.0)."
+              "QuickUVM Architect: quick-uvm lists no files of its own for {0} — run Generate Testbench.",
+              node.label ?? "item"
             )
           );
           return;
@@ -1503,10 +1512,10 @@ export function activate(context: vscode.ExtensionContext): void {
         const label = node.label ?? "item";
         // load the manifest on demand if it is not cached yet (as generateItem)
         if (!genState.primaryFilePath(nodeId)) {
-          await genState.refresh(config.configUri, readableConfig(config.current));
+          await genState.refresh(config.configUri, readableConfig(config.current), true);
           void resolve.refresh(config.configUri);
         }
-        const primary = genState.primaryFilePath(nodeId);
+        let primary = genState.primaryFilePath(nodeId);
         if (!primary) {
           void vscode.window.showWarningMessage(
             vscode.l10n.t(
@@ -1525,13 +1534,10 @@ export function activate(context: vscode.ExtensionContext): void {
             { modal: true },
             vscode.l10n.t("Generate")
           );
-          if (!go) {
+          if (!go || !(await generator.generateItem(nodeId, label))) {
             return;
           }
-          const files = genState.scopedFiles(nodeId);
-          if (files) {
-            await generator.generateItem(nodeId, label, files);
-          }
+          primary = genState.primaryFilePath(nodeId) ?? primary; // of the saved file now
         }
         try {
           await vscode.window.showTextDocument(
@@ -1796,7 +1802,12 @@ export function activate(context: vscode.ExtensionContext): void {
           .getConfiguration("quickuvm")
           .update(
             "configFile",
-            vscode.workspace.asRelativePath(pick.uri),
+            // relative to the FIRST folder, which is where it is read from.
+            // `asRelativePath` counts from the innermost one that holds the file
+            path.relative(
+              vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? "",
+              pick.uri.fsPath
+            ).replace(/\\/g, "/"),
             vscode.ConfigurationTarget.Workspace
           );
       }
@@ -1825,6 +1836,10 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.workspace.onDidSaveTextDocument((doc) => {
       if (/\.(sv|svh)$/i.test(doc.fileName)) {
         backend.schedule();
+      } else if (doc.fileName.endsWith(".quickuvm.yaml")) {
+        // what a generation would change is asked at once, with the list at hand: the
+        // refresh waits for the typing to stop, then runs three processes together
+        void genState.recompute();
       }
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
@@ -1842,8 +1857,15 @@ export function activate(context: vscode.ExtensionContext): void {
         e.affectsConfiguration("quickuvm.quickUvm") ||
         e.affectsConfiguration("quickuvm.python")
       ) {
-        // another generator: the rules follow ITS version
-        void resolve.probeGenerator();
+        // another generator: the rules follow ITS version, and what the last one
+        // said of the files is asked again
+        resolve.forget();
+        void resolve.probeGenerator().then(() => config.refresh());
+      }
+      if (e.affectsConfiguration("quickuvm.outputDir")) {
+        // not through the parser below: without a top module, or while the design
+        // does not compile, the badges stayed those of the old folder
+        void config.refresh();
       }
       if (
         e.affectsConfiguration("quickuvm") &&

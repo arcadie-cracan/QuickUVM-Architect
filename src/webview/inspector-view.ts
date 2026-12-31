@@ -16,7 +16,21 @@ import {
   formatBinSpec,
   isRich,
   scoreboardEndpoints,
+  binsAdvised,
+  coverpointProblem,
+  coverpointWhy,
 } from "../coverage";
+import {
+  agentRoleForbids,
+  busAgentCandidates,
+  busAgentProblem,
+  BUS_AGENT_WHY,
+  dutClockProblem,
+  dutClockWhy,
+  matchKeyPorts,
+  resetOnDutClock,
+  windowPorts,
+} from "../refusals";
 import {
   AGENT_SPEC,
   PORT_SPEC,
@@ -45,6 +59,9 @@ import type {
 } from "../quickuvm";
 import {
   autoVseqOffBlocker,
+  builtinType,
+  widthDisputed,
+  heldReset,
   resetDriver,
   testChoiceRemovalBlocker,
   replicasForbids,
@@ -67,6 +84,7 @@ import {
   tbTargets,
   type ActionInput,
   type Subject,
+  scoreboardOfNode,
 } from "./actionlist";
 import { clearPanel, holdFocus, restoreFocus } from "./panelfocus";
 import type { SchematicScene } from "./scene";
@@ -595,11 +613,16 @@ function tbCoverageEditor(agentName: string): void {
       for (const cp of cps) {
         const field = cp.field as string;
         const bins = (cp.bins ?? []).filter((b) => b?.name);
+        const bad = coverpointProblem(agent, cp);
         node(
           {
             id: `cov:${agentName}.${field}`,
             name: field,
-            text: bins.length ? `${bins.length} bin${bins.length === 1 ? "" : "s"}` : "automatic bins",
+            text: bins.length
+              ? `${bins.length} bin${bins.length === 1 ? "" : "s"}`
+              : bad?.why === "needs-bins" || binsAdvised(agent, cp)
+                ? "needs a bin"
+                : "automatic bins",
             add: { label: `Add bin to ${field}…`, run: () => send("askBin", { field }) },
             del: {
               label: `Remove coverpoint ${field}`,
@@ -615,7 +638,11 @@ function tbCoverageEditor(agentName: string): void {
                   const inp = h("input", "prop");
                   inp.value = formatBinSpec(bin);
                   inp.title = "one value (5), an inclusive range (0..7) or a list (1, 2, 3)";
-                  inp.addEventListener("change", () => send("setBin", { field, bin: name, spec: inp.value }));
+                  inp.addEventListener("change", () => {
+                    const spec = inp.value;
+                    inp.value = formatBinSpec(bin); // the host may refuse it: the YAML's value again
+                    send("setBin", { field, bin: name, spec });
+                  });
                   const r = tbPropRow(name, inp);
                   r.append(
                     actButton("×", "act-del", {
@@ -628,6 +655,11 @@ function tbCoverageEditor(agentName: string): void {
               }
             : undefined
         );
+        if (bad) {
+          put(h("div", "note", `${coverpointWhy(field, bad)} — quick-uvm refuses the configuration`));
+        } else if (binsAdvised(agent, cp)) {
+          put(h("div", "note", `"${field}" has a \`type:\` and no written width: add a bin, or write the port's width — quick-uvm releases after 1.12.0 take the type's size, and write automatic bins only for a single bit`));
+        }
       }
       link("back to routing only", () => send("downgrade"));
     }
@@ -772,24 +804,22 @@ function tbRegisterModel(cfg: QuvmConfig): void {
     };
     textRow("RAL package", "package", rm.package ?? "", "required");
     textRow("Reg block", "block", rm.block ?? "", "required");
-    // the bus agent must be an INITIATOR (a responder cannot carry register traffic)
-    const initiators = (cfg.agents ?? [])
-      .filter((a) => a.mode !== "responder" && a.name)
-      .map((a) => a.name as string);
+    // the agents that can carry the accesses, and the one the file names whatever it is
+    const initiators = busAgentCandidates(cfg);
+    const bus = rm.bus_agent ?? "";
     put(
       tbPropRow(
         "Bus agent",
         tbSelect(
-          initiators.map((a) => [a, a] as const),
-          rm.bus_agent ?? "",
+          (initiators.includes(bus) ? initiators : [bus, ...initiators]).map((a) => [a, a || "— choose —"] as const),
+          bus,
           (v) => send("bus_agent", v)
         )
       )
     );
-    if (rm.bus_agent && !initiators.includes(rm.bus_agent)) {
-      put(
-        h("div", "note", `bus_agent “${rm.bus_agent}” is not an initiator agent — QuickUVM refuses it`)
-      );
+    const carries = busAgentProblem(cfg);
+    if (carries) {
+      put(h("div", "note", `bus agent “${carries.agent}”: ${BUS_AGENT_WHY[carries.why]}`));
     }
     textRow("Backdoor root", "backdoor_root", rm.backdoor_root ?? "", "none (frontdoor only)");
 
@@ -905,11 +935,17 @@ function tbRegress(cfg: QuvmConfig): void {
     }
     const send = (field: string, value: string): void =>
       ctx.postAction("editRegress", { field, value });
-    const simIn = h("input", "prop");
-    simIn.value = rg.simulator ?? "";
-    simIn.placeholder = "xcelium";
-    simIn.addEventListener("change", () => send("simulator", simIn.value));
-    put(tbPropRow("Simulator", simIn));
+    // quick-uvm's Makefile runs one simulator; another one, written by hand, is shown
+    const sim = rg.simulator ?? "xcelium";
+    put(
+      tbPropRow(
+        "Simulator",
+        tbSelect([...new Set([sim, "xcelium"])].map((s) => [s, s] as const), sim, (v) => send("simulator", v))
+      )
+    );
+    if (sim !== "xcelium") {
+      put(h("div", "note", `quick-uvm refuses “${sim}”: the regression runs with xcelium only`));
+    }
 
     const flIn = h("input", "prop");
     flIn.value = rg.filelist ?? "";
@@ -1061,7 +1097,8 @@ function tbResetDomains(cfg: QuvmConfig): void {
             tbSelect(
               [["", "— none —"], ...clocks.map((c) => [c, c] as const)],
               d.clock ?? "",
-              (v) => send("clock", v)
+              (v) => send("clock", v),
+              (v) => (v && v !== d.clock ? resetOnDutClock(cfg, v) : null)
             )
           )
         );
@@ -1229,19 +1266,25 @@ function tbClockDomains(cfg: QuvmConfig): void {
     perIn.min = "1";
     perIn.value = d.period != null ? String(d.period) : "";
     perIn.placeholder = "10";
-    perIn.addEventListener("change", () => send("period", perIn.value));
+    perIn.addEventListener("change", () => {
+      const typed = perIn.value;
+      perIn.value = d.period != null ? String(d.period) : ""; // the host may refuse it
+      if (!perIn.validity.badInput) {
+        send("period", typed);
+      }
+    });
     put(tbPropRow("Period", perIn));
 
-    put(
-      tbPropRow(
-        "Unit",
-        tbSelect(
-          ["fs", "ps", "ns", "us", "ms", "s"].map((u) => [u, u] as const),
-          d.unit ?? "ns",
-          (v) => send("unit", v)
-        )
-      )
+    const unit = tbSelect(
+      ["fs", "ps", "ns", "us", "ms", "s"].map((u) => [u, u] as const),
+      d.unit ?? "ns",
+      (v) => {
+        unit.value = d.unit ?? "ns"; // as above
+        send("unit", v);
+      }
     );
+    put(tbPropRow("Unit", unit));
+    const fromDut = dutClockProblem(cfg, name);
     put(
       tbPropRow(
         "Source",
@@ -1251,10 +1294,14 @@ function tbClockDomains(cfg: QuvmConfig): void {
             ["dut", "DUT outputs it"],
           ],
           d.source ?? "tb",
-          (v) => send("source", v)
+          (v) => send("source", v),
+          (v) => (v === "dut" && fromDut ? dutClockWhy(fromDut) : null)
         )
       )
     );
+    if (fromDut) {
+      put(h("div", "note", `DUT outputs it: ${dutClockWhy(fromDut)}`));
+    }
     if (isList) {
       const nameIn = h("input", "prop");
       nameIn.value = name;
@@ -1540,9 +1587,7 @@ function tbBenchIdentity(cfg: QuvmConfig): void {
   topIn.placeholder = "tb_top";
   topIn.addEventListener("change", () => {
     const typed = topIn.value;
-    if (cfg.kind === "vip") {
-      topIn.value = cfg.top_name ?? ""; // only clearing it is accepted there
-    }
+    topIn.value = cfg.top_name ?? ""; // the host may refuse it: the YAML's value again
     send("top_name", typed);
   });
   put(tbPropRow("Top name", topIn));
@@ -1848,7 +1893,21 @@ function tbAgentPorts(agent: QuvmAgent): void {
             (v) => send("width", v),
             false
           );
+          const builtin = builtinType(p.type);
+          const disputed = builtin && widthDisputed(p.type) && p.width == null;
+          if (disputed) {
+            wIn.placeholder = "from the type";
+          }
           put(prow("Width", wIn));
+          if (disputed) {
+            put(
+              h(
+                "div",
+                "note",
+                `no width next to \`type: ${p.type}\`: one wire up to quick-uvm 1.12.0, the type's ${builtin.bits} bits in later releases — write the width the DUT's port has`
+              )
+            );
+          }
           break;
         }
         case "randomize":
@@ -1863,9 +1922,13 @@ function tbAgentPorts(agent: QuvmAgent): void {
                 p.randomize === false ? "false" : "true",
                 (v) => send("randomize", v),
                 (v) =>
-                  v === "false" && rich.constraint && groups.some(([k, ps]) => k !== "out" && ps.includes(p))
-                    ? "the port has a constraint, which needs a random field — remove it first"
-                    : null
+                  v !== "false" || !groups.some(([k, ps]) => k !== "out" && ps.includes(p))
+                    ? null
+                    : rich.constraint
+                      ? "the port has a constraint, which needs a random field — remove it first"
+                      : heldReset(ctx.state.config ?? {}, agent) === port
+                        ? "the agent drives this active-low reset: not random, it stays 0 and the DUT never leaves reset"
+                        : null
               )
             )
           );
@@ -2263,6 +2326,11 @@ function tbAgentEditor(agent: QuvmAgent): void {
   // docs/08 R16 — the PROVENANCE rule (src/inspector.ts)
   const groups = fieldGroups(rows, agent as unknown as Record<string, unknown>, AGENT_SPEC);
 
+  const passiveWhy = agent.active === false ? null : agentRoleForbids(ctx.state.config, agent, { active: false });
+  const responderWhy =
+    compositionForbids(ctx.state.config, "responder") ??
+    (agent.mode === "responder" ? null : agentRoleForbids(ctx.state.config, agent, { mode: "responder" }));
+
   let cur: FieldInfo | undefined;
   /** a property row of the field being rendered, with its provenance and reset */
   const prow = (label: string, control: HTMLElement): HTMLElement => {
@@ -2278,18 +2346,23 @@ function tbAgentEditor(agent: QuvmAgent): void {
   const row = (id: string, info?: FieldInfo): void => {
     cur = info;
     switch (id) {
-      case "active":
-        put(
-          prow(
-            "Role",
-            tbSelect(
-              ROLE_OPTIONS,
-              agent.active === false ? "false" : "true",
-              (v) => send("active", v)
-            )
-          )
+      case "active": {
+        const now = agent.active === false ? "false" : "true";
+        const role = tbSelect(
+          ROLE_OPTIONS,
+          now,
+          (v) => {
+            role.value = now; // the host may refuse it (the DUT's reset is its port)
+            send("active", v);
+          },
+          (v) => (v === "false" ? passiveWhy : null)
         );
+        put(prow("Role", role));
+        if (passiveWhy) {
+          put(h("div", "note", `Passive: ${passiveWhy}`));
+        }
         break;
+      }
       case "mode":
         // the discovery point for every responder knob below
         put(
@@ -2311,12 +2384,12 @@ function tbAgentEditor(agent: QuvmAgent): void {
                   send("request_valid", oneBitSampled[0].name as string);
                 }
               },
-              (v) => (v === "responder" ? compositionForbids(ctx.state.config, "responder") : null)
+              (v) => (v === "responder" ? responderWhy : null)
             )
           )
         );
         if (agent.mode !== "responder") {
-          compositionNote("Responder", compositionForbids(ctx.state.config, "responder"));
+          compositionNote("Responder", responderWhy);
         }
         break;
       case "seq_item_style":
@@ -2601,10 +2674,10 @@ function tbScoreboardEditor(sb: QuvmScoreboard): void {
   }
   const send = (field: string, value: string): void =>
     ctx.postAction("editScoreboard", { name, field, value });
-  const src = (ctx.state.config?.agents ?? []).find((a) => a.name === sb.source);
-  const sampled = (src?.ports?.outputs ?? [])
-    .map((p: QuvmPort) => p.name)
-    .filter((n): n is string => Boolean(n));
+  // the strobes that can close a window (and the one the file names)
+  const strobes = windowPorts(ctx.state.config, sb.source) ?? [];
+  const boundary = sb.window?.boundary;
+  const sampled = boundary && !strobes.includes(boundary) ? [boundary, ...strobes] : strobes;
   const rows = scoreboardRows(sb);
   // a composition's scoreboard compares two streams, in order, in SystemVerilog:
   // the choices the host would refuse are disabled (never the value shown)
@@ -2668,7 +2741,11 @@ function tbScoreboardEditor(sb: QuvmScoreboard): void {
           o.selected = a === sb.monitor;
           monSel.append(o);
         }
-        monSel.addEventListener("change", () => send("monitor", monSel.value));
+        monSel.addEventListener("change", () => {
+          const picked = monSel.value;
+          monSel.value = sb.monitor ?? ""; // refused where it has no port of the match key
+          send("monitor", picked);
+        });
         put(prow("Monitor", monSel));
         break;
       }
@@ -2689,6 +2766,14 @@ function tbScoreboardEditor(sb: QuvmScoreboard): void {
         );
         break;
       case "match_key": {
+        // the monitor's ports, where this file has them (a composed block's, a VIP's: typed)
+        const ports = matchKeyPorts(ctx.state.config, sb.monitor);
+        if (ports) {
+          const key = sb.match_key ?? "";
+          const options = [...new Set([key, ...ports])].map((p) => [p, p || "— choose —"] as const);
+          put(prow("Match key", tbSelect(options, key, (v) => send("match_key", v))));
+          break;
+        }
         const keyIn = h("input", "prop");
         keyIn.value = sb.match_key ?? "";
         keyIn.placeholder = "key field";
@@ -3122,12 +3207,17 @@ export function renderInspector(c: InspectorCtx): void {
         tbTestPanel(ctx.state.config, selNode);
       } else if (selNode.inferred) {
         tbGhostExplainer(selNode);
-      } else if (selNode.kind === "tbsb" && selNode.id.startsWith("sb:")) {
-        const sb = ctx.state.config?.analysis?.scoreboards?.find(
-          (s) => (s.name ?? "sbd") === selNode.label
+      } else if (selNode.kind === "tbsb") {
+        // a cross-block one (`xsb:`) is edited like the others
+        const sb = scoreboardOfNode(ctx.state.config, selNode.id);
+        const twins = (ctx.state.config?.analysis?.scoreboards ?? []).filter(
+          (s) => s?.name === sb?.name
         );
-        if (sb?.name) {
+        if (sb?.name && twins.length === 1) {
           tbScoreboardEditor(sb);
+        } else if (sb?.name) {
+          // the fields are set by name, and would change the first of that name
+          put(h("div", "note", "Another scoreboard has this name: rename one of them first (F2)."));
         }
       } else if (selNode.kind === "tbenv" && ctx.state.config) {
         tbEnvParts(ctx.state.config);

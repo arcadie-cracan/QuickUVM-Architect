@@ -38,6 +38,7 @@ import {
 } from "./heuristics";
 import type { IfacePort, Instance, ModuleDef, Port, ProjectModel } from "./model";
 import { agentProposals, connectedIface } from "./proposals";
+import { idleBlockResetWhy } from "./refusals";
 import * as ops from "./yamlops";
 
 export type TemplateId = "per-interface" | "per-clock" | "composition";
@@ -675,6 +676,7 @@ function planComposition(
     if (plan.manual.length) {
       notes.push(`no agent to set passive on: ${plan.manual.join(", ")} — quick-uvm will ask for one`);
     }
+    notes.push(...plan.idleResets.map(idleBlockResetWhy));
   } else {
     notes.push("the design draws no connection between these blocks");
   }
