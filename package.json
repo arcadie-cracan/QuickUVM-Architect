@@ -2,7 +2,7 @@
   "name": "quickuvm-architect",
   "displayName": "QuickUVM Architect — SystemVerilog schematic viewer & UVM testbench designer",
   "description": "%description%",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "arcadie-cracan",
   "license": "MIT",
   "repository": {
