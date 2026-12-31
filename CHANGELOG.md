@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+"Install" and the README take quick-uvm 1.13.0. The oldest supported one is still 1.10.0.
+
+- Names that a generated class has already for something of its own are refused at the
+  edit, as quick-uvm 1.13.0 refuses them, and are reported in Problems and on the diagram
+  when they are written by hand (a warning with an older quick-uvm, which generates them):
+  a test called `run`, `status` or `factory`; a sequence `status` that a test starts; a
+  scoreboard or a composed block called `env_cfg`, `vsqr` or `<agent>_agnt`; an agent
+  called `env`, or like a composed block; a port called `create`, `type_id` or, where a
+  scoreboard compares the item, `compare`; a port with the name of another port's type;
+  the classes of a register model; a probe `mon_cb`. "New testbench" leaves such a port
+  out of the agent and says so.
+- An agent whose pins would change a full clock period late (a short period next to a
+  large `drive_offset_pct`), coverpoints written for the agent of a VIP, and a probe with
+  coverage in a selftest are reported too, and the edits that lead there are refused.
 - "Generate testbench" saves the blocks a configuration composes, nested ones too,
   before it runs: after "Connect" the bench was refused for what the editor already
   showed as done, and an unsaved width generated the old block with success. A file that
@@ -39,7 +53,7 @@
 - Sequences and virtual sequences can no longer take a name that a UVM sequence, or the
   test that starts it, has for something of its own (`req`, `body`, `start`, `copy`,
   `lock`, `get_name`, `type_id`, `phase`, ...): such a bench does not elaborate, or is
-  refused by quick-uvm. A test may still have these names.
+  refused by quick-uvm.
 - "Ignore" no longer waives the bench's clocks and resets, and a waived pin that becomes
   a clock, a reset or an agent's port is no longer waived.
 - The agent that carries the register model cannot be deleted, made passive, made a
@@ -69,8 +83,8 @@
 - Setting a built-in type on a port writes the width it needs. Where the port has
   another width already, the type's is written if the design's port has it (or if the
   width came from the old type), else the edit is refused and says why; a width that the
-  port's type contradicts is refused too. Written by hand, such a pair is a warning:
-  quick-uvm 1.12.0 loses bits, later releases refuse it.
+  port's type contradicts is refused too. Written by hand, such a pair is
+  reported: quick-uvm 1.13.0 refuses it, an older one loses bits.
 - A value of an enumeration can no longer be given the name of a class it would meet in
   the generated bench: the agent's own classes and, in a flat bench, those of the other
   agents, the environment, the scoreboards, the tests and the virtual sequences; with a

@@ -340,6 +340,8 @@ What `generate` does with each shape (the messages verbatim):
 | **the same name on two agents** | 1.6.0: `Two generated files are named '<name>.svh': sequence '<name>' of agent 'a', and sequence '<name>' of agent 'b'. …` (up to 1.5.0: exit 0 — one file, included twice in the package) |
 | **a name that is a test, a virtual sequence, another agent's `<agent>_seq`** | 1.6.0: the same refusal, naming whose the two files are (up to 1.5.0: exit 0 — the two classes shared one file name) |
 | a test or a sequence named `reg_test` (or `<dut>_reg_cg`, `<dut>_reg_cb`) on a bench with a `register_model` | 1.6.0: `'reg_test' (…) is also the name of a class the register model generates, in '<dut>_reg_test.svh'` — in the flat layout; a TEST named `reg_test` in the packaged one too |
+| **a name every sequence has** (`body`, `req`, `start`, `copy`, `type_id`, …: UVM's variables and methods), a sequence a TEST starts named like a member of `uvm_component` (`status`, `run`, …), a TEST of such a name or `e` / `env_cfg` / `factory` | 1.13.0: `` `body` is a method that every sequence has from UVM's `uvm_sequence`, so inside the class `body` that name is the method …`` (up to 1.12.0: exit 0; not every simulator compiled it) |
+| **a scoreboard, port, probe or register-model class with a name its generated class has already** (`env_cfg`, `<agent>_agnt`; `create`, `type_id`; `mon_cb`) | 1.13.0: `scoreboard 'env_cfg' would declare 'env_cfg' in the generated d_env, which uses that name itself. Rename it.` — the whole set is `nameProblems` (`src/membernames.ts`), compared with the generator by scenario 30 of `test:e2e` |
 | test with `sequence` and `vseq` | `set either 'sequence' (single-agent) or 'vseq' (virtual sequence), not both.` |
 | test `sequence.count` on a nested sequence | `is a nested sequence-of-sequences and has no item count to override — set count on its steps instead.` |
 | test `sequence` on a passive agent | `sequence selector targets passive agent 'b' — a passive agent builds no sequencer to run on.` |
@@ -414,7 +416,7 @@ Scoreboard entries (`ScoreboardSpec`):
 | `package` | str | **required** (external RAL package name) |
 | `block` | str | **required** (uvm_reg_block class) |
 | `map` | str | `default_map` |
-| `bus_agent` | str | **required** (an agent of the bench; refused: a responder without `proactive`, `replicas` > 1. A **passive** one is a UVM error in every test (the register map is given a null sequencer), not only in the register tests: quick-uvm up to 1.12.0 generates it, later releases refuse it) |
+| `bus_agent` | str | **required** (an agent of the bench; refused: a responder without `proactive`, `replicas` > 1. A **passive** one is a UVM error in every test (the register map is given a null sequencer), not only in the register tests: quick-uvm up to 1.12.0 generates it, 1.13.0 refuses it) |
 | `adapter` | str | `reg_adapter` |
 | `use_predictor` | bool | `true` |
 | `reg_test` | bool | `true` |

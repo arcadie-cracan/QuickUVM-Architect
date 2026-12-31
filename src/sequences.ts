@@ -279,51 +279,6 @@ export function refusedItems(config: QuvmConfig, test: unknown): "sequence" | "v
   return count === undefined || count === null || Number(count) === 100 ? null : itemsUnread(config, test);
 }
 
-/**
- * Names a generated sequence, or the test that starts it, uses inside itself. A
- * class of that name is hidden there, and the bench does not elaborate; quick-uvm
- * 1.12.0 generates it, the release after it refuses most of them.
- *   - UVM's own members of a sequence, by kind — the generator's lists
- *     `_UVM_SEQ_VARIABLES` and `_UVM_SEQ_METHODS` (scenario 30 of `test:e2e`
- *     compares them where the generator has them);
- *   - `type_id` (`uvm_object_utils`) and `do_item` (the generated body's task);
- *   - what the TEST has: its `seq`, `e`, `env_cfg`, and `run_phase`'s `phase`.
- * A virtual sequence has a `p_sequencer` as well. A TEST may have these names:
- * nothing names a test's class inside a class.
- */
-export const UVM_SEQUENCE_VARIABLES: readonly string[] = ["req", "rsp", "m_sequencer"];
-export const UVM_SEQUENCE_METHODS: readonly string[] = `
-    accept_tr begin_child_tr begin_tr body clear_response_queue clone compare constraint_mode
-    convert2string copy create create_item disable_recording do_accept_tr do_begin_tr do_compare
-    do_copy do_end_tr do_kill do_pack do_print do_record do_unpack enable_recording end_tr
-    finish_item get_accept_time get_automatic_phase_objection get_begin_time get_current_item
-    get_depth get_end_time get_event_pool get_full_name get_initiator get_inst_count get_inst_id
-    get_name get_object_type get_parent_sequence get_priority get_randstate get_response
-    get_root_sequence get_root_sequence_name get_sequence_id get_sequence_path
-    get_sequence_state get_sequencer get_starting_phase get_tr_handle get_transaction_id
-    get_type get_type_name get_use_sequence_info grab has_lock is_active is_blocked is_item
-    is_recording_enabled is_relevant kill lock mid_do pack pack_bytes pack_ints pack_longints
-    post_body post_do post_randomize post_start pre_body pre_do pre_randomize pre_start print
-    put_response rand_mode randomize record response_handler send_request
-    set_automatic_phase_objection set_depth set_id_info set_initiator set_item_context set_name
-    set_parent_sequence set_priority set_randstate set_sequence_id set_sequencer
-    set_starting_phase set_transaction_id set_use_sequence_info sprint srandom start start_item
-    ungrab unlock unpack unpack_bytes unpack_ints unpack_longints use_response_handler
-    wait_for_grant wait_for_item_done wait_for_relevant wait_for_sequence_state
-`.trim().split(/\s+/);
-const SEQUENCE_MEMBERS: ReadonlySet<string> = new Set([
-  ...UVM_SEQUENCE_VARIABLES,
-  ...UVM_SEQUENCE_METHODS,
-  "type_id", "do_item", "phase", "seq", "e", "env_cfg",
-]);
-
-/** why a sequence (`virtual`: a virtual one) cannot have this name, or null */
-export function sequenceMemberBlocker(name: string, virtual = false): string | null {
-  return SEQUENCE_MEMBERS.has(name) || (virtual && name === "p_sequencer")
-    ? `"${name}" is a name the generated sequence, or the test that starts it, uses for something of its own — a class of that name is hidden there, and the bench does not elaborate`
-    : null;
-}
-
 /** the classes QuickUVM generates for an agent, by name: `<agent>_seq` (the
  *  default sequence), the components, the package — a library sequence cannot
  *  take one of these names, and an agent cannot take a name that makes one of

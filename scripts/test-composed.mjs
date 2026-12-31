@@ -38,8 +38,8 @@ const stub = `
     l10n: { t: (s, ...a) => String(s).replace(/\\{(\\d+)\\}/g, (_, i) => a[i]) },
     window: over({
       showInformationMessage: say("info"), showWarningMessage: say("warning"), showErrorMessage: say("error"),
-      showInputBox: async (o) => { G.boxes.push(o.title); return o.value; },
-      showQuickPick: async (items, o) => { G.lists.push({ title: o?.title, hint: o?.placeHolder, items: items.map((i) => (typeof i === "string" ? i : { label: i.label, detail: i.detail, picked: i.picked })) }); return o?.canPickMany ? items.filter((i) => i.picked || G.tickAll) : items[0]; },
+      showInputBox: async (o) => { G.boxes.push(o.title); const v = G.typed ?? o.value, bad = o.validateInput?.(v); if (bad) { G.refused.push(bad); return undefined; } return v; },
+      showQuickPick: async (items, o) => { G.lists.push({ title: o?.title, hint: o?.placeHolder, items: items.map((i) => (typeof i === "string" ? i : { label: i.label, detail: i.detail, picked: i.picked })) }); return o?.canPickMany ? items.filter((i) => i.picked || G.tickAll) : (G.pick && items.find((i) => G.pick.test(i.label ?? i))) || items[0]; },
       visibleTextEditors: [],
     }),
     workspace: over({
@@ -97,7 +97,7 @@ const T = "/ws/demo_top.quickuvm.yaml";
 
 /** a workspace with these files, `active` chosen through the setting */
 async function host(disk, active, settings = {}) {
-  Object.assign(G, { disk, open: {}, said: [], boxes: [], lists: [], answer: false, tickAll: false });
+  Object.assign(G, { disk, open: {}, said: [], boxes: [], lists: [], refused: [], typed: undefined, pick: undefined, answer: false, tickAll: false });
   G.settings = { configFile: active, previewEdits: "never", ...settings };
   let shown = [];
   const log = { appendLine() {} };
@@ -262,6 +262,37 @@ await test("a scoreboard is deleted by its own entry: the box pressed, not the f
   await h.actions.editScoreboard("e2e", "source", "b1.b");
   await h.actions.editScoreboard("e2e", "monitor", "b0.a");
   assert.equal(names()[2], "e2e:b1.b");
+});
+
+await test("1.13.0: the name boxes judge what the gesture will write", async () => {
+  const agents = "agents:\n  - { name: a, ports: { inputs: [ { name: x } ] } }\n  - { name: b, ports: { inputs: [ { name: y }, { name: copy } ] } }\n";
+  const text = `dut: { name: soc_top, reset: '' }\n${agents}tests: [ { name: t0 } ]\nanalysis: { coverage: [ a ] }\n`;
+  // the scoreboard compares the item of its monitor: `copy` of the source is free
+  const h = await host({ [S]: text }, S);
+  G.pick = /^(a|In order)/;
+  await h.actions.addScoreboard("b");
+  assert.deepEqual(G.refused, []);
+  assert.deepEqual(parseQuvm(G.open[S].getText()).analysis.scoreboards, [{ name: "sbd", source: "b", monitor: "a" }]);
+  G.typed = "run";
+  await h.actions.addTest();
+  assert.match(G.refused.at(-1), /^The test "run" has a name that every test has/, "in the words that are translated");
+  // a composition's base test has no variable `factory`
+  const c = await host({ [T]: top("a.quickuvm.yaml", "b.quickuvm.yaml") + "tests: [ { name: t0 } ]\n" }, T);
+  G.typed = "factory";
+  await c.actions.addTest();
+  assert.deepEqual(G.refused, []);
+});
+
+await test("1.13.0: what the messages say of a composed block, and of an older quick-uvm", async () => {
+  const B = "/ws/a.quickuvm.yaml";
+  const block = "dut: { name: soc_top, reset: '' }\nclock: { period: 2, drive_offset_pct: 80 }\nagents: [ { name: a, ports: { inputs: [ { name: x } ] } } ]\ntests: [ { name: run } ]\n";
+  const h = await host({ [B]: block, [T]: top("a.quickuvm.yaml", "a.quickuvm.yaml") }, B);
+  const [late] = h.all(/full period/);
+  assert.doesNotMatch(late, /write it in ps/, "the other blocks have their unit");
+  const [test] = h.all(/The test "run"/);
+  assert.match(test, /quick-uvm 1\.13\.0 refuses the configuration; an older one generates it/, "the version is not known here");
+  const alone = await host({ [B]: block }, B);
+  assert.match(alone.all(/full period/)[0], /or write it in ps/);
 });
 
 console.log(`\ntest-composed: ${passed} tests passed.`);

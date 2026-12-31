@@ -7,6 +7,7 @@
 // longer generates. The panel disables the option and shows the reason instead.
 
 import { replicatedAgents, vipForbids, type QuvmConfig } from "./quickuvm";
+import { deadCoverage, SELFTEST_PROBE } from "./refusals";
 import { no } from "./sequences";
 
 /**
@@ -82,6 +83,10 @@ export function kindBlockers(
     out.push(`\`kind: ${target}\` requires \`layout: packaged\` — switch the layout first`);
   }
   if (target !== "vip") {
+    const covered = deadCoverage({ ...cfg, kind: target }).filter((p) => p.why === "selftest");
+    if (covered.length) {
+      out.push(`the probes with coverage (${covered.map((p) => p.name).join(", ")}): ${SELFTEST_PROBE}`);
+    }
     return out;
   }
   const dropped = vipDropped(cfg);

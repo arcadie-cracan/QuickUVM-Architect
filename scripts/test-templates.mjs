@@ -436,4 +436,23 @@ test("composition (review): a recursive module and a block nobody can drive are 
   assert.match(o.detail, /fewer than two sub-blocks can be composed — .*u_t \(tick\)/);
 });
 
+test("a port the generated item cannot have is left out and said, not the whole plan", () => {
+  const m = structuredClone(SYS);
+  const pins = ["clk", "rst_n", "din", "copy", "create"].map((n) => port(n, "in"));
+  m.modules.leaf = { ports: [...pins, port("dout", "out")], iface_ports: [], loc: null };
+  m.instances.push({ path: "sys.u_l", module: "leaf", params: {}, loc: null });
+  const ports = (text) => parseQuvm(text).agents.flatMap((a) => Object.values(a.ports).flat().map((p) => p.name));
+  const p = T.planTemplate(m, "sys.u_l", "per-interface");
+  assert.deepEqual(ports(p.text).sort(), ["din", "dout"]);
+  assert.ok(p.notes.some((n) => /left out copy, create — the generated sequence item/.test(n)), p.notes.join("\n"));
+  assert.ok(!p.notes.some((n) => /no name group/.test(n)));
+  const c = T.planTemplate(m, "sys", "composition");
+  assert.deepEqual(ports(c.children.find((x) => x.module === "leaf").text).sort(), ["din", "dout"]);
+  // nothing else to put in the agent: the offer says why
+  m.modules.leaf.ports = ["clk", "copy"].map((n) => port(n, "in"));
+  const o = offer(m, "sys.u_l", "per-interface");
+  assert.equal(o.available, false);
+  assert.match(o.detail, /cannot have a port "copy"/);
+});
+
 console.log(`\ntest-templates: ${passed} tests passed.`);

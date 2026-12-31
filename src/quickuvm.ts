@@ -35,8 +35,8 @@ const TYPE_BITS: Readonly<Record<string, number>> = {
 /**
  * The size of a built-in integral type as text — `byte`, `int unsigned`,
  * `logic signed [7:0]`, `[3:0]` — or null for what the YAML cannot size: a type of
- * a package, a range that is not two numbers, `real`. (`_builtin_type` of the
- * generator that follows 1.12.0.) `ranged`: the type says its size itself.
+ * a package, a range that is not two numbers, `real`. (`_builtin_type` of
+ * quick-uvm 1.13.0.) `ranged`: the type says its size itself.
  */
 export function builtinType(type: unknown): { bits: number; ranged: boolean } | null {
   if (typeof type !== "string") {
@@ -74,7 +74,7 @@ export function widthDisputed(type: unknown): boolean {
 /**
  * How many bits a port has, or null where this file does not say: a width from a
  * parameter, packed dimensions, a struct — and a built-in `type:` of several bits
- * with no written `width:` (`widthDisputed`), which quick-uvm 1.12.0 makes ONE wire and the release after it as wide
+ * with no written `width:` (`widthDisputed`), which quick-uvm 1.12.0 makes ONE wire and 1.13.0 as wide
  * as the type. (A type of a package with no width is one wire in both.) Every rule
  * that looks at a width asks here; on null it says nothing.
  */
@@ -95,8 +95,8 @@ export function portWidth(
  * A written `width:` that the port's own built-in `type:` contradicts, or null: more
  * bits than the type has, or not the bits of its range. (A wider name alone, `int`
  * for 8 wires, holds every value of them.) The interface takes the width and the
- * field the type: quick-uvm 1.12.0 generates that and bits are lost, the release
- * after it refuses it.
+ * field the type: quick-uvm 1.12.0 generates that and bits are lost, 1.13.0
+ * refuses it.
  */
 export function typeWidthClash(
   port: Pick<QuvmPort, "width" | "width_param" | "type"> | null | undefined
@@ -1512,7 +1512,7 @@ export function heldReset(config: QuvmConfig, agent: QuvmAgent): string | null {
  * declares both), `open_drain` off an inout, `pullup` on an input, a symbolic
  * type on an inout, an inout's constraint over the sampled line. The gestures
  * refuse to write each (`createAgent`, `addAgentPorts`, `setAgentPortField`).
- * Two that quick-uvm 1.12.0 still generates and a later release refuses — broken
+ * Two that quick-uvm 1.12.0 still generates and 1.13.0 refuses — broken
  * in both: `dut-clock` (tb_top connects the DUT's port twice, and does not
  * elaborate) and `reset-held` (the field stays 0, and the first item fails).
  */
@@ -1913,7 +1913,7 @@ export function resetDriver(
  * agents that drive — or null: `passive`, the reset is an input of a passive agent;
  * `output`, it is listed under `outputs`, the ports the DUT drives. The top
  * generates no reset because an agent declares the port, so nobody drives it:
- * quick-uvm 1.12.0 generates that bench, the release after it refuses it. (A bench
+ * quick-uvm 1.12.0 generates that bench, 1.13.0 refuses it. (A bench
  * whose agents are ALL passive is `passiveResetAgent`'s, src/configcheck.ts.) An
  * inout is left alone: a pullup may hold the line. Asked of a bench of its own — in
  * a composition another block may drive the port.
@@ -1962,7 +1962,7 @@ const CLOCK_UNITS = ["s", "ms", "us", "ns", "ps", "fs"];
 /**
  * The clocks of a period of ONE unit of the bench's timescale — the finest unit of
  * its clocks: half of it is no time at all, `clkgen` gets `forever #0`, and the
- * simulation hangs at time 0. quick-uvm 1.12.0 generates that, the release after it
+ * simulation hangs at time 0. quick-uvm 1.12.0 generates that, 1.13.0
  * refuses it. Not a clock the DUT drives, nor a VIP's (no top).
  * `finer`: the next smaller unit, in which the same clock has a period of 1000.
  *
@@ -2027,6 +2027,90 @@ export function clockHalfWhy(p: { unit: string; finer: string | null; shared?: b
       ? `write the same clock as 1000 ${p.finer}${p.shared ? `, and the other clocks of the composition in ${p.finer} too (they share one unit)` : ""}`
       : "give it a longer period"
   }`;
+}
+
+/**
+ * The clocks on which an active agent would drive its pins a full period late:
+ * `drive_offset_pct` of the period, rounded to a whole unit of the bench's
+ * timescale, IS the period, so the pins change on the next edge. quick-uvm 1.13.0
+ * refuses it; an older one generates it, and a right DUT fails in Xcelium.
+ *
+ * Asked of a clocked DUT only (a combinational one is sampled whole), and not of a
+ * clock the DUT drives, an agent that drives nothing or answers combinationally, or a
+ * VIP's agent (its delay is in the VIP). `clock`: the entry's index in a list.
+ */
+export function lateDrives(
+  config: QuvmConfig | null | undefined,
+  opts: { blocks?: Record<string, QuvmConfig | null | undefined> | null; composedChild?: boolean } = {}
+): { index: number; name: string; agent: string; pct: number; period: number; unit: string; finer: string | null }[] {
+  if (!config || typeof config !== "object" || config.kind === "vip") {
+    return [];
+  }
+  const combinational = (c: QuvmConfig): boolean =>
+    yes((c.dut as { combinational?: unknown } | null | undefined)?.combinational);
+  const composition = isComposition(config);
+  if (composition) {
+    // the top's clock runs its boundary agents, next to blocks with registers
+    const clocked = mappings<{ name?: unknown }>(config.subenvs).some((s) => {
+      const block = opts.blocks?.[String(s.name)];
+      return !!block && !isComposition(block) && !combinational(block);
+    });
+    if (!clocked || compositionClockUnitMismatch(config, opts.blocks)) {
+      return [];
+    }
+  } else if (combinational(config)) {
+    return [];
+  }
+  const raw: unknown = config.clock;
+  const list = Array.isArray(raw);
+  type Clock = { name?: unknown; period?: unknown; unit?: unknown; source?: unknown; drive_offset_pct?: unknown };
+  const clocks = (list ? (raw as unknown[]) : [raw ?? {}]).map((c) =>
+    c !== null && typeof c === "object" ? (c as Clock) : null
+  );
+  const unitOf = (c: Clock): number => CLOCK_UNITS.indexOf(String(c.unit ?? "ns"));
+  const units = clocks.flatMap((c) => (c ? [unitOf(c)] : []));
+  if (!units.length || units.includes(-1)) {
+    return [];
+  }
+  const finest = Math.max(...units);
+  return clocks.flatMap((c, index) => {
+    if (!c || c.source === "dut") {
+      return [];
+    }
+    const period = Number(c.period ?? 10) * 1000 ** (finest - unitOf(c));
+    const pct = Number(c.drive_offset_pct ?? 20);
+    if (!(period > 0) || !(Math.floor((pct * period) / 100 + 0.5) >= period)) {
+      return [];
+    }
+    const agent = mappings<QuvmAgent & { block?: unknown }>(config.agents).find((a) => {
+      const own = typeof a.clock === "string" && a.clock ? a.clock : null;
+      const on = !list || (own === null ? index === 0 : own === c.name);
+      const drives = [a.ports?.inputs, a.ports?.inouts].some((l) => Array.isArray(l) && l.length > 0);
+      return (
+        on && drives && a.from_vip === undefined && !no(a.active) && !(composition && a.block) &&
+        !(a.mode === "responder" && a.respond === "combinational")
+      );
+    });
+    return agent
+      ? [
+          {
+            index,
+            name: typeof c.name === "string" && c.name ? c.name : "clk",
+            agent: String(agent.name ?? ""),
+            pct,
+            period,
+            unit: CLOCK_UNITS[finest],
+            // (the clocked blocks of a composition share one unit: not to be changed in one)
+            finer: composition || opts.composedChild ? null : (CLOCK_UNITS[unitOf(c) + 1] ?? null),
+          },
+        ]
+      : [];
+  });
+}
+
+/** that problem in words */
+export function lateDriveWhy(p: { agent: string; pct: number; period: number; unit: string; finer: string | null }): string {
+  return `agent "${p.agent}" drives its pins ${p.pct}% of a period after the edge, and in whole ${p.unit} that is the full period of ${p.period}: the pins would change on the next edge, and the DUT would take them one clock late — give the clock a smaller \`drive_offset_pct\`${p.finer ? `, or write it in ${p.finer} (a period of 1000 times as many)` : ""}`;
 }
 
 /** Why taking a test's own choice (`vseq:` or `sequence:`) away is not offered

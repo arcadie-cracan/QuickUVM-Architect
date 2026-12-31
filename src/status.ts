@@ -6,8 +6,9 @@
 
 import type { Finding } from "./configcheck";
 import { coverpointWhy, type CoverpointProblem } from "./coverage";
-import { clockHalfWhy, idleResetWhy } from "./quickuvm";
-import { BUS_AGENT_WHY, dutClockWhy, enumWhy, idleBlockResetWhy, PASSIVE_RESPONDER, scoreboardPortWhy } from "./refusals";
+import { nameWhyText, type NameProblem } from "./membernames";
+import { clockHalfWhy, idleResetWhy, lateDriveWhy } from "./quickuvm";
+import { BUS_AGENT_WHY, deadCoverageWhy, dutClockWhy, enumWhy, idleBlockResetWhy, PASSIVE_RESPONDER, scoreboardPortWhy } from "./refusals";
 import type { BusAgentWhy, DutClockProblem, EnumProblem, ScoreboardPortProblem } from "./refusals";
 import type { StatusDeco, StatusFix, StatusSeverity } from "./protocol";
 
@@ -193,6 +194,37 @@ export function decosFromFindings(
         }
         break;
       }
+      case "name-taken": {
+        const p = { ...f.params, at: [] } as unknown as NameProblem;
+        const msg = text(nameWhyText(p));
+        const say = { severity: f.severity, message: msg, fixes: [] };
+        const starts = p.why === "started" && p.by ? { tests: [p.by] } : p.owner === "test" ? { tests: [p.name] } : {};
+        if (p.owner === "port") {
+          out.push({ scope: "port", port: p.name, ...say });
+        }
+        if (p.owner === "scoreboard") {
+          const key = String(f.params.node ?? "");
+          out.push({ scope: "scoreboard", name: p.name, ...(key ? { key } : {}), ...say });
+        } else if (p.owner === "subenv") {
+          out.push({ scope: "subenv", name: p.name, ...say });
+        } else if (p.owner === "agent" || p.agent) {
+          out.push({ scope: "agent", agent: p.agent ?? p.name, ...starts, ...say });
+        } else {
+          out.push({ scope: "env", ...starts, ...say });
+        }
+        break;
+      }
+      case "clock-late": {
+        const p = { ...f.params, finer: f.params.finer ? String(f.params.finer) : null } as unknown as Parameters<typeof lateDriveWhy>[0];
+        const say = { severity: f.severity, message: text(`clock "${String(f.params.clock)}": ${lateDriveWhy(p)}`), fixes: [] };
+        out.push({ scope: "agent", agent, ...say }, { scope: "env", ...say });
+        break;
+      }
+      case "coverage-dead": {
+        const say = { severity: f.severity, message: text(deadCoverageWhy({ why: String(f.params.why), name: String(f.params.name) })), fixes: [] };
+        out.push(f.params.why === "vip" ? { scope: "coverage", agent, ...say } : { scope: "env", ...say });
+        break;
+      }
       case "clock-period": {
         const p = { unit: String(f.params.unit), finer: f.params.finer ? String(f.params.finer) : null, shared: Boolean(f.params.shared) };
         out.push({
@@ -248,7 +280,7 @@ export function decosFromFindings(
       }
       case "type-width": {
         const msg = text(
-          `port "${port}": its type \`${String(f.params.type)}\` is ${String(f.params.bits)} bit(s) and its width is ${String(f.params.width)} — correct one of them (quick-uvm 1.12.0 loses bits between the pins and the field, later releases refuse it)`
+          `port "${port}": its type \`${String(f.params.type)}\` is ${String(f.params.bits)} bit(s) and its width is ${String(f.params.width)} — correct one of them (quick-uvm 1.13.0 refuses it; an older one loses bits between the pins and the field)`
         );
         out.push({ scope: "port", port, severity: f.severity, message: msg, fixes: [] });
         out.push({ scope: "agent", agent, severity: f.severity, message: msg, fixes: [] });

@@ -658,7 +658,7 @@ function tbCoverageEditor(agentName: string): void {
         if (bad) {
           put(h("div", "note", `${coverpointWhy(field, bad)} — quick-uvm refuses the configuration`));
         } else if (binsAdvised(agent, cp)) {
-          put(h("div", "note", `"${field}" has a \`type:\` and no written width: add a bin, or write the port's width — quick-uvm releases after 1.12.0 take the type's size, and write automatic bins only for a single bit`));
+          put(h("div", "note", `"${field}" has a \`type:\` and no written width: add a bin, or write the port's width — quick-uvm 1.13.0 takes the type's size, and writes automatic bins only for a single bit`));
         }
       }
       link("back to routing only", () => send("downgrade"));
@@ -1904,7 +1904,7 @@ function tbAgentPorts(agent: QuvmAgent): void {
               h(
                 "div",
                 "note",
-                `no width next to \`type: ${p.type}\`: one wire up to quick-uvm 1.12.0, the type's ${builtin.bits} bits in later releases — write the width the DUT's port has`
+                `no width next to \`type: ${p.type}\`: one wire up to quick-uvm 1.12.0, the type's ${builtin.bits} bits since 1.13.0 — write the width the DUT's port has`
               )
             );
           }

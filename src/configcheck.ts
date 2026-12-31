@@ -29,7 +29,9 @@ import {
   typeWidthClash,
   idleResetPort,
   clocksWithoutHalf,
+  lateDrives,
   dutClockPorts,
+  generatorAtLeast,
   unlistedDutClock,
   ownNamesBlocker,
   scoreboardNodeIds,
@@ -42,11 +44,13 @@ import {
   blocksWithoutAgent,
   busAgentProblem,
   constraintDoubt,
+  deadCoverage,
   dutClockSources,
   enumProblem,
   idleBlockResets,
   scoreboardPortProblem,
 } from "./refusals";
+import { nameProblems } from "./membernames";
 import { no, refusedItems, sequenceIssues } from "./sequences";
 
 /** the prefix of the diagnostic code that carries the width quick-fix */
@@ -101,9 +105,24 @@ export type FindingKind =
    *  it. On the key. The gestures do not write it. */
   | "port-refused"
   /** a written `width:` that the port's own built-in `type:` contradicts — {agent,
-   *  port, type, bits, width} (`typeWidthClash`); refused after quick-uvm 1.12.0,
+   *  port, type, bits, width} (`typeWidthClash`); refused by quick-uvm 1.13.0; an older one
    *  which loses bits. On the width. No repair: either may be the wrong one. */
   | "type-width"
+  /** a sequence, test, scoreboard, port, probe, agent or class of the register model
+   *  has a name that the generated class it is used in has already — {owner, name, why,
+   *  by?, agent?, field?, old?, composed?} (`nameProblems`, src/membernames.ts).
+   *  quick-uvm 1.13.0 refuses the configuration; `old: 1` (a warning): the installed
+   *  one generates it, and the bench may not compile. `composed: 1` (a warning): only
+   *  the tests of this block, which the bench that composes it does not generate. */
+  | "name-taken"
+  /** an active agent would drive its pins a full period late on this clock — {clock,
+   *  agent, pct, period, unit, finer?, old?} (`lateDrives`). quick-uvm 1.13.0 refuses
+   *  it; `old: 1` (a warning): an older one generates it. On the clock. */
+  | "clock-late"
+  /** coverage that nothing would collect — {why: vip|selftest, name, agent?, old?}
+   *  (`deadCoverage`); quick-uvm 1.13.0 refuses it, `old: 1`: an older one leaves
+   *  it out without a word. On the entry, or on the probe. */
+  | "coverage-dead"
   /** a clock whose period is one unit of the timescale — {clock, unit, finer?, shared?}
    *  (`clocksWithoutHalf`): half of it is `#0`, and the simulation hangs at time 0.
    *  quick-uvm 1.12.0 generates it. On the period. */
@@ -680,12 +699,35 @@ export function checkConfig(
           findings.push({
             kind: "type-width",
             span: spanOf(ydoc.getIn(["agents", i, "ports", side, j, "width"], true)),
-            severity: "warning",
+            severity: generatorAtLeast(1, 13) ? "error" : "warning",
             params: { agent: a.name ?? "", port: p?.name ?? "", ...clash },
           });
         }
       }
     }
+  }
+  for (const p of usesMerge ? [] : nameProblems(cfg)) {
+    const old = !generatorAtLeast(1, 13);
+    const composed = opts.composedChild === true && (p.why === "test" || p.why === "started");
+    const node = ydoc.getIn(p.at, true);
+    findings.push({
+      kind: "name-taken",
+      span: spanOf(isMap(node) ? (node.get(p.owner === "sequence" && p.why === "handle" && p.at[0] === "virtual_sequences" ? "sequence" : "name", true) ?? node) : node) ?? spanOf(node) ?? spanOf(ydoc.getIn(p.at.slice(0, 2), true)),
+      severity: old || composed ? "warning" : "error",
+      params: {
+        owner: p.owner,
+        name: p.name,
+        why: p.why,
+        ...(p.by ? { by: p.by } : {}),
+        ...(p.of ? { of: p.of } : {}),
+        ...(p.agent ? { agent: p.agent } : {}),
+        ...(p.field ? { field: p.field } : {}),
+        // the box of the diagram: two scoreboards may have one name
+        ...(p.owner === "scoreboard" ? { node: /^sb:(.*)/.exec(scoreboardNodeIds(cfg)[Number(p.at[2])]?.id ?? "")?.[1] ?? "" } : {}),
+        ...(old ? { old: 1 } : {}),
+        ...(composed ? { composed: 1 } : {}),
+      },
+    });
   }
   for (const p of usesMerge ? [] : portRefusals(cfg)) {
     const path = ["agents", p.agentIndex, "ports", p.side, p.portIndex];
@@ -704,6 +746,24 @@ export function checkConfig(
       span: spanOf(ydoc.getIn([...at, "period"], true)) ?? spanOf(ydoc.getIn(at, true)),
       severity: "error",
       params: { clock: c.name, unit: c.unit, ...(c.finer ? { finer: c.finer } : {}), ...(c.shared ? { shared: 1 } : {}) },
+    });
+  }
+  const old: Record<string, number> = generatorAtLeast(1, 13) ? {} : { old: 1 };
+  for (const c of usesMerge ? [] : lateDrives(cfg, opts)) {
+    const at = Array.isArray(cfg.clock) ? ["clock", c.index] : ["clock"];
+    findings.push({
+      kind: "clock-late",
+      span: spanOf(ydoc.getIn([...at, "drive_offset_pct"], true)) ?? spanOf(ydoc.getIn(at, true)),
+      severity: old.old ? "warning" : "error",
+      params: { clock: c.name, agent: c.agent, pct: c.pct, period: c.period, unit: c.unit, ...(c.finer ? { finer: c.finer } : {}), ...old },
+    });
+  }
+  for (const c of usesMerge ? [] : deadCoverage(cfg)) {
+    findings.push({
+      kind: "coverage-dead",
+      span: spanOf(ydoc.getIn(c.at, true)),
+      severity: old.old ? "warning" : "error",
+      params: { why: c.why, name: c.name, ...(c.why === "vip" ? { agent: c.name } : {}), ...old },
     });
   }
   const unlisted = usesMerge ? null : unlistedDutClock(cfg);

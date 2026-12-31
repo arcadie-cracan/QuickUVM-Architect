@@ -271,7 +271,16 @@ confirmation) adds its messages here as well, at implementation time.
   section offers to remove that one). *A reset only passive agents declare* is
   `reset-undriven` with its own message (not in a composed block, where another
   block may drive the port). *Names* are identifiers and no reserved word of
-  SystemVerilog, the whole list (`isSvName` in `src/heuristics.ts`).
+  SystemVerilog, the whole list (`isSvName` in `src/heuristics.ts`). A name that the
+  generated class it is used in has already (a test `run`, a scoreboard `env_cfg`, a
+  port `create`) is refused in the box and by the mutation, and by hand it is
+  `name-taken` (`nameProblems`, `src/membernames.ts`): on the agent, the scoreboard,
+  the block, the port or the test that has it, or starts it; a virtual sequence, a class
+  of the register model and a probe are on Env. `clock-late` (pins driven a full period late, on
+  the agent and Env) and `coverage-dead` (coverpoints of a VIP's agent, a covered probe
+  in a selftest) are errors too. The three are warnings where the installed quick-uvm
+  is older than 1.13.0 or unknown; `name-taken` about a test is one also in a block that
+  another bench composes, which does not generate the block's tests.
 - **Enumerations that share a value name** (Nov 2026; QuickUVM#130): a port's
   `enum:` becomes a `typedef enum` in its agent's item file, and an
   enumeration's names belong to the package — two of them cannot declare

@@ -27,7 +27,8 @@ import { docParseError, parseQuvm, type QuvmParseError } from "./yamlops";
 import { isComposedChild, newConfigText, topConfigPaths, vipAgentConfig } from "./yamlops";
 import { vipKey } from "./teststart";
 import { idleBlockResets } from "./refusals";
-import { clocksWithoutHalf, enumClashes, idleResetPort, probeNames, replicatedAgents } from "./quickuvm";
+import { clocksWithoutHalf, lateDrives, enumClashes, idleResetPort, probeNames, replicatedAgents } from "./quickuvm";
+import { nameProblems } from "./membernames";
 import { refusedItems } from "./sequences";
 
 // re-export: the width quick-fix code lives in the pure core
@@ -587,7 +588,10 @@ export class ConfigService implements vscode.Disposable {
         replicatedAgents(this.current).length > 0 ||
         // probes in a block another bench composes (quick-uvm 1.10.0)
         probeNames(this.current).length > 0 ||
-        // two rules quick-uvm asks of a bench of its own only (1.9.0)
+        // the names of the block's own tests (1.13.0), and the advice about its clock
+        nameProblems(this.current).some((p) => p.why === "test" || p.why === "started") ||
+        lateDrives(this.current, { blocks: this.childConfigs }).length > 0 ||
+        // rules quick-uvm asks of a bench of its own only (1.9.0)
         passiveResetAgent(this.current) !== null ||
         idleResetPort(this.current) !== null ||
         clocksWithoutHalf(this.current, { blocks: this.childConfigs }).length > 0 ||
@@ -830,6 +834,49 @@ function diag(
   return d;
 }
 
+/** `nameWhyText` (src/membernames.ts), localized: a finding's params, or a problem */
+export function nameTakenMessage(p: Record<string, unknown>): string {
+  const name = String(p.name);
+  const by = String(p.by ?? "");
+  const agent = String(p.agent ?? "");
+  const kind = p.owner === "vseq" ? vscode.l10n.t("virtual sequence") : vscode.l10n.t("sequence");
+  switch (p.why) {
+    case "sequence":
+      return vscode.l10n.t("The {1} \"{0}\" has a name that every generated sequence, or the test that starts it, has for something of its own: inside that class it is not the {1} — choose another name.", name, kind);
+    case "test":
+      return vscode.l10n.t("The test \"{0}\" has a name that every test has for something of its own (UVM's `uvm_component`, or the generated base test): inside the class it is not the test — choose another name.", name);
+    case "started":
+      return vscode.l10n.t("Test \"{1}\" cannot start the {2} \"{0}\": every test has a member of that name, so there it is not the {2} — give the sequence another name.", name, by, kind);
+    case "handle":
+      return vscode.l10n.t("Sequence \"{1}\" cannot start the sequence \"{0}\": the generated class, or the UVM library it imports, has something else of that name — give the sequence another name.", name, by);
+    case "environment":
+      if (p.owner === "subenv") {
+        return by
+          ? vscode.l10n.t("The block \"{0}\" has a name that the generated environment uses for agent \"{1}\" — choose another name.", name, by)
+          : vscode.l10n.t("The block \"{0}\" has a name that the generated environment uses for something of its own — choose another name.", name);
+      }
+      return by
+        ? p.of === "block"
+          ? vscode.l10n.t("The scoreboard \"{0}\" has a name that the generated environment uses for block \"{1}\" — choose another name.", name, by)
+          : vscode.l10n.t("The scoreboard \"{0}\" has a name that the generated environment uses for agent \"{1}\" — choose another name.", name, by)
+        : vscode.l10n.t("The scoreboard \"{0}\" has a name that the generated environment uses for something of its own — choose another name.", name);
+    case "agent":
+      return vscode.l10n.t("An agent cannot be named \"{0}\": its configuration class would be `env_cfg`, which is a variable of the generated environment and tests — choose another name.", name);
+    case "block":
+      return vscode.l10n.t("An agent cannot be named \"{0}\": a block of the composition has that name, and `{0}.<port>` could mean either — choose another name.", name);
+    case "item":
+      return vscode.l10n.t("Agent \"{1}\" cannot have a port \"{0}\": the generated sequence item has something of its own by that name, which UVM or the bench uses. Rename the port in the design, or leave it out of the agent.", name, agent);
+    case "port-type":
+      return vscode.l10n.t("Port \"{0}\" of agent \"{1}\" has the name of the type of port \"{2}\", which the generated sequence item declares below it: there the name is the port and not the type.", name, agent, by);
+    case "stepped":
+      return vscode.l10n.t("Agent \"{1}\" cannot have a port \"{0}\" next to a sequence that sets one port of its item: the generated code names the item `tr` there.", name, agent);
+    case "register":
+      return vscode.l10n.t("`register_model.{1}`: \"{0}\" is a name that the generated classes, or UVM's components, have for something of their own, so there it is not the class — choose another name.", name, String(p.field));
+    default:
+      return vscode.l10n.t("A probe cannot be named \"{0}\": it is the clocking block of the generated probe interface — choose another name.", name);
+  }
+}
+
 /** The localized message of a finding from the pure core (l10n stays here, D19). */
 function findingMessage(f: Finding): string {
   const p = f.params;
@@ -892,6 +939,26 @@ function findingMessage(f: Finding): string {
             String(p.test),
             by
           );
+    }
+    case "name-taken": {
+      const why = nameTakenMessage(p);
+      return p.old
+        ? vscode.l10n.t("{0} (quick-uvm 1.13.0 refuses the configuration; an older one generates it, and not every simulator compiles the result.)", why)
+        : p.composed
+          ? vscode.l10n.t("{0} (The bench that composes this block does not generate the block's tests: only the block's own bench is refused.)", why)
+          : why;
+    }
+    case "clock-late": {
+      const why = p.finer
+        ? vscode.l10n.t("Clock \"{0}\": agent \"{1}\" drives its pins {2}% of a period after the edge, and in whole {3} that is the full period of {4}: the pins would change on the next edge, and the DUT would take them one clock late. Give the clock a smaller `drive_offset_pct`, or write it in {5} (a period of 1000 times as many).", String(p.clock), String(p.agent), String(p.pct), String(p.unit), String(p.period), String(p.finer))
+        : vscode.l10n.t("Clock \"{0}\": agent \"{1}\" drives its pins {2}% of a period after the edge, and in whole {3} that is the full period of {4}: the pins would change on the next edge, and the DUT would take them one clock late. Give the clock a smaller `drive_offset_pct`.", String(p.clock), String(p.agent), String(p.pct), String(p.unit), String(p.period));
+      return p.old ? vscode.l10n.t("{0} (quick-uvm 1.13.0 refuses the configuration; an older one generates it.)", why) : why;
+    }
+    case "coverage-dead": {
+      const why = p.why === "vip"
+        ? vscode.l10n.t("The coverpoints of agent \"{0}\" would not be generated: the agent comes from a VIP, and its collector is the VIP's own class. Write them in the VIP's configuration, and only the agent's name here.", String(p.name))
+        : vscode.l10n.t("Probe \"{0}\" cannot have coverage: a selftest has no DUT to look into, so the probe's monitor would get no interface and the run would stop at its start. Remove `coverage`, or probe the bench of the DUT.", String(p.name));
+      return p.old ? vscode.l10n.t("{0} (quick-uvm 1.13.0 refuses the configuration; an older one generates it.)", why) : why;
     }
     case "port-refused": {
       const port = String(p.port);
@@ -1006,7 +1073,7 @@ function findingMessage(f: Finding): string {
         : vscode.l10n.t("Port \"{0}\" is waived (dut.unverified_ports), and it is a reset of the bench: the bench drives it, so there is nothing to waive — quick-uvm refuses the configuration.", String(p.port));
     case "type-width":
       return vscode.l10n.t(
-        'Port "{0}": its type `{1}` is {2} bit(s) and its width is {3}. quick-uvm 1.12.0 loses bits between the pins and the field, later releases refuse the configuration — correct one of the two.',
+        'Port "{0}": its type `{1}` is {2} bit(s) and its width is {3}. quick-uvm 1.13.0 refuses the configuration (an older one loses bits between the pins and the field) — correct one of the two.',
         String(p.port),
         String(p.type),
         String(p.bits),
