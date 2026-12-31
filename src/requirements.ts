@@ -6,7 +6,7 @@ export type Tool = "pyslang" | "quick-uvm";
 /** The quick-uvm that is installed for a user who has none: the newest release the
  *  end-to-end tests pass on. Not the oldest that is accepted (`MIN_GENERATOR`): a
  *  new user should not start with defects a later release has fixed. */
-export const INSTALL_GENERATOR = "1.12.0";
+export const INSTALL_GENERATOR = "1.13.0";
 
 /** what pip is asked to install. quick-uvm is NOT on PyPI: its bare name there is
  *  nobody's, so it must never be written after `pip install` — whoever registers it

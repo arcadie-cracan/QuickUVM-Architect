@@ -33,6 +33,9 @@ import {
   PASSIVE_RESPONDER,
   scoreboardPortProblem,
   scoreboardPortWhy,
+  SELFTEST_PROBE,
+  deadCoverage,
+  deadCoverageWhy,
   topNameTaken,
   type ScoreboardPortProblem,
 } from "./refusals";
@@ -64,6 +67,8 @@ import {
   widthDisputed,
   clockHalfWhy,
   clocksWithoutHalf,
+  lateDrives,
+  lateDriveWhy,
   portRefusals,
   idleResetPort,
   idleResetWhy,
@@ -121,18 +126,16 @@ import {
   yes,
   nestableSteps,
   sequencesOf,
-  sequenceMemberBlocker,
   testSequenceBlocker,
   type SequenceKind,
 } from "./sequences";
+import { nameWhyText, newNameProblem, sequenceMemberBlocker } from "./membernames";
 
 // the rules of the sequence library live in the pure `sequences.ts` (the webview
 // uses them too, and must not bundle the `yaml` package): re-exported, so the
 // mutations and their rules are one import for the host and the tests
 export {
   SEQUENCE_KINDS,
-  UVM_SEQUENCE_METHODS,
-  UVM_SEQUENCE_VARIABLES,
   incrementableFields,
   itemsUnread,
   nestableSteps,
@@ -140,6 +143,12 @@ export {
   testSequenceBlocker,
   type SequenceKind,
 } from "./sequences";
+export {
+  UVM_COMPONENT_MEMBERS,
+  UVM_ITEM_CALLS,
+  UVM_SEQUENCE_METHODS,
+  UVM_SEQUENCE_VARIABLES,
+} from "./membernames";
 
 /** The serialization options: a larger width so the flow ports don't break. */
 const TO_STRING = { lineWidth: 100 } as const;
@@ -500,7 +509,7 @@ export function setDut(text: string, spec: DutSpec): string {
     // guard). "Set as DUT" on a composed top used to write the clock and the
     // reset back — the bench "Create subenv" had just repaired (review).
     shellTop(doc);
-    return takenIntoUse(text, serialize(doc));
+    return namesGuarded(text, lateGuarded(text, takenIntoUse(text, serialize(doc))));
   }
   setNameIn(doc, ["dut", "reset"], spec.reset ?? "");
   setOrDelete(doc, ["dut", "combinational"],
@@ -539,7 +548,7 @@ export function setDut(text: string, spec: DutSpec): string {
       doc.deleteIn(["reset"]);
     }
   }
-  return takenIntoUse(text, serialize(doc));
+  return namesGuarded(text, lateGuarded(text, takenIntoUse(text, serialize(doc))));
 }
 
 /** Adds a new agent; throws Error on a duplicate name. */
@@ -602,11 +611,11 @@ export function createAgent(text: string, spec: AgentSpec): string {
   }
   // a C scoreboard may already name this agent as its source: the bridge
   // carries that agent's fields; a replicated agent must stay the only one
-  return takenIntoUse(
+  return namesGuarded(text, takenIntoUse(
     text,
     netsGuarded(text, packagedReplicasGuarded(text, cGuarded(text, serialize(doc)))),
     [...spec.inputs, ...spec.outputs, ...(spec.inouts ?? [])].map((p) => p.name)
-  );
+  ));
 }
 
 /**
@@ -726,13 +735,13 @@ export function addAgentPorts(
   append("inputs", spec.inputs, false);
   append("outputs", spec.outputs, true);
   append("inouts", spec.inouts ?? [], false);
-  return added
+  return namesGuarded(text, added
     ? takenIntoUse(
         text,
         netsGuarded(text, cGuarded(text, serialize(doc))),
         [...spec.inputs, ...spec.outputs, ...(spec.inouts ?? [])].map((p) => p.name)
       )
-    : text;
+    : text);
 }
 
 export interface SubenvSpec {
@@ -796,7 +805,7 @@ export function createSubenvs(text: string, specs: SubenvSpec[]): string {
   }
   // what a composition's top cannot have (coverage, a single-stream scoreboard,
   // a probe, …), then the C predictor's own walls
-  return cGuarded(text, compGuarded(text, serialize(doc)));
+  return namesGuarded(text, cGuarded(text, compGuarded(text, serialize(doc))));
 }
 
 /** the number of blocks a document composes */
@@ -912,7 +921,7 @@ export function setAgentActive(
           }
           item.set("active", false);
         }
-        return netsGuarded(text, busAgentGuarded(text, serialize(doc)), opts);
+        return namesGuarded(text, netsGuarded(text, busAgentGuarded(text, serialize(doc)), opts));
       }
     }
   }
@@ -923,8 +932,9 @@ export function setAgentActive(
  * `after`, unless this edit makes one of the shapes where the bench's own clock or
  * reset is broken: a reset no agent drives (`idleResetPort`), an active-low reset
  * held at 0 by its own agent and a DUT clock port that is an agent's too
- * (`portRefusals`), a clock period with no half (`clocksWithoutHalf`). quick-uvm
- * 1.12.0 generates each and the simulation is lost; the release after it refuses
+ * (`portRefusals`), a clock period with no half (`clocksWithoutHalf`), pins driven a
+ * full period late (`lateDrives`). quick-uvm
+ * 1.12.0 generates each and the simulation is lost; 1.13.0 refuses
  * them. What the file had before stays editable.
  */
 function netsGuarded(before: string, after: string, opts: { composedChild?: boolean } = {}): string {
@@ -970,6 +980,53 @@ function netsGuarded(before: string, after: string, opts: { composedChild?: bool
     if (fresh) {
       throw new Error(`clock "${fresh.name}": ${clockHalfWhy(fresh)}`);
     }
+  }
+  return lateGuarded(before, after, opts);
+}
+
+/** refuses an edit that makes an agent drive its pins a full clock period late */
+function lateGuarded(before: string, after: string, opts: { composedChild?: boolean } = {}): string {
+  if (after === before) {
+    return after;
+  }
+  const late = lateDrives(configOf(parse(after)), opts);
+  if (late.length) {
+    const had = lateDrives(configOf(parse(before)), opts);
+    const fresh = late.find((c) => !had.some((h) => h.index === c.index || h.name === c.name));
+    if (fresh) {
+      throw new Error(`clock "${fresh.name}": ${lateDriveWhy(fresh)}`);
+    }
+  }
+  return after;
+}
+
+/**
+ * `after`, unless this edit makes a name mean two things in a generated class: a
+ * sequence, test, scoreboard, port, probe or class of the register model that is
+ * named like something the class it is used in has already (`nameProblems`).
+ * quick-uvm 1.13.0 refuses the configuration; the releases before it generated most
+ * of these, and the bench did not compile in every simulator.
+ */
+/** refuses coverage that quick-uvm cannot generate (`deadCoverage`), where the edit adds it */
+function coverageGuarded(before: string, after: string): string {
+  const now = after === before ? [] : deadCoverage(configOf(parse(after)));
+  if (now.length) {
+    const had = deadCoverage(configOf(parse(before)));
+    const fresh = now.find((c) => !had.some((h) => h.why === c.why && h.name === c.name));
+    if (fresh) {
+      throw new Error(deadCoverageWhy(fresh));
+    }
+  }
+  return after;
+}
+
+function namesGuarded(before: string, after: string): string {
+  if (after === before) {
+    return after;
+  }
+  const bad = newNameProblem(configOf(parse(before)), configOf(parse(after)));
+  if (bad) {
+    throw new Error(nameWhyText(bad));
   }
   return after;
 }
@@ -1420,6 +1477,11 @@ function openAnalysis(doc: Document): void {
 
 /** Adds a scoreboard to `analysis.scoreboards` (C1/A2); throws on a duplicate name. */
 export function addScoreboard(text: string, spec: ScoreboardSpec): string {
+  return namesGuarded(text, addScoreboardRaw(text, spec));
+}
+
+/** the edit alone: the folds below ask about names once, of what they wrote */
+function addScoreboardRaw(text: string, spec: ScoreboardSpec): string {
   const doc = parse(text);
   openAnalysis(doc);
   if (listAt(doc, ["analysis", "scoreboards"]).shared) {
@@ -1697,6 +1759,11 @@ function coversAgent(item: unknown, agent: string): boolean {
 
 /** Adds a coverage collector for an agent (`analysis.coverage`); idempotent. */
 export function addCoverage(text: string, agent: string): string {
+  return namesGuarded(text, addCoverageRaw(text, agent));
+}
+
+/** the edit alone: the folds below ask about names once, of what they wrote */
+function addCoverageRaw(text: string, agent: string): string {
   const doc = parse(text);
   // already present, in either form: the ORIGINAL text, byte for byte —
   // re-serialising a hand-formatted file is a phantom edit (the no-op invariant
@@ -1768,34 +1835,34 @@ export function addScoreboardKeeping(
   spec: ScoreboardSpec,
   keep: KeptAnalysis
 ): string {
-  let t = addScoreboard(text, spec);
+  let t = addScoreboardRaw(text, spec);
   if (!analysisIsImplicit(text)) {
-    return t;
+    return namesGuarded(text, t);
   }
   for (const sb of keep.scoreboards) {
-    t = addScoreboard(t, keptSpec(sb));
+    t = addScoreboardRaw(t, keptSpec(sb));
   }
   for (const a of keep.coverage) {
-    t = addCoverage(t, a);
+    t = addCoverageRaw(t, a);
   }
-  return t;
+  return namesGuarded(text, t);
 }
 
 /** `addCoverage` for the first `analysis:` entry: the new collector, then the
  *  kept inferred collectors and scoreboards (see above — the new one first,
  *  and the plain mutation on a text that is no longer implicit). */
 export function addCoverageKeeping(text: string, agent: string, keep: KeptAnalysis): string {
-  let t = addCoverage(text, agent);
+  let t = addCoverageRaw(text, agent);
   if (!analysisIsImplicit(text)) {
-    return t;
+    return namesGuarded(text, t);
   }
   for (const a of keep.coverage) {
-    t = addCoverage(t, a);
+    t = addCoverageRaw(t, a);
   }
   for (const sb of keep.scoreboards) {
-    t = addScoreboard(t, keptSpec(sb));
+    t = addScoreboardRaw(t, keptSpec(sb));
   }
-  return t;
+  return namesGuarded(text, t);
 }
 
 /** the inferred components to write (docs/08 R12): the resolved entries, verbatim */
@@ -1848,7 +1915,7 @@ export function materializeAnalysis(text: string, spec: MaterializeSpec): string
     analysis.flow = true; // `analysis: {}`
   }
   doc.setIn(["analysis"], analysis);
-  return compGuarded(text, serialize(doc));
+  return namesGuarded(text, compGuarded(text, serialize(doc)));
 }
 
 export interface VseqSpec {
@@ -1899,7 +1966,7 @@ export function addVirtualSequence(text: string, spec: VseqSpec): string {
   if (!isSeq(existing)) {
     doc.setIn(["virtual_sequences"], seq);
   }
-  return packagedReplicasGuarded(text, compGuarded(text, serialize(doc)));
+  return namesGuarded(text, packagedReplicasGuarded(text, compGuarded(text, serialize(doc))));
 }
 
 /** Deletes a scoreboard by name from `analysis.scoreboards` (slice 2); cleans up
@@ -2297,7 +2364,7 @@ export function renameAgent(text: string, oldName: string, newName: string): str
     doc.setIn(["register_model", "bus_agent"], newName);
   }
   // a C scoreboard may name `newName` already (a source that named no agent)
-  return cGuarded(text, serialize(doc));
+  return namesGuarded(text, cGuarded(text, serialize(doc)));
 }
 
 /**
@@ -2323,7 +2390,7 @@ export function renameScoreboardAt(text: string, index: number, newName: string)
     }
   }
   target.set("name", newName);
-  return serialize(doc);
+  return namesGuarded(text, serialize(doc));
 }
 
 /** Renames the FIRST scoreboard named `oldName` (see `renameScoreboardAt`). */
@@ -2398,7 +2465,7 @@ export function renameSubenv(text: string, oldName: string, newName: string): st
       }
     }
   }
-  return serialize(doc);
+  return namesGuarded(text, serialize(doc));
 }
 
 /** docs/07 line 3 (P1) — the agent fields the inspector edits. `active` is NOT here:
@@ -2515,10 +2582,10 @@ export function setAgentField(
         }
       }
       // `replicas` is one of the C predictor's walls
-      return busAgentGuarded(
+      return namesGuarded(text, lateGuarded(text, busAgentGuarded(
         text,
         packagedReplicasGuarded(text, cGuarded(text, compGuarded(text, textOrOriginal(text, doc))))
-      );
+      )));
     }
   }
   throw new Error(`agent "${name}" does not exist in the configuration`);
@@ -2798,7 +2865,7 @@ export function addAgentSequence(text: string, agent: string, spec: SequenceSpec
     seq.add(node);
     map.set("sequences", seq);
   }
-  return serialize(doc);
+  return namesGuarded(text, serialize(doc));
 }
 
 /** what removing a library sequence takes with it (the confirmation's detail) */
@@ -3003,7 +3070,7 @@ export function setAgentSequenceField(
     case "count":
       if (curKind === "nested" && (value === undefined || value === "") && node.has("count")) {
         node.delete("count"); // one written by hand, which quick-uvm refuses
-        return serialize(doc);
+        return namesGuarded(text, serialize(doc));
       }
       if (curKind === "nested") {
         throw new Error(`sequence "${name}" is nested: it has no item count — set it on its steps`);
@@ -3057,7 +3124,7 @@ export function setAgentSequenceField(
       }
     }
   }
-  return serialize(doc);
+  return namesGuarded(text, serialize(doc));
 }
 
 /** a test's selection of ONE library sequence (QuickUVM's `tests[].sequence`) */
@@ -3098,7 +3165,7 @@ export function setTestSequence(
       return text;
     }
     node.delete("sequence");
-    return serialize(doc);
+    return namesGuarded(text, serialize(doc));
   }
   const agent = (agentsOf(doc) ?? []).find((a) => a.name === sel.agent);
   const why = testSequenceBlocker(agent);
@@ -3146,7 +3213,7 @@ export function setTestSequence(
     dropUnreadItems(doc, node);
   }
   // on a composition, taking a test's choice away may leave it nothing to start
-  return compGuarded(text, serialize(doc));
+  return namesGuarded(text, compGuarded(text, serialize(doc)));
 }
 
 // -------------------------------------- bench-level config (docs/07 line 3, P2)
@@ -3214,7 +3281,7 @@ export function addRegisterModel(text: string, spec: RegisterModelSpec): string 
     block: spec.block,
     bus_agent: spec.bus_agent,
   }));
-  return busAgentGuarded(text, compGuarded(text, serialize(doc)));
+  return namesGuarded(text, busAgentGuarded(text, compGuarded(text, serialize(doc))));
 }
 
 /** Deletes the whole `register_model:` block (leaves RAL mode). Idempotent. */
@@ -3264,7 +3331,7 @@ export function setRegisterModelField(
   } else {
     rm.set(field, value);
   }
-  return busAgentGuarded(text, serialize(doc));
+  return namesGuarded(text, busAgentGuarded(text, serialize(doc)));
 }
 
 export type RegressField = "simulator" | "filelist" | "seeds" | "coverage";
@@ -3404,7 +3471,7 @@ export function setBenchField(
       }
     }
   }
-  return packagedReplicasGuarded(text, compGuarded(text, textOrOriginal(text, doc)));
+  return namesGuarded(text, coverageGuarded(text, packagedReplicasGuarded(text, compGuarded(text, textOrOriginal(text, doc)))));
 }
 
 export type ProjectField = "name" | "author" | "year" | "uvm_version" | "version";
@@ -3477,7 +3544,7 @@ export function addTest(text: string, name: string): string {
   // on a composition a test named like a declared virtual sequence is that
   // name taken twice, and a new test may be one with nothing to start
   // (quick-uvm >= 1.4.0, `compositionViolations`)
-  return compGuarded(text, serialize(doc));
+  return namesGuarded(text, compGuarded(text, serialize(doc)));
 }
 
 /**
@@ -3582,7 +3649,7 @@ export function setTestField(
         }
         // on a composition, taking a test's choice away may leave it nothing to
         // start; next to `replicas` no virtual sequence is started
-        return packagedReplicasGuarded(text, compGuarded(text, textOrOriginal(text, doc)));
+        return namesGuarded(text, packagedReplicasGuarded(text, compGuarded(text, textOrOriginal(text, doc))));
       }
     }
   }
@@ -3626,7 +3693,7 @@ export function addVipAgent(text: string, name: string, manifest: string): strin
   }
   // a composition generates a boundary agent again instead of referencing it;
   // the packaged layout it sets carries no replicated agent
-  return packagedReplicasGuarded(text, compGuarded(text, serialize(doc)));
+  return namesGuarded(text, packagedReplicasGuarded(text, compGuarded(text, serialize(doc))));
 }
 
 /**
@@ -3886,7 +3953,7 @@ export function setAgentPortField(
         p.delete("pullup"); // came with it; an output's says what the line reads released
       }
     }
-    return textOrOriginal(text, doc);
+    return namesGuarded(text, textOrOriginal(text, doc));
   }
   if (field === "pullup") {
     if (value !== true && found.kind === "inouts" && p.get("open_drain") === true) {
@@ -3899,7 +3966,7 @@ export function setAgentPortField(
     } else {
       p.delete("pullup");
     }
-    return textOrOriginal(text, doc);
+    return namesGuarded(text, textOrOriginal(text, doc));
   }
   if (field === "enum" || field === "type") {
     for (const hand of ["packed_dims", "struct"] as const) {
@@ -3979,7 +4046,7 @@ export function setAgentPortField(
         }
       }
     }
-    return textOrOriginal(text, doc);
+    return namesGuarded(text, textOrOriginal(text, doc));
   }
   if (field === "constraint" && (empty ? !p.has("constraint") : p.get("constraint") === value)) {
     return text;
@@ -3990,7 +4057,7 @@ export function setAgentPortField(
   } else {
     p.set(field, field === "constraint" && typeof value === "string" ? stringNode(value) : value);
   }
-  return netsGuarded(text, textOrOriginal(text, doc), opts);
+  return namesGuarded(text, netsGuarded(text, textOrOriginal(text, doc), opts));
 }
 
 // -------------------------------------- multi-clock domains (docs/07 line 3, P4)
@@ -4172,7 +4239,7 @@ export function removeClockDomain(text: string, name: string): string {
   if (doc.getIn(["dut", "clock"]) === name) {
     doc.setIn(["dut", "clock"], driven.get("name"));
   }
-  return serialize(doc);
+  return lateGuarded(text, serialize(doc));
 }
 
 /** Edits a clock domain's field. Works on a LIST domain (by name) or the single
@@ -4187,7 +4254,14 @@ export function setClockDomainField(
   opts: { composedChild?: boolean } = {}
 ): string {
   const doc = parse(text);
-  const clock = doc.getIn(["clock"]);
+  let clock = doc.getIn(["clock"]);
+  // a file without a `clock:` block has the default clock, and the panel shows
+  // it with its fields: the block is made for the first value that is not a default
+  const made = clock === undefined || clock === null;
+  if (made) {
+    doc.setIn(["clock"], doc.createNode({}));
+    clock = doc.getIn(["clock"]);
+  }
   const target = isSeq(clock)
     ? clock.items.find((d) => isMap(d) && d.get("name") === name)
     : isMap(clock)
@@ -4237,6 +4311,9 @@ export function setClockDomainField(
         doc.setIn(["dut", "clock"], value);
       }
     }
+  }
+  if (made && target.items.length === 0) {
+    return text;
   }
   return takenIntoUse(text, netsGuarded(text, textOrOriginal(text, doc), opts));
 }
@@ -4696,7 +4773,7 @@ export function upgradeCoverage(text: string, agent: string, field: string): str
     coverpoints: [{ field, bins: [] }],
   }) as YAMLMap;
   found.seq.set(found.idx, node);
-  return serialize(doc);
+  return namesGuarded(text, coverageGuarded(text, serialize(doc)));
 }
 
 /** Turns a rich model back into a bare agent name (keeps the routing, drops the
@@ -4981,7 +5058,7 @@ export function setScoreboardField(
       throw new Error(`scoreboard "${name}": ${scoreboardPortWhy(now)}`);
     }
   }
-  return out;
+  return namesGuarded(text, out);
 }
 
 function setScoreboardFieldRaw(
@@ -5116,6 +5193,9 @@ export interface ProbeSpec {
  */
 export function addProbe(text: string, spec: ProbeSpec): string {
   const doc = parse(text);
+  if (spec.coverage && doc.getIn(["kind"]) === "selftest") {
+    throw new Error(`probe "${spec.name}" cannot have coverage here: ${SELFTEST_PROBE}`);
+  }
   const existing = ownList(doc, ["probes"]);
   if (isSeq(existing)) {
     for (const entry of existing.items) {
@@ -5149,7 +5229,7 @@ export function addProbe(text: string, spec: ProbeSpec): string {
   if (!isSeq(existing)) {
     doc.setIn(["probes"], seq);
   }
-  return compGuarded(text, serialize(doc));
+  return namesGuarded(text, compGuarded(text, serialize(doc)));
 }
 
 /** Deletes a probe by name from `probes`. Idempotent (no-op = original text). */
@@ -5310,7 +5390,7 @@ export function setAgentPortWidth(
             );
           }
           // next to a `type:` a width of 1 is said, not left out: quick-uvm 1.12.0
-          // makes the unwritten width one wire, the release after it the type's
+          // makes the unwritten width one wire, 1.13.0 the type's
           if (width > 1 || p.get("type") !== undefined) {
             p.set("width", width);
           } else {
@@ -5585,7 +5665,7 @@ export interface VipResetConflict {
  *   - `name-differs` — both have a reset, by different names: the same;
  *   - `level-differs` — one reset, two levels: the VIP's code, compiled for its
  *     own, waits for a release the bench never makes (or drives through its reset).
- *     quick-uvm 1.12.0 generates that, the release after it refuses it. Nothing is
+ *     quick-uvm 1.12.0 generates that, 1.13.0 refuses it. Nothing is
  *     said when the manifest gives no level.
  * quick-uvm refuses the first four since 1.5.0 (QuickUVM#147; 1.4.0 refused the first
  * two for a VIP whose manifest says so, and generated the last two, exit 0 —

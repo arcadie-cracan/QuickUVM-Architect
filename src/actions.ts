@@ -16,7 +16,7 @@ import {
   subenvName,
   type ComposeResult,
 } from "./compose";
-import { ConfigService, TbEditTarget, docLineEnd } from "./config";
+import { ConfigService, TbEditTarget, docLineEnd, nameTakenMessage } from "./config";
 // the name-based heuristics (including the _ni/_bi pitfall) live in heuristics (pure, tested)
 import { kindBlockers, layoutBlockers } from "./benchid";
 import {
@@ -31,7 +31,8 @@ import {
 } from "./coverage";
 import { CLOCK_RE, isSvName, resetIsActiveLow } from "./heuristics";
 import { benchNets, busAgentCandidates, enumProblem, enumWhy } from "./refusals";
-import { sequenceMemberBlocker, sequencesOf } from "./sequences";
+import { newNameProblem, sequenceMemberBlocker } from "./membernames";
+import { sequencesOf } from "./sequences";
 import { MULTI_FIELDS } from "./inspector";
 import { Instance, ModuleDef, Port, ProjectModel } from "./model";
 import type { FileChange } from "./preview";
@@ -1820,7 +1821,22 @@ export class Actions {
           ? vscode.l10n.t("not a SystemVerilog identifier, or a reserved word")
           : taken.has(v)
             ? vscode.l10n.t("a scoreboard with this name already exists")
-            : undefined,
+            : Actions.nameTaken(cfg.current, (c) => ({
+                ...c,
+                // what the gesture will write: the monitor decides which functions of
+                // whose item are called, the kept scoreboards how the classes are named
+                analysis: {
+                  ...c.analysis,
+                  scoreboards: [
+                    ...(c.analysis?.scoreboards ?? []),
+                    { name: v, source: src, ...(monitor ? { monitor } : {}) },
+                    ...((keep?.known ? keep.scoreboards : []) as { name: string; source: string; monitor?: string; match?: "in_order" }[]),
+                  ],
+                  ...(keep?.known && keep.coverage.length
+                    ? { coverage: [...(c.analysis?.coverage ?? []), ...keep.coverage] }
+                    : {}),
+                },
+              })),
     });
     if (!name) {
       return;
@@ -2800,7 +2816,7 @@ export class Actions {
               ? vscode.l10n.t("a sequence has this name — a test and a sequence are both classes")
               : Actions.hasFileName(runs, v)
                 ? vscode.l10n.t("a run of the regression has this name (`regress.runs`)")
-                : undefined,
+                : Actions.nameTaken(cfg.current, (c) => ({ ...c, tests: [...(c.tests ?? []), { name: v }] })),
     });
     if (!name) {
       return;
@@ -3779,7 +3795,7 @@ export class Actions {
             ? vscode.l10n.t(
                 "the name collides with another probe, an agent port/interface, the clock or the reset"
               )
-            : undefined,
+            : Actions.nameTaken(this.config.current, (c) => ({ ...c, probes: [...(c.probes ?? []), { name: v }] })),
     });
     if (!name) {
       return;
@@ -4623,8 +4639,14 @@ export class Actions {
           ? vscode.l10n.t("not a SystemVerilog identifier, or a reserved word")
           : existing.has(v)
             ? vscode.l10n.t("an agent with this name already exists")
-            : undefined,
+            : Actions.nameTaken(this.config.current, (c) => ({ ...c, agents: [...(c.agents ?? []), { name: v }] })),
     });
+  }
+
+  /** the reason a new name is refused in its box: `edit` adds what is being named */
+  private static nameTaken(config: QuvmConfig, edit: (c: QuvmConfig) => QuvmConfig): string | undefined {
+    const bad = newNameProblem(config, edit(config));
+    return bad ? nameTakenMessage({ ...bad }) : undefined;
   }
 
 }

@@ -211,7 +211,7 @@ export function coverpointProblem(
 /**
  * Whether a coverpoint without bins on this field is refused by one of the
  * supported generators and not by another: a port with a built-in `type:` of several
- * bits and no written `width:` (one wire up to quick-uvm 1.12.0, the type's size after it). No
+ * bits and no written `width:` (one wire up to quick-uvm 1.12.0, the type's size since 1.13.0). No
  * finding is made of it; the panel asks for a bin, which each of them takes.
  */
 export function binsAdvised(agent: QuvmAgent | undefined, cp: Coverpoint | null | undefined): boolean {

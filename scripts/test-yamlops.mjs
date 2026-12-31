@@ -1237,6 +1237,21 @@ test("createAgent / renameAgent: an agent name that differs from another's by le
   assert.deepEqual([up.name, up.interface, up.sequence_item], ["B", "B_if", "B_seq_item"]);
 });
 
+test("a clock field on a file without a `clock:` block makes the block, and a default makes none", () => {
+  for (const head of ["", "clock:\n", "clock: # the default one\n"]) {
+    const t = `${head}dut: { name: d, clock: clk, reset: '' }\nagents: [ { name: a, ports: { inputs: [ { name: x } ] } } ]\n`;
+    const set = (f, v) => ops.setClockDomainField(t, "clk", f, v);
+    assert.deepEqual(ops.parseQuvm(set("period", 4)).clock, { period: 4 }, head);
+    assert.deepEqual(ops.parseQuvm(set("unit", "ps")).clock, { unit: "ps" }, head);
+    assert.equal(set("period", 10), t);
+    assert.equal(set("unit", undefined), t);
+    // the walls hold on the new block too
+    assert.throws(() => ops.setClockDomainField(set("period", 2), "clk", "drive_offset_pct", 80), /full period of 2/);
+    assert.throws(() => set("period", 1), /./);
+  }
+  assert.throws(() => ops.setClockDomainField("clock: []\ndut: { name: d }\n", "clk", "period", 4), /does not exist/);
+});
+
 test("clock domains: mapping <-> list, add/edit/remove, cascade onto the agents", () => {
   let text = ops.setDut(ops.newConfigText("s"), DUT);
   // newConfigText writes clock: {period, unit} (a MAPPING)
@@ -4604,9 +4619,9 @@ test("removeAgentPort: deletes one entry and nothing else; unknown = the same te
 
 // ------------------------------------------------------------------------
 // what the walk of Dec 2026 found: gestures that wrote a file quick-uvm refuses
-// (each shape was asked of quick-uvm 1.12.0 and of its successor)
+// (each shape was asked of quick-uvm 1.12.0 and of 1.13.0)
 
-test("walk: names the generated classes use inside themselves are no sequence names; a test may have them", () => {
+test("walk: names the generated classes use inside themselves are no sequence names, nor a test's", () => {
   const t = seqBench();
   for (const name of ["req", "rsp", "m_sequencer", "body", "start", "print", "randomize", "phase", "seq", "e", "env_cfg"]) {
     assert.match(ops.sequenceNameBlocker(t, name) ?? "", /something of its own/, name);
@@ -4617,7 +4632,12 @@ test("walk: names the generated classes use inside themselves are no sequence na
   for (const name of ["cmd", "item", "status", "env", "tr", "Req"]) {
     assert.equal(ops.sequenceNameBlocker(t, name), null, name);
   }
-  assert.ok(ops.parseQuvm(ops.addTest(ops.addTest(t, "e"), "env_cfg")).tests.some((x) => x.name === "e"));
+  for (const name of ["e", "env_cfg", "factory", "run", "status", "type_id"]) {
+    assert.throws(() => ops.addTest(t, name), /a name every test has/, name);
+  }
+  for (const name of ["seq", "phase", "body", "start", "Run", "a_agnt"]) {
+    assert.doesNotThrow(() => ops.addTest(t, name), name);
+  }
 });
 
 test("walk: a clock or a reset is not waived, and a waived pin that becomes one is no longer waived", () => {
@@ -4801,14 +4821,133 @@ test("review: the width next to a `type:` is said, not left out", () => {
   assert.throws(() => ops.setAgentPortField(type(t, "b", "int"), "a", "b", "enum", { P: 0, Q: 2 }), /does not fit 1 bit/);
 });
 
-test("review: a sequence takes no name of UVM's sequence members; a test takes them all", () => {
+test("review: a sequence takes no name of UVM's sequence members; a test takes those that are only a sequence's", () => {
   const t = seqBench();
   for (const name of ["do_print", "get_name", "start_item", "finish_item", "pre_body", "lock", "type_id", "do_item", "copy"]) {
     assert.throws(() => ops.addAgentSequence(t, "a", { name, kind: "random", count: 1 }), /something of its own/, name);
     assert.throws(() => ops.addVirtualSequence(t, { name, mode: "sequential", agents: ["a", "b"] }), /something of its own/, name);
+  }
+  for (const name of ["start_item", "pre_body", "lock", "do_item"]) {
     assert.doesNotThrow(() => ops.addTest(t, name), name);
   }
   assert.doesNotThrow(() => ops.addAgentSequence(t, "a", { name: "get_ready", kind: "random", count: 1 }));
+});
+
+test("1.13.0: a sequence named like a component's member starts from a sequence, not from a test", () => {
+  const add = (t, name, more = {}) => ops.addAgentSequence(t, "a", { name, kind: "random", count: 1, ...more });
+  const t = add(seqBench(), "status");
+  assert.throws(() => ops.setTestSequence(t, "s_test", { agent: "a", name: "status" }), /test "s_test" cannot start "status"/);
+  const v = ops.addVirtualSequence(t, { name: "report", mode: "sequential", steps: [{ agent: "a", sequence: "status" }] });
+  assert.throws(() => ops.setTestField(v, "s_test", "vseq", "report"), /cannot start "report"/);
+  assert.doesNotThrow(() => ops.setTestField(v, "s_test", "vseq", "soc_top_vseq"));
+  // the handles of a virtual sequence and of a nested one
+  const h = add(add(seqBench(), "a_seq2"), "step_0");
+  const two = (second) => ops.addVirtualSequence(h, { name: "v", mode: "sequential", steps: [{ agent: "a", sequence: "a_seq" }, { agent: "a", sequence: second }] });
+  assert.throws(() => two("a_seq2"), /"v" cannot start "a_seq2"/);
+  assert.doesNotThrow(() => two("step_0"));
+  assert.throws(() => add(h, "n", { kind: "nested", count: undefined, steps: ["step_0"] }), /"n" cannot start "step_0"/);
+  assert.doesNotThrow(() => add(h, "n", { kind: "nested", count: undefined, steps: ["a_seq2"] }));
+});
+
+test("1.13.0: the names of a scoreboard, an agent, a port, a probe and the register model's classes", () => {
+  const t = seqBench();
+  const sb = (name, more = {}) => ops.addScoreboard(t, { name, source: "a", ...more });
+  for (const name of ["env_cfg", "phase", "vsqr", "a_agnt", "b_cfg", "soc_top_scoreboard"]) {
+    assert.throws(() => sb(name), /the generated environment has that name/, name);
+    assert.throws(() => ops.renameScoreboard(sb("ok"), "ok", name), /the generated environment/, name);
+  }
+  for (const name of ["sbd", "a", "a_cov", "e", "run", "agnt"]) {
+    assert.doesNotThrow(() => sb(name), name);
+  }
+  assert.throws(() => ops.addCoverage(sb("a_cov"), "a"), /cannot be named "a_cov": .* for agent "a"/, "from the other side");
+  const agent = (name, port = "zz") => ops.createAgent(t, { name, inputs: [{ name: port, width: 1 }], outputs: [] });
+  assert.throws(() => agent("env"), /`env_cfg`/);
+  assert.throws(() => ops.renameAgent(t, "a", "env"), /`env_cfg`/);
+  assert.doesNotThrow(() => agent("envs"));
+  for (const name of ["create", "type_id", "do_copy", "randomize", "convert2string"]) {
+    assert.throws(() => agent("n", name), /cannot have a port/, name);
+    assert.throws(() => ops.addAgentPorts(t, "a", { inputs: [], outputs: [{ name, width: 1 }] }), /cannot have a port/, name);
+  }
+  for (const name of ["compare", "copy", "print", "clone", "pack", "tr"]) {
+    assert.doesNotThrow(() => agent("n", name), name);
+  }
+  // `compare` is called on the item a scoreboard compares
+  assert.throws(() => ops.addScoreboard(agent("n", "compare"), { name: "s", source: "a", monitor: "n" }), /port "compare"/);
+  assert.doesNotThrow(() => ops.addScoreboard(agent("n", "copy"), { name: "s", source: "a", monitor: "n" }));
+  assert.throws(() => ops.addScoreboard(agent("n", "copy"), { name: "s", source: "n" }), /port "copy"/);
+  assert.throws(() => ops.addProbe(t, { name: "mon_cb", path: "u.x" }), /clocking block/);
+  const rm = (block) => ops.addRegisterModel(t, { package: "p", block, bus_agent: "a" });
+  assert.throws(() => rm("status"), /register_model\.block: "status"/);
+  assert.throws(() => ops.setRegisterModelField(rm("regs"), "adapter", "reg2bus"), /register_model\.adapter/);
+  assert.throws(() => ops.setRegisterModelField(rm("regs"), "frontdoor", "start"), /register_model\.frontdoor/);
+  assert.doesNotThrow(() => ops.setRegisterModelField(rm("regs"), "adapter", "start"));
+});
+
+test("1.13.0: a name that was in the file before stays editable, and one more of it is refused", () => {
+  const t = seqBench().replace(/^tests:\n/m, "tests:\n  - { name: run }\n");
+  assert.ok(ops.parseQuvm(t).tests.some((x) => x.name === "run"));
+  assert.doesNotThrow(() => ops.addTest(t, "more"));
+  assert.doesNotThrow(() => ops.setTestField(t, "run", "num_items", 5));
+  assert.doesNotThrow(() => ops.removeTest(t, "run"));
+  assert.throws(() => ops.addTest(t, "check"), /a name every test has/);
+});
+
+test("1.13.0: the pins of an active agent are not driven a full period late", () => {
+  const t = seqBench();
+  const fast = ops.setClockDomainField(t, "clk", "period", 2);
+  assert.throws(() => ops.setClockDomainField(fast, "clk", "drive_offset_pct", 75), /full period of 2/);
+  assert.doesNotThrow(() => ops.setClockDomainField(fast, "clk", "drive_offset_pct", 74));
+  assert.doesNotThrow(() => ops.setClockDomainField(t, "clk", "drive_offset_pct", 94));
+  assert.throws(() => ops.setClockDomainField(t, "clk", "drive_offset_pct", 95), /full period of 10/);
+  const wide = ops.setClockDomainField(t, "clk", "drive_offset_pct", 90);
+  assert.throws(() => ops.setClockDomainField(wide, "clk", "period", 5), /clock "clk"/);
+});
+
+test("1.13.0 (review): every edit that leaves an agent on a late clock is refused", () => {
+  const t = (clock, agent, dut = "") => `dut: { name: d, clock: p, reset: ''${dut} }\nclock: ${clock}\nagents: [ { name: a, ports: { inputs: [ { name: x } ] }${agent} } ]\n`;
+  const late = "{ name: q, period: 2, drive_offset_pct: 80 }", two = `[ { name: p }, ${late} ]`;
+  assert.throws(() => ops.setAgentField(t(two, ""), "a", "clock", "q"), /full period of 2/);
+  assert.throws(() => ops.removeClockDomain(t(two, ""), "p"), /full period of 2/);
+  const one = "{ period: 2, drive_offset_pct: 80 }", answers = ", mode: responder, request_valid: x, respond: combinational";
+  assert.throws(() => ops.setAgentField(t(one, answers), "a", "respond", ""), /full period/);
+  assert.throws(() => ops.setAgentField(t(one, answers), "a", "mode", "initiator"), /full period/);
+  const dut = { module: "d", clock: "p", reset: null, resetActiveLow: true };
+  assert.throws(() => ops.setDut(t(one, "", ", combinational: true"), { ...dut, combinational: false }), /full period/);
+  // what was late before does not stop another edit
+  assert.doesNotThrow(() => ops.setAgentField(t(one, ""), "a", "seq_item_style", "field_macros"));
+});
+
+test("1.13.0 (review): the first scoreboard is judged as it is written, not in steps", () => {
+  const base = "dut: { name: m, reset: '' }\nagents:\n  - { name: a, ports: { inputs: [ { name: x }, { name: copy } ] } }\n  - { name: b, ports: { inputs: [ { name: y } ] } }\n";
+  const keep = { scoreboards: [{ name: "sbd", source: "a" }], coverage: ["a"] };
+  assert.deepEqual(ops.parseQuvm(ops.addScoreboardKeeping(base, { name: "sb2", source: "b" }, keep)).analysis.scoreboards.map((s) => s.name), ["sb2", "sbd"]);
+  const clean = base.replace("name: copy", "name: z");
+  assert.doesNotThrow(() => ops.addScoreboardKeeping(clean, { name: "m_scoreboard", source: "b" }, keep));
+  assert.throws(() => ops.addScoreboardKeeping(clean, { name: "a_cov", source: "b" }, keep), /for agent "a"/);
+  assert.doesNotThrow(() => ops.addCoverageKeeping(base, "b", keep));
+});
+
+test("1.13.0 (review): the names of a composition's blocks, and the edits that change whose names count", () => {
+  const t = "layout: packaged\ndut: { name: m, combinational: true, reset: '' }\nsubenvs: [ { name: u1, config: a.yaml }, { name: u2, config: b.yaml } ]\nagents: [ { name: a, ports: { inputs: [ { name: x } ] } } ]\ntests: [ { name: t0 } ]\n";
+  assert.throws(() => ops.createAgent(t, { name: "u1", inputs: [{ name: "y", width: 1 }], outputs: [] }), /a block of the composition has that name/);
+  assert.throws(() => ops.addScoreboard(t, { name: "u2", source: "u1.g", monitor: "u2.g" }), /for block "u2"/);
+  for (const name of ["vsqr", "env_cfg", "a_agnt"]) {
+    assert.throws(() => ops.renameSubenv(t, "u1", name), /a block cannot be named/, name);
+  }
+  assert.doesNotThrow(() => ops.renameSubenv(t, "u1", "v1"));
+  assert.doesNotThrow(() => ops.addTest(t, "factory"), "the base test of a composition has no such variable");
+  const sb = (name) => `dut: { name: m, reset: '' }\nagents: [ { name: a, ports: { inputs: [ { name: x } ] } } ]\nanalysis: { scoreboards: [ { name: ${name}, source: a } ], coverage: [] }\n`;
+  assert.throws(() => ops.setDut(sb("n_env_cfg"), { module: "n", clock: "clk", reset: null, resetActiveLow: true, combinational: false }), /cannot be named "n_env_cfg"/);
+  const vip = "layout: packaged\nanalysis: { coverage: [ v ] }\nagents: [ { name: v, from_vip: v.qvip } ]\n";
+  assert.throws(() => ops.upgradeCoverage(vip, "v", "x"), /comes from a VIP/);
+  const probe = "layout: packaged\ndut: { name: m }\nprobes: [ { name: p, path: u.x, coverage: true } ]\n";
+  assert.throws(() => ops.setBenchField(probe, "kind", "selftest"), /no DUT to look into|probe/);
+});
+
+test("1.13.0: a probe has no coverage in a selftest", () => {
+  const t = seqBench().replace(/^/, "kind: selftest\nlayout: packaged\n");
+  assert.throws(() => ops.addProbe(t, { name: "p", path: "u.x", coverage: true }), /no DUT to look into/);
+  assert.doesNotThrow(() => ops.addProbe(t, { name: "p", path: "u.x" }));
 });
 
 test("review: an enumeration's value is not named like a generated class", () => {

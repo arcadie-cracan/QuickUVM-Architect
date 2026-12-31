@@ -37,8 +37,10 @@ import {
   SV_KEYWORDS,
 } from "./heuristics";
 import type { IfacePort, Instance, ModuleDef, Port, ProjectModel } from "./model";
+import { nameProblems } from "./membernames";
 import { agentProposals, connectedIface } from "./proposals";
 import { idleBlockResetWhy } from "./refusals";
+import type { QuvmConfig } from "./quickuvm";
 import * as ops from "./yamlops";
 
 export type TemplateId = "per-interface" | "per-clock" | "composition";
@@ -187,6 +189,25 @@ function ifaceSpecs(
 
 const count = (s: PortSpecs): number => s.inputs.length + s.outputs.length + s.inouts.length;
 
+/** the ports the agent can have: one named like something of its own sequence item is
+ *  left out and noted. All of them: the agent is planned as it is, and refused. */
+function nameable(text: string, name: string, specs: PortSpecs, style: ops.AgentSpec["seqItemStyle"], notes: string[]): PortSpecs {
+  const cfg = ops.parseQuvm(text);
+  const agent = { name, ports: specs, ...(style ? { seq_item_style: style } : {}) };
+  const bad = new Set(
+    nameProblems({ ...cfg, agents: [...(cfg.agents ?? []), agent] } as QuvmConfig).flatMap((p) =>
+      p.owner === "port" && p.agent === name ? [p.name] : []
+    )
+  );
+  const keep = (l: ops.AgentPortSpec[]): ops.AgentPortSpec[] => l.filter((p) => !bad.has(p.name));
+  const left = { inputs: keep(specs.inputs), outputs: keep(specs.outputs), inouts: keep(specs.inouts) };
+  if (!bad.size || !count(left)) {
+    return specs;
+  }
+  notes.push(`agent "${name}": left out ${[...bad].join(", ")} — the generated sequence item has something of its own by that name`);
+  return left;
+}
+
 const describe = (name: string, s: PortSpecs): string =>
   `agent "${name}": ${s.inputs.length} driven, ${s.outputs.length} sampled` +
   (s.inouts.length ? `, ${s.inouts.length} inout` : "");
@@ -257,11 +278,12 @@ function planPerInterface(
       notes.push(`"${name}" is not a usable agent name — its ${count(specs)} ports are left out`);
       continue;
     }
-    text = ops.createAgent(text, { name, ...specs, seqItemStyle: opts.seqItemStyle });
-    taken.add(name);
     for (const s of [...specs.inputs, ...specs.outputs, ...specs.inouts]) {
       claimed.add(s.name);
     }
+    specs = nameable(text, name, specs, opts.seqItemStyle, notes);
+    text = ops.createAgent(text, { name, ...specs, seqItemStyle: opts.seqItemStyle });
+    taken.add(name);
     summary.push(describe(name, specs));
   }
 
@@ -272,7 +294,7 @@ function planPerInterface(
   if (!taken.size && rest.length) {
     // the names offer no interface and no group: one agent for the boundary
     const name = boundaryAgentName(module);
-    const specs = pinSpecs(rest);
+    const specs = nameable(text, name, pinSpecs(rest), opts.seqItemStyle, notes);
     text = ops.createAgent(text, { name, ...specs, seqItemStyle: opts.seqItemStyle });
     taken.add(name);
     summary.push(`${describe(name, specs)} (no interface or name group: the whole boundary)`);
@@ -506,7 +528,7 @@ function planPerClock(
       : nameOk(stemOf(d.clock), taken)
         ? stemOf(d.clock)
         : boundaryAgentName(`${module}_${taken.size}`);
-    const specs = pinSpecs(d.pins);
+    const specs = nameable(text, name, pinSpecs(d.pins), opts.seqItemStyle, notes);
     text = ops.createAgent(text, { name, ...specs, seqItemStyle: opts.seqItemStyle });
     text = ops.setAgentField(text, name, "clock", d.clock);
     if (entries.length > 1 && d.reset) {
@@ -624,8 +646,8 @@ function planComposition(
       (p) => usable(p) && !isClockPin(p) && !isResetPin(p)
     );
     // (a block with no usable port was left out above)
-    const specs = pinSpecs(ports);
     const aname = boundaryAgentName(mod);
+    const specs = nameable(ctext, aname, pinSpecs(ports), opts.seqItemStyle, notes);
     ctext = ops.createAgent(ctext, { name: aname, ...specs, seqItemStyle: opts.seqItemStyle });
     summary.push(`${file}: ${describe(aname, specs)}`);
     if ((cdef?.ports ?? []).filter(isClockPin).length > 1) {

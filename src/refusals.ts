@@ -2,9 +2,10 @@
 // walk of Dec 2026) — PURE, one function each, shared by the mutation that
 // refuses the edit (src/yamlops.ts), the finding that reports the hand-written
 // file (src/configcheck.ts) and the panel that does not offer the choice
-// (src/webview/inspector-view.ts). Every rule was asked of quick-uvm 1.12.0; a
+// (src/webview/inspector-view.ts). Every rule was asked of quick-uvm 1.12.0 or 1.13.0; a
 // value the file does not show (a VIP's agent, a parameter's width) is no problem.
 
+import { isRich } from "./coverage";
 import { SV_KEYWORDS } from "./heuristics";
 import {
   dutClockPorts,
@@ -54,7 +55,7 @@ export function benchNets(config: QuvmConfig | null | undefined): Map<string, "c
 
 // ---------------------------------------------- the register model's bus agent
 
-/** each is refused by quick-uvm, `passive` since the release after 1.12.0: until
+/** each is refused by quick-uvm, `passive` since 1.13.0: until
  *  then the map was given the null sequencer of an agent that builds none, which
  *  UVM reports as an error in EVERY test, whichever door the register test uses */
 export type BusAgentWhy = "unknown" | "responder" | "replicated" | "passive";
@@ -268,8 +269,8 @@ export function enumProblem(port: Pick<QuvmPort, "width" | "type"> & { enum?: un
  *    classes the environment's and the tests' packages NAME: they import all the
  *    agents' packages, and the name is ambiguous there. A class they do not name
  *    (another agent's driver) is no clash.
- * Each name was generated and elaborated with quick-uvm 1.12.0 and the release after
- * it, which refuses them (`_check_bench_handles`, `_check_imported_names`).
+ * Each name was generated and elaborated with quick-uvm 1.12.0 and 1.13.0,
+ * which refuses them (`_check_bench_handles`, `_check_imported_names`).
  */
 export function enumTakenNames(
   config: QuvmConfig,
@@ -462,7 +463,7 @@ export interface IdleBlockReset {
 /**
  * `idleResetPort` asked of the blocks of a composition: there another block may
  * drive the port, and only a `connections:` entry to it says so. quick-uvm 1.12.0
- * generates the rest, the release after it refuses it. "Wire connections" makes
+ * generates the rest, 1.13.0 refuses it. "Wire connections" makes
  * agents passive, so it asks this of its result. A block that was not read, or is
  * a composition itself, says nothing.
  */
@@ -612,4 +613,41 @@ export function constraintDoubt(
     return { why: "name", what: word };
   }
   return null;
+}
+
+/** why a probe with `coverage` is refused in a `kind: selftest` */
+export const SELFTEST_PROBE =
+  "a selftest has no DUT to look into, so the probe's monitor would get no interface and the run would stop at its start";
+
+/**
+ * Coverage that nothing would collect, which quick-uvm 1.13.0 refuses (an older one
+ * generates the bench without it): coverpoints written for an agent of a VIP, whose
+ * collector is the VIP's own class, and a probe with `coverage` in a `kind: selftest`.
+ */
+export function deadCoverage(
+  config: QuvmConfig | null | undefined
+): { why: "vip" | "selftest"; name: string; at: (string | number)[] }[] {
+  const out: { why: "vip" | "selftest"; name: string; at: (string | number)[] }[] = [];
+  const coverage: unknown = config?.analysis?.coverage;
+  const vips = new Set(mappings<QuvmAgent>(config?.agents).filter((a) => a.from_vip !== undefined).map((a) => a.name));
+  (Array.isArray(coverage) ? coverage : []).forEach((entry, i) => {
+    if (isRich(entry) && vips.has(entry.agent)) {
+      out.push({ why: "vip", name: String(entry.agent), at: ["analysis", "coverage", i] });
+    }
+  });
+  if (config?.kind === "selftest" && Array.isArray(config.probes)) {
+    (config.probes as ({ name?: unknown; coverage?: unknown } | null)[]).forEach((p, i) => {
+      if (p && typeof p === "object" && yes(p.coverage)) {
+        out.push({ why: "selftest", name: String(p.name ?? ""), at: ["probes", i] });
+      }
+    });
+  }
+  return out;
+}
+
+/** that problem in words */
+export function deadCoverageWhy(p: { why: string; name: string }): string {
+  return p.why === "vip"
+    ? `the coverpoints of agent "${p.name}" would not be generated: the agent comes from a VIP, and its collector is the VIP's own class — write them in the VIP's configuration, and only the agent's name here`
+    : `probe "${p.name}" cannot have coverage: ${SELFTEST_PROBE} — remove \`coverage\`, or probe the bench of the DUT`;
 }

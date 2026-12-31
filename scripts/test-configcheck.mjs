@@ -1488,6 +1488,65 @@ test("review: the DUT's clock port in an agent, a clock period with no half", ()
   assert.deepEqual(clock("{ period: 1 }", `${two}agents: [ { name: b, block: v } ]\n`), []);
 });
 
+test("1.13.0: a name a generated class has already is said where it is written", () => {
+  const bench = `dut: { name: d, reset: '' }
+agents:
+  - { name: a, ports: { inputs: [ { name: x_e }, { name: x, enum: { R: 0 } } ], outputs: [ { name: create } ] }, sequences: [ { name: start }, { name: status } ] }
+tests: [ { name: run }, { name: t, sequence: { agent: a, name: status } } ]
+analysis: { scoreboards: [ { name: a_agnt, source: a } ] }
+probes: [ { name: mon_cb, path: u.x } ]
+register_model: { package: p, block: check, bus_agent: a }
+`;
+  const said = (text, opts) => {
+    const r = check(text, undefined, opts);
+    return r.findings.filter((f) => f.kind === "name-taken").map((f) => [f.params.owner, f.params.why, text.slice(...f.span), f.severity, f.params.old]);
+  };
+  const all = [
+    ["port", "item", "create"],
+    ["port", "port-type", "x_e"],
+    ["sequence", "sequence", "start"],
+    ["test", "test", "run"],
+    ["sequence", "started", "status"],
+    ["scoreboard", "environment", "a_agnt"],
+    ["register", "register", "check"],
+    ["probe", "probe", "mon_cb"],
+  ];
+  assert.deepEqual(said(bench), all.map((x) => [...x, "warning", 1]), "an older quick-uvm generates them");
+  try {
+    setGeneratorVersion("1.13.0");
+    assert.deepEqual(said(bench), all.map((x) => [...x, "error", undefined]));
+    const block = said(bench, { composedChild: true });
+    assert.deepEqual(block.filter((x) => x[3] === "warning").map((x) => x[1]), ["test", "started"], "its parent does not generate its tests");
+    assert.deepEqual(said("agents: 5\ntests: [ 1, , { name: 7 } ]\nanalysis: { scoreboards: x }\n"), []);
+  } finally {
+    setGeneratorVersion(null);
+  }
+});
+
+test("1.13.0: pins driven a full period late, and coverage nothing would collect", () => {
+  const find = (text, kind, opts) => check(text, undefined, opts).findings.filter((f) => f.kind === kind).map((f) => [f.params.clock ?? f.params.name, text.slice(...f.span)]);
+  const late = (clock, agent = "", dut = "") => find(`dut: { name: d, reset: ''${dut} }\nclock: ${clock}\nagents: [ { name: a, ports: { inputs: [ { name: x } ] }${agent} } ]\n`, "clock-late");
+  assert.deepEqual(late("{ period: 2, drive_offset_pct: 75 }"), [["clk", "75"]]);
+  assert.deepEqual(late("{ period: 2, drive_offset_pct: 74 }"), []);
+  assert.deepEqual(late("{ period: 2, drive_offset_pct: 75 }", ", active: false"), [], "it drives nothing");
+  assert.deepEqual(late("{ period: 2, drive_offset_pct: 75 }", "", ", combinational: true"), [], "sampled whole");
+  assert.deepEqual(late("{ period: 2, drive_offset_pct: 75 }", ", mode: responder, respond: combinational"), []);
+  const finer = (opts) => check("dut: { name: d, reset: '' }\nclock: { period: 2, drive_offset_pct: 75 }\nagents: [ { name: a, ports: { inputs: [ { name: x } ] } } ]\n", undefined, opts).findings.find((f) => f.kind === "clock-late").params.finer;
+  assert.equal(finer(), "ps");
+  assert.equal(finer({ composedChild: true }), undefined, "the blocks of a composition share one unit");
+  const two = "[ { name: p, period: 2, drive_offset_pct: 80 }, { name: q, unit: ps } ]";
+  assert.deepEqual(late(two), [], "2 ns are 2000 ps");
+  assert.deepEqual(late("[ { name: p }, { name: q, period: 2, drive_offset_pct: 80 } ]"), [], "no agent on it");
+  assert.deepEqual(late("[ { name: p }, { name: q, period: 2, drive_offset_pct: 80 } ]", ", clock: q"), [["q", "80"]]);
+  const cov = (text) => find(`layout: packaged\n${text}`, "coverage-dead");
+  const vip = "agents: [ { name: v, from_vip: v.qvip } ]\nanalysis: { coverage: ";
+  assert.deepEqual(cov(`${vip}[ { agent: v, coverpoints: [ { field: x } ] } ] }\n`).map((x) => x[0]), ["v"]);
+  assert.deepEqual(cov(`${vip}[ v ] }\n`), []);
+  const probe = "probes: [ { name: p, path: u.x, coverage: true } ]\n";
+  assert.deepEqual(cov(`kind: selftest\n${probe}`).map((x) => x[0]), ["p"]);
+  assert.deepEqual(cov(probe), []);
+});
+
 test("review: a composed block's reset that nobody drives is said on the top", () => {
   const block = (side, active = false) => ({ dut: { name: "v", reset: "rst_n" }, agents: [{ name: "v_a", active, ports: { [side]: [{ name: "rst_n" }] } }] });
   const top = (connections, v, opts = {}) =>

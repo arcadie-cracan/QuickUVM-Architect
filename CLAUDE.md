@@ -2839,7 +2839,7 @@ designs — do not reintroduce the name collision.
   there. **quick-uvm is not on PyPI**: no text may say `pip install quick-uvm` (whoever
   registers the name would be installed); the one command is `PIP_SPEC`
   (`src/requirements.ts`, `test:requirements`), behind the "Install" button of
-  `src/install.ts`. It takes `INSTALL_GENERATOR` (1.12.0, D39), not the minimum
+  `src/install.ts`. It takes `INSTALL_GENERATOR` (1.13.0, D40), not the minimum
   (`MIN_GENERATOR`): raise it, and the README's command, once `test:e2e` passes on a
   newer release. **pyslang 11 and 12** are both supported: slang 12 declares a net
   for `input logic clk`, so a kind test on a symbol names both kinds. The first steps
@@ -2922,11 +2922,12 @@ designs — do not reintroduce the name collision.
   `decosFromFindings`, and a legal neighbour in the test. What is not obvious:
   (1) a PASSIVE bus agent is an error whatever
   tests are generated: `set_sequencer(null)` is a UVM error in every test, although
-  quick-uvm 1.12.0 generates the bench (the release after it refuses it). (2) `constraintDoubt` is not a parser: it stays
+  quick-uvm 1.12.0 generates the bench (1.13.0 refuses it). (2) `constraintDoubt` is not a parser: it stays
   silent wherever a name may come from elsewhere (imports, a user type, a
   macro, `.`, `::`, a call), and it stays a warning, because a marked section
-  may declare the name. (3) Tests may be named `e` or `env_cfg`, sequences may
-  not: only a class named inside another class is hidden by a member. (4) A
+  may declare the name. (3) A class is hidden by a member of
+  the class it is NAMED in: which names are taken depends on who uses it, so ask
+  `nameProblems`, not a list. (4) A
   waiver is dropped only for the ports THIS edit takes into use
   (`takenIntoUse`); one that was wrong before is the finding's. (5) The
   failure gate of `test:yamlops` is the last thing in the file: tests added
@@ -2949,8 +2950,8 @@ designs — do not reintroduce the name collision.
   after it.
 - **A width is asked of `portWidth`, never read as `width ?? 1`**
   (`src/quickuvm.ts`, Dec 2026): next to a built-in `type:` an unwritten width
-  is one wire in quick-uvm 1.12.0 and the type's size in the release after it,
-  and both call themselves 1.12.0, so no version limit can tell them apart.
+  is one wire in quick-uvm 1.12.0 and the type's size in 1.13.0, and both are
+  supported (a user may upgrade between two generations).
   There the width is UNKNOWN (null): no rule says anything, the gestures WRITE
   it (`width: 1` included, which elsewhere is the default and is left out),
   and the panel asks for a bin (`binsAdvised`). A package's type with no width
@@ -2958,7 +2959,7 @@ designs — do not reintroduce the name collision.
   key that makes them agree.
 - **The bench's own clock and reset have one wall, `netsGuarded`**
   (`src/yamlops.ts`): `idleResetPort`, `portRefusals` (`dut-clock`,
-  `reset-held`) and `clocksWithoutHalf`, each also a finding. A mutation that
+  `reset-held`), `clocksWithoutHalf` and `lateDrives`, each also a finding. A mutation that
   touches agents, their role, a port's `randomize` or a clock returns through
   it. It refuses only what the edit adds, and takes `composedChild`: in a
   block another bench composes, another block may drive the reset, and "Wire
@@ -2967,10 +2968,30 @@ designs — do not reintroduce the name collision.
 - **A guard compares the SET of reasons, not the first one**
   (`newBusAgentProblem`): a rule that returns only the first wall makes the
   repair of that wall look like the introduction of the next.
-- **The names no sequence can have are the generator's**
-  (`UVM_SEQUENCE_VARIABLES` / `UVM_SEQUENCE_METHODS`, `src/sequences.ts`):
-  scenario 30 of `test:e2e` compares them with quick-uvm's own lists where it
-  has them; change them there, not by hand.
+- **The names a generated class has already are ONE rule** (`nameProblems`,
+  `src/membernames.ts`; D40, 31 Dec 2026): the wall of the mutations
+  (`namesGuarded`), the reasons in the input boxes and the finding `name-taken`.
+  Scenario 30 of `test:e2e` holds its four lists AND its answers to the generator's,
+  legal neighbours included: a new place where a name is used gets its row there. What
+  a probe of 56 000 configurations taught: (1) the same name is taken or free by who
+  USES it: a sequence `status` starts from a sequence and not from a test; a port
+  `compare` is refused only on the agent whose item a scoreboard compares, and with no
+  scoreboard declared that is the first agent (quick-uvm generates one). (2) The order
+  of declaration counts: outputs, inputs, inouts; a port hides the type of a port BELOW
+  it, and the field macros name the enumerations once more, below all of them. (3)
+  Files of one name, the reserved words and the probe's nets are other rules
+  (`isSvName`, `sequenceNameBlocker`, `proposeProbe`), and quick-uvm says the rest at
+  load. (4) A new mutation that writes a name, a port, a role or a layout returns
+  through `namesGuarded`; a removal does not (the finding says what it leaves). (5) A
+  shape an OLDER supported quick-uvm generates is a warning there and an error from
+  the release that refuses it (`generatorAtLeast(1, 13)`; unknown = the minimum).
+  From its review: (6) a FOLD of guarded mutations judges states nobody will see
+  (`addScoreboardKeeping` refused a file for a problem it already had): the folds use
+  the `…Raw` edits and ask once, of the result; an input box previews what the gesture
+  WRITES, monitor and kept entries included. (7) What this file cannot tell (whether a
+  VIP's agent sends) is not counted, so nothing is claimed about it. (8) Each rule of
+  `netsGuarded` has more ways in than the clock's own fields: an agent moved to another
+  domain, a domain removed, a DUT set, all return through `lateGuarded`.
 - **What quick-uvm said is kept with WHAT IT WAS ABOUT, never with the
   document's dirty flag** (`savedKey`, `src/benchfiles.ts`; `test:host`, Dec
   2026): the manifest and `resolve` read the DISK, and "the document is dirty,

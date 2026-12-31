@@ -33,7 +33,7 @@ runs it for you.
 
   ```
   python -m pip install "pyslang>=11.0,<13"
-  python -m pip install "https://github.com/arcadie-cracan/QuickUVM/archive/refs/tags/v1.12.0.zip"
+  python -m pip install "https://github.com/arcadie-cracan/QuickUVM/archive/refs/tags/v1.13.0.zip"
   ```
 
   `pyslang` reads the SystemVerilog sources. `quick-uvm` **1.10.0 or newer** generates

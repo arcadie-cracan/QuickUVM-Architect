@@ -558,4 +558,25 @@ test("review: the clock and reset findings say what happens, and where", () => {
   assert.match(half[0].message, /hang at time 0 — write the same clock as 1000 ps/);
 });
 
+test("1.13.0: a taken name is on the element that has it", () => {
+  const say = (params, kind = "name-taken") => decosFromFindings([F(kind, "error", params)]);
+  const at = (ds) => ds.map((d) => [d.scope, d.port ?? d.agent ?? d.key ?? "", ...(d.tests ?? [])].join(":"));
+  assert.deepEqual(at(say({ owner: "port", name: "create", why: "item", agent: "a" })), ["port:create", "agent:a"]);
+  assert.deepEqual(at(say({ owner: "sequence", name: "start", why: "sequence", agent: "a" })), ["agent:a"]);
+  assert.deepEqual(at(say({ owner: "agent", name: "env", why: "agent" })), ["agent:env"]);
+  assert.deepEqual(at(say({ owner: "test", name: "run", why: "test" })), ["env::run"]);
+  assert.deepEqual(at(say({ owner: "vseq", name: "status", why: "started", by: "t" })), ["env::t"]);
+  assert.deepEqual(at(say({ owner: "scoreboard", name: "vsqr", why: "environment", node: "vsqr#2" })), ["scoreboard:vsqr#2"]);
+  assert.match(say({ owner: "test", name: "run", why: "test" })[0].message, /"run" is a name every test has/);
+  assert.deepEqual(at(say({ owner: "agent", name: "u1", why: "block" })), ["agent:u1"]);
+  const sub = say({ owner: "subenv", name: "a_agnt", why: "environment", by: "a", of: "agent" });
+  assert.deepEqual(sub.map((d) => [d.scope, d.name]), [["subenv", "a_agnt"]]);
+  assert.match(sub[0].message, /a block cannot be named "a_agnt": .* for agent "a"/);
+  const late = say({ clock: "clk", agent: "a", pct: 75, period: 2, unit: "ns", finer: "ps" }, "clock-late");
+  assert.deepEqual(at(late), ["agent:a", "env:"]);
+  assert.match(late[0].message, /full period of 2/);
+  assert.deepEqual(at(say({ why: "vip", name: "v", agent: "v" }, "coverage-dead")), ["coverage:v"]);
+  assert.deepEqual(at(say({ why: "selftest", name: "p" }, "coverage-dead")), ["env:"]);
+});
+
 console.log(`\ntest-status: ${passed} tests passed.`);

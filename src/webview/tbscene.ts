@@ -301,6 +301,9 @@ function sbSub(sb: QuvmScoreboard): string {
 }
 
 const agentId = (name: string): string => `agent:${name}`;
+/** the interface as the YAML names it; the ids keep the agent's name */
+const ifaceName = (a: { name?: string; interface?: string }): string =>
+  typeof a.interface === "string" && a.interface ? a.interface : `${a.name}_if`;
 const subId = (name: string): string => `sub:${name}`;
 
 /** docs/08 R13 — the widgets of a NAMED local scoreboard: match and latency
@@ -513,7 +516,7 @@ function levelTop(
   const hasEnv =
     agents.length > 0 || subenvs.length > 0 || analysisItems.length > 0;
   const envPorts: TbPort[] = agents.map((a) =>
-    port("env", `${a.name}_if`, hasDut ? "WEST" : "EAST", `${a.name}_if`, { iface: true })
+    port("env", `${a.name}_if`, hasDut ? "WEST" : "EAST", ifaceName(a), { iface: true })
   );
   if (probes.length && hasDut && hasEnv) {
     envPorts.push(port("env", "internals", "EAST", "internals"));
@@ -533,7 +536,7 @@ function levelTop(
 
   if (hasDut && dutName) {
     const dutPorts: TbPort[] = agents.map((a) =>
-      port("dut", `${a.name}_if`, "EAST", `${a.name}_if`, { iface: true })
+      port("dut", `${a.name}_if`, "EAST", ifaceName(a), { iface: true })
     );
     if (probes.length && hasEnv) {
       dutPorts.push(port("dut", "internals", "WEST", "internals"));
@@ -696,7 +699,7 @@ function levelEnv(
   // boundaries: interface toward the DUT (EAST) + internals (WEST) if there are probes
   if (hasDut) {
     for (const a of agents) {
-      boundaries.push(boundary(`<if>.${a.name}`, `${a.name}_if`, "EAST", true));
+      boundaries.push(boundary(`<if>.${a.name}`, ifaceName(a), "EAST", true));
     }
     if (probes.length) {
       boundaries.push(boundary("<internals>", "internals", "WEST"));
@@ -711,7 +714,7 @@ function levelEnv(
     const comp: TbCompartment[] = [
       {
         items: [
-          `interface: ${a.interface ?? `${name}_if`}`,
+          `interface: ${ifaceName(a)}`,
           `item: ${a.sequence_item ?? `${name}_seq_item`}`,
         ],
       },

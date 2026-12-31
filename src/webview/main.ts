@@ -3351,7 +3351,9 @@ function renderCard(
   }
   // a block inside an agent has the state of its own files, not its agent's
   const st = genStateOf(node.id.startsWith("u.") ? subject.request : subject.stateId);
-  if (st) {
+  // "generated" is said of files: an agent of a composition, or one from a VIP, has
+  // none of its own here, and no badge speaks about it
+  if (st && (st.cls !== "ok" || !subject.request || data?.files.length)) {
     card.append(h("div", `gencard-state ${st.cls}`, st.text));
   }
   if (subject.request) {
