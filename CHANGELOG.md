@@ -140,14 +140,15 @@ of an enumeration named like a class; a test named like one of the regression's 
 ### The diagram and the window
 
 - A block renamed in the diagram takes its position, flips, collapsed state, frame and
-  the hand-placed wires of its level with it, and leaves nothing there under its old
-  name: the next scoreboard called `sbd` was drawn exactly on top of the renamed one.
-  (An agent's interface wire on the testbench level goes back to its automatic route.)
-  Undoing the rename in the YAML gives them back. A component added again under a
-  deleted one's name is no longer drawn over the one that took its place.
+  its hand-placed wires with it (an agent's interface wire on the testbench level too),
+  and leaves nothing there under its old name: the next scoreboard called `sbd` was
+  drawn exactly on top of the renamed one. Undoing the rename in the YAML gives them
+  back. A component added again under a deleted one's name is no longer drawn over the
+  one that took its place.
 - The interface is drawn with the name written in the YAML, not always as `<agent>_if`,
-  and the card of an agent without files of its own (on a composition, or from a VIP)
-  no longer says "generated".
+  also when the mouse is over its wire (for a VIP's agent, the name in the VIP), and the
+  card of an agent without files of its own (on a composition, or from a VIP) no longer
+  says "generated".
 - Without a working Python (the Microsoft Store's alias included), or with a top module
   that does not exist, the first message gives the reason instead of pointing at an
   empty Problems panel. For a wrong top module the reason is also said when a design had
@@ -157,9 +158,13 @@ of an enumeration named like a class; a test named like one of the regression's 
   configuration's own editor too, when that file is the active configuration; for
   another file it says so and offers "Choose Active Config". An action that editor
   cannot do says so.
-- "Choose Active Config" writes the right path when several folders are open, one inside
-  another included (it lists the configurations of the first folder). A pinned
-  configuration that was renamed or deleted is said once and no longer hides the others.
+- "Choose Active Config" lists the configurations of every open folder and writes the
+  right path, also with one folder inside another. For a configuration of another folder
+  it says that the design and the output folder are still those of the first one. A
+  pinned configuration that was renamed or deleted is said once and no longer hides the
+  others. "New testbench" next to such a configuration looks for an existing one in that
+  folder too, and no longer says that the new file is the active one when another is
+  pinned.
 
 ## 0.2.0 — tests in the diagram, and your own settings
 

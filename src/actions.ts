@@ -337,9 +337,9 @@ export class Actions {
         return false;
       }
     };
-    // the same file name anywhere in the workspace is the same bench: a second
+    // the same file name anywhere in the folder is the same bench: a second
     // `<module>.quickuvm.yaml` in another folder would shadow or be shadowed
-    const elsewhere = (await this.config.listConfigs()).find(
+    const elsewhere = (await this.config.listConfigsBeside(topUri)).find(
       (u) => path.basename(u.fsPath) === configFileOf(module) && u.toString() !== topUri.toString()
     );
     if (elsewhere || (await exists(topUri))) {
@@ -490,6 +490,7 @@ export class Actions {
       }
     }
     await this.config.activate(topUri);
+    await this.config.refresh(true); // a pinned one is the active one again
     this.log.appendLine(
       `[actions] newTestbench ${picked.id} ${module}: ${changes.map((c) => c.label).join(", ")}`
     );

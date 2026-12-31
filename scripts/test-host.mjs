@@ -7,9 +7,9 @@
 //   npm run test:host
 
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { start, until, wait } from "./host-stub.mjs";
 
 let passed = 0;
@@ -375,6 +375,47 @@ await test("Choose Active Config with a folder of the first one open too: the se
   assert.deepEqual(G.said, []);
 });
 
+await test("Choose Active Config lists every open folder, and one of the second folder can be active", async () => {
+  const second = mkdtempSync(join(tmpdir(), "quickuvm-second-"));
+  writeFileSync(join(second, "0.quickuvm.yaml"), bench());
+  const G = await open(
+    { "a.quickuvm.yaml": bench(), "tb2/b.quickuvm.yaml": bench() },
+    // the third folder lies inside the first: its file is listed once
+    { folders: (ws) => [ws, second, join(ws, "tb2")], answer: { pick: (items) => ((G.items = items), items.find((i) => i.label === "0.quickuvm.yaml")) } }
+  );
+  await ready(G);
+  assert.equal(basename(G.posts.filter((m) => m.type === "config/full").at(-1).configPath), "a.quickuvm.yaml", "nothing is taken from there by itself");
+  await G.commands["quickuvm.chooseConfig"]();
+  await wait(500);
+  assert.deepEqual(G.items.map((i) => i.label), ["a.quickuvm.yaml", "b.quickuvm.yaml", "0.quickuvm.yaml"]);
+  assert.deepEqual(G.items.map((i) => Boolean(i.detail)), [false, false, true], "only the other folder's says whose design it is");
+  assert.ok(G.items[2].detail.includes(basename(G.ws)), G.items[2].detail);
+  assert.equal(resolve(G.ws, G.settings.configFile), join(second, "0.quickuvm.yaml"));
+  assert.equal(basename(G.posts.filter((m) => m.type === "config/full").at(-1).configPath), "0.quickuvm.yaml");
+  assert.deepEqual(G.said, []);
+});
+
+await test("New testbench beside a configuration of the second folder: a bench of that name there is found, and a pinned one stays active", async () => {
+  const second = mkdtempSync(join(tmpdir(), "quickuvm-second-"));
+  writeFileSync(join(second, "0.quickuvm.yaml"), bench());
+  mkdirSync(join(second, "sub"));
+  writeFileSync(join(second, "sub", "soc_top.quickuvm.yaml"), bench());
+  const answer = { pick: (items) => items.find((i) => i.available !== false) ?? items[0], message: (_, buttons, o) => (o?.modal ? buttons[0] : undefined) };
+  const open2 = (configFile) => open({ "a.quickuvm.yaml": bench() }, { folders: (ws) => [ws, second], settings: { configFile }, answer });
+  const G = await open2(join(second, "0.quickuvm.yaml"));
+  await ready(G);
+  await G.commands["quickuvm.newTestbench"]({ inst: { path: SOC } });
+  await until(() => G.said.some((m) => /soc_top/.test(m) && !/Create soc_top/.test(m)));
+  assert.ok(!existsSync(join(second, "soc_top.quickuvm.yaml")), G.said.join("\n"));
+  assert.match(G.said.join("\n"), /sub.soc_top\.quickuvm\.yaml already exists/);
+  rmSync(join(second, "sub"), { recursive: true });
+  G.said.length = 0;
+  await G.commands["quickuvm.newTestbench"]({ inst: { path: SOC } });
+  await until(() => G.said.some((m) => /soc_top/.test(m) && !/Create soc_top/.test(m)));
+  assert.ok(existsSync(join(second, "soc_top.quickuvm.yaml")), G.said.join("\n"));
+  assert.match(G.said.join("\n"), /soc_top\.quickuvm\.yaml created.*Another configuration is pinned as active/);
+});
+
 await test("the pinned configuration is renamed: said once, and another one of the folder is used", async () => {
   const G = await open({ "a.quickuvm.yaml": bench(), "z.quickuvm.yaml": bench() }, { settings: { configFile: "z.quickuvm.yaml" } });
   await ready(G);
@@ -418,7 +459,7 @@ await test("a block renamed on one surface: the file has one seat for it, and th
   other.send({ v: 1, type: "layout/snapshot", viewId: env, nodes: { "sb:t": { x: 0, y: 0 } }, found: true });
   const level = { from: "tb:soc.quickuvm.yaml|agent:x", to: "tb:soc.quickuvm.yaml|agent:y" };
   G.panelSend({ v: 1, type: "layout/renamed", viewId: env, pairs: [["agent:x", "agent:y"]], level });
-  assert.deepEqual(full(own.posts).renamed, [env, level.from, level.to]);
+  assert.deepEqual(full(own.posts).renamed, [env, level.from, level.to, "tb:soc.quickuvm.yaml|"]);
   await wait(500);
   const file = readFileSync(G.at(".vscode/quickuvm-architect.yaml"), "utf8");
   assert.match(file, /sb:t:\s+x: 640/);

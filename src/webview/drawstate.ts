@@ -172,6 +172,36 @@ export function renameView(
   }
 }
 
+/** The testbench level of the configuration a level belongs to (`tb:<config>|env` ->
+ *  `tb:<config>|`). An agent is renamed inside the Env, and the wire of its interface
+ *  is drawn at the testbench level only. Undefined for any other view. */
+function testbenchLevel(key: string): string | undefined {
+  const root = key.startsWith("tb:") ? key.slice(0, key.lastIndexOf("|") + 1) : "";
+  return root && root !== key ? root : undefined;
+}
+
+/**
+ * The whole move of one rename, over all the views that keep something about the
+ * blocks: the one they were renamed in, a renamed agent's own level, and the
+ * testbench level, for the route of the agent's interface wire. Returns the views
+ * whose undo history names ids that are gone. The ONE function of the webview (its
+ * mirror) and of the host (the file).
+ */
+export function renameInViews(views: Record<string, SidecarView>, r: Rename): string[] {
+  renameInView(views[r.key], r.pairs);
+  const stale = [r.key];
+  if (r.level) {
+    renameView(views, r.level);
+    stale.push(r.level.from, r.level.to);
+  }
+  const root = testbenchLevel(r.key);
+  if (root !== undefined && r.pairs.some(([o]) => o.startsWith("agent:"))) {
+    renameInView(views[root], r.pairs);
+    stale.push(root); // also with no route kept now: a "Reset route" can be undone
+  }
+  return stale;
+}
+
 export interface Rename {
   /** the layout key of the view the blocks are in */
   key: string;
@@ -200,10 +230,12 @@ export function renameTakenBack(
   const left = [...olds].filter((id) => !news.has(id));
   const filled = (o: object | undefined): boolean => Object.keys(o ?? {}).length > 0;
   const level = Object.values((r.level && views[r.level.from]) ?? {});
+  const wires = views[testbenchLevel(r.key) ?? ""]?.edges;
   return (
     left.some((id) => drawn.has(id)) &&
     !came.some((id) => drawn.has(id)) &&
     !left.some((id) => before?.has(id) || filled(views[r.key]?.nodes?.[id])) &&
+    !left.some((id) => wires?.[id.replace(/^agent:/, "e:if:")]) &&
     !level.some((v) => (typeof v === "object" ? filled(v) : v))
   );
 }
@@ -244,6 +276,40 @@ export function settleRenames(o: {
       };
       o.move(o.done[i]);
     }
+  }
+}
+
+/**
+ * `settleRenames` for the level on screen AND for the others of the configuration where
+ * a rename was done. The YAML's undo is a fact about the file, whatever level shows it:
+ * taken back while the testbench level was on screen, a rename inside the Env stayed
+ * undone in the layout until the Env was opened, and the interface wire had lost its
+ * route meanwhile. `idsAt`: the ids a level draws from the live configuration (null =
+ * it cannot be drawn); `known`: what each had the last time, kept by the caller.
+ */
+export function settleLevels(
+  o: Omit<Parameters<typeof settleRenames>[0], "drawn" | "before"> & {
+    idsAt: (key: string) => ReadonlySet<string> | null;
+    known: Map<string, ReadonlySet<string>>;
+  }
+): void {
+  const root = o.key === undefined ? undefined : (testbenchLevel(o.key) ?? o.key);
+  const others = o.done.map((r) => r.key).filter((k) => testbenchLevel(k) === root);
+  for (const key of new Set([o.key, ...others])) {
+    const drawn = key === undefined ? null : o.idsAt(key);
+    if (key === undefined || !drawn) {
+      continue;
+    }
+    settleRenames({
+      key,
+      drawn,
+      before: o.known.get(key) ?? null,
+      views: o.views,
+      done: o.done,
+      arrived: key === o.key ? o.arrived : null,
+      move: o.move,
+    });
+    o.known.set(key, new Set(drawn));
   }
 }
 

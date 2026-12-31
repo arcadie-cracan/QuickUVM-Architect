@@ -137,10 +137,9 @@ import {
 import {
   drawMessage,
   readDraw,
-  renameInView,
-  settleRenames,
+  renameInViews,
+  settleLevels,
   type Rename,
-  renameView,
   sameDraw,
   undoableOnSymbol,
   writeDraw,
@@ -889,7 +888,7 @@ window.addEventListener("message", (e: MessageEvent) => {
         const key = filterPostKey;
         const mine = key !== null ? sidecar.views[key]?.filters : undefined;
         sidecar = m.sidecar;
-        m.renamed?.forEach((view) => posHistory.delete(view));
+        m.renamed?.forEach(dropHistory);
         if (key !== null) {
           const view = (sidecar.views[key] ??= {});
           if (mine) {
@@ -3060,6 +3059,17 @@ interface LayoutSnap {
 const posHistory = new Map<string, { undo: LayoutSnap[]; redo: LayoutSnap[] }>();
 const POS_HISTORY_MAX = 50;
 
+/** The blocks of a view have other ids now: its steps would write to dead ones. On the
+ *  testbench level a renamed agent is only its interface wire (`e:if:<agent>`): with no
+ *  step about such a wire the history stays. */
+function dropHistory(view: string): void {
+  const h = posHistory.get(view);
+  const wires = [...(h?.undo ?? []), ...(h?.redo ?? [])].flatMap((s) => Object.keys(s.routes ?? {}));
+  if (!/^tb:.*\|$/.test(view) || wires.some((id) => id.startsWith("e:if:"))) {
+    posHistory.delete(view);
+  }
+}
+
 /** the current positions of the view (all, D21), or null without a layout */
 function capturePositions(): PosMap | null {
   const nodes: PosMap = {};
@@ -3869,23 +3879,19 @@ function commitRename(
 /** the renames applied here: the YAML's undo gives the old ids back, and what a block
  *  had must go back with its name */
 const renames: Rename[] = [];
+/** the ids each level had when it was last asked (`settleLevels`) */
+const levelIds = new Map<string, ReadonlySet<string>>();
 
 /** what the sidecar keeps about renamed blocks moves to the new ids, in the mirror and
  *  in the file (docs/08 R14). The history of the view goes: its steps hold the OLD ids,
  *  and an undo wrote their seats and colours back under a dead name (review finding) */
 function moveRenamed(r: Rename): void {
   flushFilterPost(); // rules typed in a view that is about to have another key
-  renameInView(sidecar.views[r.key], r.pairs);
-  posHistory.delete(r.key);
+  renameInViews(sidecar.views, r).forEach(dropHistory);
   if (drawnTb.key === r.key) {
     // a renamed block is not a new one: its seat stays, also where it covers another
     const to = new Map(r.pairs);
     drawnTb.ids = new Set([...drawnTb.ids].map((id) => to.get(id) ?? id));
-  }
-  if (r.level) {
-    renameView(sidecar.views, r.level);
-    posHistory.delete(r.level.from);
-    posHistory.delete(r.level.to);
   }
   post({ v: 1, type: "layout/renamed", viewId: r.key, pairs: r.pairs.map(([o, n]) => [o, n]), ...(r.level ? { level: r.level } : {}) });
 }
@@ -3896,18 +3902,25 @@ function moveRenamed(r: Rename): void {
  * seeds are read, with the new scene; nothing happens while the host has not applied
  * (or has refused) the rename.
  */
-function applyPendingRename(scene: TbScene): void {
+function applyPendingRename(scene: TbScene, build: (focus: string) => TbScene | null): void {
   const key = layoutKey();
-  const drawn = new Set([...scene.nodes, ...scene.boundary].map((n) => n.id));
+  const ids = (s: TbScene | null): Set<string> | null =>
+    s && new Set([...s.nodes, ...s.boundary].map((n) => n.id));
   let pr = pendingRename;
   if (pr && (pr.key !== key || Date.now() - pr.at > 60_000)) {
     pr = pendingRename = undefined;
   }
   const arrived = pr && scene.nodes.some((n) => n.id === pr!.select) ? pr : undefined;
-  settleRenames({
+  settleLevels({
     key,
-    drawn,
-    before: drawnTb.key === key ? drawnTb.ids : null,
+    idsAt: (k) => {
+      try {
+        return ids(k === key ? scene : build(k.slice(k.lastIndexOf("|") + 1)));
+      } catch {
+        return null; // a half-typed file: that level says nothing now
+      }
+    },
+    known: levelIds,
     views: sidecar.views,
     done: renames,
     arrived: arrived ? { key: arrived.key, pairs: arrived.pairs, ...(arrived.level ? { level: arrived.level } : {}) } : null,
@@ -8764,7 +8777,7 @@ async function renderTb(refit: boolean): Promise<void> {
   } else {
     hideBanner();
   }
-  applyPendingRename(scene); // docs/08 R14: the carried seeds must exist before they are read
+  applyPendingRename(scene, build); // docs/08 R14: the carried seeds must exist before they are read
   // the user-owned positions (per level) become seeds for interactive
   // ELK (docs/04, the same D21 mechanics as the RTL schematic view)
   const key = layoutKey();

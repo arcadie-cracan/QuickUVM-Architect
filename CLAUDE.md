@@ -3040,7 +3040,11 @@ designs — do not reintroduce the name collision.
   `test:drawstate`; the message `layout/renamed`): copied, the seat stayed
   under the old id and the next `sbd` was drawn exactly on the renamed one,
   for ever (a `tb:` view is never invalidated). A new key that is kept per
-  block goes into `renameInView`. A move has three consequences a copy hid:
+  block goes into `renameInView`. An agent is renamed inside the Env and its interface
+  wire is drawn at the testbench level only: `renameInViews` moves that too, and
+  `settleLevels` asks EVERY level of the configuration whether the YAML took a rename
+  back, not the one on screen (undone from the testbench level, the wire lost its
+  route). A move has three consequences a copy hid:
   the undo steps of the view name dead ids, on EVERY surface
   (`layout/full.renamed`); the YAML's own undo gives the old id back and must
   take the seat along (`settleRenames`, which decides what ONE render moves: a

@@ -79,9 +79,9 @@ export class LayoutStore implements vscode.Disposable {
     level: { from: string; to: string } | undefined,
     origin?: unknown
   ): void {
-    renameNodes(this.data, viewId, pairs, level);
+    const renamed = renameNodes(this.data, viewId, pairs, level);
     this.scheduleSave();
-    this.annotEmitter.fire({ origin, renamed: [viewId, ...(level ? [level.from, level.to] : [])] });
+    this.annotEmitter.fire({ origin, renamed });
   }
 
   foldToggled(viewId: string, foldId: string, collapsed: boolean): void {

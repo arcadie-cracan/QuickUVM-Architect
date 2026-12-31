@@ -1774,8 +1774,8 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
 
     vscode.commands.registerCommand("quickuvm.chooseConfig", async () => {
-      const uris = await config.listConfigs();
-      if (uris.length === 0) {
+      const found = await config.listAllConfigs();
+      if (found.length === 0) {
         void vscode.window.showInformationMessage(
           vscode.l10n.t(
             'QuickUVM Architect: no configuration exists yet — use "Set as DUT".'
@@ -1784,11 +1784,20 @@ export function activate(context: vscode.ExtensionContext): void {
         return;
       }
       const active = config.configUri?.fsPath;
-      const items = uris.map((u) => ({
+      const first = vscode.workspace.workspaceFolders?.[0]?.name ?? "";
+      const items = found.map(({ uri: u, inFirst }) => ({
         label: path.basename(u.fsPath),
         description:
           vscode.workspace.asRelativePath(u) +
           (u.fsPath === active ? ` — ${vscode.l10n.t("active")}` : ""),
+        ...(inFirst
+          ? {}
+          : {
+              detail: vscode.l10n.t(
+                "In another folder: the design and the output folder are still those of {0}, the first one",
+                first
+              ),
+            }),
         uri: u,
       }));
       const pick = await vscode.window.showQuickPick(items, {
