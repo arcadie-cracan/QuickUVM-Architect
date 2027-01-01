@@ -227,6 +227,12 @@ await test("quick-uvm 1.14.0 carries the blocks' probes: nothing is asked, refus
     assert.doesNotMatch(G.lists[0].items[0].detail ?? "", /probes/);
     assert.deepEqual(parseQuvm(G.open[S].getText()).subenvs.map((s) => s.name), ["u_add", "u_inv"]);
     const C = "/ws/chan.quickuvm.yaml";
+    // an instance's parameters can change a width, and the probe's is a number: said
+    const p = await host({ [S]: SOC, [C]: "dut: { name: chan, clock: clk, reset: rst_n }\n" + PROBES }, S);
+    await p.actions.createSubenv("demo_top.u_soc", ["g_ch[0].u_ch", "u_inv"]);
+    const chan = G.lists[0].items.find((i) => /has probes|its probes/.test(i.detail ?? ""));
+    assert.match(chan?.detail ?? "(no note)", /params: \{.*\}.* • its probes keep the widths of its configuration: pr/);
+    assert.equal(chan.picked, true);
     const c = await host({ [C]: "dut: { name: chan, clock: clk, reset: rst_n }\n" + PROBES }, C);
     G.answer = true;
     await c.actions.composeIntoParent("demo_top.u_soc.g_ch[0].u_ch");

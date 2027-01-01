@@ -8,8 +8,11 @@
 - Probes in a block that another bench composes: with the quick-uvm release after 1.13.0
   the composition carries them, each block observed inside its own DUT, and "Create
   probe", "Create subenv", "Compose into parent bench" and the composition template no
-  longer ask, refuse or leave the block out. With 1.10.0 to 1.13.0, which refuse such a
-  composition, nothing changes.
+  longer ask, refuse or leave the block out. "Create subenv" says where a probe keeps a
+  width that the instance's parameters may change. With 1.10.0 to 1.13.0, which refuse
+  such a composition, nothing changes.
+- On a composition, the generated files of a block no longer show a link to a component
+  the diagram does not draw.
 - The tutorials start from the installed extension. Every step of "Candy Lovers" was done
   in a VS Code window, and the texts were corrected where they differed.
 
