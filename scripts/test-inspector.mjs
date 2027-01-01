@@ -15,7 +15,7 @@ import esbuild from "esbuild";
 const outDir = mkdtempSync(join(tmpdir(), "quickuvm-inspector-"));
 const outFile = join(outDir, "inspector.mjs");
 await esbuild.build({
-  entryPoints: ["src/inspector.ts"],
+  stdin: { contents: 'export * from "./src/inspector"; export { knobView } from "./src/knobs"; export { vipKey } from "./src/teststart";', resolveDir: process.cwd(), loader: "ts" },
   outfile: outFile,
   bundle: true,
   format: "esm",
@@ -25,6 +25,7 @@ await esbuild.build({
 const {
   agentRows, blockChoices, portSummary, scoreboardRows, sequenceSummary, portRows, isBenchScope, rtlActionTarget,
   fieldGroups, summarizeValue, AGENT_SPEC, SCOREBOARD_SPEC, PORT_SPEC,
+  knobChangedBy, knobHome, knobSummary, knobValueHeld, testValues, knobView, vipKey,
 } = await import(pathToFileURL(outFile));
 
 const focusFile = join(outDir, "panelfocus.mjs");
@@ -531,6 +532,53 @@ test("review: a width next to a built-in type has no reset glyph", () => {
   const width = (p) => fieldGroups(portRows(p, "in"), p, PORT_SPEC).declared.find((f) => f.id === "width");
   assert.equal(width({ name: "x", type: "int", width: 1 }).resettable, false);
   assert.equal(width({ name: "x", width: 8 }).resettable, true);
+});
+
+test("configuration fields: one line each, who changes them, which value is held", () => {
+  const config = {
+    agents: [{ name: "jb", knobs: [{ name: "idle", width: 8, default: "0x10" }, { name: "on", width: 1, default: 1 }, { name: "pace", enum: { slow: 0, fast: 1, max: 9 }, default: "slow" }, { name: "odd", width: 99, default: 0 }] }],
+    knobs: { test: [{ name: "rounds", type: "int", default: -2 }] },
+    tests: [{ name: "t1", knobs: { "jb.idle": 3, "jb.pace": "fast" } }, { name: "t2", knobs: { "jb.idle": "0xFF" } }, { name: "t3" }],
+    regress: { tests: [{ name: "t1", runs: [{ name: "r9", plusargs: { "knob.jb.idle": 9 } }] }] },
+  };
+  const of = (address) => knobView(config).fields.get(address);
+  assert.deepEqual(["jb.idle", "jb.on", "jb.pace", "jb.odd", "test.rounds"].map((a) => knobSummary(of(a))), [
+    "8 bits · default 16", "1 bit · default 1", "slow, fast or max · default slow", "not valid: quick-uvm refuses it", "int · default -2",
+  ]);
+  assert.match(knobChangedBy(config, of("jb.idle")), /^t1 = 3, t2 = 255/);
+  assert.equal(knobChangedBy(config, of("jb.on")), "");
+  assert.deepEqual(["slow", "fast", "max"].map((v) => knobValueHeld(config, of("jb.pace"), v)), ["it is the default", "t1 gives it", null]);
+  assert.match(knobValueHeld(config, { ...of("jb.pace"), form: { kind: "enum", labels: ["max"], values: {} } }, "max"), /at least one/);
+  // the editor of the fields draws them, not the read-only row of a key without one
+  const rows = fieldGroups(agentRows(config.agents[0]), config.agents[0], AGENT_SPEC);
+  assert.ok(!JSON.stringify(rows).includes("knobs"), JSON.stringify(rows));
+});
+
+test("configuration fields of a test: what it gives, what it may give, what was not read", () => {
+  const config = {
+    agents: [{ name: "v", from_vip: "v.qvip" }, { name: "w", from_vip: "w.qvip" }],
+    subenvs: [{ name: "left", config: "left.yaml" }, { name: "deep", config: "deep.yaml" }],
+    knobs: { env: [{ name: "strict", width: 1, default: 1 }] },
+    tests: [{ name: "t1", knobs: { "left.a.idle": 3, "w.len": 5, "env.nope": 1 } }, { name: "t2", knobs: 5 }],
+  };
+  const blocks = {
+    left: { dut: { name: "l" }, agents: [{ name: "a", knobs: [{ name: "idle", width: 8, default: 0 }] }], knobs: { env: [{ name: "mode", width: 1, default: 0 }] } },
+    [vipKey("v")]: { agents: [{ name: "v", knobs: [{ name: "gap", width: 4, default: 1 }] }] },
+  };
+  const t1 = testValues(config, "t1", blocks);
+  assert.deepEqual(t1.given.map((g) => [g.address, g.home ?? null, g.unread ?? null, Boolean(g.field)]), [
+    ["left.a.idle", "declared in block left (left.yaml)", null, true],
+    ["w.len", null, "w", false],
+    ["env.nope", null, null, false],
+  ]);
+  assert.deepEqual(t1.free.map((f) => [f.field.address, f.home]), [
+    ["env.strict", null], ["v.gap", "declared in the VIP of agent v (v.qvip)"], ["left.mode", "declared in block left (left.yaml)"],
+  ]);
+  assert.deepEqual(t1.unread, ["w", "deep"]);
+  assert.deepEqual(testValues(config, "t2", blocks).given, []);
+  assert.deepEqual(testValues(null, "t1"), { given: [], free: [], unread: [] });
+  // nothing was read (a file's own editor): everything of theirs is unknown
+  assert.deepEqual(testValues(config, "t1").given.map((g) => g.unread ?? null), ["left", "w", null]);
 });
 
 console.log(`\ntest-inspector: ${passed} tests passed.`);

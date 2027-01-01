@@ -3939,12 +3939,24 @@ function moveContainer(doc: Document, from: string, to: string | null): void {
   }
 }
 
+/** something the user wrote where a list belongs: a field added there would replace it */
+const notList = (node: unknown): boolean =>
+  isMap(node) ? node.items.length > 0 : isScalar(node) && node.value !== null && node.value !== "";
+
 /** the list of a container's fields, and how to write one there; refused where another
- *  key shares it, and for an agent whose fields are its VIP's */
+ *  key shares it or where something else stands, and for an agent whose fields are its
+ *  VIP's */
 function knobList(doc: Document, container: string): { list: YAMLSeq | undefined; create: () => YAMLSeq; prune: () => void } {
   if (container === "env" || container === "test") {
     const path = ["knobs", container];
     const list = ownList(doc, path);
+    const top = resolvedItem(doc, doc.get("knobs", true));
+    if (isSeq(top) ? top.items.length > 0 : !isMap(top) && notList(top)) {
+      throw new Error(knobWhy({ why: "top", at: [] }));
+    }
+    if (isMap(top) && notList(resolvedItem(doc, top.get(container, true)))) {
+      throw new Error(knobWhy({ why: "list", container, at: [] }));
+    }
     return {
       list,
       create: () => {
@@ -3981,6 +3993,9 @@ function knobList(doc: Document, container: string): { list: YAMLSeq | undefined
   const target = resolvedItem(doc, node);
   if (agents.shared || nodeShared(doc, entry) || (isSeq(target) && nodeShared(doc, node))) {
     throw new Error(listShared(["agents", container, "knobs"]));
+  }
+  if (notList(target)) {
+    throw new Error(knobWhy({ why: "list", container, at: [] }));
   }
   return {
     list: isSeq(target) ? target : undefined,

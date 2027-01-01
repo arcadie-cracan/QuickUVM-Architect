@@ -2,8 +2,18 @@
 
 ## Unreleased
 
-- Declared configuration fields (`knobs:`, in the quick-uvm release after 1.13.0) are
-  checked as you type: a field, a name or a value that quick-uvm refuses is an error in
+- Declared configuration fields (`knobs:`, in the quick-uvm release after 1.13.0) have an
+  editor: a list "Configuration" in Properties on an agent, on the Env and, for the
+  fields of the tests, under Tests. A field is a number, or a choice among names, with a
+  default and a description. Under it stands which tests give it another value.
+- On a test, "Configuration" gives a field another value for that test. The list offers
+  the fields of composed blocks and of VIPs too, and says where each is declared.
+- Renaming a configuration field moves the values that the tests give it, and the
+  message says in which of your hand-written sections the old word is found. Removing one
+  names first the values that go with it.
+- Renaming a composed block in a configuration that another bench composes warns that
+  the addresses in that bench are not updated, as renaming an agent does.
+- Configuration fields are checked as you type: a field, a name or a value that quick-uvm refuses is an error in
   Problems and on the agent, the Env or the test. Renaming or removing an agent or a
   block carries or drops the values that tests and the regression's runs give to its
   fields. With an older quick-uvm the file gets one error that says which release it needs.

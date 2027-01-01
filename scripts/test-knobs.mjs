@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import esbuild from "esbuild";
@@ -23,6 +24,7 @@ await esbuild.build({
       export { readableConfig, setGeneratorVersion, declaresKnobs } from "./src/quickuvm";
       export { checkConfig } from "./src/configcheck";
       export { decosFromFindings } from "./src/status";
+      export { sectionsWithWord } from "./src/handwritten";
       export { parseDocument } from "yaml";`,
     resolveDir: process.cwd(),
     loader: "ts",
@@ -494,6 +496,59 @@ test("a file with a fault elsewhere stays editable, and the repair is not refuse
   const far = jb("{ name: m, enum: { a: 9999999999, b: 0 }, default: b }");
   assert.match(ops.renameKnobValue(far, "jb", "m", "a", "c"), /c: 9999999999/);
   throws(() => ops.renameKnob(t, "jb", "x", "copy"), /two configuration fields|already/);
+});
+
+test("what a list stands in place of is not written over", () => {
+  const field = { name: "x", width: 1, default: 0 };
+  for (const [container, text] of [
+    ["jb", bench({ knobs: "{ idle: 3 }" })], ["jb", bench({ knobs: "soon" })],
+    ["env", bench({ top: "{ env: { strict: 1 } }" })], ["test", bench({ top: "{ test: soon }" })], ["env", bench({ top: "[ 7 ]" })], ["env", bench({ top: "later" })],
+  ]) {
+    throws(() => ops.addKnob(text, container, field), /a dash before it|two lists/);
+  }
+  // nothing was written there
+  for (const [container, text] of [["jb", bench({ knobs: "{}" })], ["jb", bench({ knobs: "~" })], ["env", bench({ top: "{ env: }" })], ["test", bench({ top: "[]" })]]) {
+    const now = read(ops.addKnob(text, container, field));
+    assert.deepEqual(container === "jb" ? now.agents[0].knobs : now.knobs[container], [field]);
+  }
+});
+
+test("what an input box asks the rule about: the configuration with the field in it", () => {
+  const c = read(bench({ knobs: `[ ${IDLE} ]`, top: "{ env: soon }" }));
+  const more = (list) => [...list, { name: "x" }];
+  assert.deepEqual(k.withFields(c, "jb", more).agents[0].knobs.map((f) => f.name), ["idle", "x"]);
+  assert.deepEqual(k.withFields(c, "env", more).knobs, { env: [{ name: "x" }] });
+  assert.deepEqual(k.withFields({}, "test", more), { knobs: { test: [{ name: "x" }] } });
+  assert.equal(c.agents[0].knobs.length, 1, "not the one that was given");
+});
+
+test("the values of an enumeration, as they are typed", () => {
+  const all = (typed, have) => k.parseKnobValues(typed, have);
+  assert.deepEqual(all("fast, slow"), { fast: 0, slow: 1 });
+  assert.deepEqual(all(" a=4,b , c = 0x10, d, "), { a: 4, b: 5, c: "0x10", d: 17 });
+  assert.deepEqual(all("c", { a: 7, b: 2 }), { c: 8 });
+  assert.equal(all("a, b, a"), "a");
+  assert.equal(all("b", { a: 0, b: 1 }), "b");
+  for (const bad of ["a b", "a,,b", "=1", "a="]) {
+    assert.equal(all(bad), null, bad);
+  }
+});
+
+test("where a word stands in the code the user wrote", () => {
+  const part = (name, body, mark = "//") => `${mark} pragma quickuvm custom ${name} begin\n${body}${mark} pragma quickuvm custom ${name} end\n`;
+  const made = "  repeat (cfg.idle) tick();\n";
+  const files = [
+    { file: "a.svh", text: `int idle;\n${part("one", "  x = cfg.idle;\n")}${part("two", "  idle_x = $idle + myidle;\n")}` },
+    { file: "b.svh", text: (part("made", made) + part("edited", `${made}  // mine\n`)).replace(/\n/g, "\r\n") },
+    { file: "run.f", text: part("more", "+define+idle\n", "#") },
+  ];
+  const print = (body) => createHash("sha256").update(body).digest("hex").slice(0, 16);
+  const record = JSON.stringify({ files: { "b.svh": { made: print(made), edited: print(made) } } });
+  const at = (rec) => k.sectionsWithWord(files, "idle", rec).map((s) => `${s.file} ${s.section}`);
+  assert.deepEqual(at(record), ["a.svh one", "b.svh edited", "run.f more"]);
+  for (const none of [null, "", "5", "{}", '{"files": 5}']) {
+    assert.deepEqual(at(none), ["a.svh one", "b.svh made", "b.svh edited", "run.f more"], String(none));
+  }
 });
 
 test("anchors: what another key shares is not changed under it", () => {

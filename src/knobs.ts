@@ -226,6 +226,47 @@ export function knobView(config: QuvmConfig | null | undefined, blocks?: Blocks 
 const unknownAt = (view: KnobView, address: string): boolean =>
   view.unread.some((p) => address.startsWith(`${p}.`));
 
+/** the configuration with the fields of one of its own containers edited: what an input
+ *  box or the panel asks the rule about before anything is written */
+export function withFields(
+  config: QuvmConfig,
+  container: string,
+  edit: (list: readonly QuvmKnob[]) => QuvmKnob[]
+): QuvmConfig {
+  const list = (v: unknown): QuvmKnob[] => edit(Array.isArray(v) ? (v as QuvmKnob[]) : []);
+  if (container === "env" || container === "test") {
+    const own = isObj(config.knobs) ? config.knobs : {};
+    return { ...config, knobs: { ...own, [container]: list(own[container]) } };
+  }
+  const agents = Array.isArray(config.agents) ? config.agents : [];
+  return { ...config, agents: agents.map((a) => (a?.name === container ? { ...a, knobs: list(a.knobs) } : a)) };
+}
+
+/** What is typed for the values of an enumeration: `slow, fast`, each with its number or
+ *  without (then the next one, as in SystemVerilog). `have`: the values that are there.
+ *  null: no such list; a text: this name twice. What is wrong with a name or a number is
+ *  `knobProblems`' to say. */
+export function parseKnobValues(
+  typed: string,
+  have: Readonly<Record<string, number>> = {}
+): Record<string, number | string> | string | null {
+  const out: Record<string, number | string> = {};
+  let next = Math.max(-1, ...Object.values(have).map(Number).filter(Number.isInteger)) + 1;
+  for (const part of typed.trim().replace(/,\s*$/, "").split(",")) {
+    const m = /^\s*([^\s=]+)\s*(?:=\s*(\S+)\s*)?$/.exec(part);
+    if (!m) {
+      return null;
+    }
+    const [, name, number] = m;
+    if (Object.hasOwn(have, name) || Object.hasOwn(out, name)) {
+      return name;
+    }
+    out[name] = number === undefined ? next : /^\d+$/.test(number) ? Number(number) : number;
+    next = Number(out[name]) + 1;
+  }
+  return out;
+}
+
 // ------------------------------------------------- where an address is used
 
 /** what stands before an address in the key of a run's plusargs */
@@ -862,7 +903,7 @@ export function newKnobProblem(
 export interface Texts {
   t(message: string, ...args: (string | number | boolean)[]): string;
 }
-const ENGLISH: Texts = {
+export const ENGLISH: Texts = {
   t: (message, ...args) => message.replace(/\{(\d+)\}/g, (_, i: string) => String(args[Number(i)])),
 };
 
@@ -887,14 +928,18 @@ const fileOwner = (by: string, l10n: Texts): string =>
           ? l10n.t("the sequence item of an agent")
           : l10n.t("a class of an agent");
 
+/** `knobRange`'s words (the number of a port's value has none) */
+export function rangeIn(said: string, l10n: Texts): string {
+  const [, low, high] = /^(.*) (?:to|or) ([^ ]+)$/.exec(said) ?? [];
+  return low === undefined ? said : / to /.test(said) ? l10n.t("{0} to {1}", low, high) : l10n.t("{0} or {1}", low, high);
+}
+
 /** the problem in words: for a refusal, for the finding, and for the reason next to a
  *  control of the panel */
 export function knobWhy(p: KnobProblem, l10n: Texts = ENGLISH): string {
   const name = p.name ?? "";
   const by = p.by ?? "";
-  // (`knobRange`'s words; the number of a port's value has none)
-  const [, low, high] = /^(.*) (?:to|or) ([^ ]+)$/.exec(p.range ?? "") ?? [];
-  const range = low === undefined ? (p.range ?? "") : / to /.test(p.range ?? "") ? l10n.t("{0} to {1}", low, high) : l10n.t("{0} or {1}", low, high);
+  const range = rangeIn(p.range ?? "", l10n);
   const container = p.container ?? "";
   const who =
     p.test !== undefined

@@ -29,6 +29,19 @@
 //   offers them in "+ add property…", docs/09).
 //   Android's Declared / Common / All attributes, Qt's bold-and-reset.
 
+import {
+  ENGLISH,
+  knobRange,
+  knobUses,
+  knobValue,
+  knobView,
+  rangeIn,
+  type Blocks,
+  type KnobContainer,
+  type KnobField,
+  type KnobForm,
+  type Texts,
+} from "./knobs";
 import type { ModuleDef } from "./model";
 import { agentBlock, isComposition, widthDisputed } from "./quickuvm";
 import { agentBlockProblem, agentBlockWhy, blockRead, vipOnResetlessBlock } from "./refusals";
@@ -295,8 +308,8 @@ export const AGENT_SPEC: FieldSpec = {
     mode: "back to initiator, the responder-only keys go too (respond, request_valid, request_ready, reorder_by, reorder_policy, proactive, idle)",
     respond: "back to on_request, reorder_by and reorder_policy go too",
   },
-  // `sequences` has its own section in the panel (decision D28)
-  elsewhere: ["name", "ports", "sequences"],
+  // `sequences` (decision D28) and `knobs` have their own lists in the panel
+  elsewhere: ["name", "ports", "sequences", "knobs"],
 };
 
 export const SCOREBOARD_SPEC: FieldSpec = {
@@ -623,6 +636,93 @@ export function sequenceSummary(s: QuvmSequence): string {
   return [kind, kind === "incrementing" && s.field, `${n} ${what}${n === 1 ? "" : "s"}`]
     .filter(Boolean)
     .join(" · ");
+}
+
+// ------------------------------------------------- `knobs:`, the configuration fields
+
+/** what a field is, in a word: `8 bits`, `int`, `fast or slow` */
+export function knobType(form: KnobForm, l10n: Texts = ENGLISH): string {
+  return form.kind === "int"
+    ? "int"
+    : form.kind === "enum"
+      ? rangeIn(knobRange(form), l10n)
+      : form.width === 1
+        ? l10n.t("1 bit")
+        : l10n.t("{0} bits", form.width);
+}
+
+/** a value as the row shows it: the number, whatever form it was written in; what
+ *  quick-uvm refuses, as it is */
+export const knobShown = (form: KnobForm | null, v: unknown): string =>
+  (form && knobValue(form, v)) ?? (v === undefined || v === null ? "" : typeof v === "object" ? JSON.stringify(v) : String(v));
+
+/** a declared field on one line, for its folded row and for the pick lists of the host */
+export function knobSummary(f: KnobField, l10n: Texts = ENGLISH): string {
+  return f.form
+    ? l10n.t("{0} · default {1}", knobType(f.form, l10n), knobShown(f.form, f.knob.default))
+    : l10n.t("not valid: quick-uvm refuses it");
+}
+
+/** who gives a field another value than its default: `slow_test = 3, run pace9 = 9` */
+export function knobChangedBy(config: QuvmConfig | null | undefined, field: KnobField): string {
+  return knobUses(config)
+    .filter((u) => u.address === field.address)
+    .map((u) => `${u.run !== undefined ? `run ${u.run}` : u.test} = ${knobShown(field.form, u.value)}`)
+    .join(", ");
+}
+
+/** where the fields of a container are declared, when it is not this file */
+export function knobHome(c: Pick<KnobContainer, "name" | "kind" | "from" | "file">, l10n: Texts = ENGLISH): string | null {
+  const block = c.kind === "env" ? c.name : c.name.split(".").slice(0, -1).join(".");
+  const file = c.file ? ` (${c.file})` : "";
+  return c.from === "block"
+    ? l10n.t("declared in block {0}", block) + file
+    : c.from === "vip"
+      ? l10n.t("declared in the VIP of agent {0}", c.name) + file
+      : null;
+}
+
+export interface TestValue {
+  address: string;
+  value: unknown;
+  /** absent: no such field, or one that was not read */
+  field?: KnobField;
+  /** where it is declared, when not in this file */
+  home?: string | null;
+  /** it may be a field of this, which was not read */
+  unread?: string;
+}
+
+/** The configuration fields of one test: the values it gives, and the ones it does not
+ *  give, which "+" offers. `unread`: what was not read, and may have more. */
+export function testValues(
+  config: QuvmConfig | null | undefined,
+  test: string,
+  blocks?: Blocks | null,
+  l10n: Texts = ENGLISH
+): { given: TestValue[]; free: { field: KnobField; home: string | null }[]; unread: string[] } {
+  const view = knobView(config, blocks);
+  const all = view.containers.flatMap((c) => c.fields.map((field) => ({ field, home: knobHome(c, l10n) })));
+  const given = knobUses(config)
+    .filter((u) => u.test === test)
+    .map(({ address, value }): TestValue => {
+      const at = all.find((f) => f.field.address === address);
+      return { address, value, ...(at ?? { unread: view.unread.find((p) => address.startsWith(`${p}.`)) }) };
+    });
+  return { given, free: all.filter((f) => !given.some((g) => g.address === f.field.address)), unread: view.unread };
+}
+
+/** why a value of an enumeration cannot be taken away */
+export function knobValueHeld(config: QuvmConfig | null | undefined, field: KnobField, label: string): string | null {
+  if (field.form?.kind === "enum" && field.form.labels.length < 2) {
+    return "an enumeration has at least one value";
+  }
+  const users = knobUses(config).filter((u) => u.address === field.address && u.value === label);
+  return field.knob.default === label
+    ? "it is the default"
+    : users.length
+      ? `${users.map((u) => (u.run !== undefined ? `run ${u.run}` : u.test)).join(", ")} ${users.length === 1 ? "gives" : "give"} it`
+      : null;
 }
 
 /** the rare settings of `register_model:`; the panel has a row of its own for the rest */

@@ -583,6 +583,12 @@ export class QuvmConfigEditor implements vscode.CustomTextEditorProvider {
           target
         );
         break;
+      case "editKnob":
+        void this.actions.editKnob(args as Parameters<typeof this.actions.editKnob>[0], target);
+        break;
+      case "editTestKnob":
+        void this.actions.editTestKnob(args as Parameters<typeof this.actions.editTestKnob>[0], target);
+        break;
       case "addTest":
         void this.actions.addTest(target);
         break;

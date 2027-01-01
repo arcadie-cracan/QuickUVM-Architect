@@ -3144,7 +3144,18 @@ designs — do not reintroduce the name collision.
   user's to say. (6) `assertKnob` besides the "introduced" guard: a problem's key does not
   hold the value, so one bad value replaced by another was no new problem. (7) The
   version is `declaresKnobs` (1.14): without it nothing is added, what is there can still be
-  changed and taken away, and `knobs-version` is the only finding.
+  changed and taken away, and `knobs-version` is the only finding. **The editor**
+  (`tbKnobs` / `tbTestKnobs`, `editKnob` / `editTestKnob`): (8) a value travels and is
+  written as the text that was typed, never as a number. (9) An input box judges the whole
+  configuration with the edit in it (`withFields`, `knobRefused`), so the box and the
+  mutation cannot disagree; a check of the one field alone misses the values of the tests
+  and the names of the generated classes. (10) The blocks are known for the ACTIVE
+  configuration only (`blocksOf`): a file's own editor passes none, and everything of
+  theirs is unknown there. (11) After a rename the message says where the old WORD is in
+  the code the user wrote (`src/handwritten.ts`), not that it is the field; with nothing
+  generated it says nothing. (12) An edit is made by name: two fields of one name, and an
+  agent called `env` or `test`, have no rows until one is renamed. A `knobs:` that holds
+  something else than a list is refused, not written over.
 
 ## Current phase
 

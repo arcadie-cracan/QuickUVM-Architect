@@ -511,6 +511,11 @@ values under `configuration` (`declared_in`: `here`, `block` or `vip`).
 The file is YAML 1.1 here as everywhere: `on` without quotes is a boolean and not the
 name of a value, and `010` is 8.
 
+**In Architect**: the list "Configuration" in Properties edits what this file declares,
+and on a test the values it gives (docs/05). A field of a block or of a VIP is changed in
+the file that declares it. The plusargs of a run, and a value that code or the command
+line gives, have no row: the panel shows what is configured, not what a run used.
+
 ### 1.10 `virtual_sequences[]` (`VseqConfig`)
 
 `{name (req), mode: sequential|parallel = sequential, body: [{agent (req), sequence (req)}]}`.

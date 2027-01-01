@@ -33,7 +33,7 @@ import { CLOCK_RE, isSvName, resetIsActiveLow } from "./heuristics";
 import { benchNets, busAgentCandidates, enumProblem, enumWhy, vipOnResetlessBlock } from "./refusals";
 import { newNameProblem, sequenceMemberBlocker } from "./membernames";
 import { sequencesOf } from "./sequences";
-import { MULTI_FIELDS } from "./inspector";
+import { knobShown, knobSummary, MULTI_FIELDS, testValues } from "./inspector";
 import { Instance, ModuleDef, Port, ProjectModel } from "./model";
 import type { FileChange } from "./preview";
 import { confirmGesture, PreviewProvider } from "./previewdiff";
@@ -48,9 +48,24 @@ import {
   scoreboardNodeIds,
   type QuvmAgent,
   type QuvmConfig,
+  type QuvmKnob,
 } from "./quickuvm";
 import type { QuvmPort } from "./quickuvm";
-import { knobCascade, knobUses } from "./knobs";
+import {
+  knobCascade,
+  knobForm,
+  knobProblems,
+  knobsNeedWhy,
+  knobUses,
+  knobValue,
+  knobView,
+  knobWhy,
+  newKnobProblem,
+  parseKnobValues,
+  withFields,
+  type KnobField,
+  type KnobForm,
+} from "./knobs";
 import type { AssignField } from "./signals";
 import {
   configFileOf,
@@ -95,6 +110,8 @@ function parseEnumPairs(raw: string): Record<string, number> | null {
   return map;
 }
 
+const isAddress = (v: string): boolean => /^[A-Za-z_]\w*(\.[A-Za-z_]\w*)+$/.test(v);
+
 /** the enumeration a port declares (a hand-written file may hold anything) */
 function enumOf(port: QuvmPort | undefined): Record<string, unknown> {
   const e = (port as { enum?: unknown } | undefined)?.enum;
@@ -109,7 +126,10 @@ export class Actions {
     private readonly preview: PreviewProvider,
     /** what quick-uvm resolves a configuration TEXT to (the live document, saved
      *  or not) — `ResolveService.resolveText`; absent = never known */
-    private readonly resolveLive?: (text: string, uri: vscode.Uri) => Promise<LiveResolve>
+    private readonly resolveLive?: (text: string, uri: vscode.Uri) => Promise<LiveResolve>,
+    /** where the user's code in the active bench's generated files has a word; null =
+     *  not known (`GenStateService.writtenWhere`) */
+    private readonly writtenWhere?: (word: string) => Promise<{ file: string; section: string }[] | null>
   ) {}
 
   private resolve(
@@ -2129,6 +2149,10 @@ export class Actions {
           detail = vscode.l10n.t("This also removes: {0}.", cascade.join(", "));
         }
         const composedChild = await this.isComposedChild(cfg.configUri);
+        if (composedChild && (cfg.current.agents ?? []).some((a) => a?.name === name && a.knobs?.length)) {
+          const there = vscode.l10n.t("Another bench composes this configuration. The values its tests give to the configuration fields of the agent are in its own file and stay there, and quick-uvm will refuse them.");
+          detail = [detail, there].filter(Boolean).join("\n");
+        }
         mutate = (t) => ops.removeAgent(t, name, { composedChild });
         break;
       }
@@ -2986,6 +3010,415 @@ export class Actions {
         vscode.l10n.t("QuickUVM Architect: {0}", (e as Error).message)
       );
     }
+  }
+
+  // ------------------------------- `knobs:`, the declared configuration fields
+
+  /** the configurations of the composed blocks and of the VIPs: read for the ACTIVE file */
+  private blocksOf(cfg: TbEditTarget): Record<string, QuvmConfig> | undefined {
+    return cfg.configUri?.toString() === this.config.configUri?.toString() ? this.config.childConfigs : undefined;
+  }
+
+  /** What quick-uvm refuses of a configuration that an input box would write: about
+   *  this field and the values given to it, or anything else that the edit adds. */
+  private knobRefused(cfg: TbEditTarget, after: QuvmConfig, container: string, field: string): string | undefined {
+    const blocks = this.blocksOf(cfg);
+    const bad =
+      knobProblems(after, blocks).find(
+        (p) => (p.container === container && p.field === field) || p.address === `${container}.${field}`
+      ) ?? newKnobProblem(cfg.current, after, blocks);
+    return bad ? knobWhy(bad, vscode.l10n) : Actions.nameTaken(cfg.current, () => after);
+  }
+
+  /** The type of a field with what it needs, asked one after the other: the width or the
+   *  values, then a default, unless `had` has one that fits. `judge`: the refusal of a
+   *  field so filled in. */
+  private async askKnobForm(
+    kind: string,
+    address: string,
+    had: unknown,
+    judge: (k: QuvmKnob) => string | undefined
+  ): Promise<Pick<ops.KnobSpec, "width" | "type" | "enum" | "default"> | undefined> {
+    /** the field as typed so far, with a default that fits whatever it is */
+    const filled = (k: QuvmKnob): QuvmKnob => {
+      const form = knobForm({ ...k, name: "x", default: 0 });
+      const fits = form && knobValue(form, had) !== null && had !== undefined;
+      return { ...k, default: fits ? had : form?.kind === "enum" ? form.labels[0] : 0 };
+    };
+    let spec: Pick<ops.KnobSpec, "width" | "type" | "enum">;
+    if (kind === "width") {
+      const typed = await vscode.window.showInputBox({
+        title: vscode.l10n.t("Width of {0}, in bits", address),
+        prompt: vscode.l10n.t("1 to 64; an unsigned number"),
+        value: "8",
+        validateInput: (v) => judge(filled({ width: v.trim() as unknown as number })),
+      });
+      if (!typed?.trim()) {
+        return undefined;
+      }
+      spec = { width: typed.trim() };
+    } else if (kind === "enum") {
+      const typed = await this.askKnobValues(address, {}, (values) => judge(filled({ enum: values })));
+      if (!typed) {
+        return undefined;
+      }
+      spec = { enum: typed };
+    } else {
+      spec = { type: "int" };
+    }
+    const now = filled(spec as QuvmKnob);
+    if (had !== undefined && now.default === had) {
+      return { ...spec, default: had as string | number };
+    }
+    const form = knobForm({ ...now, name: "x" });
+    const value =
+      form &&
+      (await this.askKnobValue(vscode.l10n.t("Default of {0}", address), form, form.kind === "enum" ? null : "0", (v) =>
+        judge({ ...(spec as QuvmKnob), default: v })
+      ));
+    return value ? { ...spec, default: value } : undefined;
+  }
+
+  private async askKnobValues(
+    address: string,
+    have: Record<string, number>,
+    judge: (values: Record<string, number>) => string | undefined
+  ): Promise<Record<string, number | string> | undefined> {
+    const typed = await vscode.window.showInputBox({
+      title: vscode.l10n.t("Values of {0}", address),
+      prompt: vscode.l10n.t("names separated by commas; each may have its number: `slow=1`"),
+      placeHolder: "fast, slow",
+      validateInput: (v) => {
+        const read = parseKnobValues(v, have);
+        return !v.trim()
+          ? undefined
+          : read === null
+            ? vscode.l10n.t("names separated by commas; each may have its number: `slow=1`")
+            : typeof read === "string"
+              ? vscode.l10n.t('the value "{0}" is there already', read)
+              : judge({ ...have, ...(read as Record<string, number>) });
+      },
+    });
+    const read = typed?.trim() ? parseKnobValues(typed, have) : null;
+    return read && typeof read !== "string" ? read : undefined;
+  }
+
+  /** one value of a field: a choice among the names, or a number */
+  private async askKnobValue(
+    title: string,
+    form: KnobForm,
+    value: string | null,
+    judge: (v: string) => string | undefined
+  ): Promise<string | undefined> {
+    if (form.kind === "enum") {
+      const items = form.labels.map((label) => ({ label, description: label === value ? vscode.l10n.t("the default") : undefined }));
+      return (await vscode.window.showQuickPick(items, { title }))?.label;
+    }
+    const typed = await vscode.window.showInputBox({
+      title,
+      prompt: vscode.l10n.t("a number from {0} to {1}", String(form.low), String(form.high)),
+      value: value ?? "",
+      validateInput: (v) => (v.trim() ? judge(v.trim()) : undefined),
+    });
+    return typed?.trim() || undefined;
+  }
+
+  /** declares a field: its name, its type, what that needs, its default */
+  private async addKnob(container: string, cfg: TbEditTarget): Promise<boolean> {
+    const vip = (cfg.current.agents ?? []).some((a) => a?.name === container && a.from_vip);
+    const no = !ops.declaresKnobs()
+      ? knobsNeedWhy(ops.generatorVersion(), vscode.l10n)
+      : vip
+        ? knobWhy({ why: "vip", container, at: [] }, vscode.l10n)
+        : cfg.current.kind === "vip" && (container === "env" || container === "test")
+          ? knobWhy({ why: "vip", at: [] }, vscode.l10n)
+          : null;
+    if (no) {
+      void vscode.window.showWarningMessage(vscode.l10n.t("QuickUVM Architect: {0}", no));
+      return false;
+    }
+    const judge = (knob: QuvmKnob): string | undefined =>
+      this.knobRefused(cfg, withFields(cfg.current, container, (list) => [...list, knob]), container, knob.name ?? "");
+    const name = await vscode.window.showInputBox({
+      title:
+        container === "env"
+          ? vscode.l10n.t("New configuration field of the environment")
+          : container === "test"
+            ? vscode.l10n.t("New configuration field of the tests")
+            : vscode.l10n.t("New configuration field of agent {0}", container),
+      prompt: vscode.l10n.t("its name in the configuration class; a test sets it as {0}", `${container}.<name>`),
+      placeHolder: "idle_cycles",
+      validateInput: (v) => (v ? judge({ name: v, width: 1, default: 0 }) : undefined),
+    });
+    if (!name) {
+      return false;
+    }
+    const address = `${container}.${name}`;
+    const type = await vscode.window.showQuickPick(
+      [
+        { kindOf: "width", label: vscode.l10n.t("Unsigned number"), detail: vscode.l10n.t("1 to 64 bits") },
+        { kindOf: "int", label: vscode.l10n.t("Signed number"), detail: vscode.l10n.t("`int`, 32 bits") },
+        { kindOf: "enum", label: vscode.l10n.t("Enumeration"), detail: vscode.l10n.t("one of a few names") },
+      ],
+      { title: vscode.l10n.t("Type of {0}", address) }
+    );
+    const spec = type && (await this.askKnobForm(type.kindOf, address, undefined, (k) => judge({ ...k, name })));
+    return spec ? cfg.apply((t) => ops.addKnob(t, container, { name, ...spec }, { blocks: this.blocksOf(cfg) })) : false;
+  }
+
+  /**
+   * A declared configuration field of an agent, of the environment (`env`) or of the
+   * tests (`test`): docs/05 has the operations. Values come as they were typed. What
+   * the mutation refuses is not written, and is said.
+   */
+  async editKnob(
+    args: { op?: string; container?: string; name?: string; value?: string; label?: string },
+    cfg: TbEditTarget = this.config
+  ): Promise<void> {
+    const { op = "", container = "", name = "", value = "", label = "" } = args;
+    if (!cfg.configUri || !container || (op !== "add" && !name)) {
+      return;
+    }
+    const blocks = this.blocksOf(cfg);
+    const address = `${container}.${name}`;
+    let done = false;
+    try {
+      if (op === "add") {
+        done = await this.addKnob(container, cfg);
+      } else if (op === "remove") {
+        done = await this.removeKnob(container, name, cfg);
+      } else if (op === "rename") {
+        const to = value.trim();
+        const uses = knobUses(cfg.current).filter((u) => u.address === address).length;
+        done = Boolean(to) && (await cfg.apply((t) => ops.renameKnob(t, container, name, to, { blocks })));
+        if (done) {
+          await this.saidRenamed(container, name, to, uses, cfg);
+        }
+      } else if (op === "renameValue") {
+        const to = value.trim();
+        done = Boolean(to) && (await cfg.apply((t) => ops.renameKnobValue(t, container, name, label, to, { blocks })));
+      } else {
+        const patch = await this.knobPatch(op, container, name, value, label, cfg);
+        done = patch !== undefined && (await cfg.apply((t) => ops.editKnob(t, container, name, patch, { blocks })));
+      }
+    } catch (e) {
+      void vscode.window.showWarningMessage(vscode.l10n.t("QuickUVM Architect: {0}", (e as Error).message));
+    }
+    if (done) {
+      this.log.appendLine(`[actions] editKnob ${op} ${op === "add" ? container : address}${value ? ` = ${value}` : ""}`);
+    }
+  }
+
+  /** what an operation of `editKnob` changes of the field; the host asks for the rest */
+  private async knobPatch(
+    op: string,
+    container: string,
+    name: string,
+    value: string,
+    label: string,
+    cfg: TbEditTarget
+  ): Promise<ops.KnobPatch | undefined> {
+    const address = `${container}.${name}`;
+    const knob = knobView(cfg.current, this.blocksOf(cfg)).fields.get(address)?.knob;
+    const values = knob?.enum && typeof knob.enum === "object" ? knob.enum : {};
+    /** the configuration with this field's type and default as given */
+    const judge = (k: QuvmKnob): string | undefined =>
+      this.knobRefused(
+        cfg,
+        withFields(cfg.current, container, (list) =>
+          list.map((f) => (f?.name === name ? { name, description: f.description, default: f.default, ...k } : f))
+        ),
+        container,
+        name
+      );
+    switch (op) {
+      case "default":
+        return { default: value.trim() };
+      case "description":
+        return { description: value };
+      case "width":
+        return { form: { width: value.trim() } };
+      case "type": {
+        const { default: def, ...form } = (await this.askKnobForm(value, address, knob?.default, judge)) ?? {};
+        return def === undefined ? undefined : { form, ...(def === knob?.default ? {} : { default: def }) };
+      }
+      case "addValues": {
+        const more = await this.askKnobValues(address, values, (all) => judge({ enum: all }));
+        return more && { form: { enum: { ...values, ...more } } };
+      }
+      case "setValue":
+        return { form: { enum: { ...values, [label]: value.trim() } } };
+      case "removeValue":
+        return { form: { enum: Object.fromEntries(Object.entries(values).filter(([k]) => k !== label)) } };
+      default:
+        return undefined;
+    }
+  }
+
+  /** removes a field, after a question that names what goes with it */
+  private async removeKnob(container: string, name: string, cfg: TbEditTarget): Promise<boolean> {
+    const address = `${container}.${name}`;
+    const gone = knobCascade(cfg.current, address);
+    const users = [...gone.tests, ...gone.runs].map((n) => `"${n}"`);
+    const also = [
+      ...(users.length ? [vscode.l10n.t("the values given to it in {0}", users.join(", "))] : []),
+      ...gone.removedRuns.map((run) =>
+        vscode.l10n.t('run "{0}" of the regression, which sets only its configuration fields', run)
+      ),
+    ];
+    const composed = container !== "test" && (await this.isComposedChild(cfg.configUri));
+    const mutate = (t: string): string => ops.removeKnob(t, container, name);
+    const go = await this.confirmMutation(cfg, mutate, {
+      message: vscode.l10n.t("Remove the configuration field {0}?", address),
+      detail:
+        [
+          also.length ? vscode.l10n.t("This also removes: {0}.", also.join(", ")) : "",
+          composed
+            ? vscode.l10n.t("Another bench composes this configuration. The values its tests give to the field are in its own file and stay there, and quick-uvm will refuse them.")
+            : "",
+          await this.wordInCode(name, cfg),
+        ]
+          .filter(Boolean)
+          .join("\n") || undefined,
+      verb: vscode.l10n.t("Remove"),
+      title: vscode.l10n.t("Remove the configuration field {0}", address),
+    });
+    return go && (await cfg.apply(mutate));
+  }
+
+  /** where the user's code has a word, as a sentence; "" where it is not known (the
+   *  files are the ACTIVE configuration's) */
+  private async wordInCode(word: string, cfg: TbEditTarget): Promise<string> {
+    const active = cfg.configUri?.toString() === this.config.configUri?.toString();
+    const at = active ? await this.writtenWhere?.(word) : null;
+    if (!at) {
+      return "";
+    }
+    if (!at.length) {
+      return vscode.l10n.t('The word "{0}" is not in the code you wrote in the generated files.', word);
+    }
+    const shown = at.slice(0, 5).map((s) => `${s.file} (${s.section})`);
+    return at.length > shown.length
+      ? vscode.l10n.t('The word "{0}" is in the code you wrote in {1} and {2} more.', word, shown.join(", "), String(at.length - shown.length))
+      : vscode.l10n.t('The word "{0}" is in the code you wrote in {1}.', word, shown.join(", "));
+  }
+
+  private async saidRenamed(container: string, name: string, to: string, uses: number, cfg: TbEditTarget): Promise<void> {
+    const note = uses ? vscode.l10n.t(" ({0} references updated)", uses) : "";
+    const said = vscode.l10n.t(
+      'QuickUVM Architect: configuration field "{0}" renamed to "{1}"{2}. Code that uses the old name is not changed.',
+      `${container}.${name}`,
+      to,
+      note
+    );
+    const where = await this.wordInCode(name, cfg);
+    void vscode.window.showInformationMessage(where ? `${said} ${where}` : said);
+    if (container !== "test" && (await this.isComposedChild(cfg.configUri))) {
+      this.warnParentAddresses(container === "env" ? name : `${container}.${name}`);
+    }
+  }
+
+  /** the addresses of this file's things in a bench that composes it are in that file */
+  private warnParentAddresses(name: string): void {
+    void vscode.window.showWarningMessage(
+      vscode.l10n.t(
+        "QuickUVM Architect: this configuration is composed as a subenv of another bench — the references there (<subenv>.{0}) are not updated; rename them in the parent config.",
+        name
+      )
+    );
+  }
+
+  /** The value one test gives to a configuration field, by address: `add` asks for both,
+   *  `set` writes what was typed, `clear` gives the field its default again. */
+  async editTestKnob(
+    args: { op?: string; test?: string; address?: string; value?: string },
+    cfg: TbEditTarget = this.config
+  ): Promise<void> {
+    const { op = "", test = "", value = "" } = args;
+    let address = args.address ?? "";
+    if (!cfg.configUri || !test || (op !== "add" && !address)) {
+      return;
+    }
+    const blocks = this.blocksOf(cfg);
+    try {
+      let typed: string | null | undefined = op === "clear" ? null : value.trim();
+      if (op === "add") {
+        const asked = await this.askTestKnob(test, cfg);
+        if (!asked) {
+          return;
+        }
+        [address, typed] = asked;
+      }
+      if (typed !== "" && (await cfg.apply((t) => ops.setTestKnob(t, test, address, typed, { blocks })))) {
+        this.log.appendLine(`[actions] editTestKnob ${test}: ${address} = ${typed ?? "(the default)"}`);
+      }
+    } catch (e) {
+      void vscode.window.showWarningMessage(vscode.l10n.t("QuickUVM Architect: {0}", (e as Error).message));
+    }
+  }
+
+  /** the address and the value of a test's new entry */
+  private async askTestKnob(test: string, cfg: TbEditTarget): Promise<[string, string] | undefined> {
+    if (!ops.declaresKnobs()) {
+      void vscode.window.showWarningMessage(
+        vscode.l10n.t("QuickUVM Architect: {0}", knobsNeedWhy(ops.generatorVersion(), vscode.l10n))
+      );
+      return undefined;
+    }
+    const blocks = this.blocksOf(cfg);
+    const { free, unread } = testValues(cfg.current, test, blocks, vscode.l10n);
+    /** what quick-uvm refuses of the value, or of the address */
+    const judge = (address: string, v: string): string | undefined => {
+      const tests = (cfg.current.tests ?? []).map((t) =>
+        t?.name === test ? { ...t, knobs: { ...t.knobs, [address]: v } } : t
+      );
+      const bad = knobProblems({ ...cfg.current, tests }, blocks).find((p) => p.test === test && p.address === address);
+      return bad && knobWhy(bad, vscode.l10n);
+    };
+    const items: (vscode.QuickPickItem & { field?: KnobField })[] = free.map(({ field, home }) => ({
+      field,
+      label: field.address,
+      description: knobSummary(field, vscode.l10n),
+      detail: [field.knob.description, home].filter(Boolean).join(" · ") || undefined,
+    }));
+    if (unread.length) {
+      items.push({
+        label: vscode.l10n.t("Another address…"),
+        detail: vscode.l10n.t("the configuration of {0} was not read: a field of it can be given by its address", unread.join(", ")),
+      });
+    }
+    if (!items.length) {
+      void vscode.window.showInformationMessage(
+        vscode.l10n.t("QuickUVM Architect: there is no configuration field that {0} does not give a value yet.", test)
+      );
+      return undefined;
+    }
+    const pick = await vscode.window.showQuickPick(items, {
+      title: vscode.l10n.t("Configuration of {0}: which field?", test),
+      matchOnDescription: true,
+      matchOnDetail: true,
+    });
+    if (!pick) {
+      return undefined;
+    }
+    const address =
+      pick.field?.address ??
+      (await vscode.window.showInputBox({
+        title: vscode.l10n.t("Address of the configuration field"),
+        placeHolder: `${unread[0]}.<field>`,
+        validateInput: (v) =>
+          !v.trim() ? undefined : isAddress(v.trim()) ? judge(v.trim(), "0") : vscode.l10n.t("an address is names with dots between them: {0}", `${unread[0]}.<field>`),
+      }))?.trim();
+    if (!address) {
+      return undefined;
+    }
+    const form = pick.field?.form ?? null;
+    const now = pick.field && knobShown(form, pick.field.knob.default);
+    const title = vscode.l10n.t("{0} in {1}", address, test);
+    const typed = form
+      ? await this.askKnobValue(title, form, now ?? null, (v) => judge(address, v))
+      : (await vscode.window.showInputBox({ title, prompt: vscode.l10n.t("a number, or the name of a value: quick-uvm checks it") }))?.trim();
+    return typed ? [address, typed] : undefined;
   }
 
   // --------------------------------------- the sequence library (D28, QuickUVM S2)
@@ -4717,13 +5150,8 @@ export class Actions {
         void vscode.window.showInformationMessage(
           vscode.l10n.t("QuickUVM Architect: {0} \"{1}\" renamed to \"{2}\"{3}.", what, name, nn, note)
         );
-        if (kind === "agent" && (await this.isComposedChild(cfg.configUri))) {
-          void vscode.window.showWarningMessage(
-            vscode.l10n.t(
-              "QuickUVM Architect: this configuration is composed as a subenv of another bench — the references there (<subenv>.{0}) are not updated; rename them in the parent config.",
-              name
-            )
-          );
+        if (kind !== "scoreboard" && (await this.isComposedChild(cfg.configUri))) {
+          this.warnParentAddresses(name);
         }
       }
     } catch (e) {

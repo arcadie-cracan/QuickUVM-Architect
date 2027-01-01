@@ -85,6 +85,11 @@ export type ActionKind =
   // field?, value?}`; `editTest` also takes the fields `sequence`
   // (`<agent>.<sequence>` or "") and `sequence.count`
   | "editSequence"
+  // `knobs:` — a declared configuration field of an agent, of the environment (`env`) or
+  // of the tests (`test`), `{op, container, name?, value?, label?}`; and the value one
+  // test gives to a field, `{op: add | set | clear, test, address?, value?}` (docs/05)
+  | "editKnob"
+  | "editTestKnob"
   // the repair of the `agent-name-shared` finding: {agent} gets `<agent>_if` /
   // `<agent>_seq_item` for the interface / sequence item it shares with another
   | "giveAgentOwnNames"
