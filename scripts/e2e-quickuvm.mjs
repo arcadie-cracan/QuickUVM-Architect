@@ -4131,6 +4131,7 @@ endpackage
   // `describe` (quick-uvm 1.14.0) says the same as data: compared at every step. An older
   // one does not have it, and the extension asks the three commands there
   const whole = quickUvm(["describe", "--help"], outDir).status === 0;
+  console.log(`      (\`describe\`: ${whole ? "compared with the three commands at every step" : "this quick-uvm does not have it, nothing to compare"})`);
   const ws = mkdtempSync(join(tmpdir(), "quickuvm-e2e-status-"));
   const cfg = join(ws, "b.quickuvm.yaml");
   const file = (n) => join(ws, "tb", n);

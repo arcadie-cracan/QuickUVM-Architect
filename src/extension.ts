@@ -1859,7 +1859,7 @@ export function activate(context: vscode.ExtensionContext): void {
         backend.schedule();
       } else if (doc.fileName.endsWith(".quickuvm.yaml")) {
         // what a generation would change is asked at once, with the list at hand: the
-        // refresh waits for the typing to stop, then runs three processes together
+        // refresh waits for the typing to stop
         void genState.recompute();
       }
     }),

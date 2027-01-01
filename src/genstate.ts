@@ -233,6 +233,8 @@ export interface StatusFile {
     structure_changed?: boolean;
     wrong_line_ends?: boolean;
   };
+  /** for the state `unreadable`: why */
+  error?: string;
 }
 
 /** `changedFiles` of an answer that is data: the same files for the same bench

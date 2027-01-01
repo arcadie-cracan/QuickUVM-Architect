@@ -38,6 +38,9 @@ export interface BenchAnswer extends Run {
   resolved?: ResolvedConfig | null;
   /** the files a generation would change */
   changed?: ReadonlySet<string>;
+  /** a generated file could not be read: `changed` does not know about it, and it may
+   *  be readable again without a new modification time (a lock, a permission) */
+  partial?: boolean;
 }
 
 /** name -> modification time and size, of the files right in a folder */
@@ -77,8 +80,8 @@ interface Question {
 
 export class DescribeService {
   private last: Question | undefined;
-  /** the generators that do not know the command, by setting and version (the version
-   *  is asked again after every generation, so another quick-uvm is another entry) */
+  /** the generators that do not know the command, by setting and by the version last
+   *  heard of, which a quick-uvm installed since may not have: kept until `forget` */
   private readonly without = new Set<string>();
 
   constructor(private readonly log: vscode.OutputChannel) {}
@@ -143,17 +146,23 @@ export class DescribeService {
     return mine.answer;
   }
 
-  private read(out: string): Pick<BenchAnswer, "manifest" | "resolved" | "changed"> {
+  private read(out: string): Pick<BenchAnswer, "manifest" | "resolved" | "changed" | "partial"> {
     try {
       const d = JSON.parse(out) as {
         manifest?: Manifest;
         resolved?: unknown;
         status?: { files?: StatusFile[] };
       };
+      const files = d.status?.files ?? [];
+      const unread = files.filter((f) => f.state === "unreadable");
+      for (const f of unread) {
+        this.log.appendLine(`[describe] ${f.error ?? f.file}`);
+      }
       return {
         manifest: d.manifest,
         resolved: asResolved(d.resolved),
-        changed: changedEntries(d.status?.files ?? []),
+        changed: changedEntries(files),
+        partial: unread.length > 0,
       };
     } catch (e) {
       this.log.appendLine(`[describe] could not parse the answer: ${String(e)}`);
@@ -165,5 +174,6 @@ export class DescribeService {
    *  not be the one that answered last. */
   forget(): void {
     this.last = undefined;
+    this.without.clear();
   }
 }

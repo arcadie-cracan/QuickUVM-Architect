@@ -2835,7 +2835,8 @@ designs — do not reintroduce the name collision.
   configuration is an answer, and is not asked three times more. (2) The answer is
   shared by what it was about (`savedKey`, the output folder, the generator), and the
   part about the generated files holds only for the folder as it was BEFORE quick-uvm
-  looked at it: a file written meanwhile is asked about again. (3) Only the ACTIVE
+  looked at it: a file written meanwhile is asked about again, and an answer with an
+  `unreadable` file is not kept (a lock leaves no new modification time). (3) Only the ACTIVE
   configuration is asked this way; the output folder is not another file's bench. (4) A
   new question about the saved files goes into `describe`, not into a fourth process.
   A stub of quick-uvm in a test answers `describe` too, if only with "No such command".

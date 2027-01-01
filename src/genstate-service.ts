@@ -343,6 +343,9 @@ export class GenStateService implements vscode.Disposable {
     if (r.code !== 0) {
       this.log.appendLine(`[genstate] quick-uvm status: ${r.err.trim() || `exit ${r.code}`}`);
       this.asked = ""; // no answer: the next recompute asks again
+    } else if (whole?.partial) {
+      this.asked = ""; // nor about every file
+      this.describe.forget();
     }
     this.changed = whole?.changed ?? (r.code === 0 && !whole ? changedFiles(r.out) : new Set());
     this.classifyNow();
