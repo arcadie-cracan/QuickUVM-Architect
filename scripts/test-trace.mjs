@@ -21,7 +21,7 @@ await esbuild.build({
   platform: "node",
   logLevel: "silent",
 });
-const { ownerOfFile, ownerLabel, tracePattern, traceLines, traceLenses, traceReport, isInferred } =
+const { lensHasBox, ownerOfFile, ownerLabel, tracePattern, traceLines, traceLenses, traceReport, isInferred } =
   await import(pathToFileURL(outFile));
 
 let passed = 0;
@@ -207,6 +207,16 @@ test("traceLenses: an owned file gets one lens at its top, an aggregate one per 
     "sorted by line; the env does not name the test; the coverage collector is a node of its own"
   );
   assert.deepEqual(traceLenses(MANIFEST, "notes.svh", "x", null), []);
+});
+
+test("lensHasBox: on a composition, only what its own diagram draws (the manifest lists the blocks' too)", () => {
+  const top = { subenvs: [{ name: "a", config: "a" }], agents: [{ name: "ctl" }, null], analysis: { scoreboards: [{ name: "x" }] } };
+  const ids = ["agent:ctl", "agent:jb", "cov:jb", "sb:x", "sb:jb_sb", "probes", "vsqr", "test:t"];
+  assert.deepEqual(ids.filter((id) => lensHasBox(top, id)), ["agent:ctl", "sb:x", "vsqr", "test:t"]);
+  // any other bench: the manifest is its own
+  assert.deepEqual(ids.filter((id) => lensHasBox({ agents: [] }, id)), ids);
+  assert.ok(lensHasBox(null, "probes"));
+  assert.deepEqual(ids.filter((id) => lensHasBox({ subenvs: [{}], agents: 5, analysis: 5 }, id)), ["vsqr", "test:t"]);
 });
 
 test("traceLenses + isInferred: the implicit scoreboard and vseq are flagged from resolve", () => {

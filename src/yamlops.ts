@@ -105,6 +105,7 @@ export {
   compositionIdleTests,
   compositionStimulusNote,
   compositionVseqNameClashes,
+  composesProbes,
   cPredictorBlocker,
   describeComposition,
   generatorAtLeast,

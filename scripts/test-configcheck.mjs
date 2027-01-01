@@ -1020,7 +1020,7 @@ ${extra}    ports: { inputs: [ { name: x, width: 8 } ] }
   }
 });
 
-test("probes and a composition (quick-uvm 1.10.0): an error on the top, a warning on the block", () => {
+test("probes and a composition (quick-uvm 1.10.0 to 1.13.0): an error on the top, a warning on the block", () => {
   const top = "layout: packaged\ndut: { name: t, combinational: true, reset: '' }\nsubenvs:\n  - { name: u_p, config: p.yaml }\n  - { name: u_q, config: q.yaml }\n";
   const block = "dut: { name: p, clock: clk, reset: '' }\nagents: [ { name: a, interface: a_if, sequence_item: a_it, ports: { inputs: [ { name: i } ] } } ]\n";
   const P = "probes: [ { name: st, path: u.st }, { name: cnt, path: u.cnt, coverage: true } ]\n";
@@ -1038,6 +1038,19 @@ test("probes and a composition (quick-uvm 1.10.0): an error on the top, a warnin
   assert.deepEqual(on(check(block + P, undefined, { composedChild: true }), "probes-composed").map((f) => [f.severity, f.params.probes]), [["warning", "st, cnt"]]);
   assert.deepEqual(on(check(block + P), "probes-composed"), []);
   assert.deepEqual(on(check(block + "probes: []\n", undefined, { composedChild: true }), "probes-composed"), []);
+  // 1.14.0 carries the blocks' probes: nothing to say on either file
+  const said = () => [
+    ...on(check(top, undefined, { blocks }), "composition-refused"),
+    ...on(check(block + P, undefined, { composedChild: true }), "probes-composed"),
+  ].map((f) => f.kind);
+  try {
+    for (const [version, want] of [["1.14.0", []], ["2.0.0", []], ["1.13.0", ["composition-refused", "probes-composed"]], ["1.14.0rc1", ["composition-refused", "probes-composed"]]]) {
+      setGeneratorVersion(version);
+      assert.deepEqual(said(), want, version);
+    }
+  } finally {
+    setGeneratorVersion(null);
+  }
   for (const junk of ["probes: 5\n", "probes:\n  -\n", "subenvs:\n  -\nprobes: [ 7 ]\n"]) {
     assert.doesNotThrow(() => check(junk, undefined, { composedChild: true, blocks: { x: { probes: 5 } } }), junk);
   }

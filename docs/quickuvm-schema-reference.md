@@ -57,7 +57,7 @@ Changes that break or invalidate an Architect assumption, most impactful first:
 
 Still broken when this was probed, on 1.0.0: **A21** (packaged + probe `coverage`)
 and **A22** (a block with probes, composed). Both changed in 1.10.0: the first is
-fixed, the second refused (§2).
+fixed, the second refused until 1.13.0 and carried since 1.14.0 (§2).
 
 ---
 
@@ -444,14 +444,16 @@ wiring in env/test; the RAL package itself is user-provided input.
 Refusals (verbatim):
 
 ```
-Value error, whitebox `probes` are not yet supported on a subsystem bench (`subenvs`): paths are relative to one DUT instance, but a composed bench has per-leaf DUTs. Probe the leaf block's own config instead.
+Value error, whitebox `probes` are not yet supported on a subsystem bench (`subenvs`): paths are relative to one DUT instance, but a composed bench has per-leaf DUTs. Probe the leaf block's own config instead.        (up to 1.13.0)
+Value error, whitebox `probes` have no place in the configuration of a subsystem (`subenvs`): a `path` is relative to one DUT instance, and this bench has one per composed block. …        (since 1.14.0)
 Value error, probe 'clk' collides with a clock net — probe names share the tb_top / config-DB namespace; rename the probe.
 Value error, probe 'cmd_req' collides with agent 'cmd' port — probe names share the tb_top / config-DB namespace; rename the probe.
 Value error, probe 'cmd_if' collides with agent 'cmd' interface — probe names share the tb_top / config-DB namespace; rename the probe.
 Value error, whitebox `probes` are not yet supported with multi-instantiated agents (`instances`): there is no single DUT instance to resolve paths against.
 ```
 
-A composition whose BLOCK declares probes is refused too (1.10.0; up to 1.9.0 it
+A composition whose BLOCK declares probes is refused by 1.10.0 to 1.13.0 (1.14.0
+carries them: §2-A22; up to 1.9.0 it
 exited 0 and nothing observed them — A22): `subenv 'u_p': block 'p' declares
 whitebox `probes` ('st'), which a composition does not carry yet […] Keep the
 probes in a configuration of the block's own bench, and compose one without them.`
@@ -653,7 +655,11 @@ packaged` + a probe with `coverage: true`: the env package includes
 `<dut>_probe_monitor.svh`. Up to 1.9.0 no package did, and the bench did not
 compile (`*E,NOIPRT … Unrecognized declaration 'duta_probe_monitor'`).
 
-**A22 — REFUSED since 1.10.0.** A leaf with probes composed as a subenv: the
+**A22 — CARRIED since 1.14.0, refused by 1.10.0 to 1.13.0.** A leaf with probes
+composed as a subenv. 1.14.0: the subsystem's `tb_top` has an interface
+`<path>_probes` for each instance of the block, on the block's clock and reset (a
+combinational block's on the top's clock, which has no reset), with
+`assign <path>_probes.<name> = <path>_dut.<path in the block>;`. 1.10.0 to 1.13.0: the
 composition fails at load (§1.8), nested compositions included; the leaf's own
 bench generates, and `probes: []` is no probe. Up to 1.9.0 the subsystem
 generated `blkp_probe_if.sv` with no instance, XMR or config_db entry, and
@@ -793,7 +799,8 @@ generated trees on this commit.
    (`match/match_key/max_latency/window/reference_model are not supported on
    a composition scoreboard yet (cross-block sets are in-order two-stream SV
    this slice).`); `probes` (``whitebox `probes` are not yet supported on a
-   subsystem bench (`subenvs`)``); `regress`, an empty mapping included
+   subsystem bench (`subenvs`)``; since 1.14.0 ``whitebox `probes` have no place in
+   the configuration of a subsystem (`subenvs`)``); `regress`, an empty mapping included
    (`` `regress` is not yet supported on a subsystem bench (`subenvs`)``);
    `register_model`; a `clock:` or `reset:` LIST (``a subsystem (`subenvs`)
    bench must not declare top-level `clock:`/`resets:` lists``); a boundary
@@ -845,8 +852,9 @@ generated trees on this commit.
    `src`/`dst` also accepted).
 8. **Cross-block scoreboards**: `analysis.scoreboards` with
    `<subenv>.<agent>` endpoints or bare boundary-agent names (§2-A15).
-9. **Probes**: forbidden on the composing bench, and a block whose
-   configuration has probes is refused too (since 1.10.0; walls §1.8, §2-A22).
+9. **Probes**: forbidden on the composing bench; those of a block's own
+   configuration are carried since 1.14.0, and refused with the block by 1.10.0 to
+   1.13.0 (walls §1.8, §2-A22).
 
 ---
 

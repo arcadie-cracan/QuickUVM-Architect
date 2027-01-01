@@ -3841,6 +3841,17 @@ test("composition (review of #91): the walls that are left are the generator's o
     // a block composed under a namespace has prefixed names: not claimed
     const twice = { ...ops.parseQuvm(composed), subenvs: [{ name: "p1", config: "a.yaml" }, { name: "c1", config: "a.yaml" }] };
     assert.ok(!ops.compositionGeneratedNames(twice, blocks).has("producer_env"));
+    // the files of a block's probes, where the composition takes them along (1.14.0)
+    const probed = { p1: { ...blocks.p1, probes: [{ name: "a", path: "a" }] }, c1: { ...blocks.c1, probes: [{ name: "b", path: "b", coverage: true }] } };
+    const files = (cfg = ops.parseQuvm(composed)) =>
+      [...ops.compositionGeneratedNames(cfg, probed)].filter((n) => /_probe_/.test(n)).sort();
+    assert.deepEqual(files(), []);
+    withGenerator("1.14.0", () => {
+      assert.deepEqual(files(), ["consumer_probe_if", "consumer_probe_monitor", "producer_probe_if"]);
+      assert.deepEqual(files(twice), []);
+      const clash = ops.parseQuvm(ops.addVirtualSequence(composed, vseq("consumer_probe_monitor")));
+      assert.deepEqual(ops.compositionVseqNameClashes(clash, probed), ["consumer_probe_monitor"]);
+    });
 
     // what a test's own sequence MEANS on a composition, said
     assert.match(ops.compositionStimulusNote(ops.parseQuvm(composed)), /runs only that — the composed blocks get no stimulus; `soc_top_vseq`/);

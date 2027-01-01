@@ -59,7 +59,7 @@ const stub = `
 const out = join(outDir, "host.cjs");
 await esbuild.build({
   stdin: {
-    contents: 'export { ConfigService } from "./src/config.ts"; export { Actions } from "./src/actions.ts"; export { parseQuvm } from "./src/yamlops.ts";',
+    contents: 'export { ConfigService } from "./src/config.ts"; export { Actions } from "./src/actions.ts"; export { parseQuvm, setGeneratorVersion } from "./src/yamlops.ts";',
     resolveDir: ".",
     loader: "ts",
   },
@@ -78,7 +78,7 @@ await esbuild.build({
     },
   ],
 });
-const { ConfigService, Actions, parseQuvm } = (await import(pathToFileURL(out))).default;
+const { ConfigService, Actions, parseQuvm, setGeneratorVersion } = (await import(pathToFileURL(out))).default;
 const model = JSON.parse(readFileSync("examples/model.json", "utf8"));
 
 const SOC = `dut: { name: soc_top, clock: clk, reset: rst_n }
@@ -209,6 +209,38 @@ await test("Compose into parent bench: said before the parent's file exists", as
   assert.match(G.said.at(-1).message, /chan\.quickuvm\.yaml has probes \(pr\)/);
   assert.deepEqual(Object.keys(G.disk), [C]);
   assert.equal(h.cfg.configUri.path, C, "and the block's configuration is still the active one");
+});
+
+await test("quick-uvm 1.14.0 carries the blocks' probes: nothing is asked, refused or left out", async () => {
+  setGeneratorVersion("1.14.0");
+  try {
+    const h = await host({ [S]: SOC, [T]: top("soc_top.quickuvm.yaml", "x.quickuvm.yaml") }, S);
+    await h.actions.createProbe("demo_top.u_soc", "sum");
+    assert.deepEqual(G.said.filter((m) => m.modal), []);
+    assert.ok(written(S));
+    await h.settle();
+    assert.deepEqual(h.problems(), []);
+    const A = "/ws/adder.quickuvm.yaml";
+    const g = await host({ [S]: SOC, [A]: "dut: { name: adder, combinational: true, reset: '' }\n" + PROBES }, S);
+    await g.actions.createSubenv("demo_top.u_soc", ["u_add", "u_inv"]);
+    assert.deepEqual(G.lists[0].items.map((i) => i.picked), [true, true]);
+    assert.doesNotMatch(G.lists[0].items[0].detail ?? "", /probes/);
+    assert.deepEqual(parseQuvm(G.open[S].getText()).subenvs.map((s) => s.name), ["u_add", "u_inv"]);
+    const C = "/ws/chan.quickuvm.yaml";
+    // an instance's parameters can change a width, and the probe's is a number: said
+    const p = await host({ [S]: SOC, [C]: "dut: { name: chan, clock: clk, reset: rst_n }\n" + PROBES }, S);
+    await p.actions.createSubenv("demo_top.u_soc", ["g_ch[0].u_ch", "u_inv"]);
+    const chan = G.lists[0].items.find((i) => /has probes|its probes/.test(i.detail ?? ""));
+    assert.match(chan?.detail ?? "(no note)", /params: \{.*\}.* • its probes keep the widths of its configuration: pr/);
+    assert.equal(chan.picked, true);
+    const c = await host({ [C]: "dut: { name: chan, clock: clk, reset: rst_n }\n" + PROBES }, C);
+    G.answer = true;
+    await c.actions.composeIntoParent("demo_top.u_soc.g_ch[0].u_ch");
+    assert.ok(!G.said.some((m) => /has probes/.test(m.message)), G.said.map((m) => m.message).join("\n"));
+    assert.match(G.said.at(-1).message, /belong to its own config/, "on to the parent's configuration");
+  } finally {
+    setGeneratorVersion(null);
+  }
 });
 
 await test("composing a bench that declares no `analysis:` says what goes with it, before and after", async () => {
