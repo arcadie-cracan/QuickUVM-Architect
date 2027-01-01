@@ -802,6 +802,39 @@ test("the fields of the environment and of the tests are not written over a merg
   assert.match(ops.setTestKnob(inside, "t1", "test.idle", 3), /test\.idle: 3/);
 });
 
+test("what comes through a merge key is read as quick-uvm reads it, like the rest", () => {
+  const WIDE = "{ name: big, width: 64, default: 0 }";
+  const t = jb(`{ name: idle, type: int, default: 0 }, ${WIDE}`).replace(
+    /tests:[\s\S]*$/,
+    "tests:\n  - { <<: { knobs: { jb.idle: 017, jb.big: 18446744073709551615 } }, name: t1 }\n" +
+      "  - { name: t2, knobs: { <<: { jb.idle: 010 } } }\n" +
+      "regress: { runs: [ { <<: { plusargs: { knob.jb.idle: 0b11 } }, name: r1, tests: [ t1 ] } ] }\n"
+  );
+  const uses = (text) => k.knobUses(read(text)).map((u) => [u.test ?? u.run, u.address, u.value]);
+  assert.deepEqual(uses(t), [["t1", "jb.idle", 15], ["t1", "jb.big", "18446744073709551615"], ["t2", "jb.idle", 8], ["r1", "jb.idle", 3]]);
+  // ... so a width that holds 15 is not refused, and a smaller one is
+  const fits = ops.editKnob(t, "jb", "idle", { form: { width: 4 } });
+  assert.match(fits, /name: idle, width: 4/);
+  assert.deepEqual([whys(fits), whys(t)], [[], []]);
+  throws(() => ops.editKnob(t, "jb", "idle", { form: { width: 3 } }), /`jb\.idle` must be 0 to 7 \(got 15\)/);
+});
+
+test("why nothing can be added is known before anything is asked, also where another key shares the list", () => {
+  const no = (text, of) => ops.knobAddBlocker(text, of);
+  const shared = tests("&t0 { name: t0, knobs: { jb.idle: 7 } }", "{ <<: *t0, name: t1 }", "{ name: t2 }", "{ name: t3, knobs: }");
+  assert.match(no(shared, { test: "t0" }), /`tests\.t0\.knobs` is shared with another key/);
+  assert.match(no(shared, { test: "t1" }), /^Test "t1" takes its `knobs:` through/);
+  for (const test of ["t2", "t3"]) {
+    assert.equal(no(shared, { test }), null);
+    assert.match(ops.setTestKnob(shared, test, "jb.idle", 1), /jb\.idle: 1/);
+  }
+  const agent = jb("{ name: idle, width: 8, default: 0 }").replace("  - name: jb\n", "  - &jb\n    name: jb\n") + "x: *jb\n";
+  assert.match(no(agent, { container: "jb" }), /`agents\.jb\.knobs` is shared with another key/);
+  for (const container of ["jb", "env", "test"]) {
+    assert.equal(no(jb(), { container }), null, container);
+  }
+});
+
 test("an enumeration with two faults is repaired a value at a time", () => {
   const label = (w) => k.readAsBoolean(w);
   let t = jb("{ name: pace, enum: { off: 0, on: 1 }, default: 'off' }");

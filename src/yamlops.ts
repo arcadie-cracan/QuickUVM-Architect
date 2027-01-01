@@ -4549,6 +4549,44 @@ export function removeKnob(text: string, container: string, name: string, opts: 
   return removalGuarded(text, serialize(doc), opts.blocks);
 }
 
+/** the entry of a test, and whether a change in it would reach another key too */
+function testEntry(doc: Document, test: string): { entry: YAMLMap; shared: boolean } {
+  const { list, shared } = listAt(doc, ["tests"]);
+  const raw = list?.items.find((i) => {
+    const t = resolvedItem(doc, i);
+    return isMap(t) && t.get("name") === test;
+  });
+  const entry = resolvedItem(doc, raw);
+  if (!isMap(entry)) {
+    throw new Error(`test "${test}" does not exist in the configuration`);
+  }
+  const node = entry.get("knobs", true);
+  return { entry, shared: shared || nodeShared(doc, raw) || (isMap(resolvedItem(doc, node)) && nodeShared(doc, node)) };
+}
+
+/** Why nothing can be added to the `knobs:` of an agent, the environment, the tests or
+ *  one test, whatever it is: another key shares it, a merge key brings it, something
+ *  else stands there. Null: it can. Asked before the user is asked anything. */
+export function knobAddBlocker(text: string, of: MergedOf): string | null {
+  try {
+    const doc = parse(text);
+    if ("container" in of) {
+      const { list, create } = knobList(doc, of.container);
+      if (!list) {
+        create();
+      }
+      return null;
+    }
+    const { entry, shared } = testEntry(doc, of.test);
+    if (!isMap(resolvedItem(doc, entry.get("knobs", true)))) {
+      assertNotMerged(doc, entry, of);
+    }
+    return shared ? listShared(["tests", of.test, "knobs"]) : null;
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
 /**
  * Gives a field the value it has in one test, by address; null takes the value away (the
  * field has its default again). `value` is what was typed: a number (`0x1F` is kept as
@@ -4565,17 +4603,8 @@ export function setTestKnob(
 ): string {
   const doc = parse(text);
   const blocks = opts.blocks ?? blocksRead;
-  const { list, shared } = listAt(doc, ["tests"]);
-  const raw = list?.items.find((i) => {
-    const t = resolvedItem(doc, i);
-    return isMap(t) && t.get("name") === test;
-  });
-  const entry = resolvedItem(doc, raw);
-  if (!isMap(entry)) {
-    throw new Error(`test "${test}" does not exist in the configuration`);
-  }
-  const node = entry.get("knobs", true);
-  const map = resolvedItem(doc, node);
+  const { entry, shared } = testEntry(doc, test);
+  const map = resolvedItem(doc, entry.get("knobs", true));
   const pair = isMap(map) ? pairOf(doc, map, address) : undefined;
   const whose = `test "${test}"`;
   if (value === null && !pair) {
@@ -4585,7 +4614,7 @@ export function setTestKnob(
     assertNotMerged(doc, entry, { test });
     return text;
   }
-  if (shared || nodeShared(doc, raw) || (isMap(map) && nodeShared(doc, node))) {
+  if (shared) {
     throw new Error(listShared(["tests", test, "knobs"]));
   }
   if (value === null) {

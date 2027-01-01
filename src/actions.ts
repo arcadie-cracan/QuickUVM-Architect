@@ -3151,7 +3151,7 @@ export class Actions {
         ? knobWhy({ why: "vip", container, at: [] }, vscode.l10n)
         : cfg.current.kind === "vip" && (container === "env" || container === "test")
           ? knobWhy({ why: "vip", at: [] }, vscode.l10n)
-          : mergedWhy(cfg.current, { container }, vscode.l10n);
+          : mergedWhy(cfg.current, { container }, vscode.l10n) ?? ops.knobAddBlocker(await cfg.readText(), { container });
     if (no) {
       void vscode.window.showWarningMessage(vscode.l10n.t("QuickUVM Architect: {0}", no));
       return false;
@@ -3560,7 +3560,7 @@ export class Actions {
   private async askTestKnob(test: string, cfg: TbEditTarget): Promise<[string, string] | undefined> {
     const no = !ops.declaresKnobs()
       ? knobsNeedWhy(ops.generatorVersion(), vscode.l10n)
-      : mergedWhy(cfg.current, { test }, vscode.l10n);
+      : mergedWhy(cfg.current, { test }, vscode.l10n) ?? ops.knobAddBlocker(await cfg.readText(), { test });
     if (no) {
       void vscode.window.showWarningMessage(vscode.l10n.t("QuickUVM Architect: {0}", no));
       return undefined;

@@ -206,6 +206,12 @@ export function asRead(doc: Document): unknown {
     const node = real(n);
     return isMap(node) ? node.get(key, true) : undefined;
   };
+  /** ... and the ones a merge key brings under that name: what reads them (`flat`,
+   *  src/knobs.ts) has no document to ask */
+  const all = (n: unknown, key: string): unknown[] => {
+    const node = real(n);
+    return isMap(node) ? [node, ...mergedInto(doc, node)].map((m) => at(m, key)) : [];
+  };
   const each = (n: unknown, run: (item: unknown) => void): void => {
     const node = real(n);
     if (isSeq(node)) {
@@ -234,13 +240,13 @@ export function asRead(doc: Document): unknown {
     for (const list of ["env", "test"]) {
       fields(at(at(root, "knobs"), list));
     }
-    each(at(root, "agents"), (a) => fields(at(a, "knobs")));
+    each(at(root, "agents"), (a) => all(a, "knobs").forEach(fields));
     const agents = real(at(root, "agents"));
     if (isMap(agents)) { // a VIP's manifest: its agents by name
       agents.items.forEach((p) => fields(at(at(p.value, "config"), "knobs")));
     }
-    each(at(root, "tests"), (t) => values(at(t, "knobs")));
-    each(at(at(root, "regress"), "runs"), (r) => values(at(r, "plusargs")));
+    each(at(root, "tests"), (t) => all(t, "knobs").forEach(values));
+    each(at(at(root, "regress"), "runs"), (r) => all(r, "plusargs").forEach(values));
     return doc.toJS();
   } finally {
     for (const [s, value] of was.reverse()) {

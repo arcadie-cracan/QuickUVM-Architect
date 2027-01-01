@@ -3215,7 +3215,10 @@ designs — do not reintroduce the name collision.
   key with it, the merged one came in its place, values and all. `dropKey` leaves the key
   empty there; a value is looked for in what quick-uvm gets, and taken away where it stands
   (`valueHolders`); and a removal is judged like any gesture (`removalGuarded`). A "+" that
-  would be refused says so before its questions (`mergedWhy`).
+  would be refused says so before its questions (`mergedWhy`, which the panel can ask, and
+  `knobAddBlocker`, which needs the text: an anchored entry another key takes). What
+  `flat` reads under a `<<`, `asRead` must convert too: it did not, and `017` (15 to
+  quick-uvm) was 17 there, a legal width refused and another number shown.
 
 ## Current phase
 

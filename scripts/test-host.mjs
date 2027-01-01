@@ -1298,7 +1298,7 @@ await test("configuration fields: where a merge key brings the list, '+' says so
   const FIELD = "{ name: idle, width: 8, default: 0 }";
   const text = `base: &b { knobs: [ ${FIELD} ] }\nslow: &s { knobs: { tx.idle: 7 } }\nproject: { name: soc }\ndut: { name: soc_top, clock: clk, reset: '' }\nagents:\n` +
     `${AGENT("jb").replace("  - name: jb\n", "  - <<: *b\n    name: jb\n")}${AGENT("tx", `      - ${FIELD}\n`)}` +
-    `knobs:\n  <<: { test: [ ${FIELD} ] }\n  env: [ ${FIELD} ]\ntests:\n  - { <<: *s, name: t1 }\n  - name: t2\n`;
+    `knobs:\n  <<: { test: [ ${FIELD} ] }\n  env: [ ${FIELD} ]\ntests:\n  - { <<: *s, name: t1 }\n  - name: t2\n  - &t3 { name: t3, knobs: { tx.idle: 017 } }\n  - { <<: *t3, name: t4 }\n`;
   let asked = 0;
   const answer = { box: () => { asked++; return undefined; }, pick: () => { asked++; return null; }, message: (m, b) => b[0] };
   const G = await open({ "soc.quickuvm.yaml": text }, { answer, scripts: V114, settings: { configFile: "soc.quickuvm.yaml" } });
@@ -1309,6 +1309,7 @@ await test("configuration fields: where a merge key brings the list, '+' says so
     ["editKnob", { container: "jb" }, /^warning: .*Agent "jb" takes its `knobs:` through a YAML merge key/],
     ["editKnob", { container: "test" }, /^warning: .*The top-level `knobs:`, or the list in it, comes through/],
     ["editTestKnob", { test: "t1" }, /^warning: .*Test "t1" takes its `knobs:` through/],
+    ["editTestKnob", { test: "t3" }, /^warning: .*`tests\.t3\.knobs` is shared with another key/],
   ]) {
     const [n, said] = await add(kind, args);
     assert.equal(n, 0, said);
@@ -1317,6 +1318,14 @@ await test("configuration fields: where a merge key brings the list, '+' says so
   for (const [kind, args] of [["editKnob", { container: "tx" }], ["editKnob", { container: "env" }], ["editTestKnob", { test: "t2" }]]) {
     assert.deepEqual(await add(kind, args), [1, ""], JSON.stringify(args));
   }
+  // the box judges what quick-uvm gets, also through a merge key: 017 is 15
+  const widths = [];
+  answer.pick = (items) => items[0];
+  answer.box = (o) => { widths.push(...["4", "3"].map((v) => o.validateInput?.(v))); return undefined; };
+  G.act("editKnob", { op: "type", container: "tx", name: "idle", value: "width" });
+  await wait(300);
+  assert.equal(widths[0], undefined);
+  assert.match(widths[1] ?? "", /0 to 7 \(got 15\)/);
   // the question before a removal names the test whose value comes that way; one undo step, one edit
   const doc = G.doc(G.at("soc.quickuvm.yaml"));
   let question = "";

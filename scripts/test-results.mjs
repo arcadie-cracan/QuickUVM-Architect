@@ -823,7 +823,29 @@ test("fields: a row names what tells the runs apart; what it leaves out has its 
   assert.equal(copies({ 19: 7 }), "t.1: ch.g = 7 in copy 19 of 0-31, 0 in the others");
   assert.equal(copies({ 0: 7, 19: 7, 31: 5 }), "t.1: ch.g = 7 in copies 0, 19, 5 in copy 31 of 0-31, 0 in the others");
   assert.equal(copies(Array(32).fill(12)), "t.1: ch.g = 12 in all 32 copies");
-  assert.match(copies({ 1: 7, 2: 7, 3: 7, 4: 7, 5: 7 }), /7 in copies 1, 2, 3, 4, … of 0-31, 0 in the others \(configuration 1 in the report\)$/);
+  assert.match(copies({ 1: 7, 2: 7, 3: 7, 4: 7, 5: 7 }), /7 in copies 1, 2, 3, 4, … of 0-31; 0 in 27 copies \(configuration 1 in the report\)$/);
+  // "the others" only where the ones that are not named have that value
+  assert.equal(
+    title(R.summarizeResults([built("t.1", "FAIL", [V("ch.g", Array.from({ length: 20 }, (_, i) => i).join(" "))])], [], RF))[0],
+    "t.1: ch.g = 1 in copy 1, 2 in copy 2, 3 in copy 3, … of 0-19; 0 in 1 copy (configuration 1 in the report)"
+  );
+});
+
+test("fields: a run at its defaults, or one whose log was cut, does not hide what tells the failed ones apart", () => {
+  const same = Array.from({ length: 39 }, (_, i) => V(`host.f${i}`, String(1000 + i)));
+  const of = (n) => [...same, V("test.sweeps", String(n))];
+  const two = [built("a.1", "FAIL", of(1)), built("b.1", "FAIL", of(2))];
+  const plain = built("d.1", "PASS", [], { atDefault: 40 });
+  const cut = built("c.1", "PASS", same.slice(0, 5), { cut: true });
+  for (const more of [[], [plain], [cut], [plain, cut], [built("p.1", "PASS", of(3)), plain, cut]]) {
+    const s = R.summarizeResults([...two, ...more], [], RF);
+    assert.deepEqual(title(s).map((l) => l.split(",")[0]), ["a.1: test.sweeps = 1", "b.1: test.sweeps = 2"], String(more.map((r) => r.test)));
+    assert.match(menu(s)[0], /built with test\.sweeps = 1,/);
+  }
+  // one of the two has the field at its default: it differs as well
+  const [a, b] = title(R.summarizeResults([two[0], built("b.1", "FAIL", same, { atDefault: 1 }), plain], [], RF));
+  assert.match(a, /^a\.1: test\.sweeps = 1, host\.f0/);
+  assert.match(b, /^b\.1: host\.f0/);
 });
 
 test("fields, diagram: the failed runs in the tooltip and the rows of a badge's menu, by CONFIGURATION, no run left out", () => {

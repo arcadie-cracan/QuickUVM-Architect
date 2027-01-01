@@ -981,14 +981,16 @@ function shortValue(v: FieldValue, max = 32): { text: string; whole: boolean } {
   }
   const by = new Map<string, number[]>();
   copies.forEach((one, i) => by.set(one, [...(by.get(one) ?? []), i]));
-  const [[most], ...others] = [...by].sort(([, a], [, b]) => b.length - a.length);
+  const [[most, same], ...others] = [...by].sort(([, a], [, b]) => b.length - a.length);
   if (!others.length) {
     return { text: `${most} in all ${copies.length} copies`, whole: true };
   }
   const named = others.slice(0, 3).map(([one, at]) =>
     `${one} in ${at.length > 1 ? "copies" : "copy"} ${at.slice(0, 4).join(", ")}${at.length > 4 ? ", …" : ""}`);
   const whole = others.length <= 3 && others.every(([, at]) => at.length <= 4);
-  return { text: `${named.join(", ")}${others.length > 3 ? ", …" : ""} of 0-${copies.length - 1}, ${most} in the others`, whole };
+  // ("the others" are all the ones not named here only where each of those is)
+  const common = whole ? `, ${most} in the others` : `; ${most} in ${same.length} ${same.length > 1 ? "copies" : "copy"}`;
+  return { text: `${named.join(", ")}${others.length > 3 ? ", …" : ""} of 0-${copies.length - 1}${common}`, whole };
 }
 
 /** run names, the first few */
@@ -1000,7 +1002,8 @@ const tagList = (runs: Runs, of: readonly number[], max = 3): string =>
  * not all defaults, the runs at their defaults and the ones whose log does not say after
  * them, so that no run is left out without a word. A row names a few fields, in the order
  * in which they tell one run from another: first what the command line gave, then what
- * differs between the configurations of the regression, then the rest; where that is not
+ * differs between the configurations shown or has several values in the regression, then
+ * what some configuration that is not all defaults does not have, then the rest; where that is not
  * all, or another configuration reads the same, it has its number in the report. `values`:
  * the row is of runs that are known to differ from the defaults.
  */
@@ -1008,30 +1011,34 @@ function configurationRows(runs: Runs, of: ReadonlySet<number>, max: number): { 
   const { all, unknown } = configurationsOf(runs);
   const other = (c: Configuration): Configuration["values"] => c.values.filter(({ v }) => differs(v));
   const whole = (c: Configuration): boolean => !c.fields.cut && !c.fields.more;
-  // by field: its values, and in how many configurations it is not at its default
-  const seen = new Map<string, { values: Set<string>; n: number }>();
+  const mine = (c: Configuration): number[] => c.runs.filter((i) => of.has(i));
+  const here = all.filter((c) => mine(c).length);
+  /** the values a field has where it is not at its default */
+  const values = new Map<string, Set<string>>();
   for (const { v } of all.flatMap(other)) {
-    const at = seen.get(v.address) ?? { values: new Set<string>(), n: 0 };
-    at.values.add(v.value);
-    at.n++;
-    seen.set(v.address, at);
+    values.set(v.address, (values.get(v.address) ?? new Set<string>()).add(v.value));
   }
-  const varies = (address: string): boolean => {
-    const at = seen.get(address);
-    return !!at && (at.values.size > 1 || at.n < all.length);
+  /** the fields that some of these configurations have off their defaults and some have
+   *  not. A run at its defaults differs in all of them, and a log that was cut does not
+   *  say: neither tells which field matters */
+  const apart = (among: readonly Configuration[]): Set<string> => {
+    const sets = among.filter((c) => whole(c) && other(c).length).map((c) => new Set(other(c).map(({ v }) => v.address)));
+    return new Set(sets.flatMap((s) => [...s]).filter((address) => sets.some((s) => !s.has(address))));
   };
+  const [near, far] = [apart(here), apart(all)];
+  const rank = (address: string): number =>
+    (values.get(address)?.size ?? 0) > 1 || near.has(address) ? 1 : far.has(address) ? 2 : 3;
   const reads = (c: Configuration): string =>
     JSON.stringify([whole(c), ...other(c).map(({ v }) => `${v.address} = ${v.value}`).sort()]);
   const alike = new Map<string, number>();
   for (const key of all.map(reads)) {
     alike.set(key, (alike.get(key) ?? 0) + 1);
   }
-  const mine = (c: Configuration): number[] => c.runs.filter((i) => of.has(i));
   const line = (c: Configuration): string => {
     const at = mine(c);
     const fields = other(c)
       .map(({ v, times }, i) => ({ v, i, given: at.filter((r) => times.has(r)).length }))
-      .map((x) => ({ ...x, rank: x.given ? 0 : varies(x.v.address) ? 1 : 2 }))
+      .map((x) => ({ ...x, rank: x.given ? 0 : rank(x.v.address) }))
       .sort((a, b) => a.rank - b.rank || a.i - b.i);
     const shown = fields.slice(0, 4).map(({ v, given }) => {
       const value = shortValue(v);
@@ -1049,7 +1056,6 @@ function configurationRows(runs: Runs, of: ReadonlySet<number>, max: number): { 
   };
   const row = (at: readonly number[], said: string, values = false): { tags: string; said: string; values: boolean }[] =>
     at.length ? [{ tags: tagList(runs, at), said, values }] : [];
-  const here = all.filter((c) => mine(c).length);
   const set = here.filter((c) => other(c).length);
   const plain = (known: boolean): number[] => here.filter((c) => !other(c).length && whole(c) === known).flatMap(mine);
   const more = set.slice(max);

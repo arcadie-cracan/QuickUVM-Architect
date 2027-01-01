@@ -1198,7 +1198,8 @@ confirmation) adds its messages here as well, at implementation time.
   place in the snapshot). No run is left out of these: the ones at their defaults and the
   ones not known have a row too (in the menu only next to one with values). A row names
   four fields: what the command line gave, marked, then what differs between the
-  configurations, then the rest; of a field with many copies the ones that are unlike the
+  configurations (one that is all defaults, or whose log was cut, does not count: it would
+  make every field differ), then the rest; of a field with many copies the ones that are unlike the
   others. Where that is not all, or two rows would read the same, it gives the number of
   the configuration in the report.
   What makes the picture incomplete is always SAID, never implied:
