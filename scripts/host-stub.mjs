@@ -9,6 +9,7 @@
 //                  `refuseSave` makes the save fail
 //   act(action, args, send)   an action of the side bar, or of `openFile(path).send`
 //   trees[id].press(row) / .stuck(row) / .fold(row)   a press on a row of a tree, by the row's id
+//   trees[id].drop([rows], on) / .row(id)             rows dropped on another; a row as the tree draws it
 //   fire(kind, uri)           a file event of the configuration files
 // `asset(path)` replaces a file of the extension (the parser), so that a suite needs
 // no Python. cwd = the repository.
@@ -43,7 +44,7 @@ export async function start({ ws, folders, settings = {}, answer = {}, asset = (
   const inside = (p, f) => p === f || p.startsWith(f + path.sep);
   const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? (e.name === "node_modules" ? [] : walk(path.join(d, e.name))) : [path.join(d, e.name)]);
   module.exports = {
-    EventEmitter, TreeItem: class {}, ThemeIcon: class {}, ThemeColor: class {}, EndOfLine: { LF: 1, CRLF: 2 }, DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2, Hint: 3 }, ConfigurationTarget: { Global: 1, Workspace: 2 }, ProgressLocation: { Window: 10 },
+    EventEmitter, DataTransferItem: class { constructor(v) { this.value = v; } }, TreeItem: class {}, ThemeIcon: class {}, ThemeColor: class {}, EndOfLine: { LF: 1, CRLF: 2 }, DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2, Hint: 3 }, ConfigurationTarget: { Global: 1, Workspace: 2 }, ProgressLocation: { Window: 10 },
     Range: class { constructor(a, b) { this.start = a; this.end = b; } }, Position: class { constructor(l, c) { this.line = l; this.character = c; } },
     Diagnostic: class { constructor(r, m, s) { this.range = r; this.message = m; this.severity = s; } }, RelativePattern: class { constructor(b, p) { this.base = b; this.pattern = p; } },
     WorkspaceEdit: class { constructor() { this.ops = []; } replace(u, r, t) { this.ops.push(["replace", u, r, t]); } createFile(u, o) { this.ops.push(["create", u, o]); } },
@@ -61,7 +62,9 @@ export async function start({ ws, folders, settings = {}, answer = {}, asset = (
       // as VS Code does it: a press selects the row and runs its command; a press on a row STUCK at the top only selects it; a press on the arrow of a stuck row selects it and folds it; a reveal reports its selection before it is answered
       createTreeView: (id, o) => { const m = new EventEmitter(), fold = new EventEmitter(), p = o.treeDataProvider; let now; const select = (n) => { const k = p.getTreeItem(n).id; if (k !== now) { now = k; m.fire({ selection: [n] }); } };
         const row = (id, of) => { for (const n of p.getChildren(of) ?? []) { const r = p.getTreeItem(n).id === id ? n : row(id, n); if (r) return r; } };
-        return ((G.trees ??= {})[id] = over({ visible: true, onDidChangeSelection: m.event, onDidCollapseElement: fold.event, onDidExpandElement: () => ({ dispose() {} }), fold: (id) => { const n = row(id); select(n); fold.fire({ element: n }); }, reveal: async (n) => select(n), stuck: (id) => select(row(id)), press: (id) => { const n = row(id); select(n); const c = p.getTreeItem(n).command; return G.commands[c.command](...c.arguments); }, get now() { return now; } })); },
+        // the rows dragged and dropped on another one, as the drag and drop controller gets them
+        const drop = async (ids, on) => { const d = new Map(), c = o.dragAndDropController; c.handleDrag(ids.map((i) => row(i)), d); await c.handleDrop(row(on), d); };
+        return ((G.trees ??= {})[id] = over({ visible: true, drop, row: (id) => { const n = row(id); return n && p.getTreeItem(n); }, onDidChangeSelection: m.event, onDidCollapseElement: fold.event, onDidExpandElement: () => ({ dispose() {} }), fold: (id) => { const n = row(id); select(n); fold.fire({ element: n }); }, reveal: async (n) => select(n), stuck: (id) => select(row(id)), press: (id) => { const n = row(id); select(n); const c = p.getTreeItem(n).command; return G.commands[c.command](...c.arguments); }, get now() { return now; } })); },
       registerCustomEditorProvider: (id, p) => { G.editor = p; return { dispose() {} }; },
       createWebviewPanel: () => { const m = new EventEmitter(); G.panelPosts = []; G.panelSend = (x) => m.fire(x); return { reveal() {}, active: true, title: "", onDidChangeViewState: () => undefined, onDidDispose: () => undefined, webview: { cspSource: "", asWebviewUri: (u) => u, html: "", onDidReceiveMessage: m.event, postMessage: async (x) => void G.panelPosts.push(x) } }; },
       visibleTextEditors: [], activeTextEditor: undefined,

@@ -858,5 +858,78 @@ await test("a quick-uvm that is not on the PATH is not looked for again until so
   assert.ok(G.runs().includes("generate"));
 });
 
+await test("an agent of a composition on a block's clock: the side bar's row, the Signals view's drop, the quick-fix", async () => {
+  const block = (n, dut) => `project: { name: ${n} }\nlayout: packaged\ndut: { name: ${n}, ${dut} }\nagents:\n  - { name: ${n}_a, ports: { inputs: [ { name: d } ] } }\n`;
+  const text = `${composed("a", "b", "c", "d")}agents:\n  - name: h\n    ports: { inputs: [ { name: x } ] }\n  - { name: v, from_vip: v.qvip }\n`;
+  const G = await open(
+    {
+      "top.quickuvm.yaml": text,
+      "a.quickuvm.yaml": block("a", "clock: clk, reset: rst_n"),
+      "b.quickuvm.yaml": block("b", "combinational: true, reset: ''"),
+      "c.quickuvm.yaml": block("c", "clock: clk, reset: ''"),
+      "d.quickuvm.yaml": block("d", "clock: clk, reset: rst_n") + "clock: { period: 4, unit: ns }\n",
+      "v.qvip": "agents:\n  v: { interface: v_if, reset: rst_n, reset_active_low: true, drive_skew: 4, timescale_unit: ns, config: { ports: { inputs: [ { name: d } ] } } }\n",
+    },
+    { settings: { configFile: "top.quickuvm.yaml" } }
+  );
+  await ready(G);
+  const doc = G.doc(G.at("top.quickuvm.yaml"));
+  const of = (name) => new RegExp(`name: ${name}\\b[^-]*?block: (\\w+)`).exec(doc.getText())?.[1] ?? null;
+  const edit = async (name, value, send) => { G.said.length = 0; G.act("editAgent", { name, field: "block", value }, send); await wait(300); };
+  // (review) the side bar has its own copies of the configuration, at `ready`, after an
+  // edit and after a `resolve`: the row's reasons are in the blocks, which each must carry
+  G.side({ v: 1, type: "ready" });
+  const blind = () => G.posts.filter((m) => m.type === "config/full" && !["a", "b", "c"].every((b) => m.children?.[b]?.dut)).length;
+  assert.equal(blind(), 0);
+  await edit("h", "a");
+  assert.equal(blind(), 0);
+  assert.equal(G.posts.filter((m) => m.type === "config/full").at(-1).children["vip:v"].agents[0].ref_drive_skew, 4);
+  assert.equal(doc.getText(), text.replace("{ name: x } ] }\n", "{ name: x } ] }\n    block: a\n"));
+  await edit("h", "b");
+  assert.match(G.said[0], /^error: .*agent "h" cannot run on block "b": it is combinational/);
+  assert.equal(of("h"), "a");
+  // what the VIP's interface takes is in its manifest, which only the host reads
+  await edit("v", "c");
+  assert.match(G.said[0], /^error: .*the VIP agent v takes a reset \(rst_n\), and block c has none/);
+  assert.equal(of("v"), null);
+  // ... and when it drives its pins
+  await edit("v", "d");
+  assert.match(G.said[0], /^error: .*agent "v" cannot run on block "d": the VIP drives its pins 4 ns after/);
+  assert.equal(of("v"), null);
+  await edit("v", "a");
+  assert.equal(of("v"), "a");
+  await edit("h", "");
+  await edit("v", "");
+  assert.equal(doc.getText(), text);
+
+  // the tree: several agents at once, one edit; the blocks nobody names are there
+  const tree = G.trees["quickuvm.signals"];
+  G.said.length = 0;
+  await tree.drop(["clock:clk/h", "clock:clk/v"], "reset:block:a");
+  assert.deepEqual([of("h"), of("v")], ["a", "a"]);
+  assert.match(tree.row("reset:rst_n").description, /generates no rst_n/);
+  await tree.drop(["clock:block:a/h"], "clock:block:b");
+  assert.match(G.said.at(-1), /^info: .*h cannot run on block b: it is combinational/);
+  await tree.drop(["clock:block:a/h", "clock:block:a/v"], "reset:rst_n");
+  assert.equal(doc.getText(), text);
+
+  // by hand: Problems says it, and the quick-fix is the same gesture
+  doc.set(text.replace("  - name: h\n", "  - name: h\n    block: b\n"));
+  const said = () => Object.values(G.diags).flatMap((m) => m.get(doc.uri.fsPath) ?? []).find((d) => d.code === "quickuvm.agent-block:h:");
+  await until(said, 5000);
+  assert.match(said().message, /Agent "h" cannot run on block "b"/);
+  await G.commands["quickuvm.fixAgentBlock"]("h", "");
+  assert.equal(doc.getText(), text);
+
+  // a file's own editor does not know the blocks: what this file shows is asked
+  const other = G.at("other.quickuvm.yaml");
+  writeFileSync(other, text);
+  const ed = G.openFile(other);
+  await edit("h", "b", ed.send);
+  assert.match(G.doc(other).getText(), /block: b/);
+  await edit("h", "zz", ed.send);
+  assert.match(G.said[0], /there is no composed block "zz"/);
+});
+
 console.log(`\ntest-host: ${passed} tests passed.`);
 process.exit(0); // the watchers and timers of the hosts

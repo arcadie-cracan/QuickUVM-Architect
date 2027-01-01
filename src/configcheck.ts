@@ -30,6 +30,7 @@ import {
   idleResetPort,
   clocksWithoutHalf,
   lateDrives,
+  mappings,
   dutClockPorts,
   generatorAtLeast,
   unlistedDutClock,
@@ -40,6 +41,7 @@ import {
 import type { QuvmConfig, QuvmPort } from "./quickuvm";
 import { isClockPort } from "./heuristics";
 import {
+  agentBlockProblems,
   benchNets,
   blocksWithoutAgent,
   busAgentProblem,
@@ -64,6 +66,10 @@ export const CLOCK_CODE = "quickuvm.clock-no-port";
 /** the prefix of the diagnostic code that carries the shared-name quick-fix
  *  (`quickuvm.agent-name-shared:<agent>`: the agent to give its own names) */
 export const AGENT_NAMES_CODE = "quickuvm.agent-name-shared";
+/** the prefix of the diagnostic code that carries the quick-fix of an agent's
+ *  `block:` (`quickuvm.agent-block:<agent>:<block>`: the block to write again — the
+ *  agent's own `clock:` / `reset:` go with it —, or nothing: the key goes) */
+export const AGENT_BLOCK_CODE = "quickuvm.agent-block";
 
 export type FindingKind =
   /** dut.name does not exist in the current model — {module} */
@@ -199,6 +205,14 @@ export type FindingKind =
    *  WRITE the first two (`compGuarded`); this reports them where a removal,
    *  a passivation or a hand edit put them (review of #91). No repair. */
   | "composition-refused"
+  /** an agent's `block:` that quick-uvm refuses — {agent, block, why, port?, pct?,
+   *  skew?, period?, unit?, repair?, old?} (`AgentBlockWhy`, `agentBlockProblems`;
+   *  its port named like the block's reset is `composition-refused`'s `reset-port`).
+   *  On the key. `repair` where one edit is the only right one: `clear` (no block is
+   *  composed, or this one has no clock: the agent is on the top's anyway) or
+   *  `domains` (its `clock:` / `reset:` go: the block can take it). `old`: as
+   *  `clock-late`'s. */
+  | "agent-block-refused"
   /** this block has probes and another bench composes it (`opts.composedChild`)
    *  — {probes}: quick-uvm 1.10.0 refuses that composition. A warning: the
    *  block's own bench generates. On `probes:`. No repair: probe it from a
@@ -913,6 +927,19 @@ export function checkConfig(
           spanOf(ydoc.getIn(["agents", c.index, "name"], true)),
         severity: "error",
         params: { what: "reset-port", names: c.agent, port: c.port, block: c.block ?? "" },
+      });
+    }
+    const names = mappings<{ name?: unknown }>(cfg.agents).map((a) => a.name);
+    for (const { index, agent, block, why, repair: one, ...rest } of agentBlockProblems(cfg, opts.blocks)) {
+      // (agents of one name: the edit would take the first)
+      const repair = names.filter((n) => n === agent).length === 1 ? one : undefined;
+      const before = (why === "late" || why === "vip-late") && !generatorAtLeast(1, 13);
+      findings.push({
+        kind: "agent-block-refused",
+        span: spanOf(ydoc.getIn(["agents", index, "block"], true)) ?? spanOf(ydoc.getIn(["agents", index], true)),
+        severity: before ? "warning" : "error",
+        params: { agent, block, why, ...rest, ...(repair ? { repair } : {}), ...(before ? { old: 1 } : {}) },
+        ...(repair ? { code: `${AGENT_BLOCK_CODE}:${agent}:${repair === "clear" ? "" : block}` } : {}),
       });
     }
   }

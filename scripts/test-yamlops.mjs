@@ -5076,6 +5076,78 @@ test("review: the gestures do not leave the DUT without a clock or a reset", () 
   assert.equal(ops.parseQuvm(ps).clock.unit, "ps");
 });
 
+test("setAgentBlock: a composition's agent on a composed block's clock and reset, and back on the top's", () => {
+  const top = `project: { name: t }
+dut: { name: t, combinational: true, reset: '' }
+subenvs:
+  - { name: p1, config: p.yaml }
+  - { name: "on", config: c.yaml }
+agents:
+  - name: h # the host side
+    interface: h_if
+    sequence_item: h_item
+    ports: { inputs: [ { name: x } ] }
+  - { name: v, from_vip: v.qvip }
+`;
+  const clocked = ops.parseQuvm("dut: { name: p, clock: clk, reset: rst_n }\nreset: { external: true }\nagents: [ { name: p_a } ]\n");
+  const comb = ops.parseQuvm("dut: { name: p, combinational: true, reset: '' }\n");
+  const blocks = { p1: clocked, on: comb };
+  const set = ops.setAgentBlock(top, "h", "p1", blocks);
+  assert.equal(set, top.replace("{ name: x } ] }\n", "{ name: x } ] }\n    block: p1\n"), "one line more, nothing else moves");
+  // a no-op is the text as it is, whatever its formatting
+  assert.equal(ops.setAgentBlock(set, "h", "p1", blocks), set);
+  const odd = set.replace("- { name: v, from_vip: v.qvip }", "- {name: v,   from_vip: v.qvip}");
+  assert.equal(ops.setAgentBlock(odd, "h", "p1", blocks), odd);
+  assert.equal(ops.setAgentBlock(odd.replace("    block: p1\n", ""), "h", "", blocks), odd.replace("    block: p1\n", ""));
+  assert.equal(ops.setAgentBlock(set, "h", "", blocks), top, "and back");
+  // the key's comment stays when the block changes; a name YAML 1.1 reads as a boolean is quoted
+  const noted = set.replace("block: p1", "block: p1 # slow side");
+  assert.ok(ops.setAgentBlock(noted, "h", "on").includes('block: "on" # slow side'));
+  // a VIP's agent has the key too
+  assert.deepEqual(ops.parseQuvm(ops.setAgentBlock(top, "v", "p1", blocks)).agents[1], { name: "v", from_vip: "v.qvip", block: "p1" });
+  // refused: what quick-uvm refuses, and the agent stays where it was
+  const no = (text, name, block, re, of = blocks) => assert.throws(() => ops.setAgentBlock(text, name, block, of), re);
+  no(top, "h", "on", /agent "h" cannot run on block "on": it is combinational/);
+  no(top, "h", "zz", /there is no composed block "zz"/);
+  no(top, "zz", "p1", /does not exist/);
+  no(top.replace("{ name: x }", "{ name: x }, { name: rst_n }"), "h", "p1", /has a port named "rst_n", the block's reset/);
+  no("dut: { name: d }\nagents: [ { name: h } ]\n", "h", "p1", /composes no block/);
+  no(top, "h", "p1", /is a composition itself/, { p1: ops.parseQuvm(top) });
+  const own = ops.parseQuvm("dut: { name: p, reset: rst_n }\nagents: [ { name: a, ports: { inputs: [ { name: rst_n } ] } } ]\n");
+  no(top, "h", "p1", /drives its reset "rst_n"/, { p1: own });
+  const late = { ...clocked, clock: { period: 10, drive_offset_pct: 95 } };
+  no(top, "h", "p1", /one clock late/, { p1: late });
+  assert.doesNotThrow(() => ops.setAgentBlock(top, "h", "p1", { p1: { ...clocked, clock: { period: 10, drive_offset_pct: 90 } } }));
+  assert.doesNotThrow(() => ops.setAgentBlock(ops.setAgentActive(top, "h", false), "h", "p1", { p1: late }), "a passive agent drives nothing");
+  // what was not read is not held against the edit
+  assert.doesNotThrow(() => ops.setAgentBlock(top, "h", "on"));
+  assert.doesNotThrow(() => ops.setAgentBlock(top, "h", "p1", { p1: ops.parseQuvm("dut: ") }));
+  // a refused value that is in the file is no reason to refuse: taking it away is the repair
+  const wrong = top.replace("    interface: h_if\n", "    interface: h_if\n    block: zz\n");
+  assert.equal(ops.setAgentBlock(wrong, "h", "", blocks), top);
+  assert.equal(ops.setAgentBlock(wrong, "h", "zz", blocks), wrong);
+  assert.equal(ops.parseQuvm(ops.setAgentBlock(wrong, "h", "p1", blocks)).agents[0].block, "p1");
+  // the agent's own domains go with a block: quick-uvm refuses the two together
+  const both = top.replace("    interface: h_if\n", "    interface: h_if\n    block: p1\n    clock: clk\n    reset: rst_n\n");
+  assert.equal(ops.setAgentBlock(both, "h", "p1", blocks), top.replace("    interface: h_if\n", "    interface: h_if\n    block: p1\n"));
+  // a value under an anchor is another agent's too: this agent gets its own, and the
+  // other keeps what it had (review: taking the key away was refused there)
+  const shared = top.replace("    interface: h_if\n", "    interface: h_if\n    block: &b p1 # slow\n").replace("v.qvip }", "v.qvip, block: *b }\n  - { name: w, from_vip: w.qvip, block: *b }");
+  const on = (text, name, block) => ops.parseQuvm(ops.setAgentBlock(text, name, block)).agents.map((a) => a.block);
+  assert.deepEqual(on(shared, "h", ""), [undefined, "p1", "p1"]);
+  assert.equal(ops.setAgentBlock(shared, "h", ""), shared.replace("    block: &b p1 # slow\n", "").replace("block: *b }", "block: &b p1 }"));
+  assert.deepEqual(on(shared, "h", "on"), ["on", "p1", "p1"]);
+  assert.deepEqual(on(shared, "v", "on"), ["p1", "on", "p1"]);
+  const clock = both.replace("clock: clk\n", "clock: &c clk\n").replace("v.qvip }", "v.qvip, note: *c }");
+  assert.deepEqual(ops.parseQuvm(ops.setAgentBlock(clock, "h", "p1")).agents[1].note, "clk");
+  const within = top.replace("    interface: h_if\n", "    interface: h_if\n    block: &b p1\n    clock: *b\n");
+  assert.deepEqual(ops.parseQuvm(ops.setAgentBlock(within, "h", "")).agents[0].clock, "p1");
+  assert.deepEqual(ops.parseQuvm(ops.setAgentBlock(within, "h", "on")).agents[0].clock, undefined);
+  // review: a list with the name in it is no name — choosing the block writes it
+  const listed = top.replace("    interface: h_if\n", "    interface: h_if\n    block: [ p1 ]\n");
+  assert.equal(ops.parseQuvm(ops.setAgentBlock(listed, "h", "p1", blocks)).agents[0].block, "p1");
+});
+
 if (failures) {
   console.error(`\n${failures} tests failed`);
   process.exit(1);
