@@ -23,7 +23,7 @@
 
 import type { QuvmAgent, QuvmConfig } from "./quickuvm";
 import { agentBlock, blockReset, BOUNDARY_RESET, boundaryResetGenerated, isComposition, resetDriver } from "./quickuvm";
-import { agentBlockProblem, agentBlockWhy } from "./refusals";
+import { agentBlockProblem, agentBlockWhy, blockRead } from "./refusals";
 import { no, yes } from "./sequences";
 
 /** the composed blocks' configurations by subenv name (the host reads them) */
@@ -272,6 +272,7 @@ function compositionGroup(
   blocks?: BlockConfigs
 ): SignalNode {
   const named = agents.filter((a) => a.name);
+  const topName = field === "clock" ? clockDomains(config).declared ?? "clk" : BOUNDARY_RESET;
   const on = (block: string): QuvmAgent[] => named.filter((a) => (agentBlock(a) ?? "") === block);
   const row = (block: string, id: string, label: string, description: string, unknown = false): SignalNode => ({
     id,
@@ -282,19 +283,23 @@ function compositionGroup(
     domain: label,
     block,
     children: on(block).map((a, i, all) => {
-      const p = block && !unknown ? agentBlockProblem(config, a, block, blocks) : null;
+      const written = agentBlock(a) !== null; // (an empty name is under the top's: no block has it)
+      const p = written && !unknown ? agentBlockProblem(config, a, block, blocks) : null;
       const own = block && !a.from_vip && (a.clock || a.reset);
+      const key = ownKey(a, field);
       return {
         id: `${id}/${a.name}${all.findIndex((b) => b.name === a.name) === i ? "" : `#${i}`}`,
         kind: "agent" as const,
         label: a.name ?? "?",
         description: own
           ? agentBlockWhy({ why: "domains", block })
-          : p && (p.why === "reset-port" || p.why === "late")
+          : p && (!block || p.why === "reset-port" || p.why === "late" || p.why === "vip-late")
             ? agentBlockWhy(p)
-            : field === "reset" && a.from_vip
-              ? "VIP reference — takes it if its interface has a reset"
-              : undefined,
+            : key && !(field === "clock" && key === topName)
+              ? `${field}: ${key} — not a declared ${field}: quick-uvm refuses it (remove the key)`
+              : field === "reset" && a.from_vip
+                ? "VIP reference — takes it if its interface has a reset"
+                : undefined,
         field,
         agent: a.name,
         children: [],
@@ -307,7 +312,6 @@ function compositionGroup(
   const unknown = [...new Set(named.map((a) => agentBlock(a)))].filter(
     (b): b is string => b !== null && b !== "" && !subenvs.includes(b)
   );
-  const topName = field === "clock" ? clockDomains(config).declared ?? "clk" : BOUNDARY_RESET;
   return {
     id: field,
     kind: "group",
@@ -345,7 +349,7 @@ function topRow(
   const read = subenvs.map((b) => blocks?.[b]);
   // the top's clock runs the combinational blocks too
   const used = free.length > 0 || read.some((b) => isObj(b) && isObj(b.dut) && yes(b.dut.combinational));
-  const known = read.every((b) => isObj(b) && isObj(b.dut) && !isComposition(b));
+  const known = read.every((b) => blockRead(b) && !isComposition(b));
   return used || !known
     ? `${clockText(firstOf(config.clock))}, the top's own: ${whose} and the combinational blocks`
     : `${whose}: none, so the testbench top generates no clock of its own`;
@@ -359,7 +363,7 @@ function blockRow(field: SignalField, config: QuvmConfig, block: string, blocks?
     return `no agent can run on this block: ${agentBlockWhy(p)}`;
   }
   const what = `the ${field} of block ${block}, for the agents that name it (\`block: ${block}\`)`;
-  if (!isObj(of) || !isObj(of.dut)) {
+  if (!blockRead(of)) {
     return `${what} — its configuration was not read`;
   }
   if (field === "clock") {
@@ -389,7 +393,7 @@ export function buildSignalsTree(config: QuvmConfig | null | undefined, blocks?:
     isComposition(config)
       ? compositionGroup("clock", config, agents, blocks)
       : group("clock", "Clocks", clocks, agents, "no clock"),
-    isComposition(config) && !config.dut?.reset
+    isComposition(config)
       ? compositionGroup("reset", config, agents, blocks)
       : group("reset", "Resets", resetDomains(config), agents, "no reset (dut.reset is empty)", clockOf),
   ];
@@ -423,7 +427,7 @@ export function dropPlan(
   const block = target.block;
   if (block !== undefined) {
     const moved = (list<QuvmAgent>(config.agents).filter(isObj) as QuvmAgent[]).filter(
-      (a) => a.name && agentNames.includes(a.name) && (agentBlock(a) ?? "") !== block
+      (a) => a.name && agentNames.includes(a.name) && agentBlock(a) !== (block || null)
     );
     for (const a of block ? moved : []) {
       const p = agentBlockProblem(config, a, block, blocks);

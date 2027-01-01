@@ -206,11 +206,12 @@ export type FindingKind =
    *  a passivation or a hand edit put them (review of #91). No repair. */
   | "composition-refused"
   /** an agent's `block:` that quick-uvm refuses — {agent, block, why, port?, pct?,
-   *  period?, unit?, repair?, value?, old?} (`AgentBlockWhy`, `agentBlockProblems`;
+   *  skew?, period?, unit?, repair?, old?} (`AgentBlockWhy`, `agentBlockProblems`;
    *  its port named like the block's reset is `composition-refused`'s `reset-port`).
    *  On the key. `repair` where one edit is the only right one: `clear` (no block is
    *  composed, or this one has no clock: the agent is on the top's anyway) or
-   *  `domains` (its `clock:` / `reset:` go). `old`: as `clock-late`'s. */
+   *  `domains` (its `clock:` / `reset:` go: the block can take it). `old`: as
+   *  `clock-late`'s. */
   | "agent-block-refused"
   /** this block has probes and another bench composes it (`opts.composedChild`)
    *  — {probes}: quick-uvm 1.10.0 refuses that composition. A warning: the
@@ -929,16 +930,10 @@ export function checkConfig(
       });
     }
     const names = mappings<{ name?: unknown }>(cfg.agents).map((a) => a.name);
-    for (const { index, agent, block, why, ...rest } of agentBlockProblems(cfg, opts.blocks)) {
-      const repair =
-        names.filter((n) => n === agent).length !== 1
-          ? undefined // (agents of one name: the edit would take the first)
-          : why === "domains"
-            ? "domains"
-            : why === "no-composition" || why === "combinational"
-              ? "clear"
-              : undefined;
-      const before = why === "late" && !generatorAtLeast(1, 13);
+    for (const { index, agent, block, why, repair: one, ...rest } of agentBlockProblems(cfg, opts.blocks)) {
+      // (agents of one name: the edit would take the first)
+      const repair = names.filter((n) => n === agent).length === 1 ? one : undefined;
+      const before = (why === "late" || why === "vip-late") && !generatorAtLeast(1, 13);
       findings.push({
         kind: "agent-block-refused",
         span: spanOf(ydoc.getIn(["agents", index, "block"], true)) ?? spanOf(ydoc.getIn(["agents", index], true)),

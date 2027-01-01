@@ -85,6 +85,8 @@ test("a composition's top (quick-uvm 1.8.0): its `rst_n` is the boundary agents'
   // agents that all name a `block:` do not change what a new agent gets
   const blockAgent = { name: "k", block: "p1", ports: { inputs: [{ name: "x" }] } };
   assert.equal(overlayOf({ ...shell, agents: [blockAgent] }, def, null, [], { p1: waits, c1: comb }).roles.rst_n, "reset");
+  // review: a `dut.reset` written on the composition changes nothing (asked of quick-uvm 1.13.0)
+  assert.equal(overlayOf({ ...shell, dut: { ...shell.dut, reset: "por_n" } }, def, null, [], { p1: waits, c1: comb }).roles.rst_n, "reset");
   // a hand-written agent port keeps its claim (checkConfig judges it)
   const claimed = overlayOf({ ...shell, agents: [{ name: "h", ports: { inputs: [{ name: "rst_n" }] } }] }, def, null, [], { p1: waits, c1: comb });
   assert.equal(claimed.roles.rst_n, undefined);
@@ -92,10 +94,10 @@ test("a composition's top (quick-uvm 1.8.0): its `rst_n` is the boundary agents'
   assert.equal(overlayOf({ ...shell, dut: { ...shell.dut, unverified_ports: ["rst_n"] } }, def, null).roles.rst_n, "ignored");
   // no `rst_n` pin on the top: no role
   assert.deepEqual(overlayOf(shell, DEF_NO_RST, null).roles, { clk: "clock" });
-  // not a composition (one block is none yet), or a top with a reset of its own: unchanged
+  // not a composition (one block is none yet): unchanged; on one, `dut.reset` has its own role
   assert.deepEqual(overlayOf({ ...shell, subenvs: [] }, def, null).roles, { clk: "clock" });
   assert.deepEqual(overlayOf({ dut: { name: "sys", clock: "clk", reset: "" } }, def, null).roles, { clk: "clock" });
-  assert.deepEqual(overlayOf({ ...shell, dut: { name: "sys", clock: "clk", reset: "arst_ni" } }, def, null).roles, { clk: "clock", arst_ni: "reset" });
+  assert.deepEqual(overlayOf({ ...shell, dut: { name: "sys", clock: "clk", reset: "arst_ni" } }, def, null, [], { p1: noReset, c1: comb }).roles, { clk: "clock", arst_ni: "reset" });
 });
 
 console.log(`\ntest-overlay: ${passed} tests passed.`);

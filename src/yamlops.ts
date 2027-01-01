@@ -9,6 +9,8 @@ import {
   isAlias,
   isCollection,
   isMap,
+  isNode,
+  isPair,
   isScalar,
   isSeq,
   parseDocument,
@@ -1392,6 +1394,32 @@ function nodeShared(doc: Document, node: unknown): boolean {
   return isAlias(node) || anchoredAndAliased(doc, node);
 }
 
+/** gives an anchored value that is about to leave the document to the first key that
+ *  takes it through an alias (`block: &b p1` … `block: *b`): the anchor is then there,
+ *  and the other aliases, which come after it, name the same value as before */
+function handAnchorOver(doc: Document, node: unknown): void {
+  if (!isNode(node) || isAlias(node) || !anchoredAndAliased(doc, node)) {
+    return;
+  }
+  visit(doc, {
+    Alias(key, alias, path) {
+      if (resolvedItem(doc, alias) !== node) {
+        return undefined;
+      }
+      const value = node.clone() as Scalar;
+      value.comment = alias.comment; // (the comments stay with their keys)
+      value.commentBefore = alias.commentBefore;
+      const parent = path[path.length - 1];
+      if (isCollection(parent)) {
+        parent.items[key as number] = value;
+      } else if (isPair(parent)) {
+        parent[key as "key" | "value"] = value;
+      }
+      return visit.BREAK;
+    },
+  });
+}
+
 /** a node with an anchor that an alias somewhere resolves to */
 function anchoredAndAliased(doc: Document, node: unknown): boolean {
   const anchor = (node as { anchor?: unknown } | null)?.anchor;
@@ -2606,7 +2634,8 @@ export function setAgentField(
  * agent names already is not refused — the file had it — and taking the key away is
  * never refused: it is the way out of each of those refusals. What the top's clock
  * then means for the agent (its unit, `rst_n` among its ports) is reported by
- * `checkConfig`, as for an agent that never had the key.
+ * `checkConfig`, as for an agent that never had the key. A value under an anchor that
+ * other keys take goes to the first of them (`handAnchorOver`).
  */
 export function setAgentBlock(
   text: string,
@@ -2624,11 +2653,15 @@ export function setAgentBlock(
   const config = configOf(doc);
   const agent = (config.agents as QuvmAgent[] | undefined)?.[at];
   const had = agentBlock(agent);
+  const drop = (key: string): void => {
+    handAnchorOver(doc, item.get(key, true));
+    item.delete(key);
+  };
   if (!block) {
     if (!item.has("block")) {
       return text;
     }
-    item.delete("block");
+    drop("block");
   } else {
     if (had !== block) {
       const problem = agentBlockProblem(config, agent, block, blocks);
@@ -2641,12 +2674,13 @@ export function setAgentBlock(
         node.value = block; // in place: its comment stays
         node.type = next.type;
       } else {
-        item.set("block", next); // (an anchored value is others' too)
+        handAnchorOver(doc, node); // (an anchored value is others' too)
+        item.set("block", next);
       }
     }
     for (const key of agent?.from_vip === undefined ? (["clock", "reset"] as const) : []) {
       if (agent?.[key]) {
-        item.delete(key);
+        drop(key);
       }
     }
   }
@@ -5838,6 +5872,19 @@ export function vipAgentConfig(manifestText: string, agent: string): QuvmAgent |
       : null;
   } catch {
     return null;
+  }
+}
+
+/** how long after the clock edge the interface of a VIP's agent drives its pins: the
+ *  manifest's `drive_skew` (written since quick-uvm 1.13.0), which the consumer's bench
+ *  takes in its own unit */
+export function vipAgentDriveSkew(manifestText: string, agent: string): number | undefined {
+  try {
+    const m = parse(manifestText).toJS() as { agents?: Record<string, { drive_skew?: unknown; timescale_unit?: unknown }> } | null;
+    const { drive_skew: skew, timescale_unit: unit } = m?.agents?.[agent] ?? {};
+    return typeof skew === "number" && typeof unit === "string" ? skew : undefined;
+  } catch {
+    return undefined;
   }
 }
 

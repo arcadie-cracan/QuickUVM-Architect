@@ -3084,8 +3084,16 @@ designs — do not reintroduce the name collision.
   scenario 21 (3d) asks quick-uvm the same, next to a legal neighbour. Three answers:
   a problem, null, and UNDEFINED where this cannot be told (the block was not read, as
   in a file's own editor, or is refused for itself; the agent is a VIP's). Unknown is
-  never a refusal; the surface says that it was not read. Taking the key away is never
-  refused. A VIP's agent whose interface takes a reset, on a block without one, is in
+  never a refusal; the surface says that it was not read (`blockRead`: an empty file
+  was not). Taking the key away is never refused, and a value under an anchor other
+  keys take goes to the first of them (`handAnchorOver`). `config/full` is built in ONE
+  place for the panel and the side bar (`configFull`, `src/extension.ts`): the side bar
+  had its own three lists of fields, without the blocks, and there the row refused
+  nothing while the harness, which IS the panel, showed it right (review). A repair is
+  offered only where the file is then accepted: `clock:` next to a block that cannot
+  take the agent is the block's finding. Of a VIP's agent, `drive_skew` is read with
+  the manifest (`ref_drive_skew` under `vipKey`), so one too late for the block's clock
+  is a problem like the others. A VIP's agent whose interface takes a reset, on a block without one, is in
   the VIP's manifest: the host asks at the gesture (`editAgentBlock`), nothing says it
   by hand. A row of the tree that means a block has `SignalNode.block` ("" = the
   top's), which decides what a drop writes: not its label, a block can be called `clk`.

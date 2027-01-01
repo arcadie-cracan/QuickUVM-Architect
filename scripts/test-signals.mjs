@@ -129,6 +129,28 @@ test("a composition's rows say which block takes no agent, and which agent quick
   assert.match(find(t, "reset:block:c1/port").description, /has a port named "rst_n"/);
 });
 
+test("review: a `dut.reset` written on a composition's top is no reset of its agents", () => {
+  const blocks = { p1: CLOCKED, c1: CLOCKED };
+  for (const reset of ["rst_n", "por_n"]) {
+    const cfg = { ...TOP, dut: { ...TOP.dut, reset } };
+    const t = buildSignalsTree(cfg, blocks);
+    assert.deepEqual(t.map(shape), buildSignalsTree(TOP, blocks).map(shape), "the Resets say what the Clocks say");
+    assert.deepEqual(dropPlan(cfg, find(t, "reset:rst_n"), ["k"], blocks), { ok: true, field: "block", value: "", agents: ["k"] });
+  }
+});
+
+test("review: on the top's rows, an agent's key that quick-uvm refuses there is said, and an empty `block:` can be taken away", () => {
+  const cfg = { ...TOP, agents: [{ name: "a", clock: "clk" }, { name: "b", clock: "fast", reset: "rst_n" }, { name: "e", block: "" }] };
+  const t = buildSignalsTree(cfg, { p1: CLOCKED, c1: CLOCKED });
+  assert.equal(find(t, "clock:clk/a").description, undefined, "the one clock's own name");
+  assert.match(find(t, "clock:clk/b").description, /^clock: fast — not a declared clock: quick-uvm refuses it/);
+  assert.match(find(t, "reset:rst_n/b").description, /^reset: rst_n — not a declared reset: quick-uvm refuses it/);
+  assert.match(find(t, "clock:clk/e").description, /there is no composed block ""/);
+  assert.deepEqual(dropPlan(cfg, find(t, "clock:clk"), ["a", "e"]), { ok: true, field: "block", value: "", agents: ["e"] });
+  const listed = { ...TOP, agents: [{ name: "l", block: ["p1"] }] };
+  assert.deepEqual(find(buildSignalsTree(listed), "clock:block:p1").children, [], "a list is no block's name");
+});
+
 test("a drop on a composition writes `block:`, and the top's own row removes it", () => {
   const blocks = { p1: CLOCKED, c1: COMB };
   const t = buildSignalsTree(TOP, blocks);
@@ -171,12 +193,10 @@ test("one clock, one reset: every agent is on them — no folder, nothing to ass
   assert.equal(find(byAgent, "reset:rst_n").description, "active low", "an agent declares the port: driven by it");
   const refused = buildSignalsTree({ ...SINGLE, reset: { external: false } });
   assert.equal(find(refused, "reset:rst_n").description, "active low", "an explicit false is not the top (reset-undriven reports it)");
-  // (review) the generator infers no top-driven reset next to a reset_port or on
-  // a subsystem top: the row does not claim one
+  // (review) the generator infers no top-driven reset next to a reset_port: the row
+  // does not claim one
   const viaPort = buildSignalsTree({ ...SINGLE, agents: [{ name: "cmd", reset_port: "arst" }, { name: "rsp" }] });
   assert.equal(find(viaPort, "reset:rst_n").description, "active low");
-  const hybrid = buildSignalsTree({ ...SINGLE, subenvs: [{ name: "p1", config: "p.yaml" }, { name: "c1", config: "c.yaml" }] });
-  assert.doesNotMatch(find(hybrid, "reset:rst_n")?.description ?? "", /testbench top/);
   const none = buildSignalsTree({ dut: { name: "d", clock: "clk", reset: "" }, agents: [] });
   assert.deepEqual(shape(none[1]), ["group", "Resets", [["note", "no reset (dut.reset is empty)", []]]]);
   const ext = buildSignalsTree({ ...SINGLE, reset: { active_low: false, external: true } });

@@ -116,7 +116,8 @@ confirmation) adds its messages here as well, at implementation time.
 - **Protocol**: host→webview `config/full {configPath, config, resolved?,
   parseError?, children?, childAgents?, generator?}` — the parsed QuvmConfig subset (agents, analysis,
   virtual_sequences, probes, subenvs, connections), sent at `ready` and on
-  every change of the YAML (like `overlay/config`); `view/show {viewId:
+  every change of the YAML (like `overlay/config`), with the same fields to the panel
+  and to the side bar (`configFull` in `src/extension.ts`); `view/show {viewId:
   "tb:…", mode: "tb"}`. `parseError` (docs/08 R8) is `{message, line}` when
   the YAML does not parse — `config` is then only what could be read; see
   "Invalid configuration and empty states" below.
@@ -1028,7 +1029,7 @@ confirmation) adds its messages here as well, at implementation time.
   name no `block:`, then a row per composed block, the ones no agent is on
   included, with that block's period or reset. The row says when its net is NOT
   generated (nothing is left on the top's clock; no clocked block has a
-  top-driven reset), why no agent can run on a block (combinational, a
+  top-driven reset; a `dut.reset` written on the top changes nothing), why no agent can run on a block (combinational, a
   composition itself, its reset driven by its own agent), and that a block's
   configuration was not read. A name no block has gets a row too, which says that
   quick-uvm refuses it. Dragging agents — a VIP's included — onto a block writes
@@ -1052,12 +1053,17 @@ confirmation) adds its messages here as well, at implementation time.
   Signals view's drop and the quick-fix below reach the same host flow
   (`editAgentBlock`), which writes through `setAgentBlock`: the agent's own
   `clock:` / `reset:` go with a block, because quick-uvm refuses them next to it;
-  taking the key away is never refused. The host also reads the manifest of a
+  taking the key away is never refused (a value under an anchor that other keys take
+  goes to the first of them). The host also reads the manifest of a
   VIP's agent that goes on a block without a reset: one whose interface takes a
-  reset is refused there. Written by hand, `agent-block-refused` says what
+  reset is refused there. A VIP's agent whose delay after the clock edge (the
+  manifest's `drive_skew`, quick-uvm 1.13.0) is not inside the block's period is a
+  block that cannot be chosen, and a finding by hand. Written by hand, `agent-block-refused` says what
   quick-uvm has against the key, on the key and on the agent's box. Two repairs,
   where one edit is the only right one: the key goes (no block is composed, or this
-  one is combinational), or the `clock:` / `reset:` next to it do; the badge's fix
+  one is combinational), or the `clock:` / `reset:` next to it do, where the block
+  can take the agent (elsewhere what is wrong with the block is said, and no edit is
+  offered that leaves the file refused); the badge's fix
   and the Problems quick-fix (command `quickuvm.fixAgentBlock`) send the row's edit.
   Not reported: a VIP's agent by hand on a block without a reset (the VIP's
   manifest is not read by the check); quick-uvm refuses it at `generate`.
@@ -1413,7 +1419,7 @@ JSON, versioned (`v: 1`), typed in TypeScript in a single shared file
   `pins` = the names of the DUT ports claimed by the agent;
 - `roles{}`: port → `clock` | `reset` | `ignored` (the clock/reset from `dut.*`,
   the ignored ports from `x_quickuvm_architect.ignored_ports`, decision D15).
-  On a composition's top — a shell, `dut.reset: ''` — the top module's
+  On a composition's top, whatever its `dut.reset` says, the top module's
   `rst_n` pin gets `reset` too where the top generates its boundary reset for
   an agent still to be made (a composed block clocked with a top-driven
   reset; a block not read counts as one), unless an agent claims it: quick-uvm

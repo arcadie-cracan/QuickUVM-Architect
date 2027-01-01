@@ -25,7 +25,7 @@ import { gestureChange } from "./textedit";
 import { overlayOf } from "./overlay";
 import { QuvmConfig } from "./quickuvm";
 import { docParseError, parseQuvm, type QuvmParseError } from "./yamlops";
-import { isComposedChild, newConfigText, topConfigPaths, vipAgentConfig } from "./yamlops";
+import { isComposedChild, newConfigText, topConfigPaths, vipAgentConfig, vipAgentDriveSkew } from "./yamlops";
 import { vipKey } from "./teststart";
 import { idleBlockResets, type AgentBlockWhy } from "./refusals";
 import { clocksWithoutHalf, lateDrives, enumClashes, idleResetPort, probeNames, replicatedAgents } from "./quickuvm";
@@ -704,7 +704,8 @@ export class ConfigService implements vscode.Disposable {
       }
     }
     // an agent of a VIP is configured in the VIP's manifest: whether it sends, and
-    // its sequences (what a test starts, D37)
+    // its sequences (what a test starts, D37), and when it drives its pins (on which
+    // block's clock it can run)
     const agents: unknown = this.current.agents;
     for (const a of Array.isArray(agents) ? agents : []) {
       if (!this.uri || typeof a?.name !== "string" || typeof a.from_vip !== "string" || !a.from_vip) {
@@ -714,9 +715,10 @@ export class ConfigService implements vscode.Disposable {
         const at = path.isAbsolute(a.from_vip)
           ? vscode.Uri.file(a.from_vip)
           : vscode.Uri.joinPath(this.uri, "..", a.from_vip);
-        const own = vipAgentConfig(Buffer.from(await vscode.workspace.fs.readFile(at)).toString("utf8"), a.name);
+        const manifest = Buffer.from(await vscode.workspace.fs.readFile(at)).toString("utf8");
+        const own = vipAgentConfig(manifest, a.name);
         if (own) {
-          nextCfg[vipKey(a.name)] = { agents: [own] };
+          nextCfg[vipKey(a.name)] = { agents: [{ ...own, ref_drive_skew: vipAgentDriveSkew(manifest, a.name) }] };
         }
       } catch {
         // no manifest there: the rules say what they assume
@@ -1344,9 +1346,10 @@ function findingMessage(f: Finding): string {
         case "combinational":
           return vscode.l10n.t("Agent \"{0}\" cannot run on block \"{1}\" (`block:`), which is combinational and has no clock or reset of its own: quick-uvm refuses the configuration. Remove the key: the agent then runs on the top's clock, as the block does.", agent, block);
         case "own-reset":
-          return vscode.l10n.t("Agent \"{0}\" cannot run on block \"{1}\" (`block:`): one of the block's own agents drives its reset \"{2}\", so the testbench top has none to give, and quick-uvm refuses the configuration. Remove the port from that agent in the block's configuration (the top then drives the reset), or remove the key.", agent, block, String(p.port));
+          return vscode.l10n.t("Agent \"{0}\" cannot run on block \"{1}\" (`block:`): one of the block's own agents drives its reset \"{2}\", so the testbench top has none to give, and quick-uvm refuses the configuration. Remove the port from that agent in the block's configuration, with its `reset_port:` and an `external: false` under `reset:` where they are written (the top then drives the reset), or remove the key.", agent, block, String(p.port));
+        case "vip-late":
         case "late": {
-          const why = vscode.l10n.t("On the clock of block \"{1}\" (`block:`) agent \"{0}\" drives its pins {2}% of a period after the edge, and in whole {3} that is the full period of {4}: the pins would change on the next edge, and the DUT would take them one clock late. Give the block's clock a smaller `drive_offset_pct`.", agent, block, String(p.pct), String(p.unit), String(p.period));
+          const why = p.why === "vip-late" ? vscode.l10n.t("Agent \"{0}\" cannot run on block \"{1}\" (`block:`): its VIP drives the pins {2} {3} after the clock edge, and the block's clock has a period of {4} {3}, so they would change a clock late or more. Generate the VIP again for a clock like the block's, with the delay inside its period, or remove the key.", agent, block, String(p.skew), String(p.unit), String(p.period)) : vscode.l10n.t("On the clock of block \"{1}\" (`block:`) agent \"{0}\" drives its pins {2}% of a period after the edge, and in whole {3} that is the full period of {4}: the pins would change on the next edge, and the DUT would take them one clock late. Give the block's clock a smaller `drive_offset_pct`.", agent, block, String(p.pct), String(p.unit), String(p.period));
           return p.old ? vscode.l10n.t("{0} (quick-uvm 1.13.0 refuses the configuration; an older one generates it.)", why) : why;
         }
       }

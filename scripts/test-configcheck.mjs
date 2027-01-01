@@ -1526,6 +1526,37 @@ test("an agent's `block:` that quick-uvm refuses, with the repair where there is
   assert.deepEqual(said(`{ name: h, block: , ${H} }`), []);
   assert.deepEqual(said(`{ <<: {}, name: h, block: w }`), []);
   assert.doesNotThrow(() => said("\n  - 5\n  - { block: 7 }", two, { u: 5, v: { dut: 3 } }));
+  // review: the `clock:` / `reset:` go only where that is all quick-uvm has against the file
+  const at = (agent, blocks) => said(agent, two, blocks).map((x) => [x[2], x[5]]);
+  assert.deepEqual(at(`{ name: h, block: w, clock: clk, ${H} }`), [["unknown", undefined]]);
+  assert.deepEqual(at(`{ name: h, block: '', clock: clk, ${H} }`), [["unknown", undefined]]);
+  assert.deepEqual(at(`{ name: h, block: v, reset: rst_n, ${H} }`), [["combinational", undefined]], "two edits");
+  assert.deepEqual(at(`{ name: h, block: u, clock: clk, ${H} }`, { v: comb }), [["domains", undefined]], "the block was not read");
+  assert.deepEqual(at(`{ name: h, block: u, clock: clk, ports: { inputs: [ { name: rst_n } ] } }`), [["domains", undefined]]);
+  // review: what is no text is no name, a list with the name in it included
+  for (const b of ["[ u ]", "{ u: 1 }", "&b [ *b ]"]) {
+    assert.deepEqual(at(`{ name: h, block: ${b}, ${H} }`), [["unknown", undefined]], b);
+  }
+  // review: a VIP's agent late on the block's clock, from what its manifest says (1.13.0)
+  const vip = (own, clock) => ({ u: { ...clocked, clock }, v: comb, "vip:io": { agents: [{ name: "io", ports: { inputs: [{ name: "din" }] }, ...own }] } });
+  const io = "{ name: io, from_vip: io.qvip, block: u }";
+  setGeneratorVersion("1.13.0");
+  assert.deepEqual(said(io, two, vip({ ref_drive_skew: 2 }, { period: 2 })).map((x) => [x[2], x[3], x[5]]), [["vip-late", "error", undefined]]);
+  assert.deepEqual(at(io, vip({ ref_drive_skew: 1.6 }, [{ name: "clk", period: 2 }])), [["vip-late", undefined]], "rounded to a whole unit");
+  for (const [own, clock] of [
+    [{ ref_drive_skew: 2 }, { period: 3 }],
+    [{ ref_drive_skew: 2 }, { period: 2, source: "dut" }],
+    [{ ref_drive_skew: 2, active: false }, { period: 2 }],
+    [{ ref_drive_skew: 2, ports: { outputs: [{ name: "q" }] } }, { period: 2 }],
+    [{ ref_drive_skew: 2, mode: "responder", respond: "combinational" }, { period: 2 }],
+    [{}, { period: 2 }],
+    [{ ref_drive_skew: 2 }, { period: 0 }], // (refused for the period)
+  ]) {
+    assert.deepEqual(at(io, vip(own, clock)), [], JSON.stringify([own, clock]));
+  }
+  setGeneratorVersion("1.12.0");
+  assert.deepEqual(said(io, two, vip({ ref_drive_skew: 2 }, { period: 2 })).map((x) => x[3]), ["warning"]);
+  setGeneratorVersion(null);
 });
 
 test("1.13.0: a name a generated class has already is said where it is written", () => {

@@ -82,6 +82,18 @@ test("the \"Runs on\" row: on a composition's own agent only, a VIP's included",
   assert.deepEqual(vip.blocked, {});
   assert.deepEqual(vip.notes, ["p1: it has no reset, so a VIP whose interface takes one cannot run on it"]);
   assert.doesNotThrow(() => blockChoices({ subenvs: 5 }, { name: "h", block: 7 }, null));
+  // review: an empty file, or one being written, was not read either
+  const empty = blockChoices(top, { name: "h" }, { p1: {}, c1: { dut: null }, n1: clocked });
+  assert.deepEqual(empty.blocked, {});
+  assert.deepEqual(empty.notes.map((n) => n.slice(0, 37)), ["p1, c1: its configuration was not rea"]);
+  // review: a VIP's agent whose pins would come late is not offered the block
+  const fast = { ...clocked, clock: { period: 2 } };
+  const io = { "vip:v": { agents: [{ name: "v", ports: { inputs: [{ name: "d" }] }, ref_drive_skew: 2 }] } };
+  const late = blockChoices(top, { name: "v", from_vip: "v.qvip" }, { p1: fast, c1: clocked, n1: clocked, ...io });
+  assert.deepEqual(Object.keys(late.blocked), ["p1"]);
+  assert.match(late.notes[0], /^p1: the VIP drives its pins 2 ns after the clock edge, and the block's clock has a period of 2 ns/);
+  // review: a list with the block's name in it is not that block
+  assert.deepEqual(blockChoices(top, { name: "h", block: ["p1"] }, blocks).options.at(-1), ["[p1]", "[p1] (no such block)"]);
 });
 
 test("agentRows: an initiator shows NO responder knob", () => {

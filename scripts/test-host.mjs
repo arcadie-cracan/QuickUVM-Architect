@@ -688,14 +688,15 @@ await test("a quick-uvm that is not on the PATH is not looked for again until so
 
 await test("an agent of a composition on a block's clock: the side bar's row, the Signals view's drop, the quick-fix", async () => {
   const block = (n, dut) => `project: { name: ${n} }\nlayout: packaged\ndut: { name: ${n}, ${dut} }\nagents:\n  - { name: ${n}_a, ports: { inputs: [ { name: d } ] } }\n`;
-  const text = `${composed("a", "b", "c")}agents:\n  - name: h\n    ports: { inputs: [ { name: x } ] }\n  - { name: v, from_vip: v.qvip }\n`;
+  const text = `${composed("a", "b", "c", "d")}agents:\n  - name: h\n    ports: { inputs: [ { name: x } ] }\n  - { name: v, from_vip: v.qvip }\n`;
   const G = await open(
     {
       "top.quickuvm.yaml": text,
       "a.quickuvm.yaml": block("a", "clock: clk, reset: rst_n"),
       "b.quickuvm.yaml": block("b", "combinational: true, reset: ''"),
       "c.quickuvm.yaml": block("c", "clock: clk, reset: ''"),
-      "v.qvip": "agents:\n  v: { interface: v_if, reset: rst_n, reset_active_low: true }\n",
+      "d.quickuvm.yaml": block("d", "clock: clk, reset: rst_n") + "clock: { period: 4, unit: ns }\n",
+      "v.qvip": "agents:\n  v: { interface: v_if, reset: rst_n, reset_active_low: true, drive_skew: 4, timescale_unit: ns, config: { ports: { inputs: [ { name: d } ] } } }\n",
     },
     { settings: { configFile: "top.quickuvm.yaml" } }
   );
@@ -703,7 +704,14 @@ await test("an agent of a composition on a block's clock: the side bar's row, th
   const doc = G.doc(G.at("top.quickuvm.yaml"));
   const of = (name) => new RegExp(`name: ${name}\\b[^-]*?block: (\\w+)`).exec(doc.getText())?.[1] ?? null;
   const edit = async (name, value, send) => { G.said.length = 0; G.act("editAgent", { name, field: "block", value }, send); await wait(300); };
+  // (review) the side bar has its own copies of the configuration, at `ready`, after an
+  // edit and after a `resolve`: the row's reasons are in the blocks, which each must carry
+  G.side({ v: 1, type: "ready" });
+  const blind = () => G.posts.filter((m) => m.type === "config/full" && !["a", "b", "c"].every((b) => m.children?.[b]?.dut)).length;
+  assert.equal(blind(), 0);
   await edit("h", "a");
+  assert.equal(blind(), 0);
+  assert.equal(G.posts.filter((m) => m.type === "config/full").at(-1).children["vip:v"].agents[0].ref_drive_skew, 4);
   assert.equal(doc.getText(), text.replace("{ name: x } ] }\n", "{ name: x } ] }\n    block: a\n"));
   await edit("h", "b");
   assert.match(G.said[0], /^error: .*agent "h" cannot run on block "b": it is combinational/);
@@ -711,6 +719,10 @@ await test("an agent of a composition on a block's clock: the side bar's row, th
   // what the VIP's interface takes is in its manifest, which only the host reads
   await edit("v", "c");
   assert.match(G.said[0], /^error: .*the VIP agent v takes a reset \(rst_n\), and block c has none/);
+  assert.equal(of("v"), null);
+  // ... and when it drives its pins
+  await edit("v", "d");
+  assert.match(G.said[0], /^error: .*agent "v" cannot run on block "d": the VIP drives its pins 4 ns after/);
   assert.equal(of("v"), null);
   await edit("v", "a");
   assert.equal(of("v"), "a");

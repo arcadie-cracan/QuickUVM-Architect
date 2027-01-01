@@ -3636,6 +3636,39 @@ endpackage
       const repaired = ops.setAgentBlock(text, "h", "p1");
       assert.equal(repaired, top(block("p1")));
     }
+    // (review) next to a block that cannot take the agent, taking the keys away would leave
+    // the file refused: what is wrong with the block is said, without that repair
+    const both = (b, p) => ops.agentBlockProblems(ops.parseQuvm(top(block(b, "    clock: clk\n"))), { p1: ops.parseQuvm(p), c1: ops.parseQuvm(C) })[0];
+    assert.equal(both("p1", clk).repair, "domains");
+    for (const [b, p] of [["zz", clk], ["''", clk], ["p1", bad[0][2]]]) {
+      assert.equal(both(b, p).repair, undefined);
+      assert.notEqual(run(top(block(b)), p).status, 0, `${b}: without \`clock:\` quick-uvm takes it, so that was the repair`);
+    }
+    // (review) a list with the name in it; and a value other keys take through an anchor
+    refused("a list", top(block("[ p1 ]")), clk, ["unknown"], /must be text, not the list/);
+    const H2 = H.replace("agents:\n", "").replace(/\bh\b/, "g").replaceAll("h_i", "g_i").replace("name: x", "name: y").replace("name: g\n", "name: g\n    block: *b\n");
+    const anchored = top(block("&b p1") + H2);
+    for (const [text, on] of [[anchored, ".clk(p1_clk),.rst_n(p1_rst_n)"], [ops.setAgentBlock(anchored, "h", ""), ".clk(clk),.rst_n(rst_n)"], [ops.setAgentBlock(anchored, "h", "c1"), ".clk(c1_clk),.rst_n(c1_rst_n)"]]) {
+      const r = run(text, clk);
+      assert.equal(r.status, 0, r.out.slice(-600));
+      assert.equal(inst(r.tb), on);
+      assert.equal(inst(r.tb, "g_if"), ".clk(p1_clk),.rst_n(p1_rst_n)", "the other agent stays where it was");
+    }
+    // (review) what the message about a block that drives its own reset says to take away:
+    // the port alone is not enough next to \`external: false\` or \`reset_port:\`
+    for (const [reset, more] of [["", ""], ["\nreset: {external: false}", ""], ["", "reset_port: rst_n, "]]) {
+      const P = (dut, ports, key) => blk("pb", `{name: pb, clock: clk, reset: rst_n}${dut}`, TEN, agentOf("pb", ports).replace("ports:", `${key}ports:`));
+      refused("a block that drives its own reset", top(block("p1")), P(reset, ", {name: rst_n}", more), ["own-reset"], /one of its own agents/);
+      assert.equal(run(top(block("p1")), P(reset, "", more)).status === 0, !reset && !more, "without the port alone");
+      assert.equal(run(top(block("p1")), P("", "", "")).status, 0);
+    }
+    // (review) a \`dut.reset\` on the composition changes neither net, nor the name a port may not have
+    for (const reset of ["rst_n", "por_n"]) {
+      const named = (t) => t.replace("combinational: true, reset: ''", `combinational: true, reset: ${reset}`);
+      assert.equal(inst(run(named(top(block("p1"))), clk).tb), ".clk(p1_clk),.rst_n(p1_rst_n)");
+      assert.equal(inst(run(named(top(H)), clk).tb), ".clk(clk),.rst_n(rst_n)");
+      assert.match(run(named(top(H.replace("width: 8 }", "width: 8 }, { name: rst_n }"))), clk).out, /has a port named 'rst_n'/);
+    }
     const port = top(H.replace("width: 8 }", "width: 8 }, { name: rst_n }"));
     assert.throws(() => ops.setAgentBlock(port, "h", "p1", { p1: ops.parseQuvm(clk) }), /has a port named "rst_n"/);
     // no composition at all
@@ -3648,7 +3681,7 @@ endpackage
 
     // a VIP's agent: its interface is on the block's nets, and one that takes a reset
     // is refused on a block without one — the manifest says it, which the host reads
-    const vipOf = (reset) => {
+    const vipOf = (reset, clock = "") => {
       let t = ops.setDut(ops.newConfigText("iovip"), { module: "iovip", clock: "clk", reset, resetActiveLow: true, combinational: false });
       t = ops.createAgent(t, { name: "io", inputs: [{ name: "din", width: 8 }], outputs: [{ name: "dout", width: 8 }] });
       t = ops.setBenchField(ops.setBenchField(t, "layout", "packaged"), "kind", "vip");
@@ -3656,10 +3689,16 @@ endpackage
         t = ops.removeTest(t, tname);
       }
       const d = mkdtempSync(join(tmpdir(), "quickuvm-e2e-blockvip-"));
+      if (clock) {
+        const given = t.replace(/^clock:.*(\n .*)*\n/m, "");
+        t = `${given}clock: ${clock}\n`;
+      }
       writeFileSync(join(d, "iovip.quickuvm.yaml"), t);
       assert.equal(quickUvm(["generate", "-c", join(d, "iovip.quickuvm.yaml"), "-o", join(d, "gen")], d).status, 0);
       const man = listFiles(join(d, "gen")).find((f) => f.endsWith(".qvip"));
-      return { from: `vip/gen/${basename(man)}`, pre: (to) => cpSync(d, join(to, "vip"), { recursive: true }) };
+      const text = readFileSync(man, "utf8");
+      const own = { agents: [{ ...ops.vipAgentConfig(text, "io"), ref_drive_skew: ops.vipAgentDriveSkew(text, "io") }] };
+      return { own, from: `vip/gen/${basename(man)}`, pre: (to) => cpSync(d, join(to, "vip"), { recursive: true }) };
     };
     const noReset = good["with no reset"][0];
     for (const [reset, p, nets] of [
@@ -3682,6 +3721,30 @@ endpackage
       } else {
         assert.notEqual(r.status, 0, `${label}: quick-uvm ${GEN} takes it now — the host's question may go`);
         assert.match(r.out, /has none to give it/, `${label}: refused for another reason:\n${r.out.slice(-600)}`);
+      }
+    }
+    // (review) the VIP's pins move a fixed time after the edge: inside the block's period or not
+    for (const [clock, period, late] of [
+      ["{ period: 10, unit: ns }", 2, true],
+      ["{ period: 10, unit: ns }", 3, false],
+      ["{ period: 8, unit: ns }", 2, true], // (1.6, in whole ns)
+      ["{ period: 7, unit: ns }", 2, false], // (1.4)
+    ]) {
+      const vip = vipOf("rst_n", clock);
+      const p = blk("pb", clocked("pb"), `clock: {period: ${period}, unit: ns}\n`);
+      const c = { p1: ops.parseQuvm(p), c1: ops.parseQuvm(C), "vip:io": vip.own };
+      const base = ops.addVipAgent(top(H), "io", vip.from);
+      const label = `a VIP generated for ${clock} on a block of ${period} ns`;
+      const text = ops.setAgentBlock(base, "io", "p1"); // by hand, as it were: nothing known
+      assert.deepEqual(ops.agentBlockProblems(ops.parseQuvm(text), c).map((x) => x.why), late ? ["vip-late"] : [], label);
+      const r = run(text, p, vip.pre);
+      assert.equal(r.status !== 0, late, `${label}:\n${r.out.slice(-600)}`);
+      if (late) {
+        assert.throws(() => ops.setAgentBlock(base, "io", "p1", c), /the VIP drives its pins/);
+        assert.match(r.out, /drives its pins/, label);
+        assert.equal(run(base, p, vip.pre).status, 0, `${label}: refused on the top's clock too`);
+      } else {
+        assert.equal(ops.setAgentBlock(base, "io", "p1", c), text);
       }
     }
     console.log(

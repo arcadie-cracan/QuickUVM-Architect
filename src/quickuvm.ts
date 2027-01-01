@@ -156,6 +156,9 @@ export interface QuvmAgent {
   /** a composition's own agent only: the composed block (`subenvs[].name`) whose
    *  clock and reset it runs on, instead of the top's (QuickUVM#145) */
   block?: string;
+  /** never in a file: on a VIP's agent as the host reads it (`vipKey`), how long after
+   *  the clock edge its interface drives the pins (the manifest's `drive_skew`) */
+  ref_drive_skew?: number;
   /** the agent-side reset OUTPUT port (one of its `inputs`): an AGENT-driven
    *  reset — quick-uvm refuses it next to `reset: {external: true}` */
   reset_port?: string;
@@ -1688,10 +1691,14 @@ export function blockReset(block: QuvmConfig | null | undefined): string | null 
 }
 
 /** what an agent's `block:` says, or null without the key (a null value is none to
- *  the generator). Any other value is a name to it, an empty text included. */
+ *  the generator). Any other value is a name to it, an empty text included; a list or
+ *  a mapping is refused, and is written here as no block can be called. */
 export function agentBlock(agent: QuvmAgent | null | undefined): string | null {
   const block = agent?.block as unknown;
-  return block === undefined || block === null ? null : String(block);
+  if (block === undefined || block === null) {
+    return null;
+  }
+  return typeof block === "object" ? `[${String(block)}]` : String(block);
 }
 
 /**
@@ -2039,6 +2046,13 @@ export function clockHalfWhy(p: { unit: string; finer: string | null; shared?: b
   }`;
 }
 
+/** an agent that drives pins after the clock edge: an active one with pins to drive,
+ *  which does not answer combinationally */
+export function drivesAfterEdge(a: QuvmAgent): boolean {
+  const drives = [a.ports?.inputs, a.ports?.inouts].some((l) => Array.isArray(l) && l.length > 0);
+  return drives && !no(a.active) && !(a.mode === "responder" && a.respond === "combinational");
+}
+
 /**
  * The clocks on which an active agent would drive its pins a full period late:
  * `drive_offset_pct` of the period, rounded to a whole unit of the bench's
@@ -2095,11 +2109,7 @@ export function lateDrives(
     const agent = mappings<QuvmAgent>(config.agents).find((a) => {
       const own = typeof a.clock === "string" && a.clock ? a.clock : null;
       const on = !list || (own === null ? index === 0 : own === c.name);
-      const drives = [a.ports?.inputs, a.ports?.inouts].some((l) => Array.isArray(l) && l.length > 0);
-      return (
-        on && drives && a.from_vip === undefined && !no(a.active) && !(composition && a.block) &&
-        !(a.mode === "responder" && a.respond === "combinational")
-      );
+      return on && drivesAfterEdge(a) && a.from_vip === undefined && !(composition && a.block);
     });
     return agent
       ? [

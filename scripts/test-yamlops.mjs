@@ -5130,10 +5130,22 @@ agents:
   // the agent's own domains go with a block: quick-uvm refuses the two together
   const both = top.replace("    interface: h_if\n", "    interface: h_if\n    block: p1\n    clock: clk\n    reset: rst_n\n");
   assert.equal(ops.setAgentBlock(both, "h", "p1", blocks), top.replace("    interface: h_if\n", "    interface: h_if\n    block: p1\n"));
-  // a value under an anchor is another agent's too: this agent gets its own
-  const shared = top.replace("    interface: h_if\n", "    interface: h_if\n    block: &b p1\n").replace("v.qvip }", "v.qvip, block: *b }");
-  assert.throws(() => ops.setAgentBlock(shared, "h", "on"), /another key takes through/);
-  assert.deepEqual(ops.parseQuvm(ops.setAgentBlock(shared, "v", "on")).agents.map((a) => a.block), ["p1", "on"]);
+  // a value under an anchor is another agent's too: this agent gets its own, and the
+  // other keeps what it had (review: taking the key away was refused there)
+  const shared = top.replace("    interface: h_if\n", "    interface: h_if\n    block: &b p1 # slow\n").replace("v.qvip }", "v.qvip, block: *b }\n  - { name: w, from_vip: w.qvip, block: *b }");
+  const on = (text, name, block) => ops.parseQuvm(ops.setAgentBlock(text, name, block)).agents.map((a) => a.block);
+  assert.deepEqual(on(shared, "h", ""), [undefined, "p1", "p1"]);
+  assert.equal(ops.setAgentBlock(shared, "h", ""), shared.replace("    block: &b p1 # slow\n", "").replace("block: *b }", "block: &b p1 }"));
+  assert.deepEqual(on(shared, "h", "on"), ["on", "p1", "p1"]);
+  assert.deepEqual(on(shared, "v", "on"), ["p1", "on", "p1"]);
+  const clock = both.replace("clock: clk\n", "clock: &c clk\n").replace("v.qvip }", "v.qvip, note: *c }");
+  assert.deepEqual(ops.parseQuvm(ops.setAgentBlock(clock, "h", "p1")).agents[1].note, "clk");
+  const within = top.replace("    interface: h_if\n", "    interface: h_if\n    block: &b p1\n    clock: *b\n");
+  assert.deepEqual(ops.parseQuvm(ops.setAgentBlock(within, "h", "")).agents[0].clock, "p1");
+  assert.deepEqual(ops.parseQuvm(ops.setAgentBlock(within, "h", "on")).agents[0].clock, undefined);
+  // review: a list with the name in it is no name — choosing the block writes it
+  const listed = top.replace("    interface: h_if\n", "    interface: h_if\n    block: [ p1 ]\n");
+  assert.equal(ops.parseQuvm(ops.setAgentBlock(listed, "h", "p1", blocks)).agents[0].block, "p1");
 });
 
 if (failures) {

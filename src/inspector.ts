@@ -31,7 +31,7 @@
 
 import type { ModuleDef } from "./model";
 import { agentBlock, isComposition, widthDisputed } from "./quickuvm";
-import { agentBlockProblem, agentBlockWhy, vipOnResetlessBlock } from "./refusals";
+import { agentBlockProblem, agentBlockWhy, blockRead, vipOnResetlessBlock } from "./refusals";
 import type { QuvmAgent, QuvmConfig, QuvmPort, QuvmScoreboard, QuvmSequence } from "./quickuvm";
 
 /**
@@ -137,7 +137,7 @@ export function blockChoices(
     if (p) {
       blocked[n] = agentBlockWhy(p);
       because(blocked[n], n);
-    } else if (!blocks?.[n]) {
+    } else if (!blockRead(blocks?.[n])) {
       because("its configuration was not read, so quick-uvm may still refuse it", n);
     } else if (vipOnResetlessBlock(agent, n, blocks)) {
       because("it has no reset, so a VIP whose interface takes one cannot run on it", n);

@@ -539,7 +539,7 @@ test("an agent's `block:` is said on the agent, with the repair the panel's row 
   assert.match(comb.message, /agent "h" cannot run on block "u" \(`block:`\): it is combinational/);
   assert.deepEqual(comb.fixes[0].args, { name: "h", field: "block", value: "" });
   assert.deepEqual(say({ why: "domains", repair: "domains" })[0].fixes[0].args, { name: "h", field: "block", value: "u" });
-  for (const p of [{ why: "unknown" }, { why: "nested" }, { why: "own-reset", port: "rst_n" }, { why: "late", pct: 95, period: 10, unit: "ns" }]) {
+  for (const p of [{ why: "unknown" }, { why: "nested" }, { why: "own-reset", port: "rst_n" }, { why: "late", pct: 95, period: 10, unit: "ns" }, { why: "vip-late", skew: 2, period: 2, unit: "ns" }]) {
     const [d] = say(p);
     assert.deepEqual(d.fixes, []);
     assert.doesNotMatch(d.message, /undefined|NaN/, d.message);
