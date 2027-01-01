@@ -38,6 +38,7 @@ import { RowOpener } from "./rowopener";
 import { LayoutStore } from "./sidecar";
 import { SignalsProvider } from "./signals-view";
 import { VerificationProvider } from "./tbtree";
+import { DescribeService } from "./describe-service";
 import { GenStateService } from "./genstate-service";
 import { ResolveService } from "./resolve-service";
 import { MIN_GENERATOR, generatorBelowMinimum, readableConfig, setGeneratorVersion } from "./quickuvm";
@@ -82,11 +83,11 @@ export function activate(context: vscode.ExtensionContext): void {
     generateDiags,
     () => resolve.probeGenerator(),
     async (ids) => {
-      await genState.generated(ids);
       if (ids === "all") {
         genState.forget();
         resolve.forget();
       }
+      await genState.generated(ids);
     },
     async (id) => {
       await genState.refresh(config.configUri, readableConfig(config.current), true);
@@ -96,7 +97,8 @@ export function activate(context: vscode.ExtensionContext): void {
   const layout = new LayoutStore(log);
   // docs/07 line 1 — the "not generated" star on the verification tree, driven by
   // `quick-uvm manifest` (which elements have no generated code behind them yet).
-  const genState = new GenStateService(log);
+  const describe = new DescribeService(log);
+  const genState = new GenStateService(log, describe);
   const genDeco = new GenDecorationProvider(
     () => genState.unsaved,
     () => genState.missing,
@@ -104,7 +106,7 @@ export function activate(context: vscode.ExtensionContext): void {
   );
   // docs/07 — the GHOST components in the verification view, driven by
   // `quick-uvm resolve` (what the generator supplies that the config never mentions).
-  const resolve = new ResolveService(log);
+  const resolve = new ResolveService(log, describe);
   // docs/08 R3 — the validation findings on the verification tree (✕ / !), the
   // same findings the diagram badges show, bubbled up onto Env
   const findDeco = new FindingDecorationProvider(() => config.treeStatus);
@@ -1857,7 +1859,7 @@ export function activate(context: vscode.ExtensionContext): void {
         backend.schedule();
       } else if (doc.fileName.endsWith(".quickuvm.yaml")) {
         // what a generation would change is asked at once, with the list at hand: the
-        // refresh waits for the typing to stop, then runs three processes together
+        // refresh waits for the typing to stop
         void genState.recompute();
       }
     }),

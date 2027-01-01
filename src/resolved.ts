@@ -312,11 +312,16 @@ export function parseResolved(stdout: string): ResolvedConfig | null {
     // because empty stdout is the EXPECTED shape for quick-uvm < 1.1.0, not an error
   }
   try {
-    const r = JSON.parse(text) as ResolvedConfig;
-    return r && typeof r === "object" && r.analysis ? r : null;
+    return asResolved(JSON.parse(text));
   } catch {
     return null;
   }
+}
+
+/** the same, of an answer that is parsed already (`quick-uvm describe`) */
+export function asResolved(answer: unknown): ResolvedConfig | null {
+  const r = answer as ResolvedConfig | null | undefined;
+  return r && typeof r === "object" && r.analysis ? r : null;
 }
 
 /**

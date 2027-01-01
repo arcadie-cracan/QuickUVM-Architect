@@ -438,8 +438,8 @@ export async function invokeQuickUvm(
   return run(python, ["-c", shim, ...args], cwd, stop);
 }
 
-/** the commands that were not found: three processes run after every save, and each
- *  began with a start that failed */
+/** the commands that were not found: up to three processes run after every save, and
+ *  each began with a start that failed */
 const absent = new Set<string>();
 
 /** Look for the command again: the setting changed, quick-uvm may have been

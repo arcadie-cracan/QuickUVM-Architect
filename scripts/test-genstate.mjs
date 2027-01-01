@@ -30,6 +30,7 @@ const {
   boxGenState,
   withTestOwners,
   changedFiles,
+  changedEntries,
   librarySequenceKeys,
   ownerToNodeId,
   classify,
@@ -95,6 +96,27 @@ test("classify: all present, a generation would change one file -> `stale`, that
   assert.equal(missing.size, 0);
   assert.deepEqual([...stale], ["agent:cmd"]);
   assert.equal(classify(m, present, new Set()).stale.size, 0);
+});
+
+test("the changed files of `describe`: what a generation writes over, not what it keeps", () => {
+  const f = (file, found, state = "differs") => ({ file, state, ...(found ? { found } : {}) });
+  const files = [
+    f("a", { structure_changed: true }),
+    f("b", { wrong_line_ends: true }),
+    f("c", { orphaned: ["x"] }),
+    f("d", { stale: ["x"], user_modified: ["x"] }),
+    f("e", { refreshable: ["x"] }),
+    f("f", { emptied: ["x"] }),
+    // kept, or no answer about it
+    f("mine", { user_modified: ["x"], orphaned: [], stale: [], refreshable: [], emptied: [], structure_changed: false }),
+    f("broken", { marker_errors: ["no end"] }),
+    f("top.sv", null, "design"),
+    f("gone", null, "missing"),
+    { ...f("old", null, "leftover"), sections: ["x"] },
+    { ...f("latin", null, "unreadable"), error: "not UTF-8" },
+  ];
+  assert.deepEqual([...changedEntries(files)], ["a", "b", "c", "d", "e", "f"]);
+  assert.deepEqual([...changedEntries([])], []);
 });
 
 test("changedFiles: what the next run would change, not what the user wrote in a marked section", () => {
@@ -464,6 +486,7 @@ test("boxGenState: every level of the diagram shows the state, not only the one 
       console.log("  a_agent.svh\\n      - out-of-band edits to generated region (regen will overwrite)");`
   );
   writeFileSync(join(ws, "resolve"), "process.exit(2);");
+  writeFileSync(join(ws, "describe"), `console.error("Error: No such command 'describe'."); process.exit(2);`);
   writeFileSync(
     join(ws, "manifest"),
     `console.log(JSON.stringify({ version: "1", layout: "flat", kind: "bench", output_dir: "tb",
