@@ -557,6 +557,16 @@ test("docs/08 R13: the inline widgets — active on agents, match/latency on a t
   ]);
   // a VIP reference takes {name, from_vip} only: no toggle; a duplicate name
   // (sb:x#2) would edit the first entry: no pills
+  // its interface and item are named in the VIP's manifest
+  const ref = { dut: { name: "d" }, agents: [{ name: "v", from_vip: "x.qvip" }] };
+  const own = { "vip:v": { agents: [{ name: "v", interface: "my_bus_if", sequence_item: "my_item" }] } };
+  const at = (focus, kids) => JSON.stringify(buildTbScene(ref, focus, "c", null, kids));
+  for (const focus of ["", "env"]) {
+    assert.ok(at(focus, own).includes("my_bus_if"), focus);
+  }
+  assert.equal(buildTbScene(ref, "", "c", null, own).edges.find((e) => e.id === "e:if:v").name, "my_bus_if");
+  assert.ok(at("env", own).includes("interface: my_bus_if") && at("env", own).includes("item: my_item"));
+  assert.ok(at("env").includes("interface: v_if"), "the manifest was not read");
   const vip = { ...CFG, agents: [...CFG.agents, { name: "io", from_vip: "../vip/io.qvip" }],
     analysis: { scoreboards: [{ name: "x", source: "cmd", monitor: "rsp" }, { name: "x", source: "rsp", monitor: "cmd" }] } };
   const sv = buildTbScene(vip, "env", "demo.quickuvm.yaml");
@@ -752,6 +762,12 @@ test("the interface has the name written in the YAML at both levels; the ids kee
   const ports = root.nodes.flatMap((n) => n.ports).filter((p) => /a_if$/.test(p.id));
   assert.deepEqual(ports.map((p) => p.id).sort(), ["dut.a_if", "env.a_if"]);
   assert.deepEqual(ports.map((p) => p.label).filter(Boolean), ["bus_if"]);
+  // the wire: its net is an id, the name it shows is the YAML's
+  for (const focus of ["", "env"]) {
+    const wires = (iface) => at(iface, focus).edges.filter((e) => e.kind === "iface").map((e) => [e.net, e.name]);
+    assert.deepEqual(wires("bus_if"), [["a_if", "bus_if"]]);
+    assert.deepEqual(wires(undefined), [["a_if", "a_if"]]);
+  }
 });
 
 console.log(`\ntest-tbscene: ${passed} tests passed.`);

@@ -9,7 +9,7 @@ import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
 import type { ProjectModel } from "./model";
-import type { SidecarData, ViewAnnotations } from "./protocol";
+import type { SidecarData, TakenIds, ViewAnnotations } from "./protocol";
 import {
   cleanOrphans,
   clearPositions,
@@ -17,6 +17,7 @@ import {
   emptySidecar,
   invalidate,
   parseSidecar,
+  forgetBlock,
   renameNodes,
   serializeSidecar,
   setAnnotations,
@@ -29,6 +30,7 @@ import {
   setNetRender,
   setPositions,
 } from "./sidecarops";
+import { blockIds } from "./webview/drawstate";
 
 const DEFAULT_PATH = ".vscode/quickuvm-architect.yaml";
 /** the window during which the watcher's events are considered our own
@@ -40,7 +42,11 @@ export class LayoutStore implements vscode.Disposable {
   private readonly changeEmitter = new vscode.EventEmitter<SidecarData>();
   /** sidecar changed from outside the current gesture (external, invalidation, cleanup) */
   readonly onExternalChange = this.changeEmitter.event;
-  private readonly annotEmitter = new vscode.EventEmitter<{ origin: unknown; renamed?: string[] }>();
+  private readonly annotEmitter = new vscode.EventEmitter<{
+    origin: unknown;
+    renamed?: string[];
+    taken?: { ids: TakenIds; by: unknown };
+  }>();
   /** docs/08 R21 — a view's secondary notation was replaced by `origin` */
   readonly onAnnotations = this.annotEmitter.event;
 
@@ -79,9 +85,36 @@ export class LayoutStore implements vscode.Disposable {
     level: { from: string; to: string } | undefined,
     origin?: unknown
   ): void {
-    renameNodes(this.data, viewId, pairs, level);
+    const renamed = renameNodes(this.data, viewId, pairs, level);
     this.scheduleSave();
-    this.annotEmitter.fire({ origin, renamed: [viewId, ...(level ? [level.from, level.to] : [])] });
+    this.annotEmitter.fire({ origin, renamed });
+  }
+
+  /** docs/08 R14 — `by` is about to rename a block to `name`: the wire routes of a
+   *  deleted block of that name go first, and every surface hears it before it draws the
+   *  new name. Returns what puts them back, for an edit that was not made. */
+  nameTaken(
+    config: string,
+    kind: string,
+    name: string,
+    live: ReadonlySet<string>,
+    by: unknown
+  ): () => void {
+    const back = forgetBlock(this.data, config, kind, name, live);
+    this.annotEmitter.fire({
+      origin: back ? undefined : by, // (nothing changed in the sender's drawing)
+      taken: { ids: { config, ids: blockIds(kind, name) }, by },
+    });
+    if (back) {
+      this.scheduleSave();
+    }
+    return () => {
+      if (back) {
+        back();
+        this.scheduleSave();
+      }
+      this.annotEmitter.fire({ origin: back ? undefined : by, taken: { ids: { config, ids: [] }, by } });
+    };
   }
 
   foldToggled(viewId: string, foldId: string, collapsed: boolean): void {

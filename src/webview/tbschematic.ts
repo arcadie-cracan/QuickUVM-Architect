@@ -1130,7 +1130,7 @@ export function drawTbEdges(
       el(
         "title",
         {},
-        (e.net ?? e.kind) +
+        (e.name ?? e.net ?? e.kind) +
           (why ? ` — hand-placed route suspended: ${wireStateText(why)}` : "")
       )
     );

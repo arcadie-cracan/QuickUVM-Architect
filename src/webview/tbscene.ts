@@ -25,7 +25,7 @@ import {
 import type { QuvmAgent, QuvmConfig, QuvmScoreboard } from "../quickuvm";
 import { inferredComponents } from "../resolved";
 import type { ResolvedConfig } from "../resolved";
-import { sequencerOf, shownTest, testsOf, testStart } from "../teststart";
+import { sequencerOf, shownTest, testsOf, testStart, vipKey } from "../teststart";
 import type { TestStart } from "../teststart";
 
 // quick-uvm >= 1.0.0: the cross-block scoreboards NO longer have their own key
@@ -168,6 +168,8 @@ export interface TbBoundary {
 export interface TbEdge {
   id: string;
   net: string | null;
+  /** the name to show, where `net` is only an id: an interface as the YAML names it */
+  name?: string;
   kind: "wire" | "iface" | "ref";
   source: string;
   sourcePort: string | null;
@@ -422,7 +424,13 @@ export function buildTbScene(
   test?: string | null
 ): TbScene | null {
   const viewId = `tb:${configPath ?? ""}`;
-  const agents = (config.agents ?? []).filter((a) => a.name);
+  const agents = (config.agents ?? [])
+    .filter((a) => a.name)
+    .map((a) => {
+      // a VIP's agent: these two names are in the VIP's manifest, not in this file
+      const own = a.from_vip ? children?.[vipKey(a.name as string)]?.agents?.[0] : undefined;
+      return own ? { interface: own.interface, sequence_item: own.sequence_item, ...a } : a;
+    });
   const subenvs = (config.subenvs ?? []).filter((s) => s.name);
   const dutName = config.dut?.name;
   // Draws the DUT when there is a dut.name AND it is verified directly: either a leaf
@@ -565,6 +573,7 @@ function levelTop(
       edges.push({
         id: `e:if:${a.name}`,
         net: `${a.name}_if`,
+        name: ifaceName(a),
         kind: "iface",
         source: "env",
         sourcePort: `env.${a.name}_if`,
@@ -740,6 +749,7 @@ function levelEnv(
       edges.push({
         id: `e:${id}.if`,
         net: `${name}_if`,
+        name: ifaceName(a),
         kind: "iface",
         source: id,
         sourcePort: `${id}.if`,

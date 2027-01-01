@@ -26,7 +26,7 @@ const load = async (entry, name) => {
   });
   return import(pathToFileURL(outfile));
 };
-const { drawMessage, readDraw, renameInView, renameView, sameDraw, settleRenames, undoableOnSymbol, writeDraw } = await load(
+const { drawMessage, holdTaken, readDraw, renameInView, renameInViews, renameView, sameDraw, settleLevels, undoableOnSymbol, writeDraw } = await load(
   "src/webview/drawstate.ts",
   "drawstate"
 );
@@ -200,27 +200,29 @@ function surface(views) {
   const mirror = structuredClone(views);
   const file = { schema_version: 1, views: structuredClone(views), orphans: [] };
   const done = [];
-  let last = { key: undefined, ids: new Set() };
+  const known = new Map();
+  const held = new Set();
   return {
     mirror,
     file,
+    held,
     moves: 0,
-    render(key, ids, arrived = null) {
-      settleRenames({
+    // `others`: what the levels not on screen would draw from the same text
+    render(key, ids, arrived = null, others = {}) {
+      settleLevels({
         key,
-        drawn: new Set(ids),
-        before: last.key === key ? last.ids : null,
+        idsAt: (k) => (k === key ? new Set(ids) : others[k] ? new Set(others[k]) : null),
+        known,
+        held,
         views: mirror,
         done,
         arrived,
         move: (r) => {
           this.moves += 1;
-          renameInView(mirror[r.key], r.pairs);
-          r.level && renameView(mirror, r.level);
+          renameInViews(mirror, r);
           host.renameNodes(file, r.key, r.pairs, r.level);
         },
       });
-      last = { key, ids: new Set(ids) };
       const filled = (v) => Object.fromEntries(Object.entries(v).filter(([, x]) => Object.keys(x).length));
       assert.deepEqual(filled(file.views), filled(mirror), "the file says what the webview draws");
     },
@@ -265,6 +267,53 @@ test("a rename back to the previous name, and one repeated after its undo, lose 
     assert.deepEqual(s.mirror, start);
     assert.equal(s.moves, 8, "each step moves once");
   }
+});
+
+test("the wire of the interface, drawn at the testbench level only, keeps its route", () => {
+  const wires = (...names) => ({ edges: Object.fromEntries(names.map((n, i) => [`e:if:${n}`, { route: `source+${8 * i + 8}` }])) });
+  const start = { ...arranged(), "tb:f|": { nodes: { env: { x: 0, y: 0 } }, ...wires("cmd", "rsp") } };
+  const s = surface(start);
+  s.render("tb:f|env", env("cmd"));
+  s.render("tb:f|env", env("req"), agentRename("cmd", "req"));
+  assert.deepEqual(s.mirror["tb:f|"], { nodes: { env: { x: 0, y: 0 } }, ...wires("req", "rsp") });
+  s.render("tb:f|env", env("cmd")); // the YAML's undo
+  assert.deepEqual(s.mirror, start);
+  // the views whose history names ids that are gone: the testbench level only then
+  const stale = (views, r) => renameInViews(structuredClone(views), r);
+  const r = agentRename("cmd", "req");
+  assert.deepEqual(stale(start, r), [r.key, r.level.from, r.level.to, "tb:f|"]);
+  // (a route that was reset is in the history only)
+  assert.deepEqual(stale({ "tb:f|": {} }, r), [r.key, r.level.from, r.level.to, "tb:f|"]);
+  assert.deepEqual(stale(start, { key: r.key, pairs: [["sb:x", "sb:y"]] }), [r.key]);
+  assert.deepEqual(stale({ "tb:f|": wires("cmd") }, { key: "tb:f|", pairs: r.pairs }), ["tb:f|"], "renamed on that level itself");
+  // another configuration's, and a design view, are other files' business
+  const other = { "tb:g|": wires("cmd"), "": wires("cmd"), "top.u": wires("cmd") };
+  const same = structuredClone(other);
+  renameInViews(same, r);
+  renameInViews(same, { key: "top", pairs: r.pairs });
+  assert.deepEqual(same, other);
+});
+
+test("the YAML's undo while ANOTHER level is on screen: the wire has its route at once", () => {
+  const root = (n) => ({ edges: { [`e:if:${n}`]: { route: "source+16" } } });
+  const start = { ...arranged(), "tb:f|": root("cmd") };
+  const s = surface(start);
+  const at = (key, ids, a, arrived) => s.render(key, ids, arrived, { "tb:f|env": env(a), "tb:f|": ["dut", "env"], "tb:g|env": env("cmd") });
+  at("tb:f|env", env("cmd"), "cmd");
+  at("tb:f|env", env("req"), "req", agentRename("cmd", "req"));
+  at("tb:f|", ["dut", "env"], "req");
+  assert.deepEqual(s.mirror["tb:f|"], root("req"));
+  at("tb:g|", ["dut", "env"], "req"); // another configuration says nothing about this one
+  assert.deepEqual(s.mirror["tb:f|"], root("req"));
+  at("tb:f|", ["dut", "env"], "cmd"); // the undo
+  assert.deepEqual(s.mirror, start);
+  at("tb:f|", ["dut", "env"], "req"); // the redo
+  assert.deepEqual(s.mirror["tb:f|"], root("req"));
+  // a route drawn meanwhile under the old name (another surface's) is not written over
+  s.mirror["tb:f|"].edges["e:if:cmd"] = { route: "source+80" };
+  s.file.views["tb:f|"].edges["e:if:cmd"] = { route: "source+80" };
+  at("tb:f|", ["dut", "env"], "cmd");
+  assert.deepEqual(s.mirror["tb:f|"].edges["e:if:cmd"], { route: "source+80" });
 });
 
 test("a renamed agent deleted next to a NEW agent of the old name: nothing is written over", () => {
@@ -313,6 +362,94 @@ test("the same rename said twice moves once", () => {
   const moved = structuredClone(views);
   renameView(views, level);
   assert.deepEqual(views, moved);
+});
+
+test("a name taken again: the wires of a deleted block of that name are routed by nobody's hand", () => {
+  const r = (n) => ({ route: `source+${n}` });
+  const seat = (x) => ({ x, y: 0 });
+  const start = {
+    "tb:f|": { edges: { "e:if:old": r(8), "e:if:rsp": r(16), "e:conn:b.p->a.q": r(24) } },
+    "tb:f|env": {
+      nodes: { "agent:old": seat(1), "agent:rsp": seat(3) },
+      edges: { "e:agent:old.ap": r(8), "e:vsqr.old": r(16), "e:cov:old": r(24), "e:agent:older.ap": r(32), "e:sb:x#2.source": r(40), "e:sb:sbd.source": r(48) },
+      frames: { "frame:1": { members: ["agent:old", "agent:rsp"] } },
+    },
+    "tb:f|agent:old": note("it may be this agent's own, from before a change by hand"),
+    "tb:g|": { edges: { "e:if:old": r(8) } },
+  };
+  const file = { schema_version: 1, views: structuredClone(start), orphans: [] };
+  const back = host.forgetBlock(file, "tb:f", "agent", "old");
+  const left = structuredClone(start);
+  delete left["tb:f|"].edges["e:if:old"];
+  for (const id of ["e:agent:old.ap", "e:vsqr.old", "e:cov:old"]) {
+    delete left["tb:f|env"].edges[id];
+  }
+  assert.deepEqual(file.views, left, "another configuration, a longer name, and what the user wrote stay");
+  assert.equal(host.forgetBlock(file, "tb:f", "agent", "old"), undefined, "nothing more to forget");
+  // the rename that follows: an agent without a route of its own gets none
+  const then = structuredClone(file);
+  delete then.views["tb:f|"].edges["e:if:rsp"];
+  host.renameNodes(then, "tb:f|env", agentRename("rsp", "old").pairs, agentRename("rsp", "old").level);
+  assert.deepEqual(then.views["tb:f|"].edges, { "e:conn:b.p->a.q": r(24) });
+  // the edit was not made after all
+  back();
+  assert.deepEqual(file.views, start);
+
+  host.forgetBlock(file, "tb:f", "scoreboard", "x");
+  assert.equal(host.forgetBlock(file, "tb:f", "scoreboard", "sbd", new Set(["sb:sbd"])), undefined, "an unnamed scoreboard is drawn under that id");
+  assert.deepEqual(Object.keys(file.views["tb:f|env"].edges).filter((id) => id.startsWith("e:sb:")), ["e:sb:sbd.source"]);
+  // a view left with nothing goes, and comes back
+  const wires = { schema_version: 1, orphans: [], views: { "tb:f|": { edges: { "e:conn:b.p->a.q": r(8) } } } };
+  const again = host.forgetBlock(wires, "tb:f", "subenv", "b");
+  assert.deepEqual(wires.views, {});
+  again();
+  assert.deepEqual(wires.views, { "tb:f|": { edges: { "e:conn:b.p->a.q": r(8) } } });
+});
+
+test("a name taken by ANOTHER surface: no undo is seen in it, and the YAML's undo past it still works", () => {
+  // here cmd -> req; elsewhere req is deleted or not, and rsp becomes cmd; then the YAML
+  // is undone to the beginning
+  const before = [...env("cmd")];
+  for (const deleted of [false, true]) {
+    for (const told of [true, false]) {
+      // a level nobody arranged: no seat says whose a name is
+      const start = { "tb:f|env": { nodes: { "agent:cmd": { color: "red" } } }, "tb:f|agent:cmd": note("why") };
+      const s = surface(start);
+      s.render("tb:f|env", before);
+      s.render("tb:f|env", env("req"), agentRename("cmd", "req"));
+      const renamedView = structuredClone(s.mirror);
+      const gone = ["agent:rsp"];
+      if (deleted) {
+        s.render("tb:f|env", gone);
+      }
+      if (told) {
+        holdTaken(s.held, { config: "tb:f", ids: ["agent:cmd", "cov:cmd"] });
+      }
+      s.render("tb:f|env", deleted ? gone : env("req")); // the layout comes first
+      const taken = deleted ? ["agent:cmd"] : ["agent:cmd", "agent:req", "cov:req"];
+      s.render("tb:f|env", taken);
+      if (told || !deleted) {
+        assert.deepEqual(s.mirror, renamedView, "nothing of req goes to the new cmd");
+      } else {
+        assert.equal(s.moves, 2, "not told, it reads as the undo");
+        continue;
+      }
+      assert.deepEqual([...s.held], [], "drawn: none is held any longer, its collector (it has none) neither");
+      s.render("tb:f|env", taken);
+      if (deleted) {
+        s.render("tb:f|env", gone);
+      }
+      s.render("tb:f|env", env("req"));
+      s.render("tb:f|env", before);
+      assert.deepEqual(s.mirror, start, "undone to the beginning");
+    }
+  }
+  // each message replaces what was held of its configuration, and of no other
+  const held = new Set(["tb:f|agent:a", "tb:g|agent:a"]);
+  holdTaken(held, { config: "tb:f", ids: ["agent:b"] });
+  assert.deepEqual([...held], ["tb:g|agent:a", "tb:f|agent:b"]);
+  holdTaken(held, { config: "tb:f", ids: [] });
+  assert.deepEqual([...held], ["tb:g|agent:a"]);
 });
 
 test("the symbol takes back the hidden pins only: the rest of the history is the schematic's", () => {

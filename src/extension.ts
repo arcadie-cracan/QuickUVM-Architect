@@ -34,6 +34,7 @@ import {
   XprobeTarget,
 } from "./protocol";
 import { ACTIONS_VIEW, PROPERTIES_VIEW, SidebarViewProvider } from "./propertiesview";
+import { RowOpener } from "./rowopener";
 import { LayoutStore } from "./sidecar";
 import { SignalsProvider } from "./signals-view";
 import { VerificationProvider } from "./tbtree";
@@ -46,7 +47,7 @@ import { ResultsService, type ResultsState } from "./results-service";
 import { ownerToNodeId, sectionStart } from "./genstate";
 import { ownerOfFile } from "./trace";
 import { FindingDecorationProvider, GenDecorationProvider } from "./tbdecorations";
-import { HierarchyProvider, InstanceNode } from "./tree";
+import { HierarchyProvider, InstanceNode, TOP_ROOT_ID } from "./tree";
 
 let model: ProjectModel | undefined;
 
@@ -275,7 +276,12 @@ export function activate(context: vscode.ExtensionContext): void {
     dragAndDropController: signals,
     canSelectMany: true,
   });
+  // (the rows of Clock & Reset Domains that open something are leaves: never stuck)
+  const hRows = new RowOpener(treeView, tree, (n) => n.inst?.path ?? TOP_ROOT_ID);
+  const vRows = new RowOpener(vTreeView, vtree, (n) => n.id);
   context.subscriptions.push(
+    hRows,
+    vRows,
     treeView,
     vTreeView,
     signalsView,
@@ -337,7 +343,7 @@ export function activate(context: vscode.ExtensionContext): void {
       ? vtree.findByIdent(tbFocus, ids[0])
       : vtree.findByIdent(tbFocus, "");
     if (node) {
-      void vTreeView.reveal(node, { select: true, focus: false });
+      vRows.reveal(node);
     }
   };
 
@@ -365,7 +371,7 @@ export function activate(context: vscode.ExtensionContext): void {
     if (mode === "symbol" && viewId && viewId === model.tops[0]) {
       const top = tree.topRoot();
       if (top) {
-        void treeView.reveal(top, { select: true, focus: false });
+        hRows.reveal(top);
         return;
       }
     }
@@ -386,14 +392,14 @@ export function activate(context: vscode.ExtensionContext): void {
       for (const c of candidates) {
         const node = tree.findNode(c);
         if (node) {
-          void treeView.reveal(node, { select: true, focus: false });
+          hRows.reveal(node);
           return;
         }
       }
     }
     const current = viewId ? tree.findNode(viewId) : undefined;
     if (current) {
-      void treeView.reveal(current, { select: true, focus: false });
+      hRows.reveal(current);
     }
   };
 
@@ -475,7 +481,8 @@ export function activate(context: vscode.ExtensionContext): void {
             typeof args.name === "string" ? args.name : "",
             typeof args.newName === "string" ? args.newName : "",
             undefined,
-            typeof args.id === "string" ? args.id : undefined
+            typeof args.id === "string" ? args.id : undefined,
+            (kind, name, live) => layout.nameTaken(tbViewId() ?? "", kind, name, live, PANEL_ORIGIN)
           );
           break;
         case "editScoreboard":
@@ -1061,9 +1068,9 @@ export function activate(context: vscode.ExtensionContext): void {
   });
   // docs/08 R21 — annotations written by ANOTHER surface (a per-file editor)
   // refresh the panel's mirror; the sidebar keeps a copy too
-  layout.onAnnotations(({ origin, renamed }) => {
+  layout.onAnnotations(({ origin, renamed, taken }) => {
     if (origin !== PANEL_ORIGIN) {
-      DiagramPanel.current?.postLayout(layout.sidecar, renamed);
+      DiagramPanel.current?.postLayout(layout.sidecar, renamed, taken && taken.by !== PANEL_ORIGIN ? taken.ids : undefined);
     }
     propsView.post({ v: 1, type: "layout/full", sidecar: layout.sidecar });
   });
@@ -1279,6 +1286,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand(
       "quickuvm.openSymbolView",
       async (arg?: string | InstanceNode) => {
+        hRows.ran();
         let path = typeof arg === "string" ? arg : arg?.inst?.path ?? undefined;
         if (!path) {
           path = await pickInstance();
@@ -1294,6 +1302,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand(
       "quickuvm.openSchematicView",
       async (arg?: string | InstanceNode) => {
+        hRows.ran();
         let path = typeof arg === "string" ? arg : arg?.inst?.path ?? undefined;
         if (!path) {
           // every instance is offered, not only those with a `views` entry: a leaf
@@ -1716,6 +1725,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand(
       "quickuvm.revealTbComponent",
       (focus?: string, selectId?: string | null) => {
+        vRows.ran();
         // click on a node in the verification hierarchy: opens the TB view at
         // its level (focus) and selects the block (selectId) — D24
         const viewId = tbViewId();
@@ -1774,8 +1784,8 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
 
     vscode.commands.registerCommand("quickuvm.chooseConfig", async () => {
-      const uris = await config.listConfigs();
-      if (uris.length === 0) {
+      const found = await config.listAllConfigs();
+      if (found.length === 0) {
         void vscode.window.showInformationMessage(
           vscode.l10n.t(
             'QuickUVM Architect: no configuration exists yet — use "Set as DUT".'
@@ -1784,11 +1794,20 @@ export function activate(context: vscode.ExtensionContext): void {
         return;
       }
       const active = config.configUri?.fsPath;
-      const items = uris.map((u) => ({
+      const first = vscode.workspace.workspaceFolders?.[0]?.name ?? "";
+      const items = found.map(({ uri: u, inFirst }) => ({
         label: path.basename(u.fsPath),
         description:
           vscode.workspace.asRelativePath(u) +
           (u.fsPath === active ? ` — ${vscode.l10n.t("active")}` : ""),
+        ...(inFirst
+          ? {}
+          : {
+              detail: vscode.l10n.t(
+                "In another folder: the design and the output folder are still those of {0}, the first one",
+                first
+              ),
+            }),
         uri: u,
       }));
       const pick = await vscode.window.showQuickPick(items, {

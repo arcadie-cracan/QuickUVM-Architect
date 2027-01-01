@@ -154,6 +154,7 @@
   "a step in \"{0}\"": "un pas din „{0}”",
   "a virtual sequence with this name already exists": "există deja o secvență virtuală cu acest nume",
   "active": "activă",
+  "In another folder: the design and the output folder are still those of {0}, the first one": "În alt folder: designul și folderul de ieșire rămân cele din {0}, primul",
   "agent \"{0}\"": "agentul „{0}”",
   "agents set passive: {0}": "agenți puși pasivi: {0}",
   "already subenvs: {0}": "deja subenv-uri: {0}",

@@ -288,13 +288,14 @@ export class QuvmConfigEditor implements vscode.CustomTextEditorProvider {
           void webview.postMessage({ v: 1, type: "layout/full", sidecar });
         }
       }),
-      this.layout.onAnnotations(({ origin, renamed }) => {
+      this.layout.onAnnotations(({ origin, renamed, taken }) => {
         if (ready && origin !== webview) {
           void webview.postMessage({
             v: 1,
             type: "layout/full",
             sidecar: this.layout.sidecar,
             ...(renamed ? { renamed } : {}),
+            ...(taken && taken.by !== webview ? { taken: taken.ids } : {}),
           });
         }
       }),
@@ -431,7 +432,7 @@ export class QuvmConfigEditor implements vscode.CustomTextEditorProvider {
             void vscode.commands.executeCommand("quickuvm.setTop");
             break;
           }
-          this.onAction(m.action, m.args, target);
+          this.onAction(m.action, m.args, target, viewId, webview);
           break;
         case "select/changed":
           // docs/08 R4 — diagram -> text: the selected box reveals its YAML entry
@@ -473,7 +474,9 @@ export class QuvmConfigEditor implements vscode.CustomTextEditorProvider {
   private onAction(
     action: ActionKind,
     args: Record<string, unknown>,
-    target: TbEditTarget
+    target: TbEditTarget,
+    viewId: string,
+    webview: vscode.Webview
   ): void {
     const s = (k: string): string => (typeof args[k] === "string" ? (args[k] as string) : "");
     switch (action) {
@@ -495,7 +498,8 @@ export class QuvmConfigEditor implements vscode.CustomTextEditorProvider {
           s("name"),
           s("newName"),
           target,
-          s("id") || undefined
+          s("id") || undefined,
+          (kind, name, live) => this.layout.nameTaken(viewId, kind, name, live, webview)
         );
         break;
       case "editScoreboard":

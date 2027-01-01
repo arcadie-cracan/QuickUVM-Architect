@@ -457,17 +457,33 @@ export class ConfigService implements vscode.Disposable {
     );
   }
 
-  /** All the *.quickuvm.yaml files in the workspace (for chooseConfig). */
-  async listConfigs(): Promise<vscode.Uri[]> {
+  /** The *.quickuvm.yaml files of the open folder(s) `beside` is in: two folders open
+   *  together may each have a bench of one name. */
+  async listConfigsBeside(beside: vscode.Uri): Promise<vscode.Uri[]> {
+    const under = (dir: vscode.Uri, file: vscode.Uri): boolean => {
+      const rel = path.relative(dir.fsPath, file.fsPath);
+      return !rel.startsWith("..") && !path.isAbsolute(rel);
+    };
+    const folders = (vscode.workspace.workspaceFolders ?? []).filter((f) => under(f.uri, beside));
+    return (await this.listAllConfigs())
+      .map((c) => c.uri)
+      .filter((u) => folders.some((f) => under(f.uri, u)));
+  }
+
+  /** The *.quickuvm.yaml files of every open folder (for chooseConfig), those of the
+   *  first one first. A folder may lie inside another: each file is listed once. */
+  async listAllConfigs(): Promise<{ uri: vscode.Uri; inFirst: boolean }[]> {
     const root = vscode.workspace.workspaceFolders?.[0];
     if (!root) {
       return [];
     }
-    const found = await vscode.workspace.findFiles(
-      new vscode.RelativePattern(root, GLOB),
-      "**/node_modules/**"
-    );
-    return found.sort((a, b) => a.fsPath.localeCompare(b.fsPath));
+    const none = "**/node_modules/**";
+    const first = await vscode.workspace.findFiles(new vscode.RelativePattern(root, GLOB), none);
+    const all = await vscode.workspace.findFiles(GLOB, none);
+    const own = new Set(first.map((u) => u.toString()));
+    return [...new Map([...first, ...all].map((u) => [u.toString(), u])).values()]
+      .map((uri) => ({ uri, inFirst: own.has(uri.toString()) }))
+      .sort((a, b) => Number(b.inFirst) - Number(a.inFirst) || a.uri.fsPath.localeCompare(b.uri.fsPath));
   }
 
   async readText(): Promise<string> {

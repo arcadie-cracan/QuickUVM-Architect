@@ -8,6 +8,7 @@
 //   doc(path)      an open document: `set(text)` types in it, `save()` writes it;
 //                  `refuseSave` makes the save fail
 //   act(action, args, send)   an action of the side bar, or of `openFile(path).send`
+//   trees[id].press(row) / .stuck(row) / .fold(row)   a press on a row of a tree, by the row's id
 //   fire(kind, uri)           a file event of the configuration files
 // `asset(path)` replaces a file of the extension (the parser), so that a suite needs
 // no Python. cwd = the repository.
@@ -46,7 +47,7 @@ export async function start({ ws, folders, settings = {}, answer = {}, asset = (
     Range: class { constructor(a, b) { this.start = a; this.end = b; } }, Position: class { constructor(l, c) { this.line = l; this.character = c; } },
     Diagnostic: class { constructor(r, m, s) { this.range = r; this.message = m; this.severity = s; } }, RelativePattern: class { constructor(b, p) { this.base = b; this.pattern = p; } },
     WorkspaceEdit: class { constructor() { this.ops = []; } replace(u, r, t) { this.ops.push(["replace", u, r, t]); } createFile(u, o) { this.ops.push(["create", u, o]); } },
-    Uri: { file, joinPath: (u, ...p) => file(path.join(u.fsPath, ...p)), parse: (s) => file(s.replace("file:///", "")) },
+    Uri: { file, from: (c) => ({ ...c, toString: () => c.scheme + ":" + c.path }), joinPath: (u, ...p) => file(path.join(u.fsPath, ...p)), parse: (s) => file(s.replace("file:///", "")) },
     l10n: { t: (s, ...a) => String(s).replace(/\\{(\\d+)\\}/g, (_, i) => a[i]) },
     languages: over({ createDiagnosticCollection: (n) => { const m = (G.diags[n] = new Map()); return { set: (u, d) => void m.set(u.fsPath, d), clear: () => m.clear(), delete: (u) => void m.delete(u.fsPath), dispose() {} }; } }),
     commands: over({ registerCommand: (id, f) => { (G.commands ??= {})[id] = f; return { dispose() {} }; }, executeCommand: async (id, ...a) => { G.ran.push([id, ...a]); return G.commands[id]?.(...a); } }),
@@ -57,6 +58,10 @@ export async function start({ ws, folders, settings = {}, answer = {}, asset = (
       showInputBox: async (o) => { G.picks.push("box: " + o.title); return G.answer.box ? G.answer.box(o) : o.value; },
       showQuickPick: async (items, o) => { items = await items; G.picks.push("pick: " + o?.title + " -> " + items.map((i) => i.label ?? i).join(" / ")); if (G.answer.pick) { const r = G.answer.pick(items, o); if (r !== undefined) return r ?? undefined; } return o?.canPickMany ? items.filter((i) => i.picked) : items[0]; },
       registerWebviewViewProvider: (id, p) => { G.views[id] = p; return { dispose() {} }; },
+      // as VS Code does it: a press selects the row and runs its command; a press on a row STUCK at the top only selects it; a press on the arrow of a stuck row selects it and folds it; a reveal reports its selection before it is answered
+      createTreeView: (id, o) => { const m = new EventEmitter(), fold = new EventEmitter(), p = o.treeDataProvider; let now; const select = (n) => { const k = p.getTreeItem(n).id; if (k !== now) { now = k; m.fire({ selection: [n] }); } };
+        const row = (id, of) => { for (const n of p.getChildren(of) ?? []) { const r = p.getTreeItem(n).id === id ? n : row(id, n); if (r) return r; } };
+        return ((G.trees ??= {})[id] = over({ visible: true, onDidChangeSelection: m.event, onDidCollapseElement: fold.event, onDidExpandElement: () => ({ dispose() {} }), fold: (id) => { const n = row(id); select(n); fold.fire({ element: n }); }, reveal: async (n) => select(n), stuck: (id) => select(row(id)), press: (id) => { const n = row(id); select(n); const c = p.getTreeItem(n).command; return G.commands[c.command](...c.arguments); }, get now() { return now; } })); },
       registerCustomEditorProvider: (id, p) => { G.editor = p; return { dispose() {} }; },
       createWebviewPanel: () => { const m = new EventEmitter(); G.panelPosts = []; G.panelSend = (x) => m.fire(x); return { reveal() {}, active: true, title: "", onDidChangeViewState: () => undefined, onDidDispose: () => undefined, webview: { cspSource: "", asWebviewUri: (u) => u, html: "", onDidReceiveMessage: m.event, postMessage: async (x) => void G.panelPosts.push(x) } }; },
       visibleTextEditors: [], activeTextEditor: undefined,
@@ -69,7 +74,7 @@ export async function start({ ws, folders, settings = {}, answer = {}, asset = (
       getConfiguration: () => ({ get: (k, d) => (k in G.settings ? G.settings[k] : d), inspect: () => undefined, update: async (k, v) => { G.settings[k] = v; G.changedCfg.fire({ affectsConfiguration: (s) => s === "quickuvm" || s === "quickuvm." + k }); } }),
       findFiles: async (p) => { const pat = String(p.pattern ?? p); const roots = p.base ? [(p.base.uri ?? p.base).fsPath] : wf.map((f) => f.uri.fsPath); const ext = pat.includes("quickuvm.yaml") ? ".quickuvm.yaml" : ".sv"; const out = String(G.settings.outputDir ?? "tb"); return roots.flatMap(walk).filter((f) => f.endsWith(ext) && !(ext === ".sv" && inside(f, path.resolve(roots[0], out)))).map(file); },
       openTextDocument: async (u) => docOf(u),
-      applyEdit: async (e) => { for (const [op, u, a, t] of e.ops) { if (op === "create") { if (!fs.existsSync(u.fsPath)) { fs.writeFileSync(u.fsPath, Buffer.from(a.contents)); setTimeout(() => G.fire("create", u), G.lag ?? 150); } continue; } const d = docOf(u), s = d.getText(); d.set(s.slice(0, a.start.o) + t + s.slice(a.end.o)); } return true; },
+      applyEdit: async (e) => { if (G.refuseEdit) return false; for (const [op, u, a, t] of e.ops) { if (op === "create") { if (!fs.existsSync(u.fsPath)) { fs.writeFileSync(u.fsPath, Buffer.from(a.contents)); setTimeout(() => G.fire("create", u), G.lag ?? 150); } continue; } const d = docOf(u), s = d.getText(); d.set(s.slice(0, a.start.o) + t + s.slice(a.end.o)); } return true; },
       createFileSystemWatcher: (g) => { const w = { g: String(g.pattern ?? g), base: g.base?.uri?.fsPath ?? g.base?.fsPath ?? g.base, create: [], delete: [], change: [] }; G.watch.push(w); const on = (k) => (f) => { w[k].push(f); return { dispose() {} }; }; return { onDidCreate: on("create"), onDidDelete: on("delete"), onDidChange: on("change"), dispose() { w.gone = true; } }; },
       fs: over({ createDirectory: async (u) => fs.mkdirSync(u.fsPath, { recursive: true }), stat: async (u) => fs.statSync(u.fsPath), readFile: async (u) => fs.readFileSync(u.fsPath), writeFile: async (u, b) => fs.writeFileSync(u.fsPath, b) }),
     }),

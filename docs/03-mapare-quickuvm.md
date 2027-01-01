@@ -275,8 +275,9 @@ Implementation (Jul 2026, the `createSubenv` action):
   active config's DUT asks — do you overwrite the active config's DUT (the
   phase 2 semantics) or do you create a `<module>.quickuvm.yaml` dedicated to
   the block, which becomes the session's active config; switching between
-  configs afterwards: the "Choose Active Config" command (it writes
-  `quickuvm.configFile`);
+  configs afterwards: the "Choose Active Config" command (it lists every open folder and writes
+  `quickuvm.configFile`, a path from the FIRST folder, whose design, output folder
+  and settings are used whatever folder the configuration is in);
 - the "Create subenv" gesture is self-sufficient on non-DUT views too: the
   button is enabled whenever blocks are selected, and the DUT mismatch is
   resolved IN the flow — the offer "Create `<module>`.quickuvm.yaml and set its
