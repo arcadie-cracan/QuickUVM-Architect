@@ -9,7 +9,7 @@
 // webview's mirror of the sidecar, and the message that persists it. A step of the
 // history is a list of these values as they were BEFORE the gesture.
 
-import type { SidecarView, WebviewMessage } from "../protocol";
+import type { SidecarView, TakenIds, WebviewMessage } from "../protocol";
 
 export type DrawValue =
   /** the sides swapped (h), the order of the pins reversed (v) */
@@ -106,7 +106,7 @@ export type IdPairs = readonly (readonly [string, string])[];
 
 /** The id of a wire after its ends were renamed: a wire is named after the block it
  *  belongs to (`e:sb:x.source`, `e:if:cmd`, `e:vsqr.cmd`, `e:conn:a.p->b.q`). */
-function renameEdge(id: string, to: ReadonlyMap<string, string>): string {
+function renameEdge(id: string, to: { get(block: string): string | undefined }): string {
   const name = (kind: string, old: string): string =>
     to.get(`${kind}:${old}`)?.slice(kind.length + 1) ?? old;
   const conn = /^e:conn:([^.]+)\.(.*?)->([^.]+)\.(.*)$/.exec(id);
@@ -170,6 +170,64 @@ export function renameView(
     delete views[level.from];
     views[level.to] = view;
   }
+}
+
+/**
+ * A name is about to be given to another block: the hand-placed wire routes the layout
+ * still keeps under it are, as a rule, a deleted block's, and the renamed one took them
+ * whenever it had no route of its own there. They can also be this block's own, from
+ * before a change of its name that no diagram saw (by hand, in the YAML): the file does
+ * not tell the two apart. A route is quick to draw again, so routes go; an agent's
+ * inside (with its notes) and a frame hold what the user WROTE, so they stay.
+ * `config` is `tb:<path>`; `live` = scoreboard ids that exist (an unnamed one is drawn
+ * as `sb:sbd`). Returns what was taken out, by view.
+ */
+export function forgetRoutes(
+  views: Record<string, SidecarView>,
+  config: string,
+  kind: string,
+  name: string,
+  live: ReadonlySet<string> = new Set()
+): Record<string, NonNullable<SidecarView["edges"]>> {
+  const own = blockIds(kind, name);
+  const dead = {
+    get: (id: string) =>
+      own.includes(id.replace(/#\d+$/, "")) && !live.has(id) ? `${id}\0` : undefined,
+  };
+  const out: Record<string, NonNullable<SidecarView["edges"]>> = {};
+  for (const [key, view] of Object.entries(views)) {
+    if (!view.edges || !key.startsWith(`${config}|`)) {
+      continue;
+    }
+    for (const [id, e] of Object.entries(view.edges)) {
+      if (renameEdge(id, dead) !== id) {
+        (out[key] ??= {})[id] = e;
+        delete view.edges[id];
+      }
+    }
+  }
+  return out;
+}
+
+/** the ids a component of this name is drawn with */
+export const blockIds = (kind: string, name: string): string[] =>
+  kind === "agent" ? [`agent:${name}`, `cov:${name}`]
+  : kind === "scoreboard" ? [`sb:${name}`, `xsb:${name}`]
+  : [`sub:${name}`];
+
+/**
+ * ANOTHER surface gives these ids to a block by a rename. Until they are drawn they are
+ * held: a block that appears under one of them is that block, and not the YAML's undo
+ * of a rename done here away from that name. The rename done here is NOT forgotten: the
+ * YAML can be undone past both, and its seat and notes must go back then (review
+ * finding). Each message replaces what was held of its configuration (no ids: the
+ * rename was not made after all).
+ */
+export function holdTaken(held: Set<string>, taken: TakenIds): void {
+  for (const id of [...held].filter((h) => h.startsWith(`${taken.config}|`))) {
+    held.delete(id);
+  }
+  taken.ids.forEach((id) => held.add(`${taken.config}|${id}`));
 }
 
 /** The testbench level of the configuration a level belongs to (`tb:<config>|env` ->
@@ -291,6 +349,8 @@ export function settleLevels(
   o: Omit<Parameters<typeof settleRenames>[0], "drawn" | "before"> & {
     idsAt: (key: string) => ReadonlySet<string> | null;
     known: Map<string, ReadonlySet<string>>;
+    /** ids given by another surface, not drawn here yet (`holdTaken`) */
+    held?: Set<string>;
   }
 ): void {
   const root = o.key === undefined ? undefined : (testbenchLevel(o.key) ?? o.key);
@@ -300,16 +360,22 @@ export function settleLevels(
     if (key === undefined || !drawn) {
       continue;
     }
+    const taken = [...(o.held ?? [])].filter((h) => h.startsWith(root!)).map((h) => h.slice(root!.length));
+    const was = o.known.get(key);
     settleRenames({
       key,
       drawn,
-      before: o.known.get(key) ?? null,
+      before: taken.length ? new Set([...(was ?? []), ...taken]) : (was ?? null),
       views: o.views,
       done: o.done,
       arrived: key === o.key ? o.arrived : null,
       move: o.move,
     });
     o.known.set(key, new Set(drawn));
+    // (one rename gives them all: an agent without a collector never draws `cov:<name>`)
+    if (taken.some((id) => drawn.has(id))) {
+      taken.forEach((id) => o.held?.delete(root + id));
+    }
   }
 }
 

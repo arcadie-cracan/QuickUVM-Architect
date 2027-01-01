@@ -138,6 +138,7 @@ import {
   drawMessage,
   readDraw,
   renameInViews,
+  holdTaken,
   settleLevels,
   type Rename,
   sameDraw,
@@ -889,6 +890,9 @@ window.addEventListener("message", (e: MessageEvent) => {
         const mine = key !== null ? sidecar.views[key]?.filters : undefined;
         sidecar = m.sidecar;
         m.renamed?.forEach(dropHistory);
+        if (m.taken) {
+          holdTaken(heldIds, m.taken);
+        }
         if (key !== null) {
           const view = (sidecar.views[key] ??= {});
           if (mine) {
@@ -3881,6 +3885,8 @@ function commitRename(
 const renames: Rename[] = [];
 /** the ids each level had when it was last asked (`settleLevels`) */
 const levelIds = new Map<string, ReadonlySet<string>>();
+/** ids another surface has given by a rename, not drawn here yet */
+const heldIds = new Set<string>();
 
 /** what the sidecar keeps about renamed blocks moves to the new ids, in the mirror and
  *  in the file (docs/08 R14). The history of the view goes: its steps hold the OLD ids,
@@ -3921,6 +3927,7 @@ function applyPendingRename(scene: TbScene, build: (focus: string) => TbScene | 
       }
     },
     known: levelIds,
+    held: heldIds,
     views: sidecar.views,
     done: renames,
     arrived: arrived ? { key: arrived.key, pairs: arrived.pairs, ...(arrived.level ? { level: arrived.level } : {}) } : null,

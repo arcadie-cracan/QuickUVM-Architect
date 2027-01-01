@@ -466,6 +466,83 @@ await test("a block renamed on one surface: the file has one seat for it, and th
   assert.ok(!/sb:sbd|agent:x/.test(file) && /\|agent:y/.test(file), file);
 });
 
+await test("an agent renamed to a deleted one's name: the dead one's wire route is not its", async () => {
+  const agents = "agents:\n  - { name: x, ports: { inputs: [ { name: other } ] } }\n  - { name: z, ports: { inputs: [ { name: more } ] } }\n";
+  const layout = "schema_version: 1\nviews:\n  tb:soc.quickuvm.yaml|: { edges: { e:if:dead: { route: source+16 }, e:if:z: { route: source+8 } } }\n  tb:soc.quickuvm.yaml|agent:dead: { notes: { note:1: { x: 0, y: 0, text: old } } }\norphans: []\n";
+  const G = await open({
+    "soc.quickuvm.yaml": `project: { name: soc }\ndut: { name: soc_top, clock: clk, reset: '' }\n${agents}`,
+    ".vscode/quickuvm-architect.yaml": layout,
+  });
+  await ready(G);
+  const root = "tb:soc.quickuvm.yaml|";
+  const views = (posts) => posts.filter((m) => m.type === "layout/full").at(-1)?.sidecar.views;
+  const [own, other] = [G.openFile(G.at("soc.quickuvm.yaml")), G.openFile(G.at("soc.quickuvm.yaml"))];
+  await wait(200);
+  // VS Code did not make the edit: the routes are back
+  G.refuseEdit = true;
+  G.act("renameComponent", { kind: "agent", name: "x", newName: "dead" }, own.send);
+  await wait(300);
+  G.refuseEdit = false;
+  assert.equal(views(own.posts)[root].edges["e:if:dead"].route, "source+16");
+  assert.deepEqual(other.posts.filter((m) => m.taken).map((m) => m.taken.ids.length), [2, 0], "given, then not");
+  // refused (the name is another agent's), or nothing to do: nothing is forgotten
+  const rename = (args, send) => G.act("renameComponent", { kind: "agent", ...args }, send);
+  rename({ name: "x", newName: "z" }, own.send);
+  rename({ name: "nobody", newName: "dead" }, own.send);
+  await wait(300);
+  assert.ok(views(own.posts)[root].edges["e:if:dead"]);
+  const said = own.posts.length;
+  rename({ name: "x", newName: "dead" }, own.send);
+  assert.ok(await until(() => /name: dead/.test(G.doc(G.at("soc.quickuvm.yaml")).getText()), 5000));
+  await wait(300);
+  const mine = own.posts.slice(said).map((m) => m.type);
+  assert.ok(mine.includes("layout/full") && mine.indexOf("layout/full") < mine.indexOf("config/full"), `the layout first: ${mine}`);
+  assert.deepEqual(views(own.posts)[root].edges, { "e:if:z": { route: "source+8" } });
+  assert.equal(views(own.posts)[root + "agent:dead"].notes["note:1"].text, "old", "what the user wrote is not thrown away");
+  assert.ok(!own.posts.some((m) => m.taken), "its own rename");
+  assert.deepEqual(other.posts.findLast((m) => m.taken)?.taken, { config: root.slice(0, -1), ids: ["agent:dead", "cov:dead"] });
+  // from the panel too
+  rename({ name: "dead", newName: "x" });
+  assert.ok(await until(() => /name: x/.test(G.doc(G.at("soc.quickuvm.yaml")).getText()), 5000));
+  for (const posts of [own.posts, other.posts]) {
+    assert.deepEqual(posts.findLast((m) => m.taken)?.taken.ids, ["agent:x", "cov:x"], "told also when no route was there");
+  }
+});
+
+await test("a press on a row stuck at the top of a tree opens it, like a press on any row", async () => {
+  const G = await open({ "soc.quickuvm.yaml": bench() });
+  await ready(G);
+  const opened = () => G.ran.filter(([id]) => /revealTbComponent|openSchematicView|openSymbolView/.test(id)).map((r) => JSON.stringify(r));
+  const [tb, design] = [G.trees["quickuvm.verification"], G.trees["quickuvm.hierarchy"]];
+  await Promise.race([tb.press("v:agent:x"), wait(300)]);
+  G.panelSend({ v: 1, type: "ready" });
+  await wait(400);
+  assert.deepEqual(opened(), [], "its own command did it: once");
+  tb.stuck("v:env");
+  await wait(400);
+  assert.deepEqual(opened(), ['["quickuvm.revealTbComponent","env",null]']);
+  assert.equal(G.panelPosts.filter((m) => m.type === "tb/navigate").at(-1).focus, "env");
+  // what the diagram shows is selected in the tree, and opens nothing
+  G.panelSend({ v: 1, type: "select/changed", ids: ["agent:x"] });
+  await wait(400);
+  assert.equal(tb.now, "v:agent:x");
+  assert.equal(opened().length, 1);
+  tb.fold("v:env"); // the arrow of a stuck row
+  await wait(400);
+  assert.equal(opened().length, 1, "folded, not opened");
+  G.settings.openMode = "doubleClick";
+  tb.stuck("v:agent:x");
+  await wait(400);
+  assert.equal(opened().length, 1, "the user's lists open on a double click");
+  delete G.settings.openMode;
+  design.stuck("demo_top.u_soc");
+  await wait(400);
+  assert.deepEqual(opened().slice(1), ['["quickuvm.openSchematicView","demo_top.u_soc"]']);
+  design.stuck("<top-module>");
+  await wait(400);
+  assert.deepEqual(opened().slice(2), ['["quickuvm.openSymbolView","demo_top"]']);
+});
+
 await test("Ignore the selected ports: the DUT's own ports, and nothing else that is selected", async () => {
   const G = await open({ "soc.quickuvm.yaml": bench() });
   await ready(G);

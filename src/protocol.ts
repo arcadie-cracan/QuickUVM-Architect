@@ -430,12 +430,19 @@ export interface GenerateStatus {
 
 // ------------------------------------------------------------ host -> webview
 
+/** docs/08 R14 — another surface is about to give these ids to a block of `config`
+ *  (`tb:<path>`) by a rename; none = that rename was not made */
+export interface TakenIds {
+  config: string;
+  ids: string[];
+}
+
 export type HostMessage =
   | { v: 1; type: "model/full"; model: ProjectModel }
   | { v: 1; type: "model/stale"; errors: number; reason?: string }
   // `renamed`: another surface moved these views' blocks to other ids (a rename); the
   // receiver's undo steps of them name blocks that are gone
-  | { v: 1; type: "layout/full"; sidecar: SidecarData; renamed?: string[] }
+  | { v: 1; type: "layout/full"; sidecar: SidecarData; renamed?: string[]; taken?: TakenIds }
   | {
       v: 1;
       /** the parsed QuvmConfig subset, for the verification (TB) view (docs/05);

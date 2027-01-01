@@ -509,7 +509,12 @@ confirmation) adds its messages here as well, at implementation time.
   too) and an agent's own level
   (`tb:<config>|agent:<name>`) to the new ids, through `layout/renamed` — the
   box keeps its seat, and nothing stays under the old id: the next block of that
-  name was drawn exactly on top of the renamed one. When the YAML's undo gives the
+  name was drawn exactly on top of the renamed one. The wire routes a DELETED block
+  left under the new name are forgotten first: the host drops them once it knows that
+  the rename can be written, and sends `layout/full` before the new configuration, to
+  the other surfaces with `taken` (`LayoutStore.nameTaken`). Its inside, notes and
+  frames stay: they may be this block's own, from before a change of name by hand
+  (so may the routes, but a route is quick to draw again). When the YAML's undo gives the
   old ids back, the same message moves everything back. The selection moves too
   (deferred on purpose: a refused
   rename leaves no orphan entries). The host renames with the cascade
@@ -1331,7 +1336,7 @@ JSON, versioned (`v: 1`), typed in TypeScript in a single shared file
 |---|---|---|
 | `model/full` | `{model}` | the full model (first load / re-compilation) |
 | `model/stale` | `{errors: n, reason?}` | no model came out: keep the last one, show the banner. When no error has a place in a source (a top module that does not exist), Problems is empty: `reason` is the parser's own, the banner shows it, and the host says it in a message, once until a design is read again; when Python itself does not start, only that is said and nothing is sent |
-| `layout/full` | `{sidecar, renamed?}` | the sidecar's content (doc. 04): `{schema_version, views: {<viewId>: {nodes: {<nodeId>: {x?, y?, collapsed?, flipH?, flipV?}}}}, orphans[]}` — sent at `ready` and on the changes not initiated by the webview (an external edit of the file, graceful invalidation, cleaning the orphans); its own gestures get no echo, the webview has already applied them locally. The webview applies the positions as overrides over the computed layout. `renamed` = the layout keys whose blocks another surface has just moved to other ids (`layout/renamed`): the receiver drops its undo history of those views, whose steps name ids that are gone |
+| `layout/full` | `{sidecar, renamed?, taken?}` | the sidecar's content (doc. 04): `{schema_version, views: {<viewId>: {nodes: {<nodeId>: {x?, y?, collapsed?, flipH?, flipV?}}}}, orphans[]}` — sent at `ready` and on the changes not initiated by the webview (an external edit of the file, graceful invalidation, cleaning the orphans); its own gestures get no echo, the webview has already applied them locally. The webview applies the positions as overrides over the computed layout. `renamed` = the layout keys whose blocks another surface has just moved to other ids (`layout/renamed`): the receiver drops its undo history of those views, whose steps name ids that are gone. `taken: {config, ids}` = another surface is about to give these ids to a block by a rename: the receiver holds them until they are drawn, or it would take the new block for the YAML's undo of an earlier rename of its own; no ids = the rename was not made. When routes were dropped or put back, the surface that renames gets the message too |
 | `overlay/config` | `{dut, configPath, agents[], roles{}, coverage, orphans[]}` | the state derived from the YAML: who the DUT is, the agents' colours, the pins' roles, the coverage |
 | `view/show` | `{viewId, mode?}` | navigate to the requested view (from the tree view / the editor); `mode` is optional (`symbol` \| `schematic`) — absent: the webview keeps the current mode (the symbol by default); `schematic` on a LEAF — a module that instantiates nothing, so the model has no view of it — draws the module from the inside: its ports as boundary flags around an empty interior, the header saying "ports only" (it does not fall back to the symbol — the module from OUTSIDE, which the tree shows only on its "top module" root; an explicit "Open symbol" on a selected block, or the "Open Symbol View" command, still shows any instance's) |
 | `select/reveal` | `{ids[]}` | highlight elements (synchronization from the editor) |

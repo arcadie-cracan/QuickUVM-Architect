@@ -4520,7 +4520,11 @@ export class Actions {
     newName: string,
     cfg: TbEditTarget = this.config,
     /** the diagram node id — a scoreboard is addressed by ORDINAL (`sb:x#2`) */
-    id?: string
+    id?: string,
+    /** called once the edit is known to be possible, before it is made: the routes the
+     *  layout keeps of a deleted block of the new name go (`LayoutStore.nameTaken`);
+     *  what it returns puts them back */
+    taking?: (kind: string, name: string, live: ReadonlySet<string>) => () => void
   ): Promise<void> {
     if (!cfg.configUri || !name) {
       return;
@@ -4602,8 +4606,14 @@ export class Actions {
       default:
         return;
     }
+    let back: (() => void) | undefined;
     try {
+      const text = await cfg.readText();
+      if (mutate(text) !== text) {
+        back = taking?.(kind, nn, new Set(scoreboardNodeIds(c).flatMap((n) => (n ? [n.id] : []))));
+      }
       if (await cfg.apply(mutate)) {
+        back = undefined;
         this.log.appendLine(`[actions] rename ${kind} ${name} -> ${nn} (${refs} references)`);
         const note = refs ? vscode.l10n.t(" ({0} references updated)", refs) : "";
         void vscode.window.showInformationMessage(
@@ -4622,6 +4632,8 @@ export class Actions {
       void vscode.window.showErrorMessage(
         vscode.l10n.t("QuickUVM Architect: rename failed: {0}", String(e instanceof Error ? e.message : e))
       );
+    } finally {
+      back?.(); // nothing was renamed
     }
   }
 

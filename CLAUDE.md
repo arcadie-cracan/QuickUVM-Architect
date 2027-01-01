@@ -3063,7 +3063,26 @@ designs — do not reintroduce the name collision.
   key says when an answer is old, not when to ask: every file added to
   `savedKey` that is no `*.quickuvm.yaml` of the workspace must also be in
   `unwatchedFiles`, and a setting the answers depend on calls
-  `config.refresh()`, never only the parser.
+  `config.refresh()`, never only the parser. (4) **"Nothing under the old id"
+  does not say whose the entry under the new one is**: a rename said twice, a
+  dead block's leftovers, or this block's own from before a change by hand. The
+  move keeps it; only the wire ROUTES of a taken name are dropped, earlier, on
+  the host, when the name is free and the mutation is known to work
+  (`forgetRoutes`). The first cut dropped the inside level and the frames too,
+  and deleted the user's notes (review). Another surface is told (`taken`)
+  and holds the ids until they are drawn: its old rename away from that name would
+  read the new block as an undo. It does not FORGET that rename: the YAML may be
+  undone past both, and the seat and the notes go back then.
+- **A press on a row VS Code keeps stuck at the top of a scrolled tree selects
+  it and does NOT run its command** (sticky scroll; Jan 2027, found by driving
+  a real window: "the first click only selects"). `src/rowopener.ts` opens the
+  row on a selection that no command follows; a selection made by our own
+  `reveal` must go through `RowOpener.reveal`, or the diagram's selection
+  opens the row it came from. A new tree whose parents have a command gets one.
+  A fold, and lists that open on a double click, are no press on the row; a stuck
+  row ALREADY selected gives no event at all (left, and said in the changelog).
+  In a browser script, `scrollIntoView` puts a row UNDER the stuck ones: press
+  what `elementFromPoint` says, or the script finds a defect of its own.
 
 ## Current phase
 

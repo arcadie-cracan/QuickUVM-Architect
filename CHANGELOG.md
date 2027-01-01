@@ -145,6 +145,12 @@ of an enumeration named like a class; a test named like one of the regression's 
   drawn exactly on top of the renamed one. Undoing the rename in the YAML gives them
   back. A component added again under a deleted one's name is no longer drawn over the
   one that took its place.
+- A block renamed to the name of a deleted one no longer takes the hand-placed routes that
+  the deleted one's wires had.
+- In Design Hierarchy and Verification Hierarchy, a click on a row that stays at the top
+  while the tree is scrolled opens it. The first click only selected the row, and the
+  diagram went on showing something else. (Such a row that is selected already, while the
+  diagram shows a view opened from the other tree, still needs a second click.)
 - The interface is drawn with the name written in the YAML, not always as `<agent>_if`,
   also when the mouse is over its wire (for a VIP's agent, the name in the VIP), and the
   card of an agent without files of its own (on a composition, or from a VIP) no longer

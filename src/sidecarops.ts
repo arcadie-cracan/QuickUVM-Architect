@@ -29,7 +29,7 @@ import {
   type ViewAnnotations,
   type ViewFilters,
 } from "./protocol";
-import { renameInViews, type IdPairs } from "./webview/drawstate";
+import { forgetRoutes, renameInViews, type IdPairs } from "./webview/drawstate";
 import { sanitizeFilters } from "./webview/filters";
 import { buildLeafScene, buildSchematicScene } from "./webview/scene";
 import { formatRoute, parseRoute } from "./webview/wireroute";
@@ -629,6 +629,25 @@ export function renameNodes(
   const stale = renameInViews(data.views, { key: viewId, pairs, ...(level ? { level } : {}) });
   prune(data, viewId, pairs[0]?.[0]);
   return stale;
+}
+
+/** docs/08 R14 — `name` is about to be another block's: the wire routes a deleted one
+ *  left under it go (`forgetRoutes`). Returns what puts them back. */
+export function forgetBlock(
+  data: SidecarData,
+  config: string,
+  kind: string,
+  name: string,
+  live?: ReadonlySet<string>
+): (() => void) | undefined {
+  const gone = Object.entries(forgetRoutes(data.views, config, kind, name, live));
+  gone.forEach(([key]) => prune(data, key));
+  return gone.length
+    ? () => gone.forEach(([key, edges]) => {
+        const view = (data.views[key] ??= {});
+        view.edges = { ...edges, ...view.edges };
+      })
+    : undefined;
 }
 
 export function cleanOrphans(data: SidecarData): SidecarData {

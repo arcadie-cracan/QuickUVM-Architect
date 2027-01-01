@@ -8,7 +8,7 @@ import { resolveLocPath } from "./filelistops";
 import { Loc, ProjectModel } from "./model";
 import type { QuvmConfig } from "./quickuvm";
 import type { ResolvedConfig } from "./resolved";
-import type { ElementCard, ProposalSet, ViewAnnotations } from "./protocol";
+import type { ElementCard, ProposalSet, TakenIds, ViewAnnotations } from "./protocol";
 import {
   ActionKind,
   GenerateStatus,
@@ -289,9 +289,9 @@ export class DiagramPanel {
   }
 
   /** sidecar changed outside the current gesture (external/invalidation/cleanup) */
-  postLayout(sidecar: SidecarData, renamed?: string[]): void {
+  postLayout(sidecar: SidecarData, renamed?: string[], taken?: TakenIds): void {
     if (this.ready) {
-      this.post({ v: 1, type: "layout/full", sidecar, ...(renamed ? { renamed } : {}) });
+      this.post({ v: 1, type: "layout/full", sidecar, ...(renamed ? { renamed } : {}), ...(taken ? { taken } : {}) });
     }
   }
 
