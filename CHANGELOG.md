@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Declared configuration fields (`knobs:`, in the quick-uvm release after 1.13.0) are
+  checked as you type: a field, a name or a value that quick-uvm refuses is an error in
+  Problems and on the agent, the Env or the test. Renaming or removing an agent or a
+  block carries or drops the values that tests and the regression's runs give to its
+  fields. With an older quick-uvm the file gets one error that says which release it needs.
+- A number that a gesture does not touch is written back as it was: `0x00FF`, `010` and
+  numbers over 53 bits were written in another form, and the long ones with another value.
 - In a composition, an agent of the top can run on the clock and reset of one of the
   composed blocks (`block:`). Choose the block in the agent's new "Runs on" row in
   Properties, or drag the agent onto it in the Signals view, where every composed

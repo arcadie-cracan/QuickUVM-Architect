@@ -6,6 +6,7 @@
 
 import type { Finding } from "./configcheck";
 import { coverpointWhy, type CoverpointProblem } from "./coverage";
+import { knobsNeedWhy, knobWhy, type KnobProblem } from "./knobs";
 import { nameWhyText, type NameProblem } from "./membernames";
 import { clockHalfWhy, idleResetWhy, lateDriveWhy } from "./quickuvm";
 import { agentBlockWhy, BUS_AGENT_WHY, deadCoverageWhy, dutClockWhy, enumWhy, idleBlockResetWhy, PASSIVE_RESPONDER, scoreboardPortWhy } from "./refusals";
@@ -211,6 +212,28 @@ export function decosFromFindings(
           out.push({ scope: "agent", agent: p.agent ?? p.name, ...starts, ...say });
         } else {
           out.push({ scope: "env", ...starts, ...say });
+        }
+        break;
+      }
+      case "knobs-version":
+        out.push({
+          scope: "env",
+          severity: f.severity,
+          message: text(knobsNeedWhy(f.params.version === undefined ? null : String(f.params.version))),
+          fixes: [],
+        });
+        break;
+      case "knob-refused": {
+        const p = f.params as unknown as KnobProblem;
+        const say = { severity: f.severity, message: text(knobWhy(p)), fixes: [] };
+        if (p.test !== undefined) {
+          out.push({ scope: "env", tests: [p.test], ...say });
+        } else if (p.why === "word") {
+          out.push(p.by === "block" ? { scope: "subenv", name: String(p.name), ...say } : { scope: "agent", agent: String(p.name), ...say });
+        } else if (p.container && p.container !== "env" && p.container !== "test") {
+          out.push({ scope: "agent", agent: p.container, ...say });
+        } else {
+          out.push({ scope: "env", ...say });
         }
         break;
       }

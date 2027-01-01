@@ -15,6 +15,7 @@ import {
   type QuvmPort,
   type QuvmScoreboard,
 } from "./quickuvm";
+import { knobView } from "./knobs";
 import { no, sequencesOf, yes } from "./sequences";
 
 const words = (text: string): readonly string[] => text.trim().split(/\s+/);
@@ -401,6 +402,9 @@ export function nameProblems(config: QuvmConfig | null | undefined): NameProblem
     taken.set("vsqr", itself).set(`${dut}_virtual_sequencer`, itself);
   }
   taken.set(`${dut}_env_cfg`, itself);
+  if (knobView(config).fields.size) {
+    taken.set(`${dut}_plusargs`, itself); // the reader of the command line
+  }
   const analysis = config.analysis as { coverage?: unknown } | null | undefined;
   if (!composition && !several && boards.length && analysis?.coverage === undefined) {
     // the warning that the first scoreboard took the inferred collector away

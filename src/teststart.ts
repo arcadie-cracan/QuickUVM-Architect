@@ -120,7 +120,7 @@ const pathOf = (s: Subenv): string => text(s.config).replace(/\\/g, "/").replace
 /** what the generator puts before the names of a block's classes
  *  (`SubenvConfig.resolve_prefix`): the subenv's name where its configuration is
  *  composed more than once, unless `namespace:` says otherwise */
-function blockPrefix(s: Subenv, all: readonly Subenv[]): string {
+export function blockPrefix(s: Subenv, all: readonly Subenv[]): string {
   const ns = s.namespace;
   if (ns === undefined || ns === null) {
     return pathOf(s) && all.filter((o) => pathOf(o) === pathOf(s)).length > 1 ? `${s.name}_` : "";

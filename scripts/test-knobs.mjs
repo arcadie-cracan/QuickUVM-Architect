@@ -1,0 +1,585 @@
+// Node tests for the declared configuration fields (`knobs:`, quick-uvm 1.14.0):
+//   npm run test:knobs
+// src/knobs.ts (what a field, a name and a value are, and who uses an address),
+// src/yamlread.ts (the numbers and words read as quick-uvm reads them), the mutations of
+// src/yamlops.ts and the findings. What is refused is the generator's to say: scenario
+// 31 of test:e2e asks it about these shapes. Here are the ones that fuzzing both taught.
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import esbuild from "esbuild";
+
+const outFile = join(mkdtempSync(join(tmpdir(), "quickuvm-knobs-")), "knobs.mjs");
+await esbuild.build({
+  stdin: {
+    contents: `
+      export * from "./src/knobs";
+      export * from "./src/yamlread";
+      export * as ops from "./src/yamlops";
+      export { nameProblems } from "./src/membernames";
+      export { vipKey } from "./src/teststart";
+      export { readableConfig, setGeneratorVersion, declaresKnobs } from "./src/quickuvm";
+      export { checkConfig } from "./src/configcheck";
+      export { decosFromFindings } from "./src/status";
+      export { parseDocument } from "yaml";`,
+    resolveDir: process.cwd(),
+    loader: "ts",
+  },
+  outfile: outFile,
+  bundle: true,
+  format: "esm",
+  platform: "node",
+  logLevel: "silent",
+  banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
+});
+const k = await import(pathToFileURL(outFile));
+const { ops } = k;
+k.setGeneratorVersion("1.14.0");
+
+let passed = 0;
+function test(name, fn) {
+  fn();
+  passed += 1;
+  console.log(`  ok ${name}`);
+}
+
+const read = (text) => k.asRead(k.parseDocument(text)) ?? {};
+const AGENT = (name, more = "", port = "") => `  - name: ${name}
+    interface: ${name}_if
+    sequence_item: ${name}_item
+${more}    ports:
+      inputs: [ { name: ${name}_i, width: 8${port} } ]
+`;
+const HEAD = "project: { name: duo }\ndut: { name: duo, clock: clk, reset: '' }\n";
+/** a bench with two agents; `knobs`: the list of `jb` */
+const bench = ({ knobs = "", ab = "", port = "", top = "", tests = "  - name: t1\n", rest = "", jb = "jb" } = {}) =>
+  `${HEAD}agents:\n${AGENT(jb, knobs && `    knobs: ${knobs}\n`, port)}${AGENT("ab", ab && `    knobs: ${ab}\n`)}${top && `knobs: ${top}\n`}tests:\n${tests}${rest}`;
+const whys = (text, blocks) => k.knobProblems(read(text), blocks).map((p) => p.why);
+const IDLE = "{ name: idle, width: 8, default: 0 }";
+const MODE = "{ name: mode, enum: { slow: 0, fast: 1 }, default: slow }";
+const jb = (...fields) => bench({ knobs: `[ ${fields.join(", ")} ]` });
+const given = (values, fields = [IDLE, MODE]) =>
+  bench({ knobs: `[ ${fields.join(", ")} ]`, tests: `  - { name: t1, knobs: { ${values} } }\n` });
+const run = (plusargs) =>
+  bench({ knobs: `[ ${IDLE}, ${MODE} ]`, rest: `regress:\n  runs:\n    - { name: r1, test: t1, plusargs: { ${plusargs} } }\n` });
+
+// ------------------------------------------------ how a value is read
+
+test("plain values are read as YAML 1.1 reads them", () => {
+  const all = (...pairs) => pairs.forEach(([source, value]) => assert.deepEqual(k.plainValue(source), value, source));
+  all(["on", true], ["No", false], ["y", "y"], ["~", null], ["", null]);
+  all(["31", 31], ["0x1F", 31], ["010", 8], ["08", "08"], ["0o17", "0o17"], ["1_000", 1000], ["-4", -4], ["0b11", 3]);
+  all(["3.0", 3], ["1e3", "1e3"], ["7:0", "7:0"], ["3.5", 3.5]);
+  // 64 bits, exactly
+  all(["0xFFFFFFFFFFFFFFFF", "18446744073709551615"], ["18446744073709551615", "18446744073709551615"]);
+  assert.equal(k.exactNumber(2n ** 53n), "9007199254740992");
+});
+
+test("asRead reads the fields so, leaves the rest of the file and the document as they were", () => {
+  const text = `${HEAD}clock: { period: 010 }\nagents:\n${AGENT("jb", "    knobs: [ { name: n, width: 010, default: 0x1F, enum: { on: 1 } } ]\n")}tests: [ { name: t, knobs: { jb.n: 1_0 } } ]\n`;
+  const doc = k.parseDocument(text);
+  const before = JSON.stringify(doc.toJS());
+  const cfg = k.asRead(doc);
+  assert.deepEqual(cfg.agents[0].knobs, [{ name: "n", width: 8, default: 31, enum: { "on (a YAML boolean)": 1 } }]);
+  assert.deepEqual(cfg.tests[0].knobs, { "jb.n": 10 });
+  assert.equal(cfg.clock.period, 10, "the rest is the library's");
+  assert.equal(JSON.stringify(doc.toJS()), before);
+});
+
+test("asRead goes through an alias, and round a loop of them", () => {
+  const cfg = read("agents:\n  - { name: a, knobs: &k [ { name: n, width: 010, default: 0 } ] }\n  - { name: b, knobs: *k }\n");
+  assert.equal(cfg.agents[1].knobs[0].width, 8);
+  assert.doesNotThrow(() => {
+    try {
+      read("knobs: &a { env: [ *a ] }\n");
+    } catch (e) {
+      assert.match(String(e), /alias|Maximum|circular/i); // `toJS`'s own, as before
+    }
+  });
+});
+
+test("the value of a field: text | refused | cannot tell", () => {
+  const width = (n) => k.knobForm({ name: "x", width: n, default: 0 });
+  const int = k.knobForm({ name: "x", type: "int", default: 0 });
+  const modes = k.knobForm({ name: "x", enum: { slow: 0, fast: 1 }, default: "slow" });
+  assert.equal(k.knobRange(width(8)), "0 to 255");
+  assert.equal(k.knobRange(int), "-2147483648 to 2147483647");
+  assert.equal(k.knobRange(modes), "slow or fast");
+  const v = (form, ...pairs) => pairs.forEach(([got, want]) => assert.equal(k.knobValue(form, got), want, String(got)));
+  v(width(8), [255, "255"], [256, null], [-1, null], ["0x1f", "31"], ["31", "31"], ["1_0", "10"], [true, "1"], [2.5, null], ["abc", null], [null, null]);
+  v(width(64), ["18446744073709551615", "18446744073709551615"], ["18446744073709551616", null]);
+  v(int, ["-0x2", "-2"], ["+0x2", null], [" -7 ", "-7"], [2 ** 31, null]);
+  v(modes, ["fast", "fast"], ["Fast", null], [1, null], [true, null]);
+  assert.equal(k.knobValue(width(64), 2 ** 60), undefined, "a number JavaScript did not keep");
+});
+
+// ------------------------------------------------ what a file declares
+
+const LEFT = read(`dut: { name: blk }\nagents:\n${AGENT("rx", "    knobs: [ { name: gap, width: 4, default: 1 } ]\n")}knobs: { env: [ { name: deep, type: int, default: 2 } ], test: [ { name: own, width: 1, default: 0 } ] }\n`);
+const COMPOSED = `${HEAD}layout: packaged\nagents:\n${AGENT("jb", `    knobs: [ ${IDLE} ]\n`)}subenvs:\n  - { name: left, config: blk.yaml }\n  - { name: right, config: nested.yaml }\n`;
+
+test("the addresses: the environment's, the agents', the tests', the blocks'; not the blocks' tests", () => {
+  const view = k.knobView(read(bench({ knobs: `[ ${IDLE} ]`, top: `{ env: [ ${MODE} ], test: [ { name: n, type: int, default: 0 } ] }` })));
+  assert.deepEqual([...view.fields.keys()], ["env.mode", "jb.idle", "test.n"]);
+  assert.deepEqual(view.containers.map((c) => [c.name, c.kind, c.cls]), [
+    ["env", "env", "duo_env_cfg"], ["jb", "agent", "jb_cfg"], ["ab", "agent", "ab_cfg"], ["test", "test", "duo_test_cfg"],
+  ]);
+  const comp = k.knobView(read(COMPOSED), { left: LEFT });
+  assert.deepEqual([...comp.fields.keys()], ["jb.idle", "left.deep", "left.rx.gap"]);
+  assert.deepEqual(comp.unread, ["right"]);
+  assert.deepEqual(comp.containers.filter((c) => c.from === "block").map((c) => [c.name, c.file]), [["left", "blk.yaml"], ["left.rx", "blk.yaml"]]);
+  // the same block twice: its classes have the name of the subenv before them
+  const twice = k.knobView(read(COMPOSED.replace("nested.yaml", "blk.yaml")), { left: LEFT, right: LEFT });
+  assert.equal(twice.containers.find((c) => c.name === "right.rx").cls, "right_rx_cfg");
+  assert.equal(k.knobView(null).fields.size, 0);
+});
+
+test("a VIP agent's fields are its manifest's; without one they are unknown", () => {
+  const text = `${HEAD}layout: packaged\nagents:\n  - { name: bus, from_vip: ../vip/bus.qvip }\ntests:\n  - { name: t1, knobs: { bus.gap: 9 } }\n`;
+  assert.deepEqual(k.knobView(read(text)).unread, ["bus"]);
+  assert.deepEqual(whys(text), []);
+  const manifest = ops.vipAgentConfig("agents:\n  bus:\n    config:\n      name: bus\n      knobs: [ { name: gap, width: 010, default: 1 } ]\n", "bus");
+  const blocks = { [k.vipKey("bus")]: { agents: [manifest] } };
+  assert.equal(k.knobView(read(text), blocks).fields.get("bus.gap").form.width, 8, "read as YAML 1.1 too");
+  assert.deepEqual(whys(text, blocks), []);
+  assert.deepEqual(whys(text.replace(": 9", ": 256"), blocks), ["value"]);
+  assert.deepEqual(whys(text.replace("bus.gap", "bus.gop"), blocks), ["no-field"]);
+  assert.deepEqual(whys(text.replace("bus.qvip }", "bus.qvip, knobs: [ { name: gap, width: 1, default: 0 } ] }")), ["vip"]);
+});
+
+test("where an address is used, and what goes with it", () => {
+  const cfg = read(
+    bench({
+      knobs: `[ ${IDLE}, ${MODE} ]`,
+      tests: "  - { name: t1, knobs: { jb.idle: 3 } }\n  - { name: t2, knobs: { jb.mode: fast } }\n",
+      rest: "regress:\n  runs:\n    - { name: r1, test: t1, plusargs: { knob.jb.idle: 1, knob.jb.mode: fast } }\n    - { name: r2, test: t1, plusargs: { knob.jb.idle: 2, FAST: 1 } }\n    - { name: r3, test: t1, plusargs: { knob.jb.idlers: 2 } }\n",
+    })
+  );
+  assert.deepEqual(k.knobUses(cfg).map((u) => [u.test ?? u.run, u.address, u.value]), [
+    ["t1", "jb.idle", 3], ["t2", "jb.mode", "fast"], ["r1", "jb.idle", 1], ["r1", "jb.mode", "fast"], ["r2", "jb.idle", 2], ["r3", "jb.idlers", 2],
+  ]);
+  assert.deepEqual(k.knobCascade(cfg, "jb.idle"), { tests: ["t1"], runs: ["r1", "r2"], removedRuns: [] });
+  assert.deepEqual(k.knobCascade(cfg, "jb"), { tests: ["t1", "t2"], runs: ["r2"], removedRuns: ["r1", "r3"] });
+});
+
+// ------------------------------------------------ what quick-uvm refuses
+
+test("a declaration: one of width, type and enum, and a default that fits", () => {
+  const one = (fields, want) => assert.deepEqual(whys(jb(`{ name: x, ${fields} }`)), want, fields);
+  one("width: 8, default: 255", []);
+  one("width: '8', default: '0x1f'", []);
+  one("width: 64, default: 0xFFFFFFFFFFFFFFFF", []);
+  one("width: 64, default: 18446744073709551616", ["default"]);
+  one("width: 65, default: 0", ["width"]);
+  one("width: 0, default: 0", ["width"]);
+  one("width: 3.0, default: 7", []);
+  one("width: 1e1, default: 7", ["width"]); // a text to YAML 1.1
+  one("width: 010, default: 255", []);
+  one("width: 8", ["default"]);
+  one("width: 8, type: int, default: 0", ["one-of"]);
+  one("default: 0", ["one-of"]);
+  one("type: bit, default: 0", ["type"]);
+  one("type: int, default: -5", []);
+  one("width: 8, default: 0, min: 3", ["key"]);
+  one("enum: { slow: 0, fast: 1 }, default: fast", []);
+  one("enum: { slow: 0, fast: 1 }, default: 1", ["default"]);
+  one("enum: { slow: 1, fast: 1 }, default: fast", ["label-again"]);
+  one("enum: { slow: 2147483648 }, default: slow", ["label-number"]);
+  one("enum: { slow: -1 }, default: slow", ["label-number"]);
+  one("enum: {}, default: slow", ["enum"]);
+  one("enum: { 'on': 1, x1: 0 }, default: 'on'", []);
+  one("enum: { on: 1 }, default: 'on'", ["label"]); // `True` to quick-uvm
+});
+
+test("the shapes of the key: what is empty is no list of fields, and what is not one is said", () => {
+  assert.deepEqual(whys(bench({ knobs: "[]" })), []);
+  assert.deepEqual(whys(bench({ knobs: "{}" })), []);
+  assert.deepEqual(whys(bench({ knobs: "{ idle: 3 }" })), ["list"]);
+  assert.deepEqual(whys(bench({ knobs: "~" })), ["list"]);
+  assert.deepEqual(whys(bench({ knobs: "[ ~ ]" })), ["entry"]);
+  assert.deepEqual(whys(bench({ top: "[]" })), []);
+  assert.deepEqual(whys(bench({ top: `[ ${IDLE} ]` })), ["top"]);
+  assert.deepEqual(whys(bench({ top: "{ agent: [] }" })), ["top"]);
+  assert.deepEqual(whys(bench({ top: "5" })), ["top"]);
+});
+
+test("the names of a class: UVM's, the field's typedef, another field, its values", () => {
+  const named = (name, ...more) => whys(jb(`{ name: ${name}, width: 8, default: 0 }`, ...more));
+  assert.deepEqual(named("copy"), ["taken"]);
+  assert.deepEqual(named("is_active"), ["taken"]);
+  assert.deepEqual(named("vif"), ["taken"]);
+  assert.deepEqual(named("jb_cfg"), ["taken"]);
+  assert.deepEqual(named("ab_cfg"), [], "another agent's class is not named there");
+  assert.deepEqual(named("uvm_x"), ["uvm"]);
+  assert.deepEqual(named("class"), ["name"]);
+  assert.deepEqual(named("mode_e", MODE), ["taken"]);
+  assert.deepEqual(named("mode", MODE), ["twice"]);
+  assert.deepEqual(named("fast", MODE), ["label-field"]);
+  assert.deepEqual(named("BODY"), [], "UVM's values are no names of fields");
+  assert.deepEqual(whys(jb("{ name: p, enum: { BODY: 0 }, default: BODY }")), ["uvm-value"]);
+  assert.deepEqual(whys(jb(MODE, "{ name: kind, enum: { fast: 1 }, default: fast }")), ["label-two"]);
+  // the environment's class has a handle for each agent's
+  assert.deepEqual(whys(bench({ top: "{ env: [ { name: jb_cfg, width: 1, default: 0 } ] }" })), ["taken"]);
+  assert.deepEqual(whys(bench({ top: "{ test: [ { name: jb_cfg, width: 1, default: 0 } ] }" })), []);
+});
+
+test("a value named like a port's must have its number", () => {
+  const at = (n) => whys(bench({ knobs: `[ ${MODE} ]`, port: `, enum: { fast: ${n}, z: 7 }` }));
+  assert.deepEqual(at(1), []);
+  assert.deepEqual(at(2), ["port-value"]);
+  const struct = bench({ knobs: `[ ${MODE} ]` }).replace("width: 8 } ]", "struct: [ { name: m, width: 2, enum: { fast: 3 } } ] } ]");
+  assert.deepEqual(whys(struct), ["port-value"]);
+});
+
+test("a description that reads like the marker of a section", () => {
+  const at = (d) => whys(jb(`{ name: x, width: 8, default: 0, description: ${d} }`));
+  assert.deepEqual(at("'clocks: between items # really'"), []);
+  assert.deepEqual(at("'the pragma quickuvm custom begin'"), []);
+  assert.deepEqual(at("'pragma quickuvm custom x begin'"), ["description"]);
+  assert.deepEqual(at("5"), ["description"]);
+});
+
+test("env and test are no names of an agent or a block, once there is an address", () => {
+  assert.deepEqual(whys(bench({ jb: "test", knobs: `[ ${IDLE} ]` })), ["word"]);
+  assert.deepEqual(whys(bench({ jb: "test" })), []);
+  // the fields may be in the block's file alone
+  const comp = `${HEAD}layout: packaged\nsubenvs:\n  - { name: env, config: blk.yaml }\n  - { name: right, config: b.yaml }\n`;
+  assert.deepEqual(whys(comp, { env: LEFT }), ["word"]);
+  assert.deepEqual(whys(comp), []);
+});
+
+test("a class the fields bring has a generated file", () => {
+  const at = (name, more) => whys(bench({ tests: `  - name: ${name}\n`, ...more }));
+  assert.deepEqual(at("duo_plusargs", {}), []);
+  assert.deepEqual(at("duo_plusargs", { knobs: `[ ${IDLE} ]` }), ["file"]);
+  assert.deepEqual(at("Duo_Plusargs", { knobs: `[ ${IDLE} ]` }), ["file"], "one file where letter case is ignored");
+  assert.deepEqual(at("duo_test_cfg", { knobs: `[ ${IDLE} ]` }), []);
+  assert.deepEqual(at("duo_test_cfg", { top: `{ test: [ ${IDLE} ] }` }), ["file"]);
+  // ... and the environment names the class: a scoreboard of that name hides it
+  const sb = { rest: "analysis: { scoreboards: [ { name: duo_plusargs, source: jb } ] }\n" };
+  assert.deepEqual(k.nameProblems(read(bench(sb))), []);
+  assert.deepEqual(k.nameProblems(read(bench({ ...sb, knobs: `[ ${IDLE} ]` }))).map((p) => [p.owner, p.why]), [["scoreboard", "environment"]]);
+});
+
+test("the values of a test", () => {
+  assert.deepEqual(whys(given("jb.idle: 0x1F, jb.mode: fast")), []);
+  assert.deepEqual(whys(given("jb.idle: 256")), ["value"]);
+  assert.deepEqual(whys(given("jb.idle: ")), ["value"]);
+  assert.deepEqual(whys(given("jb.mode: 1")), ["value"]);
+  assert.deepEqual(whys(given("jb.nope: 1")), ["no-field"]);
+  assert.deepEqual(whys(given("idle: 1")), ["no-field"]);
+  assert.deepEqual(whys(given("jb: { idle: 3 }")), ["nested"]);
+  assert.deepEqual(k.knobProblems(read(given("knob.jb.idle: 1"))).map((p) => [p.hint, p.name]), [["knob", "jb.idle"]]);
+  // of a field whose declaration is refused, no value is judged
+  assert.deepEqual(whys(given("jb.x: 999", ["{ name: x, width: 99, default: 0 }"])), ["width"]);
+  for (const [v, want] of [["~", ["values"]], ["[]", []], ["{}", []], ["[ a ]", ["values"]]]) {
+    assert.deepEqual(whys(bench({ knobs: `[ ${IDLE} ]`, tests: `  - { name: t1, knobs: ${v} }\n` })), want, v);
+  }
+});
+
+test("the plusargs of a run: `knob.<address>`, and nothing that only looks like one", () => {
+  assert.deepEqual(whys(run("knob.jb.idle: 7, FAST: 1")), []);
+  assert.deepEqual(whys(run("knob.jb.idle: 700")), ["value"]);
+  assert.deepEqual(whys(run("knob.jb.nope: 1")), ["no-field"]);
+  assert.deepEqual(whys(run("knob.knob.jb.idle: 1")), ["no-field"]);
+  assert.deepEqual(whys(run("knob: 1")), ["run-key"]);
+  assert.deepEqual(whys(run("jb.idle: 1")), ["run-key"]);
+  assert.deepEqual(whys(run("Knob.jb.mode: fast")), ["run-key"]);
+  // without a field `+knob` is a plusarg as any other
+  assert.deepEqual(whys(bench({ rest: "regress:\n  runs:\n    - { name: r1, test: t1, plusargs: { knob: 1 } }\n" })), []);
+});
+
+test("the runs of a composition are not judged: it has no regression", () => {
+  const t = `${COMPOSED}tests: [ { name: t1 } ]\nregress: { runs: [ { name: r, test: t1, plusargs: { knob.jb.nope: 1, jb.idle: 1 } } ] }\n`;
+  assert.deepEqual(whys(t, { left: LEFT }), []);
+});
+
+test("a block's fields: its own file says which; its tests' are not here", () => {
+  const at = (values) => whys(`${COMPOSED}tests:\n  - { name: t1, knobs: { ${values} } }\n`, { left: LEFT });
+  assert.deepEqual(at("left.rx.gap: 15, left.deep: -1, right.any.thing: 9"), []);
+  assert.deepEqual(at("left.rx.gap: 16"), ["value"]);
+  const hint = (values) => k.knobProblems(read(`${COMPOSED}tests:\n  - { name: t1, knobs: { ${values} } }\n`), { left: LEFT }).map((p) => [p.why, p.hint, p.name]);
+  assert.deepEqual(hint("left.env.deep: 1"), [["no-field", "env", "left.deep"]]);
+  assert.deepEqual(hint("left.test.own: 1"), [["no-field", "test", "left"]]);
+  // a block whose file is being typed is not read
+  assert.deepEqual(whys(`${COMPOSED}tests:\n  - { name: t1, knobs: { left.rx.more: 1 } }\n`, { left: { ...LEFT, partial: true } }), []);
+});
+
+test("a VIP declares on its agents, and has no environment and no tests", () => {
+  const vip = (top) => `project: { name: v }\nkind: vip\nlayout: packaged\nagents:\n${AGENT("jb", `    knobs: [ ${IDLE} ]\n`)}${top}`;
+  assert.deepEqual(whys(vip("")), []);
+  assert.deepEqual(whys(vip("knobs: { env: [], test: [] }\n")), []);
+  assert.deepEqual(whys(vip(`knobs: { env: [ ${MODE} ] }\n`)), ["vip"]);
+});
+
+test("a half-typed file: nothing throws, in any shape", () => {
+  const junk = ["", "5", "text", "~", "[ ~ ]", "[ 5 ]", "[ [ ] ]", "{ a: 1 }", "[ { name: 5 } ]", "[ { name: x, enum: 5 } ]", "[ { name: x, enum: [ 1 ] } ]", "[ { name: x, width: { } , default: [ ] } ]"];
+  for (const j of junk) {
+    for (const text of [
+      `agents: ${j}\n`, `knobs: ${j}\n`, `knobs: { env: ${j}, test: ${j} }\n`, `tests: ${j}\nsubenvs: ${j}\n`, `regress: ${j}\n`,
+      `regress: { runs: ${j} }\nknobs: { env: ${j} }\n`, `regress: { runs: [ { name: r, plusargs: ${j} } ] }\n`,
+      `tests: [ { name: t, knobs: ${j} } ]\n`, `agents: [ { name: a, knobs: ${j}, ports: ${j} } ]\nregister_model: ${j}\n`, `subenvs: [ { name: ${j || "a"} } ]\n`,
+    ]) {
+      const doc = k.parseDocument(text);
+      const cfg = ops.parseQuvm(text);
+      for (const blocks of [undefined, { a: cfg, x: null }]) {
+        k.knobProblems(cfg, blocks).forEach((p) => assert.ok(k.knobWhy(p).length > 10));
+        k.knobView(k.readableConfig(cfg), blocks);
+        k.decosFromFindings(k.checkConfig(doc, cfg, undefined, { blocks }).findings);
+      }
+      k.knobCascade(cfg, "a");
+    }
+  }
+});
+
+// ------------------------------------------------ the mutations
+
+const throws = (fn, re) => assert.throws(fn, re);
+const line = (text, re) => text.split("\n").find((l) => re.test(l))?.trim();
+
+test("a field is declared: on an agent, for the environment, for the tests", () => {
+  let t = ops.addKnob(bench(), "jb", { name: "idle", width: 8, default: "0x1F", description: " clocks between items " });
+  assert.equal(line(t, /name: idle/), "- { name: idle, width: 8, default: 0x1F, description: clocks between items }");
+  assert.ok(t.indexOf("knobs:") < t.indexOf("ports:"));
+  t = ops.addKnob(t, "jb", { name: "mode", enum: { slow: 0, on: "1" }, default: "on" });
+  assert.equal(line(t, /name: mode/), '- { name: mode, enum: { slow: 0, "on": 1 }, default: "on" }');
+  t = ops.addKnob(t, "env", { name: "big", width: 64, default: "18446744073709551615" });
+  assert.equal(line(t, /name: big/), "- { name: big, width: 64, default: 18446744073709551615 }");
+  t = ops.addKnob(t, "test", { name: "n", type: "int", default: " -5 " });
+  assert.deepEqual(read(t).knobs.test, [{ name: "n", type: "int", default: -5 }]);
+  assert.deepEqual(whys(t), []);
+  assert.deepEqual([...k.knobView(read(t)).fields.keys()], ["env.big", "jb.idle", "jb.mode", "test.n"]);
+});
+
+test("... and refused with the reason quick-uvm has", () => {
+  const t = jb(IDLE);
+  const add = (container, spec) => () => ops.addKnob(t, container, spec);
+  throws(add("jb", { name: "idle", width: 1, default: 0 }), /two configuration fields named "idle"/);
+  throws(add("jb", { name: "x", width: 2, default: 4 }), /must be 0 to 3 \(got 4\)/);
+  throws(add("jb", { name: "x", width: 2, default: "" }), /default/);
+  throws(add("jb", { name: "x", width: "", default: 0 }), /width/);
+  throws(add("jb", { name: "x", default: 0 }), /no type/);
+  throws(add("jb", { name: "copy", width: 1, default: 0 }), /"copy" already/);
+  throws(add("env", { name: "x", enum: { a: 0, b: "0" }, default: "a" }), /same number/);
+  throws(add("nobody", { name: "x", width: 1, default: 0 }), /does not exist/);
+  // the two words: with the first field an agent `test` is refused, from this side
+  throws(() => ops.addKnob(bench({ jb: "test" }), "ab", { name: "x", width: 1, default: 0 }), /cannot be named "test"/);
+  // a test that has the name of the reader's file
+  throws(() => ops.addKnob(bench({ tests: "  - name: duo_plusargs\n" }), "jb", { name: "x", width: 1, default: 0 }), /one generated file/);
+  const vip = `${HEAD}layout: packaged\nagents:\n  - { name: bus, from_vip: bus.qvip }\n`;
+  throws(() => ops.addKnob(vip, "bus", { name: "x", width: 1, default: 0 }), /declared in its VIP/);
+  throws(() => ops.addKnob("kind: vip\nlayout: packaged\nagents: []\n", "env", { name: "x", width: 1, default: 0 }), /VIP/);
+});
+
+test("from the other side: a name that meets a field", () => {
+  const t = jb(IDLE);
+  throws(() => ops.renameAgent(t, "ab", "test"), /cannot be named "test"/);
+  throws(() => ops.renameAgent(t, "ab", "env"), /cannot be named "env"/);
+  throws(() => ops.createAgent(t, { name: "test", inputs: [{ name: "q", width: 1 }], outputs: [] }), /cannot be named "test"/);
+  throws(() => ops.addTest(t, "duo_plusargs"), /duo_plusargs/);
+  assert.match(ops.addTest(bench(), "duo_plusargs"), /duo_plusargs/);
+  throws(() => ops.addAgentSequence(t, "jb", { name: "Duo_plusargs", kind: "random" }), /plusargs/);
+  throws(() => ops.setAgentPortField(jb(MODE), "ab", "ab_i", "enum", { fast: 0 }), /"fast" is 1, and "fast" of port "ab_i"/);
+  // the fields of the blocks alone are enough, where the host read them
+  const comp = `${HEAD.replace("clock: clk", "combinational: true")}layout: packaged\nsubenvs:\n  - { name: left, config: blk.yaml }\n  - { name: right, config: b.yaml }\n`;
+  throws(() => ops.renameSubenv(comp, "left", "env", { blocks: { left: LEFT } }), /block cannot be named "env"/);
+  assert.match(ops.renameSubenv(comp, "left", "env"), /name: env/); // not read: not refused
+});
+
+test("the value of a test: written as it was typed, refused with its range, taken away", () => {
+  const t = bench({ knobs: `[ ${IDLE}, ${MODE} ]`, tests: "  - name: t1 # first\n  - { name: t2 }\n" });
+  const one = ops.setTestKnob(t, "t1", "jb.idle", "0x1F");
+  assert.match(one, /name: t1 # first\n {4}knobs:\n {6}jb\.idle: 0x1F\n/);
+  assert.equal(ops.setTestKnob(one, "t1", "jb.idle", 31), one, "the same value is no edit");
+  assert.match(ops.setTestKnob(one, "t2", "jb.mode", "fast"), /\{ name: t2, knobs: \{ jb\.mode: fast \} \}/);
+  throws(() => ops.setTestKnob(t, "t1", "jb.idle", "300"), /`jb\.idle` must be 0 to 255 \(got 300\)/);
+  throws(() => ops.setTestKnob(t, "t1", "jb.idle", "18446744073709551616"), /0 to 255 \(got 18446744073709551616\)/);
+  throws(() => ops.setTestKnob(t, "t1", "jb.mode", "Fast"), /slow or fast/);
+  throws(() => ops.setTestKnob(t, "t1", "jb.none", "1"), /no configuration field of this bench/);
+  throws(() => ops.setTestKnob(t, "t9", "jb.idle", "1"), /does not exist/);
+  // replacing one bad value by another is refused too: what is written is good
+  const bad = given("jb.idle: 300");
+  throws(() => ops.setTestKnob(bad, "t1", "jb.idle", "301"), /0 to 255/);
+  assert.match(ops.setTestKnob(bad, "t1", "jb.idle", "30"), /jb\.idle: 30 /);
+  // the emptied mapping goes: no `knobs:` and an empty one are the same test
+  assert.equal(read(ops.setTestKnob(one, "t1", "jb.idle", null)).tests[0].knobs, undefined);
+  assert.equal(ops.setTestKnob(t, "t1", "jb.idle", null), t);
+  // what was not read is not refused
+  assert.match(ops.setTestKnob(`${COMPOSED}tests:\n  - name: t1\n`, "t1", "right.x.y", "7"), /right\.x\.y: 7/);
+});
+
+const USED = bench({
+  knobs: `[ ${IDLE}, ${MODE} ]`,
+  tests: "  - name: t1\n    knobs:\n      jb.idle: 0x1F # long\n      jb.mode: slow\n",
+  rest: "regress:\n  runs:\n    - { name: r1, test: t1, plusargs: { knob.jb.idle: 7 } }\n    - { name: r2, test: t1, plusargs: { knob.jb.idle: 7, FAST: 1 } }\n",
+});
+
+test("a field's type: refused where a value of a test or a run would not fit", () => {
+  throws(() => ops.editKnob(USED, "jb", "idle", { form: { width: 4 } }), /Test "t1": `jb\.idle` must be 0 to 15 \(got 31\)/);
+  throws(() => ops.editKnob(USED, "jb", "idle", { form: { width: 2 }, default: 9 }), /default must be 0 to 3/);
+  throws(() => ops.editKnob(ops.setTestKnob(USED, "t1", "jb.idle", 1), "jb", "idle", { form: { width: 2 } }), /Run "r1"/);
+  assert.equal(line(ops.editKnob(USED, "jb", "idle", { form: { width: 5 } }), /name: idle/), "knobs: [ { name: idle, width: 5, default: 0 }, { name: mode, enum: { slow: 0, fast: 1 }, default: slow } ]");
+  const int = ops.editKnob(USED, "jb", "idle", { form: { type: "int" }, default: -1, description: "x: y" });
+  assert.match(int, /\{ name: idle, type: int, default: -1, description: "x: y" \}/);
+  assert.doesNotMatch(ops.editKnob(int, "jb", "idle", { description: "" }), /description/);
+  // no-ops: the original text, however a number is spelled
+  for (const patch of [{}, { form: { width: "8" } }, { default: "0x0" }, { description: "" }]) {
+    assert.equal(ops.editKnob(USED, "jb", "idle", patch), USED);
+  }
+  assert.equal(ops.editKnob(USED, "jb", "mode", { form: { enum: { slow: 0, fast: "1" } }, default: "slow" }), USED);
+});
+
+test("an enumeration: a value used is not dropped, its new name goes everywhere", () => {
+  throws(() => ops.editKnob(USED, "jb", "mode", { form: { enum: { fast: 1 } }, default: "fast" }), /Test "t1": `jb\.mode` must be fast/);
+  assert.match(ops.editKnob(USED, "jb", "mode", { form: { enum: { slow: 0, fast: 1, max: 9 } } }), /enum: \{ slow: 0, fast: 1, max: 9 \}/);
+  const renamed = ops.renameKnobValue(USED, "jb", "mode", "slow", "off");
+  assert.match(renamed, /enum: \{ "off": 0, fast: 1 \}, default: "off"/);
+  assert.match(renamed, /jb\.mode: "off"/);
+  assert.deepEqual(whys(renamed), []);
+  throws(() => ops.renameKnobValue(USED, "jb", "mode", "slow", "fast"), /already/);
+  throws(() => ops.renameKnobValue(USED, "jb", "mode", "slow", "idle"), /name of a field/);
+  throws(() => ops.renameKnobValue(USED, "jb", "mode", "nope", "x"), /no value/);
+  // an unquoted `on`, which quick-uvm reads as true: this is its repair
+  const on = jb("{ name: mode, enum: { on: 1, x: 0 }, default: on }");
+  const label = Object.keys(read(on).agents[0].knobs[0].enum)[0];
+  assert.deepEqual(whys(ops.renameKnobValue(on, "jb", "mode", label, "on")), []);
+});
+
+test("a rename carries the addresses, in the tests and in the runs", () => {
+  const t = ops.renameKnob(USED, "jb", "idle", "gap");
+  assert.match(t, /jb\.gap: 0x1F # long/);
+  assert.match(t, /\{ knob\.jb\.gap: 7, FAST: 1 \}/);
+  assert.doesNotMatch(t, /idle/);
+  throws(() => ops.renameKnob(USED, "jb", "idle", "mode"), /two configuration fields/);
+  assert.equal(ops.renameKnob(USED, "jb", "idle", "idle"), USED);
+  const a = ops.renameAgent(USED, "jb", "taster");
+  assert.match(a, /taster\.idle: 0x1F/);
+  assert.match(a, /knob\.taster\.idle: 7/);
+  assert.deepEqual(whys(a), []);
+  const s = ops.renameSubenv(`${COMPOSED.replace("clock: clk", "combinational: true")}tests:\n  - { name: t1, knobs: { left.rx.gap: 3, left.deep: 1, jb.idle: 2 } }\n`, "left", "west", { blocks: { left: LEFT } });
+  assert.match(s, /\{ west\.rx\.gap: 3, west\.deep: 1, jb\.idle: 2 \}/);
+});
+
+test("a removal drops them, and what that leaves empty", () => {
+  const t = ops.removeKnob(USED, "jb", "idle");
+  assert.doesNotMatch(t, /idle/);
+  assert.deepEqual(read(t).tests[0].knobs, { "jb.mode": "slow" });
+  assert.deepEqual(read(t).regress.runs.map((r) => r.name), ["r2"], "a run with no plusarg is refused");
+  const none = ops.removeKnob(t, "jb", "mode");
+  assert.equal(read(none).agents[0].knobs, undefined);
+  assert.equal(read(none).tests[0].knobs, undefined);
+  assert.equal(ops.removeKnob(USED, "jb", "nope"), USED);
+  const both = bench({ top: `{ env: [ ${IDLE} ], test: [ ${MODE} ] }` });
+  assert.deepEqual(Object.keys(read(ops.removeKnob(both, "env", "idle")).knobs), ["test"]);
+  assert.equal(read(ops.removeKnob(ops.removeKnob(both, "env", "idle"), "test", "mode")).knobs, undefined);
+  const gone = ops.removeAgent(USED, "jb");
+  assert.doesNotMatch(gone, /jb|knob/);
+  assert.deepEqual(whys(gone), []);
+  // `env.x` is the environment's, also in a file with an agent called so by hand
+  const env = bench({ jb: "env", top: `{ env: [ ${IDLE} ] }`, tests: "  - { name: t1, knobs: { env.idle: 3 } }\n" });
+  assert.match(ops.removeAgent(env, "env"), /env\.idle: 3/);
+});
+
+test("a file with a fault elsewhere stays editable, and the repair is not refused", () => {
+  const t = jb("{ name: copy, width: 8, default: 0 }", "{ name: x, width: 99, default: 0 }", IDLE);
+  assert.match(ops.renameKnob(t, "jb", "idle", "gap"), /name: gap/);
+  assert.match(ops.renameKnob(t, "jb", "copy", "dup"), /name: dup/);
+  assert.match(ops.editKnob(t, "jb", "x", { form: { width: 9 } }), /name: x, width: 9/);
+  throws(() => ops.editKnob(t, "jb", "x", { form: { width: 98 } }), /1 to 64/);
+  // what is wrong with a field goes along with its new name, and is not new
+  assert.match(ops.renameKnob(t, "jb", "x", "y"), /name: "?y"?, width: 99/);
+  assert.match(ops.renameKnob(given("jb.idle: 300"), "jb", "idle", "gap"), /jb\.gap: 300/);
+  const far = jb("{ name: m, enum: { a: 9999999999, b: 0 }, default: b }");
+  assert.match(ops.renameKnobValue(far, "jb", "m", "a", "c"), /c: 9999999999/);
+  throws(() => ops.renameKnob(t, "jb", "x", "copy"), /two configuration fields|already/);
+});
+
+test("anchors: what another key shares is not changed under it", () => {
+  const shared = `${HEAD}agents:\n${AGENT("jb", `    knobs: &k [ ${IDLE} ]\n`)}${AGENT("ab", "    knobs: *k\n")}tests:\n  - { name: t1, knobs: &v { jb.idle: 3 } }\n  - { name: t2, knobs: *v }\n`;
+  for (const fn of [
+    () => ops.addKnob(shared, "jb", { name: "x", width: 1, default: 0 }), () => ops.renameKnob(shared, "ab", "idle", "x"), () => ops.removeKnob(shared, "jb", "idle"),
+    () => ops.setTestKnob(shared, "t1", "jb.idle", 4), () => ops.setTestKnob(shared, "t2", "jb.idle", null),
+  ]) {
+    throws(fn, /anchor|alias|share/i);
+  }
+  // the addresses are one mapping here, so they move once, for both
+  assert.deepEqual(read(ops.renameAgent(shared, "jb", "zed")).tests.map((t) => t.knobs), [{ "zed.idle": 3 }, { "zed.idle": 3 }]);
+  const anchored = given("jb.idle: &n 3, jb.mode: fast").replace("name: t1,", "name: t1, num_items: 5,") + "regress: { seeds: *n }\n";
+  assert.equal(read(ops.setTestKnob(anchored, "t1", "jb.idle", null)).regress.seeds, 3);
+});
+
+test("a gesture elsewhere leaves the numbers as they were written", () => {
+  const t = given("jb.idle: 0x0F, jb.big: 18446744073709551615, jb.o: 010", [IDLE, "{ name: big, width: 64, default: 0xFFFFFFFFFFFFFFFF }", "{ name: o, width: 010, default: 0 }"]);
+  const u = ops.addTest(t, "t2");
+  for (const word of ["0x0F", "18446744073709551615", "0xFFFFFFFFFFFFFFFF", "jb.o: 010", "width: 010"]) {
+    assert.ok(u.includes(word), word);
+  }
+});
+
+// ------------------------------------------------ the version, and the findings
+
+const check = (text, opts) => {
+  const doc = k.parseDocument(text);
+  return k.checkConfig(doc, read(text), undefined, opts).findings.filter((f) => /^knob/.test(f.kind)).map((f) => ({ ...f, text: f.span && text.slice(...f.span) }));
+};
+
+test("the findings stand on what they are about", () => {
+  const at = (text, opts) => check(text, opts).map((f) => [f.kind, f.severity, f.text]);
+  assert.deepEqual(at(given("jb.idle: 256, jb.nope: 1")), [["knob-refused", "error", "256"], ["knob-refused", "error", "jb.nope"]]);
+  assert.deepEqual(at(given("jb.idle: ")), [["knob-refused", "error", "jb.idle"]]);
+  assert.deepEqual(at(jb("{ name: mode, enum: { on: 1 }, default: 'on' }")), [["knob-refused", "error", "on"]]);
+  assert.deepEqual(at(jb("{ name: x, width: 99, default: 0 }")), [["knob-refused", "error", "99"]]);
+  assert.deepEqual(at(jb("~")), [["knob-refused", "error", "~"]]);
+  // an agent `env` has a finding already
+  assert.deepEqual(at(bench({ jb: "env", knobs: `[ ${IDLE} ]` })), []);
+  assert.deepEqual(at(`${COMPOSED}tests: [ { name: t, knobs: { left.rx.gap: 16 } } ]\n`, { blocks: { left: LEFT } }), [["knob-refused", "error", "16"]]);
+  // a merge key is not resolved here, so such a file is not judged
+  assert.deepEqual(at(`base: &b { a: 1 }\nextra: { <<: *b }\n${given("jb.nope: 1")}`), []);
+});
+
+test("... and light the block they are about", () => {
+  const on = (text, blocks) => k.decosFromFindings(k.checkConfig(k.parseDocument(text), read(text), undefined, { blocks }).findings.filter((f) => /^knob/.test(f.kind))).map((d) => [d.scope, d.agent ?? d.name ?? d.tests?.[0] ?? ""]);
+  assert.deepEqual(on(jb("{ name: x, width: 99, default: 0 }")), [["agent", "jb"]]);
+  assert.deepEqual(on(bench({ top: "{ env: [ { name: x, width: 99, default: 0 } ] }" })), [["env", ""]]);
+  assert.deepEqual(on(given("jb.idle: 256")), [["env", "t1"]]);
+  assert.deepEqual(on(bench({ jb: "test", knobs: `[ ${IDLE} ]` })), [["agent", "test"]]);
+  assert.deepEqual(on(`${HEAD}subenvs:\n  - { name: env, config: b }\n  - { name: r, config: c }\n`, { env: LEFT }), [["subenv", "env"]]);
+});
+
+test("an older quick-uvm: one finding, nothing is added, what is there can be changed and taken away", () => {
+  for (const version of ["1.13.0", null]) {
+    k.setGeneratorVersion(version);
+    assert.equal(k.declaresKnobs(), false);
+    throws(() => ops.addKnob(bench(), "jb", { name: "x", width: 1, default: 0 }), /needs quick-uvm 1\.14/);
+    throws(() => ops.setTestKnob(jb(IDLE), "t1", "jb.idle", 3), /needs quick-uvm 1\.14/);
+    const old = given("jb.idle: 256");
+    const found = check(old);
+    assert.deepEqual(found.map((f) => [f.kind, f.severity, f.text, f.params.version]), [["knobs-version", version ? "error" : "warning", "knobs", version ?? undefined]]);
+    assert.deepEqual(k.decosFromFindings(found).map((d) => d.scope), ["env"]);
+    assert.doesNotMatch(ops.removeKnob(old, "jb", "idle"), /idle/);
+    assert.match(ops.setTestKnob(old, "t1", "jb.idle", 25), /jb\.idle: 25/);
+    assert.doesNotMatch(ops.setTestKnob(old, "t1", "jb.idle", null), /jb\.idle/);
+    assert.deepEqual(check(bench()), []);
+    assert.deepEqual(check(bench({ rest: "regress:\n  runs: [ { name: r, test: t1, plusargs: { knob: 1 } } ]\n" })), [], "a plusarg of the user's own");
+  }
+  k.setGeneratorVersion("1.14.0");
+  assert.equal(k.declaresKnobs(), true);
+});
+
+test("every reason has a sentence, in whole words", () => {
+  const seen = new Set();
+  const say = (text, blocks) => k.knobProblems(read(text), blocks).forEach((p) => {
+    seen.add(p.why);
+    const s = k.knobWhy(p);
+    assert.doesNotMatch(s, /undefined|\{\d\}|null/, s);
+  });
+  say(given("jb.idle: 256, jb.nope: 1, knob.jb.idle: 1, jb: { idle: 1 }"));
+  say(jb("{ name: on, width: 8, default: 0 }", "{ width: 99 }", "{ name: q, enum: { on: 1, a: 1, b: 9999999999 }, default: on }"));
+  assert.match(k.knobWhy(k.knobProblems(read(jb("{ name: q, enum: { a: 1, b: 2, c: 3 }, default: on }")))[0]), /must be a, b or c \(got true\)\. \(YAML reads on/);
+  assert.equal(k.knobWhy({ why: "default", at: [], container: "jb", field: "x", range: "0 to 255" }), 'Configuration field "jb.x" has no default: give it one, 0 to 255.');
+  assert.ok(seen.size >= 8);
+});
+
+console.log(`\ntest-knobs: ${passed} tests passed.`);

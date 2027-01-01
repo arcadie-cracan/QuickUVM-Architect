@@ -133,6 +133,7 @@ npm run test:yamlops     # the pure YAML mutations (+ topConfigPaths/isComposedC
 npm run test:filelist    # the slang paths/lists: .f quoting, the outputDir exclusion, loc.file
 npm run test:heuristics  # the name heuristics: clock/reset/active-low (_ni/_bi)
 npm run test:configcheck # the pure core of the model<->YAML validations (hybrid, widths)
+npm run test:knobs       # declared configuration fields (`knobs:`): what a field, a name and a value are, addresses, mutations, findings; numbers read as YAML 1.1
 npm run test:probe       # the pure module of the K2 probes (XMR path + width, on the real model)
 npm run test:composed    # the HOST's side of a block another bench composes (ConfigService + Actions over a stub of vscode, files in memory: saved and unsaved)
 npm run test:host        # the host's flows on the WHOLE extension over a stub of vscode (scripts/host-stub.mjs), without Python: what a generation saves, a missing Python, the pinned configuration, a file's own editor, the generator starts around a save (an argument runs the tests whose name contains it)
@@ -3119,6 +3120,31 @@ designs — do not reintroduce the name collision.
   the VIP's manifest: the host asks at the gesture (`editAgentBlock`), nothing says it
   by hand. A row of the tree that means a block has `SignalNode.block` ("" = the
   top's), which decides what a drop writes: not its label, a block can be called `clk`.
+
+- **`knobs:`, the declared configuration fields, have one rule, `knobProblems`**
+  (`src/knobs.ts`, no `yaml` import; Jan 2027; `test:knobs`, scenario 31 of `test:e2e`):
+  the mutations (through `namesGuarded`, so every mutation that writes a name asks it),
+  the finding `knob-refused` and the panel. 25 500 random files were judged by it and by
+  quick-uvm; no legal one was refused. What that taught: (1) **it wants the values as
+  quick-uvm reads them**: `asRead` (`src/yamlread.ts`), never `doc.toJS()`. `on`, `010`,
+  `1e3` and a number of 64 bits are something else in YAML 1.2 and in JavaScript;
+  `parseQuvm`, `configOf` and the host's `current` go through it, so a new reader of a
+  configuration does too. (2) A document that will be WRITTEN is parsed with
+  `KEEP_NUMBERS`: the library prints a number's value, so any gesture turned
+  18446744073709551615 into another number. (3) Who declares is who can change: a
+  block's fields are in the block's file, a VIP's in its manifest (`blocks`, the host's
+  `childConfigs`); what was not read is in `knobView().unread` and nothing is refused
+  there. A mutation that names an agent, a block or a test takes `blocks` for that. (4) A
+  field, an agent or a block that is renamed or removed moves its addresses
+  (`moveAddresses`: `tests[].knobs` and the `knob.` keys of `regress.runs[].plusargs`); a
+  run left with no plusarg goes, since quick-uvm refuses it. An agent called `env` by hand
+  has no address: `env.x` is the environment's (`moveContainer`). The tests of a bench that
+  COMPOSES this file are in another file and are not touched. (5) A new type or range is
+  REFUSED while a test or a run holds a value outside it: which value is meant is the
+  user's to say. (6) `assertKnob` besides the "introduced" guard: a problem's key does not
+  hold the value, so one bad value replaced by another was no new problem. (7) The
+  version is `declaresKnobs` (1.14): without it nothing is added, what is there can still be
+  changed and taken away, and `knobs-version` is the only finding.
 
 ## Current phase
 

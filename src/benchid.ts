@@ -112,6 +112,7 @@ export function vipDropped(cfg: QuvmConfig): string[] {
   push("subenvs", arr(cfg.subenvs).length);
   push("register_model", cfg.register_model);
   push("connections", arr(cfg.connections).length);
+  push("knobs", arr(cfg.knobs?.env).length + arr(cfg.knobs?.test).length);
   push("probes", arr(cfg.probes).length);
   push("virtual_sequences", arr(cfg.virtual_sequences).length);
   push("regress", cfg.regress);

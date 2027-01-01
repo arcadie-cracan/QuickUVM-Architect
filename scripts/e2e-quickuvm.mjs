@@ -4743,4 +4743,228 @@ print(json.dumps(out))`, JSON.stringify(cases.map((c) => c.file)));
   console.log(`  ok    the names a generated class has already: ${theirs ? "the generator's own lists" : "not listed by this quick-uvm"}, ${asked} configurations judged as it judges them; a typed port's width is the one the gesture writes`);
 }
 
+// --- scenario 31 (Jan 2027): THE DECLARED CONFIGURATION FIELDS (`knobs:`, 1.14.0).
+// (1) The extension's rule (`knobProblems`, src/knobs.ts) says of a table of shapes what
+// quick-uvm says of them, each refusal beside a legal neighbour. (2) The benches the
+// gestures write generate, and the fields, the values and the classes of `knobView` are
+// those of `resolve`'s `configuration`: of an ordinary bench, of a composition over a
+// block used twice, of a bench that takes an agent from a VIP. Asked of the generator
+// whether it has the key, and not of its version: a quick-uvm being developed has the
+// key before it has the number.
+{
+  const ws = mkdtempSync(join(tmpdir(), "quickuvm-e2e-knobs-"));
+  const put = (name, text) => (writeFileSync(join(ws, name), text), join(ws, name));
+  const HEAD = "project: { name: duo }\ndut: { name: duo, combinational: true }\n";
+  const AG = (name, knobs = "", port = "") =>
+    `  - { name: ${name}, interface: ${name}_if, sequence_item: ${name}_item, ${knobs && `knobs: ${knobs}, `}ports: { inputs: [ { name: ${name}_i, width: 8${port} } ] } }\n`;
+  const first = quickUvm(["resolve", "-c", put("first.quickuvm.yaml", `${HEAD}agents:\n${AG("jb", "[ { name: idle, width: 8, default: 0 } ]")}`)], ws);
+  const has = first.status === 0;
+  if (!has) {
+    assert.match(first.stdout + first.stderr, /unknown key `knobs`|knobs[\s\S]*Extra inputs are not permitted/, "the key is refused for what it is");
+  }
+  assert.ok(has || !ops.generatorAtLeast(1, 14), "quick-uvm 1.14 has the key");
+  if (!has) {
+    console.log(`  skip  the declared configuration fields: quick-uvm ${GEN} has no \`knobs:\` (new in 1.14.0) and refuses the key, as the finding says`);
+  } else {
+    const outfile = join(outDir, "knobs.mjs");
+    await esbuild.build({
+      stdin: {
+        contents: 'export * from "./src/knobs"; export * from "./src/yamlread"; export { nameProblems } from "./src/membernames"; export { vipKey } from "./src/teststart"; export { parseDocument } from "yaml";',
+        resolveDir: process.cwd(), loader: "ts",
+      },
+      outfile, bundle: true, format: "esm", platform: "node", logLevel: "silent",
+      banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
+    });
+    const k = await import(pathToFileURL(outfile));
+    const read = (text) => k.asRead(k.parseDocument(text));
+    ops.setGeneratorVersion("1.14.0"); // (the mutations ask; restored below)
+    const py = (code, input) => {
+      const r = spawnSync("python", ["-c", code], { cwd: ws, env: { ...process.env, PYTHONUTF8: "1" }, encoding: "utf8", input, maxBuffer: 1 << 26 });
+      assert.equal(r.status, 0, r.stderr);
+      return JSON.parse(r.stdout);
+    };
+    const lists = py("import json, quick_uvm.models as m; print(json.dumps([sorted(m._UVM_OBJECT_MEMBERS), sorted(m._UVM_ENUM_VALUES)]))");
+    assert.deepEqual([[...k.UVM_OBJECT_MEMBERS].sort(), [...k.UVM_ENUM_VALUES].sort()], lists);
+
+    // (1) ---- the table: a place, and what stands there
+    const blk = put("blk.yaml", `project: { name: blk }\ndut: { name: blk, combinational: true }\nagents:\n${AG("rx", "[ { name: gap, width: 4, default: 1 } ]")}knobs: { env: [ { name: deep, type: int, default: 2 } ], test: [ { name: own, width: 1, default: 0 } ] }\n`);
+    const IDLE = "{ name: idle, width: 8, default: 0 }";
+    const MODE = "{ name: mode, enum: { slow: 0, fast: 1 }, default: slow }";
+    const flat = ({ jb = `[ ${IDLE}, ${MODE} ]`, name = "jb", top = "", test = "t1", values = "", port = "", run = "", rest = "" }) =>
+      `${HEAD}agents:\n${AG(name, jb, port)}${AG("ab")}${top && `knobs: ${top}\n`}tests: [ { name: ${test}${values && `, knobs: ${values}`} } ]\n${run && `regress: { runs: [ { name: r1, test: ${test}, plusargs: ${run} } ] }\n`}${rest}`;
+    const field = (...all) => all.map((f) => flat({ jb: `[ { name: x, ${f} } ]` }));
+    const named = (...all) => all.map((n) => flat({ jb: `[ { name: ${n}, width: 8, default: 0 } ]` }));
+    const beside = (...all) => all.map((n) => flat({ jb: `[ { name: ${n}, width: 8, default: 0 }, ${MODE} ]` }));
+    const values = (...all) => all.map((v) => flat({ values: v }));
+    const runs = (...all) => all.map((run) => flat({ run }));
+    const comp = (vals, left = "left", own = `[ ${IDLE} ]`) =>
+      `${HEAD}layout: packaged\nagents:\n${AG("jb", own)}subenvs: [ { name: ${left}, config: blk.yaml }, { name: right, config: blk.yaml } ]\ntests: [ { name: t1, knobs: ${vals} } ]\n`;
+    const places = {
+      "a declaration": [
+        ...field("width: 8, default: 255", "width: 8, default: 256", "width: 8, default: -1", "width: 8", "width: 8, default: ~", "width: 8, default: '0x1f'", "width: 8, default: 2.5"),
+        ...field("width: 64, default: 0xFFFFFFFFFFFFFFFF", "width: 64, default: 18446744073709551616", "width: 65, default: 0", "width: 0, default: 0", "width: 010, default: 255", "width: 1e1, default: 0"),
+        ...field("type: int, default: -2147483648", "type: int, default: -2147483649", "type: int, default: '-0x2'", "type: int, default: '+0x2'", "type: bit, default: 0"),
+        ...field("default: 0", "width: 8, type: int, default: 0", "width: 8, default: 0, min: 3", "width: 8, enum: ~, default: 0"),
+        ...field("enum: { a: 0, b: 1 }, default: b", "enum: { a: 0, b: 1 }, default: 1", "enum: { a: 1, b: 1 }, default: a", "enum: { a: 2147483647 }, default: a", "enum: { a: 2147483648 }, default: a", "enum: {}, default: a"),
+        ...field("enum: { 'on': 1 }, default: 'on'", "enum: { on: 1 }, default: 'on'", "enum: { begin: 1 }, default: begin"),
+        ...field("width: 8, default: 0, description: 'clocks: # of them'", "width: 8, default: 0, description: 'pragma quickuvm custom x begin'", "width: 8, default: 0, description: 5"),
+      ],
+      "a name": [
+        ...named("gap", "copy", "is_active", "vif", "jb_cfg", "ab_cfg", "jb_if", "uvm_x", "UVM_x", "class", "BODY", "type_id", "set_name", "on", "'1x'", "env", "test"),
+        ...beside("mode", "mode_e", "fast", "slower"),
+        flat({ jb: "[ { name: p, enum: { BODY: 0 }, default: BODY } ]" }), flat({ jb: "[ { name: p, enum: { body: 0 }, default: body } ]" }),
+        flat({ jb: `[ ${MODE}, { name: kind, enum: { fast: 1 }, default: fast } ]` }),
+        flat({ top: `{ env: [ { name: kind, enum: { fast: 0 }, default: fast } ] }` }), // another class
+        flat({ top: "{ env: [ { name: jb_cfg, width: 1, default: 0 } ] }" }), flat({ top: "{ test: [ { name: jb_cfg, width: 1, default: 0 } ] }" }),
+        flat({ top: "{ env: [ { name: test_cfg, width: 1, default: 0 } ] }" }), flat({ top: `{ env: [ { name: test_cfg, width: 1, default: 0 } ], test: [ ${IDLE} ] }` }),
+        flat({ port: ", enum: { fast: 1, z: 7 }" }), flat({ port: ", enum: { fast: 2, z: 7 }" }),
+        flat({ name: "test" }), flat({ name: "test", jb: "" }), flat({ name: "env" }), flat({ name: "tests" }),
+        flat({ test: "duo_plusargs" }), flat({ test: "duo_plusargs", jb: "" }), flat({ test: "Duo_Plusargs" }), flat({ test: "duo_test_cfg" }), flat({ test: "duo_test_cfg", top: `{ test: [ ${IDLE} ] }` }),
+        flat({ rest: "analysis: { scoreboards: [ { name: duo_plusargs, source: jb } ] }\n" }), flat({ jb: "", rest: "analysis: { scoreboards: [ { name: duo_plusargs, source: jb } ] }\n" }),
+      ],
+      "a shape": [
+        ...["[]", "{}", "{ idle: 3 }", "~", "5", "[ ~ ]", "[ idle ]"].map((jb) => flat({ jb })),
+        ...["[]", "{}", `[ ${IDLE} ]`, "{ agent: [] }", "5", "{ env: [] }", "{ env: {} }", "{ env: 5 }"].map((top) => flat({ top })),
+        `${HEAD}kind: vip\nlayout: packaged\nagents:\n${AG("jb", `[ ${IDLE} ]`)}`.replace(/^dut.*\n/m, ""),
+        `${HEAD}kind: vip\nlayout: packaged\nagents:\n${AG("jb")}knobs: { env: [ ${IDLE} ] }\n`.replace(/^dut.*\n/m, ""),
+      ],
+      "a value of a test": values(
+        "{ jb.idle: 0x1F, jb.mode: fast }", "{ jb.idle: 256 }", "{ jb.idle: }", "{ jb.idle: true }", "{ jb.mode: 1 }", "{ jb.mode: Fast }", "{ jb.nope: 1 }", "{ idle: 1 }", "{ ab.idle: 1 }",
+        "{ jb: { idle: 3 } }", "{ jb.idle: [ 1 ] }", "{ knob.jb.idle: 1 }", "[]", "{}", "[ jb.idle ]", "5"
+      ),
+      "a plusarg of a run": runs("{ knob.jb.idle: 7, FAST: 1 }", "{ knob.jb.idle: 700 }", "{ knob.jb.mode: fast }", "{ knob.jb.nope: 1 }", "{ knob.knob.jb.idle: 1 }", "{ knob: 1 }", "{ jb.idle: 1 }", "{ Knob.jb.mode: fast }", "{ KNOB: 1 }"),
+      "a composition": [
+        comp("{ left.rx.gap: 15, right.deep: -1, jb.idle: 3 }"), comp("{ left.rx.gap: 16 }"), comp("{ left.env.deep: 1 }"), comp("{ left.test.own: 1 }"), comp("{ rx.gap: 1 }"),
+        comp("{ left.nope: 1 }"), comp("{}", "env"), comp("{}", "test"), comp("{}", "test", ""), comp("{}", "tests"), comp("{}", "duo_plusargs"),
+      ],
+    };
+    const cases = Object.entries(places).flatMap(([place, texts]) => texts.map((text) => ({ place, text })));
+    const theirs = py(
+      `
+import sys, json, pathlib
+from quick_uvm.models import ProjectConfig
+out = []
+for i, text in enumerate(json.load(sys.stdin)):
+    f = pathlib.Path(f"case{i}.yaml"); f.write_text(text, encoding="utf-8")
+    try: ProjectConfig.from_yaml(f); out.append(None)
+    except Exception as e: out.append(str(e))
+print(json.dumps(out))`,
+      JSON.stringify(cases.map((c) => c.text))
+    );
+    const block = read(readFileSync(blk, "utf8"));
+    const ours = cases.map(({ text }) => {
+      const cfg = read(text);
+      const blocks = Object.fromEntries((cfg.subenvs ?? []).map((s) => [s.name, block]));
+      return [...k.knobProblems(cfg, blocks), ...k.nameProblems(cfg)].map((p) => p.why);
+    });
+    assert.deepEqual(
+      cases.flatMap(({ place, text }, i) => ((theirs[i] !== null) === ours[i].length > 0 ? [] : [{ place, text, theirs: theirs[i]?.slice(0, 400) ?? "generates", ours: ours[i] }])),
+      []
+    );
+    const legal = theirs.filter((t) => t === null).length;
+    for (const place of Object.keys(places)) {
+      const mine = cases.flatMap((c, i) => (c.place === place ? [theirs[i] === null] : []));
+      assert.ok(mine.includes(true) && mine.includes(false), `${place}: a refusal and a legal neighbour`);
+    }
+
+    // (2) ---- what the gestures write, and what `resolve` says of it
+    const same = (name, text, blocks) => {
+      const file = put(name, text);
+      const g = quickUvm(["generate", "-c", file, "-o", join(ws, `tb_${name}`)], ws);
+      assert.equal(g.status, 0, `${name}: ${(g.stdout + g.stderr).slice(-900)}\n${text}`);
+      const r = quickUvm(["resolve", "-c", file], ws);
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      const answer = JSON.parse(r.stdout).configuration;
+      const cfg = read(text);
+      const view = k.knobView(cfg, blocks);
+      assert.deepEqual(k.knobProblems(cfg, blocks), []);
+      assert.deepEqual(view.unread, []);
+      const form = (f) => (f.enum ? Object.keys(f.enum) : f.width ?? f.type);
+      const byName = (a, b) => (a.name < b.name ? -1 : 1);
+      assert.deepEqual(
+        view.containers.filter((c) => c.fields.length).map((c) => ({
+          name: c.name, kind: c.kind, from: c.from, cls: c.cls,
+          fields: c.fields.map((f) => [f.address, f.form.kind === "enum" ? [...f.form.labels] : f.form.width ?? "int", k.knobValue(f.form, f.knob.default)]),
+        })).sort(byName),
+        answer.containers.map((c) => ({
+          name: c.name, kind: c.kind, from: c.declared_in, cls: c.objects[0].class,
+          fields: c.fields.map((f) => [f.address, form(f), f.default]),
+        })).sort(byName),
+        name
+      );
+      assert.deepEqual(
+        Object.fromEntries((cfg.tests ?? []).map((t) => [t.name, Object.fromEntries(Object.entries(t.knobs ?? {}).map(([a, v]) => [a, k.knobValue(view.fields.get(a).form, v)]))])),
+        Object.fromEntries((cfg.tests ?? []).map((t) => [t.name, answer.tests[t.name]])),
+        name
+      );
+      return view.fields.size;
+    };
+    const dut = (module) => ({ module, clock: null, reset: null, resetActiveLow: true, combinational: true });
+    const fields = (t, agent) => {
+      t = ops.addKnob(t, agent, { name: "idle", width: 8, default: "0x10", description: "clocks: between items" });
+      return ops.addKnob(t, agent, { name: "mode", enum: { slow: 0, on: 1, fast: "7" }, default: "on" });
+    };
+    const agent = (name) => ({ name, inputs: [{ name: `${name}_i`, width: 8 }], outputs: [{ name: `${name}_o`, width: 8 }] });
+    let t = ops.createAgent(ops.createAgent(ops.setDut(ops.newConfigText("one"), dut("one")), agent("jb")), agent("ab"));
+    t = fields(t, "jb");
+    t = ops.addKnob(t, "env", { name: "big", width: 64, default: "18446744073709551615" });
+    t = ops.addKnob(t, "test", { name: "rounds", type: "int", default: -3 });
+    for (const name of ["long_test", "short_test"]) {
+      t = ops.addTest(t, name);
+    }
+    t = ops.setTestKnob(t, "long_test", "jb.idle", "0xFF");
+    t = ops.setTestKnob(t, "long_test", "jb.mode", "on");
+    t = ops.setTestKnob(t, "short_test", "env.big", "9223372036854775808");
+    t = ops.setTestKnob(t, "short_test", "test.rounds", "-7");
+    t += "regress: { runs: [ { name: quick, test: long_test, plusargs: { knob.jb.idle: 1 } }, { name: other, test: long_test, plusargs: { knob.jb.idle: 1, FAST: 1 } } ] }\n";
+    let compared = same("one.quickuvm.yaml", t);
+    // ... and after the gestures that move and drop addresses
+    let u = ops.renameKnobValue(ops.renameKnob(ops.renameAgent(t, "jb", "taster"), "taster", "idle", "gap"), "taster", "mode", "on", "turbo");
+    u = ops.editKnob(ops.setTestKnob(u, "short_test", "env.big", null), "env", "big", { form: { type: "int" }, default: -9 });
+    compared += same("two.quickuvm.yaml", u);
+    u = ops.removeKnob(u, "taster", "gap");
+    assert.deepEqual(ops.parseQuvm(u).regress.runs.map((r) => r.name), ["other"]);
+    compared += same("three.quickuvm.yaml", u);
+    compared += same("four.quickuvm.yaml", ops.removeAgent(u, "taster"));
+    const refused = (text, re) => {
+      const r = quickUvm(["generate", "-c", put("refused.quickuvm.yaml", text), "-o", join(ws, "tb_refused")], ws);
+      assert.notEqual(r.status, 0);
+      assert.match(r.stdout + r.stderr, re);
+    };
+    refused(t.replace("width: 8, default: 0x10", "width: 4, default: 0x1"), /jb\.idle/); // what `editKnob` refuses
+    assert.throws(() => ops.editKnob(t, "jb", "idle", { form: { width: 4 }, default: 1 }), /jb\.idle/);
+
+    // a composition: one block twice
+    let c = ops.createSubenvs(ops.createAgent(ops.setDut(ops.newConfigText("sys"), dut("sys")), agent("bus")), [
+      { name: "left", config: "blk.yaml", params: {} }, { name: "right", config: "blk.yaml", params: {} },
+    ]);
+    const blocks = { left: block, right: block };
+    c = fields(c, "bus");
+    c = ops.addTest(c, "t1", { blocks });
+    c = ops.setTestKnob(c, "t1", "left.rx.gap", 7, { blocks });
+    c = ops.setTestKnob(c, "t1", "right.deep", -8, { blocks });
+    c = ops.setTestKnob(c, "t1", "bus.mode", "fast", { blocks });
+    assert.throws(() => ops.setTestKnob(c, "t1", "left.rx.gap", 16, { blocks }), /0 to 15/);
+    compared += same("sys.quickuvm.yaml", c, blocks);
+    const west = ops.renameSubenv(c, "left", "west", { blocks });
+    assert.match(west, /west\.rx\.gap: 7/);
+    compared += same("west.quickuvm.yaml", west, { west: block, right: block });
+
+    // an agent of a VIP: its fields are in the manifest
+    const v = fields(ops.createAgent("project: { name: iovip }\nkind: vip\nlayout: packaged\n", agent("io")), "io");
+    const vg = quickUvm(["generate", "-c", put("vip.quickuvm.yaml", v), "-o", join(ws, "vip")], ws);
+    assert.equal(vg.status, 0, (vg.stdout + vg.stderr).slice(-900));
+    const manifest = listFiles(join(ws, "vip")).find((f) => f.endsWith(".qvip"));
+    const key = k.vipKey("io");
+    const vip = { [key]: { agents: [ops.vipAgentConfig(readFileSync(manifest, "utf8"), "io")] } };
+    let b = ops.addVipAgent(ops.setDut(ops.newConfigText("uses"), dut("uses")), "io", `vip/${basename(manifest)}`);
+    b = ops.setTestKnob(ops.addTest(b, "t1"), "t1", "io.mode", "fast", { blocks: vip });
+    compared += same("uses.quickuvm.yaml", b, vip);
+    assert.throws(() => ops.setTestKnob(b, "t1", "io.idle", 256, { blocks: vip }), /0 to 255/);
+
+    ops.setGeneratorVersion(GEN);
+    console.log(`  ok    the declared configuration fields: ${cases.length} shapes judged as quick-uvm judges them (${legal} legal); ${compared} fields of 8 benches written by the gestures are those \`resolve\` lists`);
+  }
+}
+
 console.log("the end-to-end flow (yamlops -> quick-uvm generate) is green");

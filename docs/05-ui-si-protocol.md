@@ -282,6 +282,13 @@ confirmation) adds its messages here as well, at implementation time.
   in a selftest) are errors too. The three are warnings where the installed quick-uvm
   is older than 1.13.0 or unknown; `name-taken` about a test is one also in a block that
   another bench composes, which does not generate the block's tests.
+- **Declared configuration fields** (`knobs:`, Jan 2027; the fields, their addresses and
+  values: docs/quickuvm-schema-reference.md §1.9.1). `knob-refused` (`knobProblems`,
+  `src/knobs.ts`): on the agent whose field it is, on the
+  Env for the top-level ones, on the test for a value it gives, on the block or the agent
+  named `env` or `test`; no repair. `knobs-version`: the file has `knobs:` and quick-uvm is
+  older than 1.14.0 (a warning where the version is unknown), on the Env, and then the only
+  finding about the fields.
 - **Enumerations that share a value name** (Nov 2026; QuickUVM#130): a port's
   `enum:` becomes a `typedef enum` in its agent's item file, and an
   enumeration's names belong to the package — two of them cannot declare

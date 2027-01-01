@@ -50,6 +50,7 @@ import {
   type QuvmConfig,
 } from "./quickuvm";
 import type { QuvmPort } from "./quickuvm";
+import { knobCascade, knobUses } from "./knobs";
 import type { AssignField } from "./signals";
 import {
   configFileOf,
@@ -674,7 +675,7 @@ export class Actions {
 
     if (
       await this.config.apply((t) =>
-        ops.createAgent(t, { name, inputs, outputs, inouts, seqItemStyle: style })
+        ops.createAgent(t, { name, inputs, outputs, inouts, seqItemStyle: style }, { blocks: this.config.childConfigs })
       )
     ) {
       // keep the main sentence stable; report inouts (and any exclusions) as an
@@ -1041,7 +1042,7 @@ export class Actions {
       .get<"manual" | "field_macros">("seqItemStyle", "manual");
     if (
       await this.config.apply((t) =>
-        ops.createAgent(t, { name, inputs, outputs, seqItemStyle: style })
+        ops.createAgent(t, { name, inputs, outputs, seqItemStyle: style }, { blocks: this.config.childConfigs })
       )
     ) {
       const note = skipped.length
@@ -1314,7 +1315,7 @@ export class Actions {
     const topOld = await this.config.readText();
     let topNew: string;
     try {
-      topNew = ops.createSubenvs(topOld, specs);
+      topNew = ops.createSubenvs(topOld, specs, { blocks: this.config.childConfigs });
     } catch (e) {
       void vscode.window.showErrorMessage(
         vscode.l10n.t("QuickUVM Architect: {0}", String(e instanceof Error ? e.message : e))
@@ -1371,7 +1372,7 @@ export class Actions {
 
     const lost = inferenceLost(this.config.current, specs.length);
     // 2. the subenvs entries into the top config (a single WorkspaceEdit)
-    if (await this.config.apply((t) => ops.createSubenvs(t, specs))) {
+    if (await this.config.apply((t) => ops.createSubenvs(t, specs, { blocks: this.config.childConfigs }))) {
       const notes: string[] = [];
       // (the shell comes with the second block: one block changes nothing yet)
       if (
@@ -2186,6 +2187,15 @@ export class Actions {
     if (tests.length) {
       out.push(vscode.l10n.t("what the tests {0} were set to run", tests.join(", ")));
     }
+    // the values the tests and the regression's runs give to its configuration fields
+    const values = knobCascade(cfg, name);
+    const users = [...values.tests, ...values.runs];
+    if (users.length) {
+      out.push(vscode.l10n.t("the values of its configuration fields in {0}", users.map((n) => `"${n}"`).join(", ")));
+    }
+    for (const run of values.removedRuns) {
+      out.push(vscode.l10n.t('run "{0}" of the regression, which sets only its configuration fields', run));
+    }
     return out;
   }
 
@@ -2896,7 +2906,7 @@ export class Actions {
     if (!name) {
       return;
     }
-    if (await cfg.apply((t) => ops.addTest(t, name))) {
+    if (await cfg.apply((t) => ops.addTest(t, name, { blocks: cfg === this.config ? this.config.childConfigs : undefined }))) {
       this.log.appendLine(`[actions] addTest ${name}`);
     }
   }
@@ -4639,6 +4649,9 @@ export class Actions {
     let what: string;
     let mutate: (t: string) => string;
     const pre = `${name}.`;
+    // the values the tests and the regression's runs give to its configuration fields
+    const values = knobUses(c).filter((u) => u.address.startsWith(pre)).length;
+    const blocks = cfg === this.config ? this.config.childConfigs : undefined;
     switch (kind) {
       case "agent": {
         if ((c.agents ?? []).find((a) => a.name === name)?.from_vip) {
@@ -4663,9 +4676,10 @@ export class Actions {
             (t) => (t as { sequence?: { agent?: string } }).sequence?.agent === name
           ).length +
           (c.connections ?? []).filter((x) => x.from?.startsWith(pre) || x.to?.startsWith(pre)).length +
-          (c.register_model?.bus_agent === name ? 1 : 0);
+          (c.register_model?.bus_agent === name ? 1 : 0) +
+          values;
         what = vscode.l10n.t("agent");
-        mutate = (t) => ops.renameAgent(t, name, nn);
+        mutate = (t) => ops.renameAgent(t, name, nn, { blocks });
         break;
       }
       case "scoreboard": {
@@ -4681,9 +4695,10 @@ export class Actions {
           (c.connections ?? []).filter((x) => x.from?.startsWith(pre) || x.to?.startsWith(pre)).length +
           (c.analysis?.scoreboards ?? []).filter(
             (s) => s.source?.startsWith(pre) || s.monitor?.startsWith(pre)
-          ).length;
+          ).length +
+          values;
         what = vscode.l10n.t("subenv");
-        mutate = (t) => ops.renameSubenv(t, name, nn);
+        mutate = (t) => ops.renameSubenv(t, name, nn, { blocks });
         break;
       }
       default:

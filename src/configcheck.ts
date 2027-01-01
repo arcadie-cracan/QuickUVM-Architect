@@ -6,7 +6,7 @@
 // `subenvs` + `agents` is LEGAL now (boundary agents, H2) — the old
 // hard "hybrid" diagnostic was REMOVED; do not reintroduce it.
 
-import { Document, isMap, isScalar, isSeq, visit } from "yaml";
+import { Document, isAlias, isMap, isScalar, isSeq, visit, type Pair } from "yaml";
 import type { ProjectModel } from "./model";
 import { coveredAgent, coverpointProblem, isRich } from "./coverage";
 import {
@@ -33,7 +33,9 @@ import {
   mappings,
   dutClockPorts,
   composesProbes,
+  declaresKnobs,
   generatorAtLeast,
+  generatorVersion,
   unlistedDutClock,
   ownNamesBlocker,
   scoreboardNodeIds,
@@ -54,6 +56,8 @@ import {
   scoreboardPortProblem,
 } from "./refusals";
 import { nameProblems } from "./membernames";
+import { firstKnobKey, knobProblems } from "./knobs";
+import { readAsBoolean } from "./yamlread";
 import { no, refusedItems, sequenceIssues } from "./sequences";
 
 /** the prefix of the diagnostic code that carries the width quick-fix */
@@ -271,7 +275,16 @@ export type FindingKind =
    *  repair: a mapping (declared, nothing wired) and no key (implicit, the
    *  inferred pair) are different benches — the add gestures make it a
    *  mapping when it is empty. A YAML-internal rule. */
-  | "analysis-not-mapping";
+  | "analysis-not-mapping"
+  /** a declared configuration field (`knobs:`), or a value a test or a run of the
+   *  regression gives to one, that quick-uvm refuses — the `KnobProblem` of
+   *  src/knobs.ts without its place (`knobWhy` says it in words). No repair: a field is
+   *  its author's to correct, and so is a value. */
+  | "knob-refused"
+  /** the file has the key `knobs:` (or a `knob.<address>` plusarg) and quick-uvm is older
+   *  than 1.14.0 and refuses it — {version} —, or it is not known which one is installed
+   *  (a warning, {}). The only finding then: the fields are not judged. */
+  | "knobs-version";
 
 export interface Finding {
   kind: FindingKind;
@@ -293,6 +306,32 @@ export interface CheckResult {
 function spanOf(node: unknown): [number, number] | null {
   const r = (node as { range?: [number, number, number] } | null)?.range;
   return r ? [r[0], r[1]] : null;
+}
+
+/** The span of what stands at `path` in the configuration as it is READ (through the
+ *  aliases, a key of `enum:` by the name it has there), or of its key; of the nearest
+ *  thing above it where the file has nothing there. */
+function spanAt(ydoc: Document, path: (string | number)[], onKey = false): [number, number] | null {
+  let node: unknown = ydoc.contents;
+  let found = spanOf(node);
+  for (const [i, step] of path.entries()) {
+    const at: unknown = isAlias(node) ? node.resolve(ydoc) : node;
+    let pair: Pair | undefined;
+    if (isMap(at)) {
+      pair = at.items.find(
+        ({ key }) => isScalar(key) && (String(key.value) === step || (key.source !== undefined && readAsBoolean(key.source) === step))
+      );
+    }
+    node = pair ? pair.value : isSeq(at) ? at.items[Number(step)] : undefined;
+    const key = spanOf(pair?.key);
+    const span = onKey && i === path.length - 1 && key ? key : spanOf(node);
+    // (a key with nothing after it has an empty value: the key is what can be shown)
+    found = (span && span[1] > span[0] ? span : (key ?? span)) ?? found;
+    if (node === undefined || node === null) {
+      break;
+    }
+  }
+  return found;
 }
 
 /** The CST node of the agents[ai].ports[side][pi] port, for a precise span. */
@@ -743,6 +782,32 @@ export function checkConfig(
         ...(composed ? { composed: 1 } : {}),
       },
     });
+  }
+  // the declared configuration fields and their values (the RAW file: `shaped` drops the
+  // entries of a wrong shape, which are what quick-uvm refuses)
+  const knobKey = usesMerge ? null : firstKnobKey(rawCfg);
+  if (knobKey && !declaresKnobs()) {
+    const version = generatorVersion();
+    findings.push({
+      kind: "knobs-version",
+      span: spanAt(ydoc, knobKey, true),
+      severity: version ? "error" : "warning",
+      params: version ? { version } : {},
+    });
+  } else {
+    for (const p of usesMerge ? [] : knobProblems(rawCfg, opts.blocks)) {
+      if (p.why === "word" && p.by === "agent" && p.name === "env") {
+        continue; // `name-taken` says it, fields or not
+      }
+      const { at, onKey, ...rest } = p;
+      const params: Finding["params"] = {};
+      for (const [key, v] of Object.entries(rest)) {
+        if (v !== undefined && v !== false) {
+          params[key] = v === true ? 1 : v;
+        }
+      }
+      findings.push({ kind: "knob-refused", span: spanAt(ydoc, at, onKey), severity: "error", params });
+    }
   }
   for (const p of usesMerge ? [] : portRefusals(cfg)) {
     const path = ["agents", p.agentIndex, "ports", p.side, p.portIndex];
