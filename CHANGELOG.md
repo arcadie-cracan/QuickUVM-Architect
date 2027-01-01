@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- In a composition, an agent of the top can run on the clock and reset of one of the
+  composed blocks (`block:`). Choose the block in the agent's new "Runs on" row in
+  Properties, or drag the agent onto it in the Signals view, where every composed
+  block now has a row; the agent of a VIP too. A block that cannot take the agent says
+  why, and a `block:` written by hand that quick-uvm refuses is an error in Problems and
+  on the agent.
 - Five messages and one setting's description no longer refer to an internal design
   document. The list of "Set as DUT" now says what it holds: what the extension found in
   the design, to be unticked where it is wrong.

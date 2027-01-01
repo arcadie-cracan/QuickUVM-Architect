@@ -37,6 +37,7 @@ import {
   REGISTER_MODEL_SPEC,
   SCOREBOARD_SPEC,
   agentRows,
+  blockChoices,
   fieldGroups,
   isBenchScope,
   multiGroups,
@@ -2307,7 +2308,7 @@ function tbAgentEditor(agent: QuvmAgent): void {
   const driven = agent.ports?.inputs ?? []; //   what the agent drives
   const oneBitSampled = sampled.filter((p: QuvmPort) => (p.width ?? 1) === 1 && p.name);
   // which rows are worth showing at all — the tested rule, not an inline condition
-  const rows = agentRows(agent);
+  const rows = agentRows(agent, ctx.state.config);
   // clock/reset domains: only meaningful when they were DECLARED AS LISTS (M1) —
   // a 1-element list is still multi-domain, so the gate is "is it a list?"
   const domains = (v: unknown): string[] =>
@@ -2572,6 +2573,24 @@ function tbAgentEditor(agent: QuvmAgent): void {
         put(prow("Replicas", repIn));
         // (under a count already there too: why quick-uvm refuses THIS bench)
         compositionNote("Replicas", noReplicas);
+        break;
+      }
+      case "block": {
+        // a composition's own agent: the clock and reset of the top, or a block's
+        const on = blockChoices(ctx.state.config, agent, ctx.state.children);
+        const sel = tbSelect(
+          on.options,
+          on.value,
+          (v) => {
+            sel.value = on.value; // the host may refuse it (a VIP's reset is in its manifest)
+            send("block", v);
+          },
+          (v) => on.blocked[v] ?? null
+        );
+        put(prow("Runs on", sel));
+        for (const n of on.notes) {
+          put(h("div", "note", n));
+        }
         break;
       }
       case "clock":

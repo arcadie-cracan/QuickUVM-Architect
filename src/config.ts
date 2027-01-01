@@ -8,6 +8,7 @@ import * as path from "path";
 import * as vscode from "vscode";
 import { parseDocument } from "yaml";
 import {
+  AGENT_BLOCK_CODE,
   AGENT_NAMES_CODE,
   CLOCK_CODE,
   checkConfig,
@@ -26,7 +27,7 @@ import { QuvmConfig } from "./quickuvm";
 import { docParseError, parseQuvm, type QuvmParseError } from "./yamlops";
 import { isComposedChild, newConfigText, topConfigPaths, vipAgentConfig } from "./yamlops";
 import { vipKey } from "./teststart";
-import { idleBlockResets } from "./refusals";
+import { idleBlockResets, type AgentBlockWhy } from "./refusals";
 import { clocksWithoutHalf, lateDrives, enumClashes, idleResetPort, probeNames, replicatedAgents } from "./quickuvm";
 import { nameProblems } from "./membernames";
 import { refusedItems } from "./sequences";
@@ -753,7 +754,8 @@ export class ConfigService implements vscode.Disposable {
 
 /** The YAML quick-fixes of the findings that carry a `code` (docs/03): "update
  *  the width to N" on WIDTH_CODE, "let the testbench top drive the reset" on
- *  RESET_CODE, an agent's own names on AGENT_NAMES_CODE. The diagram offers
+ *  RESET_CODE, an agent's own names on AGENT_NAMES_CODE, its `block:` on
+ *  AGENT_BLOCK_CODE. The diagram offers
  *  the same repairs through `StatusDeco.fixes`. */
 export class ConfigFixProvider implements vscode.CodeActionProvider {
   static readonly metadata: vscode.CodeActionProviderMetadata = {
@@ -814,6 +816,20 @@ export class ConfigFixProvider implements vscode.CodeActionProvider {
         fix.diagnostics = [d];
         fix.isPreferred = true;
         fix.command = { command: "quickuvm.giveAgentOwnNames", title: fix.title, arguments: [agent] };
+        actions.push(fix);
+        continue;
+      }
+      if (code.startsWith(`${AGENT_BLOCK_CODE}:`)) {
+        const [, agent, block] = code.split(":");
+        const fix = new vscode.CodeAction(
+          block
+            ? vscode.l10n.t('Take the clock: / reset: of "{0}" away', agent)
+            : vscode.l10n.t('Run "{0}" on the bench\'s own clock (no block:)', agent),
+          vscode.CodeActionKind.QuickFix
+        );
+        fix.diagnostics = [d];
+        fix.isPreferred = true;
+        fix.command = { command: "quickuvm.fixAgentBlock", title: fix.title, arguments: [agent, block] };
         actions.push(fix);
         continue;
       }
@@ -1313,6 +1329,28 @@ function findingMessage(f: Finding): string {
         default:
           return vscode.l10n.t("Agent \"{0}\": `reset_port` is not one of its input ports. quick-uvm refuses the configuration.", String(p.agent));
       }
+    case "agent-block-refused": {
+      const [agent, block] = [String(p.agent), String(p.block)];
+      switch (p.why as AgentBlockWhy) {
+        case "no-composition":
+          return vscode.l10n.t("Agent \"{0}\" names a composed block (`block: {1}`), and this bench composes none: quick-uvm refuses the configuration. Remove the key.", agent, block);
+        case "unknown":
+        default: // (`reset-port` is a finding of its own)
+          return vscode.l10n.t("Agent \"{0}\" names the block \"{1}\" (`block:`), and no composed block has that name: quick-uvm refuses the configuration. Name one of `subenvs`, or remove the key (the agent then runs on the top's clock).", agent, block);
+        case "domains":
+          return vscode.l10n.t("Agent \"{0}\" has `block: {1}`, which says which clock and reset it runs on, and a `clock:` / `reset:` of its own: quick-uvm refuses the two together. Remove the `clock:` / `reset:`.", agent, block);
+        case "nested":
+          return vscode.l10n.t("Agent \"{0}\" cannot run on block \"{1}\" (`block:`), which is a composition itself and has no single clock or reset: quick-uvm refuses the configuration. Name a block that is no composition, or remove the key.", agent, block);
+        case "combinational":
+          return vscode.l10n.t("Agent \"{0}\" cannot run on block \"{1}\" (`block:`), which is combinational and has no clock or reset of its own: quick-uvm refuses the configuration. Remove the key: the agent then runs on the top's clock, as the block does.", agent, block);
+        case "own-reset":
+          return vscode.l10n.t("Agent \"{0}\" cannot run on block \"{1}\" (`block:`): one of the block's own agents drives its reset \"{2}\", so the testbench top has none to give, and quick-uvm refuses the configuration. Remove the port from that agent in the block's configuration (the top then drives the reset), or remove the key.", agent, block, String(p.port));
+        case "late": {
+          const why = vscode.l10n.t("On the clock of block \"{1}\" (`block:`) agent \"{0}\" drives its pins {2}% of a period after the edge, and in whole {3} that is the full period of {4}: the pins would change on the next edge, and the DUT would take them one clock late. Give the block's clock a smaller `drive_offset_pct`.", agent, block, String(p.pct), String(p.unit), String(p.period));
+          return p.old ? vscode.l10n.t("{0} (quick-uvm 1.13.0 refuses the configuration; an older one generates it.)", why) : why;
+        }
+      }
+    }
     case "composition-refused": {
       const names = String(p.names ?? "");
       if (p.what === "idle") {

@@ -532,6 +532,20 @@ test("the walk of Dec 2026: each finding has a box and a text, and a composed bl
   assert.match(port.message, /boundary agent "ap" has a port named "rst_n"/);
 });
 
+test("an agent's `block:` is said on the agent, with the repair the panel's row makes", () => {
+  const say = (params) => decosFromFindings([F("agent-block-refused", "error", { agent: "h", block: "u", ...params })]);
+  const [comb] = say({ why: "combinational", repair: "clear" });
+  assert.deepEqual([comb.scope, comb.agent, comb.fixes[0].action], ["agent", "h", "editAgent"]);
+  assert.match(comb.message, /agent "h" cannot run on block "u" \(`block:`\): it is combinational/);
+  assert.deepEqual(comb.fixes[0].args, { name: "h", field: "block", value: "" });
+  assert.deepEqual(say({ why: "domains", repair: "domains" })[0].fixes[0].args, { name: "h", field: "block", value: "u" });
+  for (const p of [{ why: "unknown" }, { why: "nested" }, { why: "own-reset", port: "rst_n" }, { why: "late", pct: 95, period: 10, unit: "ns" }]) {
+    const [d] = say(p);
+    assert.deepEqual(d.fixes, []);
+    assert.doesNotMatch(d.message, /undefined|NaN/, d.message);
+  }
+});
+
 test("review: the clock and reset findings say what happens, and where", () => {
   const say = (kind, params) => decosFromFindings([F(kind, "error", params)]);
   const scopes = (ds) => ds.map((d) => d.scope).join("+");

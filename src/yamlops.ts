@@ -21,6 +21,8 @@ import { vipDropped, vipFieldBlocker } from "./benchid";
 import { isSvName, SV_IDENT_RE, SV_KEYWORDS } from "./heuristics";
 import { binProblem, coverpointWhy } from "./coverage";
 import {
+  agentBlockProblem,
+  agentBlockWhy,
   benchNets,
   BUS_AGENT_WHY,
   newBusAgentProblem,
@@ -41,6 +43,7 @@ import {
 } from "./refusals";
 import {
   AGENT_FILE_NAMES,
+  agentBlock,
   agentNaming,
   compositionViolations,
   cPredictorBlocker,
@@ -134,6 +137,7 @@ import { nameWhyText, newNameProblem, sequenceMemberBlocker } from "./membername
 // the rules of the sequence library live in the pure `sequences.ts` (the webview
 // uses them too, and must not bundle the `yaml` package): re-exported, so the
 // mutations and their rules are one import for the host and the tests
+export { agentBlockProblem, agentBlockProblems, vipOnResetlessBlock } from "./refusals";
 export {
   SEQUENCE_KINDS,
   incrementableFields,
@@ -2589,6 +2593,64 @@ export function setAgentField(
     }
   }
   throw new Error(`agent "${name}" does not exist in the configuration`);
+}
+
+/**
+ * Puts a composition's own agent on the clock and reset of a composed block
+ * (`block: <subenv>`, QuickUVM#145), or back on the top's (an empty `block`: the
+ * key goes). The agent's `clock:` / `reset:` go with it: quick-uvm refuses them
+ * next to `block:`, which says both.
+ *
+ * `blocks` are the blocks' configurations by subenv name, where the caller has them;
+ * without them only what this file shows is asked (`agentBlockProblem`). A block the
+ * agent names already is not refused — the file had it — and taking the key away is
+ * never refused: it is the way out of each of those refusals. What the top's clock
+ * then means for the agent (its unit, `rst_n` among its ports) is reported by
+ * `checkConfig`, as for an agent that never had the key.
+ */
+export function setAgentBlock(
+  text: string,
+  name: string,
+  block: string,
+  blocks?: Record<string, QuvmConfig | null | undefined> | null
+): string {
+  const doc = parse(text);
+  const agents = doc.getIn(["agents"]);
+  const at = isSeq(agents) ? agents.items.findIndex((i) => isMap(i) && i.get("name") === name) : -1;
+  if (at < 0) {
+    throw new Error(`agent "${name}" does not exist in the configuration`);
+  }
+  const item = (agents as YAMLSeq).items[at] as YAMLMap;
+  const config = configOf(doc);
+  const agent = (config.agents as QuvmAgent[] | undefined)?.[at];
+  const had = agentBlock(agent);
+  if (!block) {
+    if (!item.has("block")) {
+      return text;
+    }
+    item.delete("block");
+  } else {
+    if (had !== block) {
+      const problem = agentBlockProblem(config, agent, block, blocks);
+      if (problem) {
+        throw new Error(`agent "${name}" cannot run on block "${block}": ${agentBlockWhy(problem)}`);
+      }
+      const node = item.get("block", true) as unknown;
+      const next = stringNode(block);
+      if (isScalar(node) && !node.anchor) {
+        node.value = block; // in place: its comment stays
+        node.type = next.type;
+      } else {
+        item.set("block", next); // (an anchored value is others' too)
+      }
+    }
+    for (const key of agent?.from_vip === undefined ? (["clock", "reset"] as const) : []) {
+      if (agent?.[key]) {
+        item.delete(key);
+      }
+    }
+  }
+  return textOrOriginal(text, doc);
 }
 
 // ------------------------------------ the agent's sequence library (QuickUVM S2)
@@ -5657,7 +5719,7 @@ export interface VipResetConflict {
  *     1.8.0): a composition's top drives that port from a reset of its own
  *     (QuickUVM#145) and must know the level. With the level said, a
  *     composition takes the VIP — on the top's boundary reset, or on the reset
- *     of the block its entry names (`block:`, which Architect never writes);
+ *     of the block its entry names (`block:`, `setAgentBlock`);
  *   - `needs-reset` — the interface takes a reset, the bench connects none: the
  *     port floats, every sequence on the agent waits for it;
  *   - `takes-none` — the interface takes NO reset, the bench connects one:

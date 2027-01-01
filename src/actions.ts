@@ -30,7 +30,7 @@ import {
   scoreboardEndpoints,
 } from "./coverage";
 import { CLOCK_RE, isSvName, resetIsActiveLow } from "./heuristics";
-import { benchNets, busAgentCandidates, enumProblem, enumWhy } from "./refusals";
+import { benchNets, busAgentCandidates, enumProblem, enumWhy, vipOnResetlessBlock } from "./refusals";
 import { newNameProblem, sequenceMemberBlocker } from "./membernames";
 import { sequencesOf } from "./sequences";
 import { MULTI_FIELDS } from "./inspector";
@@ -50,7 +50,7 @@ import {
   type QuvmConfig,
 } from "./quickuvm";
 import type { QuvmPort } from "./quickuvm";
-import type { SignalField } from "./signals";
+import type { AssignField } from "./signals";
 import {
   configFileOf,
   dutGuess,
@@ -520,16 +520,21 @@ export class Actions {
 
   /**
    * docs/08 R24 — the Signals view's drop: `clock:` / `reset:` of several
-   * agents in ONE edit ("" removes the key: back on the first domain). The
-   * legality is `dropPlan`'s (pure); here only what the file says now is
-   * re-checked — a VIP reference takes neither key.
+   * agents in ONE edit ("" removes the key: back on the first domain), or, on a
+   * composition, `block:` ("" = the top's clock). The legality is `dropPlan`'s
+   * (pure); here only what the file says now is re-checked — a VIP reference
+   * takes neither of the first two.
    */
   async assignDomain(
     names: string[],
-    field: SignalField,
+    field: AssignField,
     value: string,
     cfg: TbEditTarget = this.config
   ): Promise<void> {
+    if (field === "block") {
+      await this.editAgentBlock(names, value, cfg);
+      return;
+    }
     if (!cfg.configUri || (field !== "clock" && field !== "reset")) {
       return;
     }
@@ -557,6 +562,54 @@ export class Actions {
       void vscode.window.showErrorMessage(
         vscode.l10n.t("QuickUVM Architect: {0}", e instanceof Error ? e.message : String(e))
       );
+    }
+  }
+
+  /**
+   * Puts a composition's own agents on the clock and reset of a composed block
+   * (`block:`), or back on the top's (""), in ONE edit: the "Runs on" row, the
+   * Signals view's drop and the quick-fix. The rules are the mutation's
+   * (`agentBlockProblem`), which knows the blocks where they were read: of the
+   * active configuration. What a VIP's interface takes is in its manifest, asked
+   * here where the block has no reset to give it.
+   */
+  private async editAgentBlock(names: string[], block: string, cfg: TbEditTarget): Promise<void> {
+    if (!cfg.configUri) {
+      return;
+    }
+    const active = cfg.configUri.toString() === this.config.configUri?.toString();
+    const blocks = active ? this.config.childConfigs : undefined;
+    const agentsNow = cfg.current.agents;
+    const agents = (Array.isArray(agentsNow) ? agentsNow : []).filter(
+      (a): a is QuvmAgent & { name: string } => Boolean(a?.name) && names.includes(a.name as string)
+    );
+    for (const a of agents) {
+      if (!block || a.block === block || !vipOnResetlessBlock(a, block, blocks)) {
+        continue;
+      }
+      const from = String(a.from_vip);
+      const manifest = path.isAbsolute(from)
+        ? vscode.Uri.file(from)
+        : vscode.Uri.joinPath(cfg.configUri, "..", from);
+      const takes = (await this.vipInterface(manifest, a.name))?.reset;
+      if (takes) {
+        void vscode.window.showErrorMessage(
+          vscode.l10n.t(
+            "QuickUVM Architect: the VIP agent {0} takes a reset ({1}), and block {2} has none to give it: quick-uvm refuses the two together. Leave the agent on the top's clock and reset, or generate the VIP without a reset.",
+            a.name,
+            takes,
+            block
+          )
+        );
+        return;
+      }
+    }
+    const targets = [...new Set(agents.map((a) => a.name))];
+    if (
+      targets.length &&
+      (await cfg.apply((t) => targets.reduce((acc, n) => ops.setAgentBlock(acc, n, block, blocks), t)))
+    ) {
+      this.log.appendLine(`[actions] editAgentBlock ${targets.join(",")} = ${block || "(the top's clock)"}`);
     }
   }
 
@@ -2300,6 +2353,32 @@ export class Actions {
     }
   }
 
+  /** the interface of a VIP's agent and the reset it takes, from the manifest and,
+   *  where that does not say, the header of the generated interface; null = the
+   *  manifest cannot be read */
+  private async vipInterface(
+    manifest: vscode.Uri,
+    agent: string
+  ): Promise<{ manifestText: string; iface: string | null; reset: ReturnType<typeof ops.vipAgentReset> } | null> {
+    let manifestText: string;
+    try {
+      manifestText = Buffer.from(await vscode.workspace.fs.readFile(manifest)).toString("utf8");
+    } catch {
+      return null;
+    }
+    const iface = ops.vipAgentInterface(manifestText, agent);
+    let ifaceText: string | null = null;
+    if (iface) {
+      try {
+        const file = vscode.Uri.joinPath(manifest, "..", `${iface}.sv`);
+        ifaceText = Buffer.from(await vscode.workspace.fs.readFile(file)).toString("utf8");
+      } catch {
+        ifaceText = null;
+      }
+    }
+    return { manifestText, iface, reset: ops.vipAgentReset(manifestText, agent, ifaceText) };
+  }
+
   /**
    * Why the VIP agent `agent` of `manifest` cannot sit on this bench, or null
    * (`vipResetConflict`, both ways). What its interface takes is the manifest's
@@ -2314,23 +2393,11 @@ export class Actions {
     manifest: vscode.Uri,
     agent: string
   ): Promise<string | null> {
-    let manifestText: string;
-    try {
-      manifestText = Buffer.from(await vscode.workspace.fs.readFile(manifest)).toString("utf8");
-    } catch {
+    const vip = await this.vipInterface(manifest, agent);
+    if (!vip) {
       return null; // unreadable: QuickUVM will say so itself
     }
-    const iface = ops.vipAgentInterface(manifestText, agent);
-    let ifaceText: string | null = null;
-    if (iface) {
-      try {
-        const file = vscode.Uri.joinPath(manifest, "..", `${iface}.sv`);
-        ifaceText = Buffer.from(await vscode.workspace.fs.readFile(file)).toString("utf8");
-      } catch {
-        ifaceText = null;
-      }
-    }
-    const reset = ops.vipAgentReset(manifestText, agent, ifaceText);
+    const { manifestText, iface, reset } = vip;
     const conflict = ops.vipResetConflict(
       config,
       reset,
@@ -3526,6 +3593,10 @@ export class Actions {
     cfg: TbEditTarget = this.config
   ): Promise<void> {
     if (!cfg.configUri || !name) {
+      return;
+    }
+    if (field === "block") {
+      await this.editAgentBlock([name], raw, cfg);
       return;
     }
     // a passive agent may have the reset of a block another bench composes

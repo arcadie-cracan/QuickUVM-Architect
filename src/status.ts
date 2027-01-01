@@ -8,8 +8,8 @@ import type { Finding } from "./configcheck";
 import { coverpointWhy, type CoverpointProblem } from "./coverage";
 import { nameWhyText, type NameProblem } from "./membernames";
 import { clockHalfWhy, idleResetWhy, lateDriveWhy } from "./quickuvm";
-import { BUS_AGENT_WHY, deadCoverageWhy, dutClockWhy, enumWhy, idleBlockResetWhy, PASSIVE_RESPONDER, scoreboardPortWhy } from "./refusals";
-import type { BusAgentWhy, DutClockProblem, EnumProblem, ScoreboardPortProblem } from "./refusals";
+import { agentBlockWhy, BUS_AGENT_WHY, deadCoverageWhy, dutClockWhy, enumWhy, idleBlockResetWhy, PASSIVE_RESPONDER, scoreboardPortWhy } from "./refusals";
+import type { AgentBlockProblem, BusAgentWhy, DutClockProblem, EnumProblem, ScoreboardPortProblem } from "./refusals";
 import type { StatusDeco, StatusFix, StatusSeverity } from "./protocol";
 
 /**
@@ -585,6 +585,24 @@ export function decosFromFindings(
         }
         const about = what === "idle" ? { tests: names.split(", ") } : {};
         out.push({ scope: "env", ...about, severity: f.severity, message: msg, fixes: [] });
+        break;
+      }
+      case "agent-block-refused": {
+        const p = f.params as unknown as AgentBlockProblem & { repair?: string };
+        const msg = text(`agent "${agent}" cannot run on block "${p.block}" (\`block:\`): ${agentBlockWhy(p)}`);
+        const fixes: StatusFix[] = p.repair
+          ? [
+              {
+                label:
+                  p.repair === "clear"
+                    ? `Run "${agent}" on the bench's own clock (no block:)`
+                    : `Take the clock: / reset: of "${agent}" away`,
+                action: "editAgent",
+                args: { name: agent, field: "block", value: p.repair === "clear" ? "" : p.block },
+              },
+            ]
+          : [];
+        out.push({ scope: "agent", agent, severity: f.severity, message: msg, fixes });
         break;
       }
       case "probes-composed": {

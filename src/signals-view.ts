@@ -7,7 +7,7 @@
 
 import * as vscode from "vscode";
 import type { QuvmConfig } from "./quickuvm";
-import { buildSignalsTree, dropPlan, type BlockConfigs, type SignalField, type SignalNode } from "./signals";
+import { buildSignalsTree, dropPlan, type AssignField, type BlockConfigs, type SignalNode } from "./signals";
 
 const MIME = "application/vnd.code.tree.quickuvm.signals";
 
@@ -29,6 +29,7 @@ export class SignalsProvider
   readonly onDidChangeTreeData = this.changeEmitter.event;
 
   private config: QuvmConfig | null = null;
+  private blocks: BlockConfigs | undefined;
   private roots: SignalNode[] = [];
   private parents = new Map<string, SignalNode>();
 
@@ -37,12 +38,13 @@ export class SignalsProvider
    *   edit (value "" removes the key)
    */
   constructor(
-    private readonly assign: (agents: string[], field: SignalField, value: string) => Promise<void>
+    private readonly assign: (agents: string[], field: AssignField, value: string) => Promise<void>
   ) {}
 
   /** @param blocks a composition's blocks by subenv name (`ConfigService.childConfigs`) */
   setConfig(config: QuvmConfig | null, blocks?: BlockConfigs): void {
     this.config = config;
+    this.blocks = blocks;
     this.roots = buildSignalsTree(config, blocks);
     this.parents = new Map();
     const walk = (n: SignalNode): void => {
@@ -105,7 +107,8 @@ export class SignalsProvider
   // ------------------------------------------------------------ drag and drop
 
   handleDrag(source: readonly SignalNode[], data: vscode.DataTransfer): void {
-    // only agents travel — and not a VIP reference, whose clocking is the VIP's
+    // only agents travel — and not a VIP reference to a domain, whose clocking is the
+    // VIP's (`fixed`; on a composition it can take a block's)
     const agents = source
       .filter((n) => n.kind === "agent" && n.agent && !n.fixed)
       .map((n) => n.agent as string);
@@ -134,7 +137,7 @@ export class SignalsProvider
     }
     // dropped ON an agent: its folder is what was meant
     const on = target?.kind === "agent" ? this.parents.get(target.id) : target;
-    const plan = dropPlan(this.config, on, agents);
+    const plan = dropPlan(this.config, on, agents, this.blocks);
     if (!plan.ok) {
       if (plan.reason !== "already there") {
         void vscode.window.showInformationMessage(

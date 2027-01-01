@@ -1665,6 +1665,11 @@ export function activate(context: vscode.ExtensionContext): void {
       void actions.giveAgentOwnNames(agent);
     }),
 
+    // the YAML quick-fix of the `agent-block-refused` finding: the "Runs on" row's gesture
+    vscode.commands.registerCommand("quickuvm.fixAgentBlock", (agent: string, block: string) => {
+      void actions.editAgent(agent, "block", block);
+    }),
+
     // docs/08 R20 — the code view follows the selection (HDL Coder's Code view):
     // a setting, so it is a choice, not a surprise; the palette row toggles it.
     // The settings listener re-posts ui/config to the panel (the row's label).

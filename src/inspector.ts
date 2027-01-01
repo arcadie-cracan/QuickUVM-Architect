@@ -30,7 +30,8 @@
 //   Android's Declared / Common / All attributes, Qt's bold-and-reset.
 
 import type { ModuleDef } from "./model";
-import { widthDisputed } from "./quickuvm";
+import { agentBlock, isComposition, widthDisputed } from "./quickuvm";
+import { agentBlockProblem, agentBlockWhy, vipOnResetlessBlock } from "./refusals";
 import type { QuvmAgent, QuvmConfig, QuvmPort, QuvmScoreboard, QuvmSequence } from "./quickuvm";
 
 /**
@@ -63,13 +64,15 @@ export interface Rows {
  * so an initiator shows none of them; `respond` is in turn the discovery point for
  * the pipelined/hybrid ones. Each hidden row corresponds to an explicit QuickUVM
  * "only valid with …" error, so hiding it removes a row the generator would refuse.
+ * `block` is asked on a composition only, and is the one row a VIP's agent has: its
+ * reference takes `name`, `from_vip` and that.
  */
-export function agentRows(agent: QuvmAgent): Rows {
+export function agentRows(agent: QuvmAgent, config?: QuvmConfig | null): Rows {
+  const top = isComposition(config) ? ["block"] : [];
   if (agent.from_vip) {
-    // a VIP reference takes `{name, from_vip}` only (extra keys rejected): nothing to edit
-    return { basic: [], advanced: [] };
+    return { basic: top, advanced: [] };
   }
-  const basic = ["active", "mode"];
+  const basic = ["active", "mode", ...top];
   // `emit_when` gates what the MONITOR publishes (A2): with it, idle and
   // pipeline-fill cycles never reach the scoreboard. Always valid, seldom needed —
   // a stream that carries a transaction every cycle wants nothing here — so by the
@@ -92,6 +95,64 @@ export function agentRows(agent: QuvmAgent): Rows {
     }
   }
   return { basic, advanced };
+}
+
+/** the "Runs on" row of a composition's own agent */
+export interface BlockChoices {
+  /** what the YAML says ("" = the top's clock and reset) */
+  value: string;
+  options: (readonly [value: string, label: string])[];
+  /** the blocks that cannot be chosen, with the reason */
+  blocked: Record<string, string>;
+  /** under the row: each reason once, with the blocks it is about, and what cannot be
+   *  told from here */
+  notes: string[];
+}
+
+/**
+ * The blocks an agent of a composition's top can run on (`block:`): the top's clock
+ * first, then every composed block, the ones quick-uvm refuses with the reason
+ * (`agentBlockProblem`). A value no block has stays in the list, or the control would
+ * show another one than the file. `blocks`: their configurations, where they were read.
+ */
+export function blockChoices(
+  config: QuvmConfig | null | undefined,
+  agent: QuvmAgent,
+  blocks: Record<string, QuvmConfig | null | undefined> | null | undefined
+): BlockChoices {
+  const subenvs: unknown = config?.subenvs;
+  const names = [
+    ...new Set(
+      (Array.isArray(subenvs) ? subenvs : [])
+        .map((s) => (s as { name?: unknown } | null)?.name)
+        .filter((n): n is string => typeof n === "string" && n !== "")
+    ),
+  ];
+  const value = agentBlock(agent) ?? "";
+  const blocked: Record<string, string> = {};
+  const reasons = new Map<string, string[]>();
+  const because = (why: string, name: string): void => void reasons.set(why, [...(reasons.get(why) ?? []), name]);
+  for (const n of value && !names.includes(value) ? [...names, value] : names) {
+    const p = agentBlockProblem(config, agent, n, blocks);
+    if (p) {
+      blocked[n] = agentBlockWhy(p);
+      because(blocked[n], n);
+    } else if (!blocks?.[n]) {
+      because("its configuration was not read, so quick-uvm may still refuse it", n);
+    } else if (vipOnResetlessBlock(agent, n, blocks)) {
+      because("it has no reset, so a VIP whose interface takes one cannot run on it", n);
+    }
+  }
+  return {
+    value,
+    options: [
+      ["", "the top's clock"],
+      ...names.map((n) => [n, `block ${n}`] as const),
+      ...(value && !names.includes(value) ? [[value, `${value} (no such block)`] as const] : []),
+    ],
+    blocked,
+    notes: [...reasons].map(([why, of]) => `${of.join(", ")}: ${why}`),
+  };
 }
 
 /**
@@ -206,7 +267,7 @@ export interface FieldGroups {
 export const AGENT_SPEC: FieldSpec = {
   rows: [
     "active", "mode", "seq_item_style", "respond", "request_valid", "request_ready",
-    "reorder_by", "reorder_policy", "proactive", "emit_when", "replicas", "clock", "reset",
+    "reorder_by", "reorder_policy", "proactive", "emit_when", "replicas", "block", "clock", "reset",
   ],
   defaults: {
     active: true,

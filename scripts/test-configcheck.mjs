@@ -1488,6 +1488,46 @@ test("review: the DUT's clock port in an agent, a clock period with no half", ()
   assert.deepEqual(clock("{ period: 1 }", `${two}agents: [ { name: b, block: v } ]\n`), []);
 });
 
+test("an agent's `block:` that quick-uvm refuses, with the repair where there is one", () => {
+  const two = "subenvs: [ { name: u, config: u.yaml }, { name: v, config: v.yaml } ]\n";
+  const clocked = { dut: { name: "u", reset: "rst_n" }, reset: { external: true }, agents: [{ name: "u_a" }] };
+  const comb = { dut: { name: "v", combinational: true, reset: "" }, agents: [{ name: "v_a" }] };
+  const said = (agent, top = two, blocks = { u: clocked, v: comb }) => {
+    const r = check(`dut: { name: t, combinational: true, reset: '' }\n${top}agents:\n  - ${agent}\n`, undefined, { blocks });
+    return r.findings
+      .filter((f) => f.kind === "agent-block-refused")
+      .map((f) => [f.params.agent, f.params.block, f.params.why, f.severity, r.text.slice(...f.span), f.code]);
+  };
+  const H = "ports: { inputs: [ { name: x } ] }";
+  assert.deepEqual(said(`{ name: h, block: u, ${H} }`), []);
+  assert.deepEqual(said(`{ name: h, block: v, ${H} }`), [["h", "v", "combinational", "error", "v", "quickuvm.agent-block:h:"]]);
+  assert.deepEqual(said(`{ name: h, block: u, clock: clk, ${H} }`), [["h", "u", "domains", "error", "u", "quickuvm.agent-block:h:u"]]);
+  assert.deepEqual(said(`{ name: h, block: u, ${H} }`, ""), [["h", "u", "no-composition", "error", "u", "quickuvm.agent-block:h:"]]);
+  assert.deepEqual(said(`{ name: h, block: w, ${H} }`), [["h", "w", "unknown", "error", "w", undefined]], "which block was meant is not ours to say");
+  assert.deepEqual(said(`{ name: h, block: '', ${H} }`).map((x) => x[2]), ["unknown"]);
+  assert.deepEqual(said(`{ name: h, block: u, ${H} }`, two, { u: { subenvs: [{ name: "x" }] } }).map((x) => x[2]), ["nested"]);
+  const own = { dut: { name: "u", reset: "rst_n" }, agents: [{ name: "u_a", ports: { inputs: [{ name: "rst_n" }] } }] };
+  assert.deepEqual(said(`{ name: h, block: u, ${H} }`, two, { u: own }).map((x) => [x[2], x[5]]), [["own-reset", undefined]]);
+  assert.deepEqual(said(`{ name: v, from_vip: v.qvip, block: v }`).map((x) => x[2]), ["combinational"]);
+  // agents of one name: the edit would take the first
+  assert.deepEqual(said(`{ name: h, block: u, ${H} }\n  - { name: h, block: v, ${H} }`).map((x) => x[5]), [undefined]);
+  // late on the block's clock: a warning for the generators that generate it
+  const late = { u: { ...clocked, clock: { drive_offset_pct: 95 } } };
+  setGeneratorVersion("1.13.0");
+  assert.deepEqual(said(`{ name: h, block: u, ${H} }`, two, late).map((x) => [x[2], x[3]]), [["late", "error"]]);
+  setGeneratorVersion("1.12.0");
+  assert.deepEqual(said(`{ name: h, block: u, ${H} }`, two, late).map((x) => [x[2], x[3]]), [["late", "warning"]]);
+  setGeneratorVersion(null);
+  // the port named like the block's reset is the reset-port finding, once
+  const port = check(`dut: { name: t, combinational: true, reset: '' }\n${two}agents:\n  - { name: h, block: u, ports: { inputs: [ { name: rst_n } ] } }\n`, undefined, { blocks: { u: clocked, v: comb } });
+  assert.deepEqual(port.findings.map((f) => [f.kind, f.params.what]), [["composition-refused", "reset-port"]]);
+  // not read, a merge key, a null, junk: nothing is claimed
+  assert.deepEqual(said(`{ name: h, block: v, ${H} }`, two, null), []);
+  assert.deepEqual(said(`{ name: h, block: , ${H} }`), []);
+  assert.deepEqual(said(`{ <<: {}, name: h, block: w }`), []);
+  assert.doesNotThrow(() => said("\n  - 5\n  - { block: 7 }", two, { u: 5, v: { dut: 3 } }));
+});
+
 test("1.13.0: a name a generated class has already is said where it is written", () => {
   const bench = `dut: { name: d, reset: '' }
 agents:
