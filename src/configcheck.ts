@@ -192,7 +192,7 @@ export type FindingKind =
    *  included through `opts.blocks`) or `clock-unit` (the top's `clock:` unit is
    *  not its clocked blocks'; names: `top`, `blocks`), `block-probes` (a
    *  composed block's configuration has probes; names: the probes, `block`:
-   *  the subenv — `probedBlocks`, 1.10.0), `block-no-agent` (a composed block's
+   *  the subenv — `probedBlocks`, 1.10.0 to 1.13.0), `block-no-agent` (a composed block's
    *  configuration has no agent yet; `block`, names: its file), `block-reset` /
    *  `block-reset-output` (nobody drives the reset of a composed block's DUT —
    *  `idleBlockResets`; `block`, `port`, names: the agent; quick-uvm 1.12.0
@@ -201,7 +201,7 @@ export type FindingKind =
    *  a passivation or a hand edit put them (review of #91). No repair. */
   | "composition-refused"
   /** this block has probes and another bench composes it (`opts.composedChild`)
-   *  — {probes}: quick-uvm 1.10.0 refuses that composition. A warning: the
+   *  — {probes}: quick-uvm 1.10.0 to 1.13.0 refuse that composition. A warning: the
    *  block's own bench generates. On `probes:`. No repair: probe it from a
    *  configuration of its own, or do not compose it. */
   | "probes-composed"

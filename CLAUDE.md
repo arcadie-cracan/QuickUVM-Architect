@@ -203,7 +203,7 @@ designs — do not reintroduce the name collision.
 > 20 Dec 2026, D31, 1.5.0 from 2 Dec 2026, D30, and 1.4.0 from 30 Nov 2026,
 > D29 — `MIN_GENERATOR` in `src/quickuvm.ts`). D38 changed what is said about
 > probes (the K2 pitfall below: covered ones are fine on a packaged bench, a
-> composed block with probes is refused). D34 ADDED walls instead of
+> composed block with probes is refused up to 1.13.0). D34 ADDED walls instead of
 > removing them: 1.9.0 refuses what 1.8.0 accepted and ignored, or generated
 > broken — the pitfall "What quick-uvm 1.9.0 refuses", the last of this list.
 > D33 narrowed one wall: a VIP
@@ -970,10 +970,12 @@ designs — do not reintroduce the name collision.
   simulated), so the gesture offers `coverage` in every layout; (2) a leaf
   block **composed as a subenv** generated its probe files and nothing
   connected them, exit 0. **Since 1.14.0 the subsystem's bench carries them** (an
-  interface `<block>_probes` per instance, tapped inside that block's DUT), and
-  everything below is for 1.10.0 to 1.13.0 alone: `composesProbes`
-  (`src/quickuvm.ts`) is the ONE place that says so, and goes, with all of it, when the
-  minimum is 1.14.0. Those refuse the COMPOSITION, whatever
+  interface `<path>_probes` per instance, `u_m_u_p_probes` when nested, tapped inside
+  that block's DUT), and the walls are for 1.10.0 to 1.13.0 alone: `composesProbes`
+  (`src/quickuvm.ts`) is the ONE place that says so. When the minimum is 1.14.0 it
+  goes, with `probedBlocks`, `probes-composed`, `probesRefused` / `refuseProbedBlock`,
+  the question of "Create probe" and the template's note; what else this pitfall says
+  stays. 1.10.0 to 1.13.0 refuse the COMPOSITION, whatever
   the probe asks for and the block's layout, nested too, while the block's own
   bench generates (`probes: []` is no probe). Said on both files: `probedBlocks`
   → `composition-refused` / `block-probes` on the top, the `probes-composed`
@@ -991,9 +993,13 @@ designs — do not reintroduce the name collision.
   list was "composed" when the question was "is it no top"), and a half-typed
   `subenvs:` in some other file names nothing — it threw, and the gesture did
   nothing, without a word. A finding that rests on another file is computed
-  again when THAT document changes, whatever its name. The advice is always "a
+  again when THAT document changes, whatever its name. The advice there is "a
   separate configuration that no bench composes", never "probe the block's own
-  configuration": the second is what those versions of quick-uvm refuse.
+  configuration", which those versions refuse; since 1.14.0 it is the opposite, so a
+  text that says where a probe goes takes it from `COMPOSITION_WHY.probe`. From the
+  review: with the walls down, the files a block's probes bring (`<dut>_probe_if`,
+  `<dut>_probe_monitor`) are names of the composition (`compositionGeneratedNames`);
+  a test, an agent or a library sequence that takes one is left to the generator.
 - **The width of a net is NOT in the model** and the naive derivation is
   WRONG: `ViewNet` has only `{name, endpoints, fanout, render}`. The width is
   taken ONLY from an endpoint that is **the same signal** — the own port of

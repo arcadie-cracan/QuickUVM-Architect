@@ -14,14 +14,14 @@ import esbuild from "esbuild";
 const outDir = mkdtempSync(join(tmpdir(), "quickuvm-probe-"));
 const outFile = join(outDir, "probe.mjs");
 await esbuild.build({
-  entryPoints: ["src/probe.ts"],
+  stdin: { contents: `export * from "./src/probe"; export { setGeneratorVersion } from "./src/quickuvm";`, resolveDir: process.cwd(), loader: "ts" },
   outfile: outFile,
   bundle: true,
   format: "esm",
   platform: "node",
   logLevel: "silent",
 });
-const { proposeProbe, netWidth, probePath, resolveDutInstance, probeName, reservedNames } = await import(pathToFileURL(outFile));
+const { setGeneratorVersion, proposeProbe, netWidth, probePath, resolveDutInstance, probeName, reservedNames } = await import(pathToFileURL(outFile));
 
 const model = JSON.parse(readFileSync("examples/model.json", "utf8"));
 
@@ -118,6 +118,13 @@ test("proposeProbe: REFUSES on a subsystem bench (H1 — quick-uvm throws)", () 
   const r = proposeProbe(model, cfg, "demo_top.u_soc", "din");
   assert.equal(r.ok, false);
   assert.match(r.reason, /subsystem bench/i);
+  // where to put it instead depends on the generator: unknown is judged as the minimum
+  const why = (v) => { setGeneratorVersion(v); return proposeProbe(model, cfg, "demo_top.u_soc", "din").reason; };
+  for (const v of [null, "1.10.0", "1.13.0"]) {
+    assert.match(why(v), /in a separate configuration of the block, one that no bench composes\.$/, String(v));
+  }
+  assert.match(why("1.14.0"), /put the probe in the block's own configuration\.$/);
+  setGeneratorVersion(null);
 });
 
 test("proposeProbe: REFUSES without a DUT and when the view is not under the DUT", () => {

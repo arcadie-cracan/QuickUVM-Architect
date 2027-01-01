@@ -637,7 +637,8 @@ export function cPredictorBlocker(config: QuvmConfig, name: string): string | nu
  * change): `a `subenvs` top does not wire `analysis.coverage``, `a composition
  * scoreboard is two-stream`, `match/match_key/max_latency/window/
  * reference_model are not supported on a composition scoreboard yet`,
- * `whitebox `probes` are not yet supported on a subsystem bench`, ``regress`
+ * `whitebox `probes` are not yet supported on a subsystem bench` (since 1.14.0 `…
+ * have no place in the configuration of a subsystem`), ``regress`
  * is not yet supported on a subsystem bench`, `a `subenvs` top must not set
  * register_model/coverage_models`, `must not declare top-level `clock:`/
  * `resets:` lists`, `boundary agent …: `mode: responder` is not supported at a
@@ -1010,6 +1011,11 @@ export function compositionForbids(
   return `not on a composition (a bench with subenvs) — ${COMPOSITION_WHY[kind]}`;
 }
 
+/** where a probe goes when the bench is a composition (`proposeProbe`'s refusal) */
+export function probeOnCompositionWhy(): string {
+  return COMPOSITION_WHY.probe;
+}
+
 /**
  * The agents with `replicas` > 1 on a bench whose env is PACKAGED — refused by
  * quick-uvm 1.4.0 (QuickUVM#125: "`replicas` … is supported on the default
@@ -1351,6 +1357,14 @@ export function compositionGeneratedNames(
       out.add(n);
     }
     agentNames(block);
+    // the probes the composition takes along, with the block's own file names
+    const probes = composesProbes() ? mappings<QuvmProbe>(block.probes) : [];
+    if (probes.length && typeof block.dut?.name === "string") {
+      out.add(`${block.dut.name}_probe_if`);
+      if (probes.some((p) => yes(p.coverage))) {
+        out.add(`${block.dut.name}_probe_monitor`);
+      }
+    }
     for (const v of mappings<QuvmVseq>(block.virtual_sequences)) {
       if (typeof v.name === "string") {
         out.add(v.name);
@@ -1745,8 +1759,9 @@ export function probeNames(config: QuvmConfig | null | undefined): string[] {
 
 /**
  * The composed blocks whose own configuration declares probes, where quick-uvm
- * does not carry them (`composesProbes`): 1.10.0 to 1.13.0 refuse the composition ("block 'p' declares whitebox `probes` … which a
- * composition does not carry yet"), whatever the probes ask for and the block's
+ * does not carry them (`composesProbes`): 1.10.0 to 1.13.0 refuse the composition
+ * ("block 'p' declares whitebox `probes` … which a composition does not carry yet"),
+ * whatever the probes ask for and the block's
  * layout, because the subsystem top connects no probe interface. The block's
  * own bench generates. Nothing is claimed of a block that was not read, nor of
  * one inside a nested composition (the generator refuses it there too).

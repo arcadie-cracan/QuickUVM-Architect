@@ -12,7 +12,7 @@ import * as vscode from "vscode";
 import type { Manifest } from "./genstate";
 import { scoreboardNodeIds, type QuvmConfig } from "./quickuvm";
 import type { ResolvedConfig } from "./resolved";
-import { ownerOfFile, traceLenses, traceLines, tracePattern, traceReport } from "./trace";
+import { lensHasBox, ownerOfFile, traceLenses, traceLines, tracePattern, traceReport } from "./trace";
 
 export const TRACE_SCHEME = "quickuvm-trace";
 
@@ -100,14 +100,17 @@ export class TraceService
     if (!m || !file) {
       return [];
     }
-    const lenses = traceLenses(m, file, doc.getText(), this.deps.resolved());
+    const config = this.deps.config();
+    const lenses = traceLenses(m, file, doc.getText(), this.deps.resolved()).filter((l) =>
+      lensHasBox(config, l.nodeId)
+    );
     if (!lenses.length) {
       return [];
     }
     // a cross-block scoreboard is drawn as `xsb:<n>` at the testbench level; the
     // manifest's owner maps to `sb:<n>` (the local one) — the config decides
     const cross = new Set(
-      scoreboardNodeIds(this.deps.config())
+      scoreboardNodeIds(config)
         .filter((n): n is { id: string; cross: boolean } => Boolean(n && n.cross))
         .map((n) => n.id)
     );

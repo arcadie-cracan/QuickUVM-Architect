@@ -16,6 +16,7 @@
 //     ("without anchors from the generator, traceability is approximate").
 
 import { ownerToNodeId, type Manifest } from "./genstate";
+import { isComposition, type QuvmConfig } from "./quickuvm";
 import type { ResolvedConfig } from "./resolved";
 
 /** the basename of a generated file path (the manifest lists plain names) */
@@ -287,6 +288,33 @@ export function traceLenses(
     }
   }
   return out.sort((a, b) => a.line - b.line);
+}
+
+/**
+ * Is there a box for this lens to lead to? A composition's manifest lists the agents,
+ * the scoreboards and the probes of its BLOCKS too, and the top's diagram draws each
+ * block as one box: their lenses led nowhere.
+ */
+export function lensHasBox(config: QuvmConfig | null | undefined, nodeId: string): boolean {
+  if (!config || !isComposition(config)) {
+    return true;
+  }
+  const at = nodeId.indexOf(":");
+  const kind = at < 0 ? nodeId : nodeId.slice(0, at);
+  const name = nodeId.slice(at + 1);
+  const named = (list: unknown): boolean =>
+    Array.isArray(list) && list.some((e) => (e as { name?: unknown } | null)?.name === name);
+  switch (kind) {
+    case "agent":
+      return named(config.agents);
+    case "sb":
+      return named(config.analysis?.scoreboards);
+    case "cov":
+    case "probes":
+      return false; // a composition's top has neither
+    default:
+      return true;
+  }
 }
 
 /**

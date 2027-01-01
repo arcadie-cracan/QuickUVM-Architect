@@ -3270,7 +3270,7 @@ endpackage
   wall("a scoreboard with max_latency", (t) => ops.setScoreboardField(twoStream(t), "sb1", "max_latency", 4),
     /scoreboard "sb1" with max_latency/, CUSTOM);
   wall("a probe", (t) => ops.addProbe(t, { name: "pr", path: "u.x", width: 4 }),
-    /the probe "pr"/, /`probes` are not yet supported on a subsystem bench/);
+    /the probe "pr"/, /`probes` (are not yet supported on a subsystem bench|have no place in the configuration of a subsystem)/);
   wall("a regression", (t) => ops.addRegress(t),
     /a `regress:` block/, /`regress` is not yet supported on a subsystem bench/);
   wall("a register model", (t) => ops.addRegisterModel(t, { package: "ral_pkg", block: "blk", bus_agent: "cmd" }),

@@ -15,7 +15,7 @@
 //     the DUT instance and is not validated by the generator (a wrong path passes silently).
 
 import type { Instance, ProjectModel } from "./model";
-import type { QuvmConfig } from "./quickuvm";
+import { probeOnCompositionWhy, type QuvmConfig } from "./quickuvm";
 
 export interface ProbeProposal {
   /** the probe name: SV identifier derived from the net name */
@@ -192,8 +192,7 @@ export function proposeProbe(
   if (config.subenvs?.length) {
     return {
       ok: false,
-      reason:
-        "QuickUVM does not support whitebox probes on a subsystem bench (a config with `subenvs`), nor on a block it composes. Put the probe in a separate configuration of the block, one that no bench composes.",
+      reason: `QuickUVM takes no whitebox probes on a subsystem bench (a config with \`subenvs\`): ${probeOnCompositionWhy()}.`,
     };
   }
   const dutModule = config.dut?.name;

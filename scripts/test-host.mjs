@@ -656,6 +656,29 @@ await test("unsaved edits start no manifest: the file on the disk has not moved"
   assert.equal(G.runs().slice(asked).filter((r) => r === "status").length, 1, "and what would change once");
 });
 
+await test("another quick-uvm, installed while the window is open: what is said about the blocks' probes follows it", async () => {
+  const G = await open(
+    { "top.quickuvm.yaml": composed("a", "b"), "a.quickuvm.yaml": bench("probes: [ { name: p, path: p } ]\n"), "b.quickuvm.yaml": bench(), version: "1.13.0" },
+    {
+      settings: { configFile: "top.quickuvm.yaml" },
+      // (`--version` is node's own here; `resolve` is the one that says which quick-uvm)
+      scripts: { resolve: `console.log(JSON.stringify({ version: fs.readFileSync("version", "utf8"), analysis: { mode: "declared", scoreboards: [], coverage: [] } }));` },
+    }
+  );
+  const now = () => G.posts.filter((m) => m.type === "config/full").at(-1)?.generator;
+  const said = () => (G.posts.filter((m) => m.type === "status/decorations").at(-1)?.decos ?? []).filter((d) => /has probes/.test(d.message)).length;
+  await until(() => now() === "1.13.0" && said() === 1, 15000);
+  assert.deepEqual([now(), said()], ["1.13.0", 1]);
+  const doc = G.doc(G.at("top.quickuvm.yaml"));
+  for (const [version, findings] of [["1.14.0", 0], ["1.13.0", 1]]) {
+    writeFileSync(G.at("version"), version);
+    doc.set(`${doc.getText()}# ${version}\n`);
+    await doc.save();
+    await until(() => now() === version && said() === findings, 5000);
+    assert.deepEqual([now(), said()], [version, findings]);
+  }
+});
+
 await test("a quick-uvm that is not on the PATH is not looked for again until something changes", async () => {
   const G = await open(
     { "soc.quickuvm.yaml": bench() },

@@ -602,7 +602,7 @@ export class ConfigService implements vscode.Disposable {
         enumClashes(this.current).some((c) => c.agentIndex !== c.otherAgentIndex) ||
         // a replicated agent in a block another bench composes (QuickUVM#125)
         replicatedAgents(this.current).length > 0 ||
-        // probes in a block another bench composes (quick-uvm 1.10.0)
+        // probes in a block another bench composes (quick-uvm 1.10.0 to 1.13.0)
         probeNames(this.current).length > 0 ||
         // the names of the block's own tests (1.13.0), and the advice about its clock
         nameProblems(this.current).some((p) => p.why === "test" || p.why === "started") ||

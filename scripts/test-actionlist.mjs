@@ -17,7 +17,8 @@ await esbuild.build({
       export * from "./src/webview/actionlist";
       export { buildSchematicScene, netOfPin } from "./src/webview/scene";
       export { buildTbScene } from "./src/webview/tbscene";
-      export { pinIdentities } from "./src/inspector";`,
+      export { pinIdentities } from "./src/inspector";
+      export { setGeneratorVersion } from "./src/quickuvm";`,
     resolveDir: process.cwd(),
     loader: "ts",
   },
@@ -27,7 +28,7 @@ await esbuild.build({
   platform: "node",
   logLevel: "silent",
 });
-const { actionList, deleteTarget, renamedIds, renameTarget, subjectOf, selectedNet, buildSchematicScene, netOfPin, buildTbScene, pinIdentities } =
+const { setGeneratorVersion, actionList, deleteTarget, renamedIds, renameTarget, subjectOf, selectedNet, buildSchematicScene, netOfPin, buildTbScene, pinIdentities } =
   await import(pathToFileURL(outFile));
 const model = JSON.parse(readFileSync("examples/model.json", "utf8"));
 
@@ -148,7 +149,13 @@ test("a net selected: a probe; without a DUT, or on a composition, the row says 
   assert.equal(find(with_(overlay("soc_top")), "createProbe").blocked, null);
   assert.match(find(with_(null), "createProbe").blocked, /set the DUT first/);
   const composed = { subenvs: [{ name: "a", config: "a" }, { name: "b", config: "b" }] };
-  assert.ok(find(with_(overlay("soc_top"), composed), "createProbe").blocked);
+  // the reason follows the generator, whose version each webview is told
+  const why = (v) => { setGeneratorVersion(v); return find(with_(overlay("soc_top"), composed), "createProbe").blocked; };
+  for (const v of [null, "1.13.0"]) {
+    assert.match(why(v), /one that no bench composes$/, String(v));
+  }
+  assert.match(why("1.14.0"), /in the block's own configuration$/);
+  setGeneratorVersion(null);
   assert.equal(selectedNet(rtl({ select: [net.name] })).name, net.name);
   assert.equal(selectedNet(rtl({ mode: "symbol", select: [net.name] })), undefined);
 });

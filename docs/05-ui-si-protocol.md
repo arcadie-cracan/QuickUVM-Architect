@@ -1131,8 +1131,9 @@ confirmation) adds its messages here as well, at implementation time.
   agent, a view outside the DUT). The host asks for the name (validated against
   the reserved names: other probes, agent ports/interfaces, the clock, the
   reset) and optionally `coverage`, then applies `addProbe`. On a block another
-  bench composes it asks first: quick-uvm refuses that composition from then on
-  (1.10.0), while the block's own bench takes the probe.
+  bench composes it asks first where quick-uvm refuses that composition from then on
+  (1.10.0 to 1.13.0), while the block's own bench takes the probe; since 1.14.0 the
+  composition takes it too, and nothing is asked.
 - **Derived composition** (slice 3, Jul 2026): the "Wire connections from
   design" button (Actions, on a subsystem) sends `wireConnections {}`; the host
   derives `connections: [{from, to}]` from the view's inter-block nets (the
