@@ -46,16 +46,17 @@ agents the exercise needs.
 
 ---
 
-## 0. Start the Extension Development Host
+## 0. Open the design's folder
 
-In VS Code (with the extension's repository open), pick the launch
-configuration **"Run the extension (tutorial: yapp_buffer)"** in the **Run and
-Debug** panel and press F5. The extension is built (`npm: build`) and a new
-window opens on the `examples-yapp/` folder, with `quickuvm.top = yapp_buffer`
-preset.
+With the extension and its two Python packages installed, and this repository's files
+unpacked (["Before you start"](tutorial-candy-lovers.md#before-you-start) of the other
+series says how, and what to know about the window), open the folder `examples-yapp` in
+VS Code: **File > Open Folder…**. Its settings name the top module, `yapp_buffer`.
+(Working on the extension itself: the launch configuration **"Run the extension
+(tutorial: yapp_buffer)"**, in **Run and Debug**, opens the same folder.)
 
-In the new window, open the **QuickUVM Architect** side bar (its icon in the
-activity bar). It has five sections: **Design Hierarchy**, **Verification
+Click **QuickUVM Architect** in the activity bar, at the left edge of the window. Its side
+bar has five sections: **Design Hierarchy**, **Verification
 Hierarchy**, **Signals** (collapsed), **Actions** and **Properties**.
 
 > **Actions holds the buttons.** At the top, what can be done now with what is

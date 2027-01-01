@@ -56,8 +56,9 @@ yummy. The colour and the sugar change nothing — they exist to be covered.
 > generated top and checks the generated files the steps name. "Generates" is
 > not "simulates", so the bench was also **simulated**: with the code of step 9
 > in its two marked sections it compiles and runs both tests without an error on
-> Xcelium 25.09 — see ["What was simulated"](tutorial-candy-lovers.md#what-was-simulated). The walk through the steps
-> in a real VS Code window has not been done yet.
+> Xcelium 25.09 — see ["What was simulated"](tutorial-candy-lovers.md#what-was-simulated). The steps were also done
+> one by one in a VS Code window — see ["How the series is kept
+> true"](tutorial-candy-lovers.md#how-the-series-is-kept-true).
 
 > **About the figures.** They are captures of the extension's real webview, fed
 > with a real `svmodel` run of the fixture and with the YAML of the step they
@@ -67,15 +68,14 @@ yummy. The colour and the sugar change nothing — they exist to be covered.
 
 ---
 
-## 0. Start the Extension Development Host
+## 0. Open the part's folder
 
-In VS Code, with the extension's repository open and built (the index says how:
-[Before you start](tutorial-candy-lovers.md#before-you-start)), pick the launch configuration
-whose name starts with **"Run the extension (candy 1: jelly_bean_taster)"** in
-**Run and Debug** and press F5. A new window opens on `examples-candy/taster/`, with
-`quickuvm.top = jelly_bean_taster` preset.
+With the extension and its two Python packages installed (the index says how:
+[Before you start](tutorial-candy-lovers.md#before-you-start)), open the folder
+`examples-candy/taster` in VS Code: **File > Open Folder…**. Its settings name
+the top module, `jelly_bean_taster`.
 
-Open the **QuickUVM Architect** side bar. Two of its sections do the work:
+Click **QuickUVM Architect** in the activity bar, at the left edge of the window. Two of its sections do the work:
 **Actions** holds the buttons for what can be done now with what is selected, and
 **Properties** shows and edits the selection itself. A button a step asks for
 that is not there is under **Currently unavailable**, at the end of Actions, with
@@ -285,7 +285,9 @@ Sequence names share one namespace with every other generated class: the editor
 refuses a name that is already a test, a virtual sequence, a scoreboard, another
 agent's sequence or a generated class such as `jb_driver`.
 
-Double-click the agent to go inside it: the sequencer lists what can run on it.
+Double-click the agent's box just under its name, on **«active agent»**, to go inside it:
+the sequencer lists what can run on it. (On the name, a double click renames the agent; the
+**active** pill at the bottom of a selected agent is a button that makes it passive.)
 
 ![Inside the agent: the sequencer with the default sequence and the three library sequences, the driver and the monitor on the two sides of the interface.](tutorial-shots/candy/1-04-inside-agent.png)
 
@@ -451,6 +453,10 @@ Where each of the original's classes went:
 | `jelly_bean_test` | `jelly_bean_taster_base_test.svh`, `jelly_bean_taster_test.svh`, `gift_box_test.svh` |
 | the `top` module | `tb_top.sv`, `clkgen.sv` |
 | the package | `jelly_bean_taster_tb_pkg.sv`, with the filelists `pkg.f` and `run.f` |
+
+One more file, `quickuvm_sections.json`, is the generator's own record of what it wrote
+in the marked sections of step 9. Keep it with the bench: it is how quick-uvm tells a
+section you edited from one you did not.
 
 `tb/jelly_bean_taster.sv` is a stub of the DUT that the generator writes so that
 the bench compiles on its own; to simulate, the real `jelly_bean_taster.sv` is
@@ -620,8 +626,10 @@ listed in `run.f`; `…_reference_model.svh` becomes the bridge that calls it.
 > this change**, and rightly: the existing `…_reference_model.svh` has your rule
 > of step 9 in its `prediction_logic` section, and the bridge that would replace
 > it has no such section. quick-uvm does not overwrite a file when a marked
-> section the user wrote would be lost. (A refused run writes nothing: the
-> bench is exactly as it was.) Keep the rule
+> section the user wrote would be lost. The window says "quick-uvm failed (code 1)",
+> and the **Problems** panel (**View > Problems**) has the reason: "Potential loss of hand
+> edits in tb\jelly_bean_taster_reference_model.svh", section "prediction_logic". (A
+> refused run writes nothing: the bench is exactly as it was.) Keep the rule
 > elsewhere if you want it,
 > delete `tb/jelly_bean_taster_reference_model.svh`, and generate again. (A
 > section you never edited is no obstacle: quick-uvm simply replaces the

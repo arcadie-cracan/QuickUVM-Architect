@@ -54,7 +54,7 @@
   "config.autoSaveConfig": "Salvează fișierul de configurare QuickUVM după fiecare gest din diagramă. Implicit oprit: gesturile lasă documentul nesalvat, ca undo/redo să rămână al tău. Pornește-l ca fișierul de pe disc să fie mereu la zi cu diagrama — generarea, manifestul și badge-urile de stare a generării îl citesc de pe disc.",
   "config.python": "Comanda Python folosită pentru backend-ul semantic (svmodel).",
   "config.quickUvm": "Comanda quick-uvm; dacă lipsește din PATH se încearcă automat prin quickuvm.python (-c).",
-  "config.seqItemStyle": "Stilul seq_item_style pentru agenții creați de extensie (docs/03: trans_style global).",
+  "config.seqItemStyle": "Stilul tranzacțiilor (`seq_item_style`) pentru agenții creați de extensie.",
   "config.sourceGlob": "Glob pentru surse când nu există nici Bender.yml, nici fișier .f.",
   "config.top": "Numele modulului top pentru elaborare (obligatoriu; cerut la prima rulare dacă lipsește).",
   "customEditor.configEditor.displayName": "Diagrama de verificare QuickUVM",

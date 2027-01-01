@@ -20,18 +20,51 @@ what stays yours to write.
 
 ## Before you start
 
-The steps are walked in an **Extension Development Host**: a second VS Code
-window in which the extension runs from its sources. To get one, clone this
-repository, run `npm install` and `npm run build` in it, install the design
-parser (`python -m pip install -r backend/requirements.txt`) and install `quick-uvm` from its own repository
-([QuickUVM](https://github.com/arcadie-cracan/QuickUVM): clone it and run
-`pip install .` there — the README's [Requirements](../README.md#requirements)
-say which version is needed), then open this repository's folder in VS Code. Each part then names a launch configuration:
-choose it in **Run and Debug** and press F5. The new window opens on that
-part's folder under `examples-candy/`, with the top module already set (the
-folder's `.vscode/settings.json`).
-[CONTRIBUTING.md](../CONTRIBUTING.md#build-and-run) has the commands of this repository;
-[setup-windows.md](setup-windows.md) has the whole setup on Windows.
+Once, for all three parts:
+
+1. **The extension.** From the
+   [latest release](https://github.com/arcadie-cracan/QuickUVM-Architect/releases/latest)
+   download the file `quickuvm-architect-<version>.vsix`. In VS Code, open the
+   **Extensions** view, its **…** menu, **Install from VSIX…**, and choose that file.
+2. **Python and two packages**: the two commands in the README's
+   [Requirements](../README.md#requirements). `pyslang` reads the design,
+   `quick-uvm` writes the testbench. If one of them is missing later, the extension
+   says so and offers to install it.
+3. **The designs.** The same release page has **Source code (zip)**: unpack it. They are
+   in its folder `examples-candy/`.
+
+Then, for each part, open **its own folder** with **File > Open Folder…** —
+`examples-candy/taster` for part 1, and not the whole repository — and answer that you
+trust it (the extension runs Python). The top module is already set there, in the folder's
+`.vscode/settings.json`.
+
+If you work on the extension itself, you do not need the `.vsix`: build the repository as
+[CONTRIBUTING.md](../CONTRIBUTING.md#build-and-run) says, choose in **Run and Debug**
+the launch configuration of the part — their names start with **"Run the extension
+(candy 1:"**, **"(candy 2:"** and **"(candy 3:"** — and press F5. A second window opens on
+the part's folder, and the steps are the same in it.
+
+Four things to know about the window:
+
+- **The side bar has five sections**, and on a small screen each is only a few rows high.
+  **Signals** starts folded: leave it so. Click the title of another one you do not need
+  to fold it too (**Design Hierarchy**, after a part's first steps), drag the line between
+  two sections, and close the **Chat** view on the right.
+- **After one of the first gestures a question appears** at the bottom right: "Show the
+  YAML as the diagram changes it?". **Open beside** opens the file next to the
+  diagram, with the lines each gesture writes highlighted, which is a good way to follow
+  the listings; **Always** does so every time, **Never** ends the question. The steps work
+  with any answer.
+- **A gesture edits the YAML file as if you had typed in it**, so the file is then
+  *unsaved*. To take a gesture back, press Ctrl+Z in the file's **text** (the **YAML**
+  button at the top of the diagram opens it beside); in the diagram, Ctrl+Z takes back only
+  moves and other changes of the drawing. Save the file from time to time with
+  **File > Save All**: what QuickUVM adds by itself (dashed boxes) and the badges **U**
+  (not generated yet) and **M** (a generation would change it) follow the saved file; a
+  **●** marks what is new and not saved yet. "Generate testbench" saves the file for you.
+- **A double click on an agent's name renames it.** To go inside an agent, double-click its
+  box just under the name, and not on the **active** pill at the bottom: on a selected agent
+  that pill is a button, which makes the agent passive.
 
 Two conventions hold in all three parts. A **YAML listing** under a step shows
 what that step adds, not the whole file (each part shows the whole file once,
@@ -134,8 +167,16 @@ about UVM's register layer as such, and apply to its model unchanged.
   confirmed was corrected: a version number that read as the one to install,
   a backup file under another name, a predictor section to be replaced whole,
   numbers given without their meaning, two names for one choice, a word on
-  the scoreboard's box that no step explained. They could not click: a walk
-  in a VS Code window is still owed.
+  the scoreboard's box that no step explained. They could not click.
+- Every step of the three parts was then done in a VS Code window (VS Code in the
+  browser, driven by a script that presses what the step names), with the extension
+  0.3.0 installed from its release, the folders as the release has them, and quick-uvm
+  1.13.0 (1 January 2027). After each step the file was compared with the step's listing;
+  the sections were filled with the code shown here, and the bench was generated again over
+  them. The listings, the file names and the refusal of part 1's step 10 were as
+  written. What was corrected is how a part is started, how one goes inside an agent,
+  and what "Before you start" now says about the window. The simulations were not run
+  again for it.
 - What none of this can do is run a simulator — see below.
 
 ## What was simulated

@@ -29,17 +29,19 @@ the clock and the reset; each has its own five data ports, with the prefixes
 > is compared with what the gestures write and the generated files the steps name
 > are checked (`npm run test:e2e`, scenario 18). The bench was also
 > **simulated**: with the two sections of step 7 filled it runs both tests
-> without an error on Xcelium 25.09 — see ["What was simulated"](tutorial-candy-lovers.md#what-was-simulated). The
-> steps have not been walked in a VS Code window yet. The figures are captures of
+> without an error on Xcelium 25.09 — see ["What was simulated"](tutorial-candy-lovers.md#what-was-simulated). The steps were also done
+> one by one in a VS Code window — see ["How the series is kept
+> true"](tutorial-candy-lovers.md#how-the-series-is-kept-true). The figures are captures of
 > the real webview (`npm run shots`).
 
 ---
 
-## 0. Start the Extension Development Host
+## 0. Open the part's folder
 
-The launch configuration whose name starts with **"Run the extension (candy 2:
-jelly_bean_taster_subsystem)"**, F5 — as in part 1's step 0. The new window opens on
-`examples-candy/subsystem/`.
+With the extension and its two Python packages installed (the index says how:
+[Before you start](tutorial-candy-lovers.md#before-you-start)), open the folder
+`examples-candy/subsystem` in VS Code: **File > Open Folder…**. Its settings
+name the top module, `jelly_bean_taster_subsystem`.
 
 ---
 

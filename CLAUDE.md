@@ -3507,6 +3507,8 @@ sections) — `docs/tutorial-candy-lovers*.md`, fixtures under `examples-candy/`
 `backend/tests/test_candy_fixtures.py`, `npm run sim:candy`. The benches
 generate, and they were simulated by hand (Xcelium 25.09, on 1.3.0, on the
 1.4.0 + QuickUVM#147 candidate, on the 1.6.0, the 1.7.0, the 1.8.0, the 1.9.0 and the 1.10.0 candidate; the record is in
-the series' index). The walk through the steps in the Extension Development
-Host is the user's to do — none of the three parts has had it.
+the series' index). Every step of the three parts was done in a VS Code window on
+1 Jan 2027 (0.3.0 from its release, quick-uvm 1.13.0, by script): the listings and
+file names held; what changed is in the index ("Before you start": a student installs
+the released `.vsix`, and F5 is the developer's way).
 The complete plan: `docs/06-plan-mvp.md`.
