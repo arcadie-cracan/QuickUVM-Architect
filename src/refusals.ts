@@ -8,9 +8,13 @@
 import { isRich } from "./coverage";
 import { SV_KEYWORDS } from "./heuristics";
 import {
+  agentBlock,
+  blockReset,
+  drivesAfterEdge,
   dutClockPorts,
   idleResetPort,
   isComposition,
+  lateDrives,
   mappings,
   portWidth,
   resetDriver,
@@ -22,6 +26,7 @@ import {
   type QuvmScoreboard,
 } from "./quickuvm";
 import { no, sequencesOf, yes } from "./sequences";
+import { vipKey } from "./teststart";
 
 const isText = (v: unknown): v is string => typeof v === "string" && v !== "";
 
@@ -488,6 +493,198 @@ export function idleBlockResetWhy(p: IdleBlockReset): string {
   return p.why === "passive"
     ? `the DUT of block "${p.block}" is never reset: its reset "${p.port}" is a port of agent "${p.agent}", which is passive, and no connection feeds it — remove the port from the agent in the block's configuration (the testbench top then generates the reset, unless \`external: false\` is written there), or connect ${p.block}.${p.port}`
     : `the DUT of block "${p.block}" is never reset: agent "${p.agent}" has its reset "${p.port}" under \`outputs\`, the pins the bench only samples — remove the port from the agent in the block's configuration (the testbench top then generates the reset), or move it to \`inputs\``;
+}
+
+// -------------------------------------- an agent on a composed block's clock
+
+/**
+ * Why a composition's own agent cannot run on a block's clock and reset
+ * (`block:`), each refused by quick-uvm:
+ *   - `no-composition`: the bench composes no block; `unknown`: none of this name;
+ *   - `domains`: the agent has a `clock:` / `reset:` too (by hand only: the gesture
+ *     takes them away);
+ *   - `nested`: the block is a composition; `combinational`: it has no clock;
+ *   - `own-reset`: one of its own agents drives its reset, so the top has no net of it;
+ *   - `reset-port`: the agent has a port named like the block's reset;
+ *   - `late`: on that clock the agent would drive its pins a full period late
+ *     (`lateDrives`); `vip-late`: a VIP's agent would, whose delay was fixed when the
+ *     VIP was generated. An older quick-uvm than 1.13.0 generates both.
+ */
+export type AgentBlockWhy =
+  | "no-composition"
+  | "unknown"
+  | "domains"
+  | "nested"
+  | "combinational"
+  | "own-reset"
+  | "reset-port"
+  | "late"
+  | "vip-late";
+
+export interface AgentBlockProblem {
+  why: AgentBlockWhy;
+  block: string;
+  /** `own-reset` / `reset-port`: the block's reset */
+  port?: string;
+  /** `late`: as `lateDrives` counts them; `vip-late`: the VIP's delay, and the block's
+   *  period, in the block's unit */
+  pct?: number;
+  skew?: number;
+  period?: number;
+  unit?: string;
+}
+
+/** whether a composed block's configuration says anything to these rules: not one that
+ *  could not be read, nor an empty file or one whose `dut:` is still being written */
+export function blockRead(of: QuvmConfig | null | undefined): of is QuvmConfig {
+  return !!of && typeof of === "object" && (isComposition(of) || (!!of.dut && typeof of.dut === "object"));
+}
+
+/**
+ * What quick-uvm has against `agent` on the clock and reset of `block`: a problem,
+ * null for none, and UNDEFINED where this cannot be told — the block's configuration
+ * was not read (`blocks`, by subenv name) or is refused for itself, or the agent
+ * comes from a VIP (the reset its interface takes is in the manifest; of when it
+ * drives its pins, `blocks` has what the host read there, `vipKey`). The agent's own
+ * `clock:` / `reset:` are not asked about here.
+ */
+export function agentBlockProblem(
+  config: QuvmConfig | null | undefined,
+  agent: QuvmAgent | null | undefined,
+  block: string,
+  blocks: Record<string, QuvmConfig | null | undefined> | null | undefined
+): AgentBlockProblem | null | undefined {
+  if (!isComposition(config)) {
+    return { why: "no-composition", block };
+  }
+  if (!mappings<{ name?: unknown }>(config?.subenvs).some((s) => isText(s.name) && s.name === block)) {
+    return { why: "unknown", block };
+  }
+  const of = blocks?.[block];
+  if (!blockRead(of)) {
+    return undefined;
+  }
+  if (isComposition(of)) {
+    return { why: "nested", block };
+  }
+  const dut = of.dut as { combinational?: unknown; reset?: unknown };
+  if (yes(dut.combinational)) {
+    return { why: "combinational", block };
+  }
+  const driver = resetDriver(of);
+  const reset = blockReset(of);
+  if (reset === undefined || driver === "undriven" || (Array.isArray(of.clock) && of.clock.length > 1)) {
+    return undefined; // the block itself is refused
+  }
+  if (driver === "agent") {
+    return { why: "own-reset", block, port: isText(dut.reset) ? dut.reset : "rst_n" };
+  }
+  if (!agent) {
+    return undefined;
+  }
+  if (agent.from_vip !== undefined) {
+    return vipLate(mappings<QuvmAgent>(blocks?.[vipKey(String(agent.name))]?.agents)[0], of, block);
+  }
+  const ports = [agent.ports?.inputs, agent.ports?.outputs, agent.ports?.inouts].flatMap((l) => mappings<QuvmPort>(l));
+  if (reset !== null && ports.some((p) => p.name === reset)) {
+    return { why: "reset-port", block, port: reset };
+  }
+  const [late] = lateDrives(
+    { dut: { name: block }, clock: of.clock, agents: [{ ...agent, clock: undefined, block: undefined }] },
+    { composedChild: true }
+  );
+  return late ? { why: "late", block, pct: late.pct, period: late.period, unit: late.unit } : null;
+}
+
+/** `vip-late`, or undefined: the rest of a VIP's answer is in its manifest. `own`: its
+ *  agent as the host read it there. The composition runs in its clocked blocks' unit,
+ *  where the VIP's number is taken as it is, in whole units. */
+function vipLate(own: QuvmAgent | undefined, of: QuvmConfig, block: string): AgentBlockProblem | undefined {
+  const skew = own?.ref_drive_skew;
+  const first: unknown = Array.isArray(of.clock) ? of.clock[0] : of.clock;
+  const clock = (first && typeof first === "object" ? first : {}) as { period?: unknown; unit?: unknown; source?: unknown };
+  const period = Number(clock.period ?? 10);
+  return own && typeof skew === "number" && drivesAfterEdge(own) && clock.source !== "dut" && period > 0 && Math.floor(skew + 0.5) >= period
+    ? { why: "vip-late", block, skew, period, unit: String(clock.unit ?? "ns") }
+    : undefined;
+}
+
+/** a VIP's agent on a block that has no reset to give: quick-uvm refuses it when the
+ *  VIP's interface takes one, which only the manifest says */
+export function vipOnResetlessBlock(
+  agent: QuvmAgent | null | undefined,
+  block: string,
+  blocks: Record<string, QuvmConfig | null | undefined> | null | undefined
+): boolean {
+  const of = blocks?.[block];
+  return (
+    agent?.from_vip !== undefined &&
+    !!of?.dut &&
+    !isComposition(of) &&
+    !yes((of.dut as { combinational?: unknown }).combinational) &&
+    resetDriver(of) !== "agent" &&
+    blockReset(of) === null
+  );
+}
+
+/** a written `block:` with a problem: whose it is, and its repair (`agentBlockProblems`) */
+export type WrittenBlockProblem = AgentBlockProblem & { index: number; agent: string; repair?: "clear" | "domains" };
+
+/**
+ * The agents whose written `block:` quick-uvm refuses. The port named like the block's
+ * reset is `boundaryResetPortClashes`'s, which is about the port. An agent's own
+ * `clock:` / `reset:` are the thing to say only where the block could take the agent:
+ * with them gone, the file would be refused for the block.
+ *
+ * `repair`: the one edit after which quick-uvm has nothing more against the key —
+ * `clear` (the key goes) or `domains` (the other two do) — where there is one.
+ */
+export function agentBlockProblems(
+  config: QuvmConfig | null | undefined,
+  blocks: Record<string, QuvmConfig | null | undefined> | null | undefined
+): WrittenBlockProblem[] {
+  const agents: unknown = config?.agents;
+  return (Array.isArray(agents) ? (agents as (QuvmAgent | null)[]) : []).flatMap((a, index): WrittenBlockProblem[] => {
+    const block = a && typeof a === "object" ? agentBlock(a) : null;
+    if (!a || block === null) {
+      return [];
+    }
+    const at = { index, agent: String(a.name ?? "") };
+    const p = agentBlockProblem(config, a, block, blocks);
+    const domains = isComposition(config) && a.from_vip === undefined && (isText(a.clock) || isText(a.reset));
+    if (domains && (!p || p.why === "reset-port" || p.why === "late")) {
+      return [{ ...at, why: "domains", block, ...(p === null ? { repair: "domains" } : {}) }];
+    }
+    if (!p || p.why === "reset-port") {
+      return [];
+    }
+    const clear = p.why === "no-composition" || (p.why === "combinational" && !domains);
+    return [{ ...at, ...p, ...(clear ? { repair: "clear" } : {}) }];
+  });
+}
+
+/** that problem in words: why the agent cannot run on the block */
+export function agentBlockWhy(p: AgentBlockProblem): string {
+  switch (p.why) {
+    case "no-composition":
+      return "this bench composes no block: every agent runs on its own clocks";
+    case "unknown":
+      return `there is no composed block "${p.block}"`;
+    case "domains":
+      return "the block already says which clock and reset the agent runs on, and the agent has a `clock:` / `reset:` of its own";
+    case "nested":
+      return "it is a composition itself, which has no single clock or reset";
+    case "combinational":
+      return "it is combinational, with no clock or reset of its own: it runs on the top's clock";
+    case "own-reset":
+      return `one of its own agents drives its reset "${p.port}", so the testbench top has none to give — remove the port from that agent in the block's configuration, with its \`reset_port:\` and an \`external: false\` under \`reset:\` where they are written (the top then drives the reset)`;
+    case "reset-port":
+      return `the agent has a port named "${p.port}", the block's reset, which its interface takes as an input — rename or remove the port first`;
+    case "late":
+      return `on its clock the agent would drive its pins ${p.pct}% of a period after the edge, and in whole ${p.unit} that is the full period of ${p.period}: one clock late — give the block's clock a smaller \`drive_offset_pct\``;
+    case "vip-late":
+      return `the VIP drives its pins ${p.skew} ${p.unit} after the clock edge, and the block's clock has a period of ${p.period} ${p.unit}: the pins would change a clock late or more — generate the VIP again for a clock like the block's, with the delay inside its period`;
+  }
 }
 
 // ------------------------------------------------------------- constraints

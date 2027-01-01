@@ -451,8 +451,9 @@ export type HostMessage =
       configPath: string | null;
       config: QuvmConfig;
       /** docs/08 R18 — the composed children's parsed configs, by subenv NAME
-       *  (`subenvs[].name`), for the hover preview of a `sub:` box; absent in
-       *  the per-file editor (it has no ConfigService) */
+       *  (`subenvs[].name`), for the hover preview of a `sub:` box and the rules
+       *  that need the blocks ("Runs on"), and the VIP agents' (`vipKey`); absent
+       *  in the per-file editor (it has no ConfigService) */
       children?: Record<string, QuvmConfig>;
       /** docs/07 — the effective topology from `quick-uvm resolve` (>= 1.1.0), which
        *  is what lets the view draw the components the generator INFERS and the YAML

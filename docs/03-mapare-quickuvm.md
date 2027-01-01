@@ -259,6 +259,17 @@ Implementation (Jul 2026, the `createSubenv` action):
   under it (`compositionForbids`). A
   two-stream scoreboard — between boundary agents, to a block's agent, or
   cross-block — is what a composition has, and is written;
+- an agent of the top's own runs on the top's clock and on the reset the top
+  generates next to it, or, with **`block: <subenv>`** (quick-uvm 1.8.0,
+  QuickUVM#145), on a composed block's: tb_top then puts its interface on
+  `<block>_clk` and that block's reset. Written by the "Runs on" row in
+  Properties and by a drop in the Signals view (`setAgentBlock`; docs/05).
+  The rule is `agentBlockProblem` in `src/refusals.ts`, each answer asked of the
+  generator by scenario 21 of `test:e2e`: no nested, combinational or unknown
+  block, none whose own agent drives its reset, no port named like that reset, no
+  `clock:` / `reset:` next to it, and no pins a full period late on the block's
+  clock (a VIP's agent: the delay in its manifest). With every agent on a block and no combinational one, the top generates no
+  clock or reset of its own;
 - only what an edit INTRODUCES is refused, judged per violation
   (`CompositionViolation.key` — one per covered agent, per scoreboard option,
   per probe): a composition that already has such a thing (written by hand, or

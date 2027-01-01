@@ -21,9 +21,9 @@ import * as os from "os";
 import * as path from "path";
 import * as vscode from "vscode";
 import { savedKey } from "./benchfiles";
+import { ranAtAll, type DescribeService } from "./describe-service";
 import { forgetCommands, invokeQuickUvm } from "./generate";
 import { MIN_GENERATOR, parseGeneratorVersion } from "./quickuvm";
-import { NO_PYTHON, missingTool } from "./requirements";
 import { crashed, parseResolved, refusalReason, type LiveResolve, type ResolvedConfig } from "./resolved";
 
 /** a gesture waits for this answer: a Python that hangs must not hang it */
@@ -62,7 +62,10 @@ export class ResolveService implements vscode.Disposable {
   /** fires when the generator's version becomes known, or changes */
   readonly onDidChangeGenerator = this.generatorEmitter.event;
 
-  constructor(private readonly log: vscode.OutputChannel) {}
+  constructor(
+    private readonly log: vscode.OutputChannel,
+    private readonly describe: DescribeService
+  ) {}
 
   /** the installed generator's version, or null while nothing has said */
   get generator(): string | null {
@@ -144,6 +147,7 @@ export class ResolveService implements vscode.Disposable {
   /** The next refresh asks again: the user has just run quick-uvm, and it may not be
    *  the one that answered last. */
   forget(): void {
+    this.describe.forget();
     this.of.clear();
   }
 
@@ -172,11 +176,15 @@ export class ResolveService implements vscode.Disposable {
     const cfg = vscode.workspace.getConfiguration("quickuvm", root?.uri);
     const cwd = root?.uri.fsPath ?? path.dirname(configUri.fsPath);
 
-    const r = await invokeQuickUvm(["resolve", "-c", configUri.fsPath], cwd, cfg);
+    // the active configuration's files are asked about by the badges too: one process
+    // for both, where quick-uvm can. Another file's bench is not in the output folder
+    const outDir = path.resolve(cwd, cfg.get<string>("outputDir", "tb"));
+    const whole = key === this.active ? await this.describe.ask(configUri, outDir) : null;
+    const r = whole ?? (await invokeQuickUvm(["resolve", "-c", configUri.fsPath], cwd, cfg));
     if (this.seq.get(key) !== mine) {
       return; // a newer refresh for this config started while we waited — it wins
     }
-    if (r.enoent || r.code === NO_PYTHON || missingTool(r.err)) {
+    if (!ranAtAll(r)) {
       this.of.delete(key); // quick-uvm did not run: nothing was said about these files
     }
     if (r.code !== 0) {
@@ -198,7 +206,7 @@ export class ResolveService implements vscode.Disposable {
       this.set(configUri, null);
       return;
     }
-    const resolved = parseResolved(r.out);
+    const resolved = whole ? (whole.resolved ?? null) : parseResolved(r.out);
     // BEFORE the answer is announced: what is drawn from it is judged by the
     // rules of the generator that gave it
     this.noteGenerator(parseGeneratorVersion(resolved?.version));

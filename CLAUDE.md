@@ -628,8 +628,8 @@ designs — do not reintroduce the name collision.
   1.8.0), which 1.8.0 refuses ("generate the VIP again");
   `vipAgentResetActiveLow` reads the key and `vipResetMismatch` passes it.
   The same release added `block: <subenv>` on a boundary agent (the agent
-  runs in that block's clock and reset domain); the extension writes no
-  `block:` yet, and knows it in two places: `compositionClockUnitMismatch`
+  runs in that block's clock and reset domain; written since Jan 2027, see
+  "`block:`" near the end of this list): `compositionClockUnitMismatch`
   counts only the agents WITHOUT a block on the top's `clk` (with every
   agent on a block and no combinational block, the top has no `clk` and
   1.8.0 no longer compares its unit), and `renameSubenv` carries it with the
@@ -663,13 +663,8 @@ designs — do not reintroduce the name collision.
   first (a block with two resets or a null `dut.reset`, a list whose first
   entry is no named mapping, agents of one name, `block: ''`) — an error with
   the wrong cause is a false one. The Signals view shows that reset on a
-  composed top (`compositionResets` in `src/signals.ts`, the blocks passed by
-  the host — `ConfigService.childConfigs`): `rst_n` with the agents that name
-  no `block:` (a note where it is not generated), a row per named block with
-  its agents (the first cut put every agent under `rst_n` and, with every
-  agent on a block, said "no reset for the boundary agents"); the agents are
-  `fixed`, so a drag from there does nothing — the drop refusal is heard from
-  the Clocks group only. Still left: a free agent over a NESTED block that
+  composed top (`compositionGroup` in `src/signals.ts`, the blocks passed by
+  the host — `ConfigService.childConfigs`). Still left: a free agent over a NESTED block that
   waits (1.8.0 flattens the nested leaves; the rule answers unknown, no
   finding); a hand-written `block:` on a VIP
   whose block has no reset is refused by the generator only (the block's
@@ -2838,6 +2833,18 @@ designs — do not reintroduce the name collision.
   in a real window, by the user's own steps, before the first fix, not after the
   second; test a gesture through the way the user presses (`test:genstate` activates
   the whole extension over a stub of `vscode` and sends the button's message).
+- **`quick-uvm describe` is `manifest`, `resolve` and `status` in one start**
+  (`src/describe-service.ts`, Jan 2027; `test:host`, scenario 28 of `test:e2e`). Four
+  rules. (1) The three commands stay, for a quick-uvm without it ("No such command") and
+  for a `describe` that crashes: one part may still have an answer. A REFUSED
+  configuration is an answer, and is not asked three times more. (2) The answer is
+  shared by what it was about (`savedKey`, the output folder, the generator), and the
+  part about the generated files holds only for the folder as it was BEFORE quick-uvm
+  looked at it: a file written meanwhile is asked about again, and an answer with an
+  `unreadable` file is not kept (a lock leaves no new modification time). (3) Only the ACTIVE
+  configuration is asked this way; the output folder is not another file's bench. (4) A
+  new question about the saved files goes into `describe`, not into a fourth process.
+  A stub of quick-uvm in a test answers `describe` too, if only with "No such command".
 - **Every gesture that changes the drawing and not the YAML is a step of Ctrl+Z**
   (Dec 2026, the validation): a toggle goes through `changeDrawing`
   (`src/webview/main.ts`), its value through `drawstate.ts` (`test:drawstate`) — a
@@ -3093,6 +3100,25 @@ designs — do not reintroduce the name collision.
   row ALREADY selected gives no event at all (left, and said in the changelog).
   In a browser script, `scrollIntoView` puts a row UNDER the stuck ones: press
   what `elementFromPoint` says, or the script finds a defect of its own.
+- **`block:` on a composition's own agent has one rule, `agentBlockProblem`**
+  (`src/refusals.ts`, Jan 2027): the mutation (`setAgentBlock`), the "Runs on" row,
+  the Signals view's rows and drops and the finding `agent-block-refused` ask it, and
+  scenario 21 (3d) asks quick-uvm the same, next to a legal neighbour. Three answers:
+  a problem, null, and UNDEFINED where this cannot be told (the block was not read, as
+  in a file's own editor, or is refused for itself; the agent is a VIP's). Unknown is
+  never a refusal; the surface says that it was not read (`blockRead`: an empty file
+  was not). Taking the key away is never refused, and a value under an anchor other
+  keys take goes to the first of them (`handAnchorOver`). `config/full` is built in ONE
+  place for the panel and the side bar (`configFull`, `src/extension.ts`): the side bar
+  had its own three lists of fields, without the blocks, and there the row refused
+  nothing while the harness, which IS the panel, showed it right (review). A repair is
+  offered only where the file is then accepted: `clock:` next to a block that cannot
+  take the agent is the block's finding. Of a VIP's agent, `drive_skew` is read with
+  the manifest (`ref_drive_skew` under `vipKey`), so one too late for the block's clock
+  is a problem like the others. A VIP's agent whose interface takes a reset, on a block without one, is in
+  the VIP's manifest: the host asks at the gesture (`editAgentBlock`), nothing says it
+  by hand. A row of the tree that means a block has `SignalNode.block` ("" = the
+  top's), which decides what a drop writes: not its label, a block can be called `clk`.
 
 ## Current phase
 

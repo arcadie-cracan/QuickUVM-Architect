@@ -53,7 +53,7 @@ export function overlayOf(
   }
 
   const claimed = new Set(agents.flatMap((a) => a.pins));
-  // a composition's top is a shell (`dut.reset: ''`), and for its boundary
+  // a composition's top is a shell, and for its boundary
   // agents without `block:` the top generates `rst_n` (quick-uvm 1.8.0,
   // QuickUVM#145) when a composed block is clocked with a top-driven reset.
   // Such an agent may not have a port of that name (1.8.0 refuses: its
@@ -64,7 +64,7 @@ export function overlayOf(
   // safe side: a gesture that skips the pin writes nothing refused). Only
   // `rst_n`: a pin named like another reset (`rst_ni`, `first`) is accepted.
   // An agent that already claims the pin keeps it (`checkConfig` judges it).
-  if (isComposition(cfg) && !cfg.dut?.reset && !claimed.has(BOUNDARY_RESET) && !roles[BOUNDARY_RESET]) {
+  if (isComposition(cfg) && !claimed.has(BOUNDARY_RESET) && !roles[BOUNDARY_RESET]) {
     const asked = { ...cfg, agents: [...mappings<QuvmAgent>(cfg.agents), { name: "" }] };
     const pin = (def?.ports ?? []).some((p) => p.name === BOUNDARY_RESET);
     if (pin && boundaryResetGenerated(asked, blocks) !== false) {

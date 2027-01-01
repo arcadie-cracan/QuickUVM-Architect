@@ -23,7 +23,7 @@ await esbuild.build({
   logLevel: "silent",
 });
 const {
-  agentRows, portSummary, scoreboardRows, sequenceSummary, portRows, isBenchScope, rtlActionTarget,
+  agentRows, blockChoices, portSummary, scoreboardRows, sequenceSummary, portRows, isBenchScope, rtlActionTarget,
   fieldGroups, summarizeValue, AGENT_SPEC, SCOREBOARD_SPEC, PORT_SPEC,
 } = await import(pathToFileURL(outFile));
 
@@ -45,6 +45,56 @@ function test(name, fn) {
   passed++;
 }
 const all = (r) => [...r.basic, ...r.advanced];
+
+test("the \"Runs on\" row: on a composition's own agent only, a VIP's included", () => {
+  const top = { dut: { name: "t" }, subenvs: [{ name: "p1", config: "p.yaml" }, { name: "c1", config: "c.yaml" }, { name: "n1", config: "n.yaml" }] };
+  const has = (a, cfg) => all(agentRows(a, cfg)).includes("block");
+  assert.ok(has({ name: "h" }, top));
+  assert.deepEqual(agentRows({ name: "v", from_vip: "v.qvip" }, top), { basic: ["block"], advanced: [] });
+  assert.ok(!has({ name: "h" }, { dut: { name: "t" } }));
+  assert.ok(!has({ name: "h" }));
+  // provenance: written = bold with a reset; written where it has no use, still shown
+  const of = (a, cfg) => fieldGroups(agentRows(a, cfg), a, AGENT_SPEC);
+  const d = of({ name: "h", block: "p1" }, top).declared.find((x) => x.id === "block");
+  assert.ok(d.modified && d.resettable);
+  assert.ok(of({ name: "h" }, top).common.some((x) => x.id === "block"));
+  assert.ok(of({ name: "h", block: "p1" }, { dut: { name: "t" } }).declared.some((x) => x.id === "block"));
+
+  const clocked = { dut: { name: "p", reset: "rst_n" }, reset: { external: true } };
+  const comb = { dut: { name: "c", combinational: true, reset: "" } };
+  const blocks = { p1: clocked, c1: comb, n1: comb };
+  const c = blockChoices(top, { name: "h" }, blocks);
+  assert.equal(c.value, "");
+  assert.deepEqual(c.options, [["", "the top's clock"], ["p1", "block p1"], ["c1", "block c1"], ["n1", "block n1"]]);
+  assert.deepEqual(Object.keys(c.blocked), ["c1", "n1"]);
+  assert.equal(c.notes.length, 1, "one reason, said once");
+  assert.match(c.notes[0], /^c1, n1: it is combinational/);
+  // a value no block has keeps its option, with the reason
+  const odd = blockChoices(top, { name: "h", block: "zz" }, blocks);
+  assert.equal(odd.value, "zz");
+  assert.deepEqual(odd.options.at(-1), ["zz", "zz (no such block)"]);
+  assert.match(odd.notes.at(-1), /^zz: there is no composed block "zz"/);
+  // not read, and a VIP on a block without a reset: said, not blocked
+  const unread = blockChoices(top, { name: "h" }, { p1: clocked });
+  assert.deepEqual(unread.blocked, {});
+  assert.match(unread.notes[0], /^c1, n1: its configuration was not read/);
+  const vip = blockChoices(top, { name: "v", from_vip: "v.qvip" }, { p1: { dut: { name: "p", reset: "" } }, c1: clocked, n1: clocked });
+  assert.deepEqual(vip.blocked, {});
+  assert.deepEqual(vip.notes, ["p1: it has no reset, so a VIP whose interface takes one cannot run on it"]);
+  assert.doesNotThrow(() => blockChoices({ subenvs: 5 }, { name: "h", block: 7 }, null));
+  // review: an empty file, or one being written, was not read either
+  const empty = blockChoices(top, { name: "h" }, { p1: {}, c1: { dut: null }, n1: clocked });
+  assert.deepEqual(empty.blocked, {});
+  assert.deepEqual(empty.notes.map((n) => n.slice(0, 37)), ["p1, c1: its configuration was not rea"]);
+  // review: a VIP's agent whose pins would come late is not offered the block
+  const fast = { ...clocked, clock: { period: 2 } };
+  const io = { "vip:v": { agents: [{ name: "v", ports: { inputs: [{ name: "d" }] }, ref_drive_skew: 2 }] } };
+  const late = blockChoices(top, { name: "v", from_vip: "v.qvip" }, { p1: fast, c1: clocked, n1: clocked, ...io });
+  assert.deepEqual(Object.keys(late.blocked), ["p1"]);
+  assert.match(late.notes[0], /^p1: the VIP drives its pins 2 ns after the clock edge, and the block's clock has a period of 2 ns/);
+  // review: a list with the block's name in it is not that block
+  assert.deepEqual(blockChoices(top, { name: "h", block: ["p1"] }, blocks).options.at(-1), ["[p1]", "[p1] (no such block)"]);
+});
 
 test("agentRows: an initiator shows NO responder knob", () => {
   const r = agentRows({ name: "cmd" });

@@ -9,6 +9,8 @@ import {
   isAlias,
   isCollection,
   isMap,
+  isNode,
+  isPair,
   isScalar,
   isSeq,
   parseDocument,
@@ -21,6 +23,8 @@ import { vipDropped, vipFieldBlocker } from "./benchid";
 import { isSvName, SV_IDENT_RE, SV_KEYWORDS } from "./heuristics";
 import { binProblem, coverpointWhy } from "./coverage";
 import {
+  agentBlockProblem,
+  agentBlockWhy,
   benchNets,
   BUS_AGENT_WHY,
   newBusAgentProblem,
@@ -41,6 +45,7 @@ import {
 } from "./refusals";
 import {
   AGENT_FILE_NAMES,
+  agentBlock,
   agentNaming,
   compositionViolations,
   cPredictorBlocker,
@@ -135,6 +140,7 @@ import { nameWhyText, newNameProblem, sequenceMemberBlocker } from "./membername
 // the rules of the sequence library live in the pure `sequences.ts` (the webview
 // uses them too, and must not bundle the `yaml` package): re-exported, so the
 // mutations and their rules are one import for the host and the tests
+export { agentBlockProblem, agentBlockProblems, vipOnResetlessBlock } from "./refusals";
 export {
   SEQUENCE_KINDS,
   incrementableFields,
@@ -1389,6 +1395,32 @@ function nodeShared(doc: Document, node: unknown): boolean {
   return isAlias(node) || anchoredAndAliased(doc, node);
 }
 
+/** gives an anchored value that is about to leave the document to the first key that
+ *  takes it through an alias (`block: &b p1` … `block: *b`): the anchor is then there,
+ *  and the other aliases, which come after it, name the same value as before */
+function handAnchorOver(doc: Document, node: unknown): void {
+  if (!isNode(node) || isAlias(node) || !anchoredAndAliased(doc, node)) {
+    return;
+  }
+  visit(doc, {
+    Alias(key, alias, path) {
+      if (resolvedItem(doc, alias) !== node) {
+        return undefined;
+      }
+      const value = node.clone() as Scalar;
+      value.comment = alias.comment; // (the comments stay with their keys)
+      value.commentBefore = alias.commentBefore;
+      const parent = path[path.length - 1];
+      if (isCollection(parent)) {
+        parent.items[key as number] = value;
+      } else if (isPair(parent)) {
+        parent[key as "key" | "value"] = value;
+      }
+      return visit.BREAK;
+    },
+  });
+}
+
 /** a node with an anchor that an alias somewhere resolves to */
 function anchoredAndAliased(doc: Document, node: unknown): boolean {
   const anchor = (node as { anchor?: unknown } | null)?.anchor;
@@ -2590,6 +2622,70 @@ export function setAgentField(
     }
   }
   throw new Error(`agent "${name}" does not exist in the configuration`);
+}
+
+/**
+ * Puts a composition's own agent on the clock and reset of a composed block
+ * (`block: <subenv>`, QuickUVM#145), or back on the top's (an empty `block`: the
+ * key goes). The agent's `clock:` / `reset:` go with it: quick-uvm refuses them
+ * next to `block:`, which says both.
+ *
+ * `blocks` are the blocks' configurations by subenv name, where the caller has them;
+ * without them only what this file shows is asked (`agentBlockProblem`). A block the
+ * agent names already is not refused — the file had it — and taking the key away is
+ * never refused: it is the way out of each of those refusals. What the top's clock
+ * then means for the agent (its unit, `rst_n` among its ports) is reported by
+ * `checkConfig`, as for an agent that never had the key. A value under an anchor that
+ * other keys take goes to the first of them (`handAnchorOver`).
+ */
+export function setAgentBlock(
+  text: string,
+  name: string,
+  block: string,
+  blocks?: Record<string, QuvmConfig | null | undefined> | null
+): string {
+  const doc = parse(text);
+  const agents = doc.getIn(["agents"]);
+  const at = isSeq(agents) ? agents.items.findIndex((i) => isMap(i) && i.get("name") === name) : -1;
+  if (at < 0) {
+    throw new Error(`agent "${name}" does not exist in the configuration`);
+  }
+  const item = (agents as YAMLSeq).items[at] as YAMLMap;
+  const config = configOf(doc);
+  const agent = (config.agents as QuvmAgent[] | undefined)?.[at];
+  const had = agentBlock(agent);
+  const drop = (key: string): void => {
+    handAnchorOver(doc, item.get(key, true));
+    item.delete(key);
+  };
+  if (!block) {
+    if (!item.has("block")) {
+      return text;
+    }
+    drop("block");
+  } else {
+    if (had !== block) {
+      const problem = agentBlockProblem(config, agent, block, blocks);
+      if (problem) {
+        throw new Error(`agent "${name}" cannot run on block "${block}": ${agentBlockWhy(problem)}`);
+      }
+      const node = item.get("block", true) as unknown;
+      const next = stringNode(block);
+      if (isScalar(node) && !node.anchor) {
+        node.value = block; // in place: its comment stays
+        node.type = next.type;
+      } else {
+        handAnchorOver(doc, node); // (an anchored value is others' too)
+        item.set("block", next);
+      }
+    }
+    for (const key of agent?.from_vip === undefined ? (["clock", "reset"] as const) : []) {
+      if (agent?.[key]) {
+        drop(key);
+      }
+    }
+  }
+  return textOrOriginal(text, doc);
 }
 
 // ------------------------------------ the agent's sequence library (QuickUVM S2)
@@ -5658,7 +5754,7 @@ export interface VipResetConflict {
  *     1.8.0): a composition's top drives that port from a reset of its own
  *     (QuickUVM#145) and must know the level. With the level said, a
  *     composition takes the VIP — on the top's boundary reset, or on the reset
- *     of the block its entry names (`block:`, which Architect never writes);
+ *     of the block its entry names (`block:`, `setAgentBlock`);
  *   - `needs-reset` — the interface takes a reset, the bench connects none: the
  *     port floats, every sequence on the agent waits for it;
  *   - `takes-none` — the interface takes NO reset, the bench connects one:
@@ -5777,6 +5873,19 @@ export function vipAgentConfig(manifestText: string, agent: string): QuvmAgent |
       : null;
   } catch {
     return null;
+  }
+}
+
+/** how long after the clock edge the interface of a VIP's agent drives its pins: the
+ *  manifest's `drive_skew` (written since quick-uvm 1.13.0), which the consumer's bench
+ *  takes in its own unit */
+export function vipAgentDriveSkew(manifestText: string, agent: string): number | undefined {
+  try {
+    const m = parse(manifestText).toJS() as { agents?: Record<string, { drive_skew?: unknown; timescale_unit?: unknown }> } | null;
+    const { drive_skew: skew, timescale_unit: unit } = m?.agents?.[agent] ?? {};
+    return typeof skew === "number" && typeof unit === "string" ? skew : undefined;
+  } catch {
+    return undefined;
   }
 }
 

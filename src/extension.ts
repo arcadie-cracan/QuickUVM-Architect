@@ -38,6 +38,7 @@ import { RowOpener } from "./rowopener";
 import { LayoutStore } from "./sidecar";
 import { SignalsProvider } from "./signals-view";
 import { VerificationProvider } from "./tbtree";
+import { DescribeService } from "./describe-service";
 import { GenStateService } from "./genstate-service";
 import { ResolveService } from "./resolve-service";
 import { MIN_GENERATOR, generatorBelowMinimum, readableConfig, setGeneratorVersion } from "./quickuvm";
@@ -82,11 +83,11 @@ export function activate(context: vscode.ExtensionContext): void {
     generateDiags,
     () => resolve.probeGenerator(),
     async (ids) => {
-      await genState.generated(ids);
       if (ids === "all") {
         genState.forget();
         resolve.forget();
       }
+      await genState.generated(ids);
     },
     async (id) => {
       await genState.refresh(config.configUri, readableConfig(config.current), true);
@@ -96,7 +97,8 @@ export function activate(context: vscode.ExtensionContext): void {
   const layout = new LayoutStore(log);
   // docs/07 line 1 — the "not generated" star on the verification tree, driven by
   // `quick-uvm manifest` (which elements have no generated code behind them yet).
-  const genState = new GenStateService(log);
+  const describe = new DescribeService(log);
+  const genState = new GenStateService(log, describe);
   const genDeco = new GenDecorationProvider(
     () => genState.unsaved,
     () => genState.missing,
@@ -104,7 +106,7 @@ export function activate(context: vscode.ExtensionContext): void {
   );
   // docs/07 — the GHOST components in the verification view, driven by
   // `quick-uvm resolve` (what the generator supplies that the config never mentions).
-  const resolve = new ResolveService(log);
+  const resolve = new ResolveService(log, describe);
   // docs/08 R3 — the validation findings on the verification tree (✕ / !), the
   // same findings the diagram badges show, bubbled up onto Env
   const findDeco = new FindingDecorationProvider(() => config.treeStatus);
@@ -711,24 +713,27 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     };
 
+  // `config/full` of the active configuration, built HERE for every surface that gets
+  // it: the panel, and the side bar at `ready`, after an edit and after a `resolve`.
+  // Each once listed its own fields, and the side bar went without what was added for
+  // the panel: "Create agent" disabled after a reload, then the composed blocks
+  // (`children`), without which "Runs on" could refuse nothing
+  const configFull = () => ({
+    configPath: config.configUri ? vscode.workspace.asRelativePath(config.configUri) : null,
+    config: config.current,
+    childAgents: config.childAgents,
+    children: config.childConfigs, // docs/08 R18: the hover preview of a subenv
+    resolved: resolve.current,
+    generator: resolve.generator,
+    parseError: config.parseError, // docs/08 R8: the invalid-config banner
+  });
+
   // docs/07 UX slice 2 — the side bar's "Actions" and "Properties": two views of one
   // state. Each can mount long after the config was loaded (or be opened again after
   // it was collapsed), so it asks for a state snapshot at `ready` rather than waiting
   // for the next change.
   let sideSelection: string[] = [];
   const sideSnapshot = (): HostMessage[] => {
-    const c = config.configUri
-      ? {
-          configPath: vscode.workspace.asRelativePath(config.configUri),
-          config: config.current,
-          childAgents: config.childAgents,
-          // the replay must carry what the live push carries, or a sidebar that
-          // reloads (view moved, window reopened) loses its ghosts until the next
-          // config edit — the divergence that once left "Create agent" disabled
-          resolved: resolve.current,
-          generator: resolve.generator,
-        }
-      : null;
     const overlay = config.lastOverlay;
     const out: HostMessage[] = [];
     // the model + sidecar come FIRST: the inspector's RTL half resolves the
@@ -744,8 +749,8 @@ export function activate(context: vscode.ExtensionContext): void {
         v: 1, type: "view/show", viewId: view.currentView, mode: view.currentMode,
       });
     }
-    if (c) {
-      out.push({ v: 1, type: "config/full", ...c });
+    if (config.configUri) {
+      out.push({ v: 1, type: "config/full", ...configFull() });
     }
     if (overlay) {
       out.push({ v: 1, type: "overlay/config", ...overlay });
@@ -848,15 +853,7 @@ export function activate(context: vscode.ExtensionContext): void {
     }
     DiagramPanel.current?.postConfig();
     if (config.configUri) {
-      propsView.post({
-        v: 1,
-        type: "config/full",
-        configPath: vscode.workspace.asRelativePath(config.configUri),
-        config: config.current,
-        childAgents: config.childAgents,
-        resolved: resolve.current,
-        generator: resolve.generator,
-      });
+      propsView.post({ v: 1, type: "config/full", ...configFull() });
     }
   });
 
@@ -929,17 +926,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const panelDeps: PanelDeps = {
     getModel: () => model,
     getOverlay: () => config.lastOverlay,
-    getConfig: () => ({
-      configPath: config.configUri
-        ? vscode.workspace.asRelativePath(config.configUri)
-        : null,
-      config: config.current,
-      childAgents: config.childAgents,
-      children: config.childConfigs, // docs/08 R18: the hover preview of a subenv
-      resolved: resolve.current,
-      generator: resolve.generator,
-      parseError: config.parseError, // docs/08 R8: the invalid-config banner
-    }),
+    getConfig: configFull,
     // the quick-uvm status decorations (docs/05): validations + the last generate
     getStatus: () => statusSnapshot(),
     getResults: () => resultsMessage, // docs/08 R25
@@ -1147,15 +1134,7 @@ export function activate(context: vscode.ExtensionContext): void {
     findDeco.refresh();
     propsView.post({ v: 1, type: "status/decorations", ...statusSnapshot() });
     if (config.configUri) {
-      propsView.post({
-        v: 1,
-        type: "config/full",
-        configPath: vscode.workspace.asRelativePath(config.configUri),
-        config: config.current,
-        childAgents: config.childAgents,
-        resolved: resolve.current,
-        generator: resolve.generator,
-      });
+      propsView.post({ v: 1, type: "config/full", ...configFull() });
     }
     pushStatus(); // the status decorations (docs/05)
     // the verification hierarchy: the tree derived from the current configuration
@@ -1665,6 +1644,11 @@ export function activate(context: vscode.ExtensionContext): void {
       void actions.giveAgentOwnNames(agent);
     }),
 
+    // the YAML quick-fix of the `agent-block-refused` finding: the "Runs on" row's gesture
+    vscode.commands.registerCommand("quickuvm.fixAgentBlock", (agent: string, block: string) => {
+      void actions.editAgent(agent, "block", block);
+    }),
+
     // docs/08 R20 — the code view follows the selection (HDL Coder's Code view):
     // a setting, so it is a choice, not a surprise; the palette row toggles it.
     // The settings listener re-posts ui/config to the panel (the row's label).
@@ -1857,7 +1841,7 @@ export function activate(context: vscode.ExtensionContext): void {
         backend.schedule();
       } else if (doc.fileName.endsWith(".quickuvm.yaml")) {
         // what a generation would change is asked at once, with the list at hand: the
-        // refresh waits for the typing to stop, then runs three processes together
+        // refresh waits for the typing to stop
         void genState.recompute();
       }
     }),

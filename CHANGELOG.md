@@ -2,9 +2,21 @@
 
 ## Unreleased
 
+- In a composition, an agent of the top can run on the clock and reset of one of the
+  composed blocks (`block:`). Choose the block in the agent's new "Runs on" row in
+  Properties, or drag the agent onto it in the Signals view, where every composed
+  block now has a row; the agent of a VIP too. A block that cannot take the agent says
+  why, and a `block:` written by hand that quick-uvm refuses is an error in Problems and
+  on the agent.
+- The Actions section no longer says "if … sends" of a test whose default stimulus runs
+  on a VIP's agent: the side bar now gets what the diagram knows from the VIP's manifest.
+- On a composition whose top has a `dut.reset`, the top's `rst_n` pin is kept out of
+  "Agent from selection" too: quick-uvm refuses it as a port of the top's own agents.
 - Five messages and one setting's description no longer refer to an internal design
   document. The list of "Set as DUT" now says what it holds: what the extension found in
   the design, to be unticked where it is wrong.
+- After a save, quick-uvm is started once instead of three times, where it has the command
+  `describe` (the release after 1.13.0). With an older one nothing changes.
 - Probes in a block that another bench composes: with the quick-uvm release after 1.13.0
   the composition carries them, each block observed inside its own DUT, and "Create
   probe", "Create subenv", "Compose into parent bench" and the composition template no

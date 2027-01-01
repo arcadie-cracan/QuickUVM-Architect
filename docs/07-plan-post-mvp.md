@@ -385,7 +385,10 @@ generation (`generator.onStatus`), on changes in the output dir (a debounced
   compares the files with what it would write now (`changedFiles`), so no memory is
   needed, only the elements whose files change are marked, and a file no box owns
   (a test's, a package) marks Env. It costs one more run of the generator, in the
-  background, when the saved configuration or a generated file changes.
+  background, when the saved configuration or a generated file changes. Since Jan 2027
+  `quick-uvm describe` answers this, `manifest` and `resolve` from one start
+  (`DescribeService`, `src/describe-service.ts`); a quick-uvm without the command is
+  asked the three questions as before.
 
 **Open decisions for the user**:
 - Visual language: a star (FileDecoration) vs a dimmed row vs an icon overlay; in the
