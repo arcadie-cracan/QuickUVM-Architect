@@ -4971,7 +4971,7 @@ print(json.dumps(out))`,
     const printed = [...printer.matchAll(/^    line\("([^"]+)",/gm)].map((m) => m[1]);
     assert.deepEqual([...printed].sort(), [...k.knobView(read(t)).fields.keys()].sort());
     const log = printed.map((a, i) => `UVM_INFO tb/one_plusargs.svh(9) @ 0: reporter [${id}] ${filled(said, a, 1, 1, from[i % 3])}\n`).join("");
-    assert.deepEqual(k.parseSimLog(`${log}after\n`).fields, {
+    assert.deepEqual(k.parseSimLog(`${log}UVM_INFO @ 5: reporter [X] after\n`).fields, {
       values: printed.map((address, i) => ({ address, value: "1", dflt: "1", given: i % 3 })).filter((v) => v.given),
       atDefault: printed.filter((_, i) => i % 3 === 0).length,
     });

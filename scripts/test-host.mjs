@@ -1421,7 +1421,7 @@ await test("a regression's results: each run with the configuration it used; dec
     ["mix_test", "mix_test", ["test.bursts=2/0", "test.sweeps=1/0"]],
     ["quiet", "mix_test", undefined],
   ]);
-  assert.match(text, /\| quiet \(mix_test\) \| 1 \| PASS \| not known \|/);
+  assert.match(text, /\| `quiet` \(`mix_test`\) \| 1 \| PASS \| not known \|/);
 
   // no run prints a field: said only where the configuration, or a block of it, has one
   const none = { ...mine(runs(quiet)), "b.quickuvm.yaml": block("b") };

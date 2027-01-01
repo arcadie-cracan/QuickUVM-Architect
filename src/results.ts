@@ -60,8 +60,9 @@ export interface FieldValue {
 }
 
 /**
- * The configuration fields ONE run was built with, as its log says it at time 0. Code
- * that changes a field later is not in the log. null wherever this is expected: the log
+ * The configuration fields ONE run was built with, as its log says it at time 0: the first
+ * time it prints them, which is what the environment was built with. Code that changes a
+ * field later is not in the log, or is a later print, which is not read. null wherever this is expected: the log
  * has no such line, which says NOTHING about the values, and never "all defaults".
  */
 export interface RunFields {
@@ -69,7 +70,8 @@ export interface RunFields {
   values: FieldValue[];
   /** how many others are at their default */
   atDefault: number;
-  /** the log ends with these lines: fields may be missing */
+  /** fields may be missing: the log stops among these lines, or right after them, or
+   *  one of them could not be read */
   cut?: true;
   /** fields beyond `MAX_FIELDS`: printed, not kept */
   more?: number;
@@ -116,6 +118,11 @@ const FIELD_FILE_RE = /(?:^|[\\/])\w+_plusargs\.svh$/;
 const FIELD_RE =
   /^([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+) = ([-\w ]*) \(default (-?\w+)(, from the command line(?:: the first of (\d+))?)?\)$/;
 
+/** such a line, whole or not: what it says of a field may be lost */
+const FIELD_LINE_RE = /_plusargs\.svh\(\d+\) @(?! 0*\.?0*[1-9])|^[^@]*\[KNOB\] .*\(default /;
+/** a report at time 0 (`0`, `0.000ns`) */
+const AT_ZERO_RE = / @ 0+(?:\.0*)?(?![\d.])[^:]*: /;
+
 /** fields kept per log: far more than a bench has */
 const MAX_FIELDS = 2000;
 
@@ -146,7 +153,11 @@ export function parseSimLog(text: string): SimLog {
   const kinds = new Map<string, UvmReport>();
   const fields = new Map<string, FieldValue | null>(); // null = at its default
   let more = 0;
-  let lastField = -1; // the line of the last one
+  // They are printed together. That they are all there is known from a whole report (or
+  // the summary, or the end of the simulation) after them: another program may still
+  // write to a log that was cut, as a launcher does with its `End time:`
+  let open = false;
+  let broken = false; // one of the lines could not be read
   let block: Partial<Record<Severity, number>> | null = null;
   const closeBlock = (): void => {
     // a block cut short (the log ends inside it) is not a summary: pre-zeroed
@@ -161,12 +172,12 @@ export function parseSimLog(text: string): SimLog {
     }
     block = null;
   };
-  const lines = text.split(/\r?\n/);
-  for (const [at, raw] of lines.entries()) {
+  for (const raw of text.split(/\r?\n/)) {
     // Questa prefixes transcript lines with "# "
     const line = (raw.startsWith("# ") ? raw.slice(2) : raw).trimEnd();
     if (line.startsWith("** Report counts by severity")) {
       block = {};
+      open = false;
       out.counts = null; // a later summary (a restart) replaces an earlier one
       continue;
     }
@@ -182,6 +193,9 @@ export function parseSimLog(text: string): SimLog {
     if (!m) {
       if (line.includes("Simulation complete via $finish")) {
         out.finished = true;
+        open = false;
+      } else if (FIELD_LINE_RE.test(line) || (open && line.startsWith("UVM_"))) {
+        broken = true;
       } else if (out.scope === null) {
         const s = SCOPE_RE.exec(line);
         if (s) {
@@ -191,16 +205,29 @@ export function parseSimLog(text: string): SimLog {
       continue;
     }
     const severity = SEVERITY[m[1]];
+    const printed = severity === "info" && m[6] === "KNOB" && !!m[2] && FIELD_FILE_RE.test(m[2]);
+    if (!printed) {
+      open = false;
+    }
     if (severity === "info") {
-      const f =
-        m[6] === "KNOB" && m[2] && FIELD_FILE_RE.test(m[2])
-          ? FIELD_RE.exec(m[7].replace(/\0/g, "")) // (a simulator may pad a text with NULs)
-          : null;
+      if (m[6] === "RNTST") {
+        // a simulation begins (again, in one log): its own values are the ones
+        fields.clear();
+        more = 0;
+        broken = false;
+      }
+      const now = printed && AT_ZERO_RE.test(line);
+      // (a simulator may pad a text with NULs)
+      const f = now ? FIELD_RE.exec(m[7].replace(/\0/g, "")) : null;
+      if (now && !f) {
+        broken = true;
+      }
       if (f) {
-        lastField = at;
+        open = true;
         const v = { address: f[1], value: f[2], dflt: f[3], given: f[4] ? Number(f[5] ?? 1) : 0 };
-        if (fields.has(v.address) || fields.size < MAX_FIELDS) {
-          // (printed again after a restart of the simulation: the later one)
+        if (fields.has(v.address)) {
+          // printed again: the environment was built with what was printed first
+        } else if (fields.size < MAX_FIELDS) {
           fields.set(
             v.address,
             v.given || differs(v)
@@ -234,13 +261,12 @@ export function parseSimLog(text: string): SimLog {
   }
   closeBlock();
   out.reports = [...kinds.values()];
-  if (lastField >= 0) {
+  if (fields.size) {
     const values = [...fields.values()].filter((v): v is FieldValue => v !== null);
     out.fields = {
       values,
       atDefault: fields.size - values.length,
-      // printed together: only a whole line after them says that they are all there
-      ...(lastField >= lines.length - 2 ? { cut: true as const } : {}),
+      ...(open || broken ? { cut: true as const } : {}),
       ...(more ? { more } : {}),
     };
   }
@@ -879,67 +905,191 @@ export function countLabel(n: Pick<NodeResult, "fatals" | "errors" | "warnings">
   return bad ? `✕ ${bad}` : `! ${n.warnings}`;
 }
 
+type Runs = ResultsSnapshot["runs"];
+
+/** one configuration the runs were built with: the SAME values, whatever set them */
+interface Configuration {
+  /** its number in the report */
+  n: number;
+  /** of its first run; the number of the fields is that of all of them */
+  fields: RunFields;
+  /** its runs, by their place in `ResultsSnapshot.runs`, the failed ones first */
+  runs: number[];
+  /** the fields that are not at their default, or that the command line gave in some run:
+   *  `times` = how many times it did, by run */
+  values: { v: FieldValue; times: Map<number, number> }[];
+}
+
+/** the order in which runs are named: what is looked for first */
+const NAMED_FIRST: Readonly<Record<Verdict, number>> = { FAIL: 0, UNKNOWN: 1, PASS: 2 };
+
+/**
+ * The runs by their configuration, for the report, the header's tooltip and a badge's menu:
+ * one grouping, so that a number means the same in all three. Two runs with the same values
+ * are one configuration, also where the command line gave a value to one of them and the
+ * test to the other. The ones with a failed run come first. `unknown`: the runs whose log
+ * does not say.
+ */
+function configurationsOf(runs: Runs): { all: Configuration[]; unknown: number[] } {
+  const groups = new Map<string, number[]>();
+  const unknown: number[] = [];
+  const failedFirst = runs.map((_, i) => i).sort((a, b) => NAMED_FIRST[runs[a].status] - NAMED_FIRST[runs[b].status] || a - b);
+  for (const i of failedFirst) {
+    const f = runs[i].fields;
+    if (!f) {
+      unknown.push(i);
+      continue;
+    }
+    const other = f.values.filter(differs).map((v) => [v.address, v.value, v.dflt].join("\0")).sort();
+    const key = JSON.stringify([other, f.values.length + f.atDefault, f.cut ?? false, f.more ?? 0]);
+    const group = groups.get(key) ?? [];
+    group.push(i);
+    groups.set(key, group);
+  }
+  const first = (of: number[]): number => (runs[of[0]].status === "FAIL" ? 0 : runs.length) + Math.min(...of);
+  const all = [...groups.values()]
+    .sort((a, b) => first(a) - first(b))
+    .map((of, i): Configuration => {
+      const values = new Map<string, Configuration["values"][number]>();
+      for (const r of of) {
+        for (const v of runs[r].fields?.values ?? []) {
+          const at = values.get(v.address) ?? { v, times: new Map<number, number>() };
+          if (v.given) {
+            at.times.set(r, v.given);
+          }
+          values.set(v.address, at);
+        }
+      }
+      return { n: i + 1, fields: runs[of[0]].fields as RunFields, runs: of, values: [...values.values()] };
+    });
+  return { all, unknown };
+}
+
 /** a printed value to be read (an enumeration that holds none of its names prints nothing) */
 const valueText = (v: FieldValue): string => v.value.split(" ").map((one) => one || "(no name)").join(" ");
 
-/**
- * What a run was built with that is not the default, for a tooltip or a menu row:
- * `host.idle_cycles = 3, test.bursts = 2, … (+4)`. "" when nothing is known to differ;
- * it says so where the log may have had more.
- */
-export function fieldsLine(f: RunFields | undefined, max = 4): string {
-  const other = (f?.values ?? []).filter(differs);
-  const clip = (t: string): string => (t.length > 32 ? `${t.slice(0, 31)}…` : t);
-  return (
-    other.slice(0, max).map((v) => `${v.address} = ${clip(valueText(v))}`).join(", ") +
-    (other.length > max ? `, … (+${other.length - max})` : "") +
-    (other.length && (f?.cut || f?.more) ? " (there may be others)" : "")
-  );
-}
-
-/** the runs that failed, by name, for the header's tooltip; on a bench with
- *  configuration fields one to a line, with what was not at its default */
-export function failedRuns(snapshot: ResultsSnapshot, max = 5): string {
-  const bad = snapshot.runs.filter((r) => r.status === "FAIL");
-  const rest = bad.length > max ? `… (+${bad.length - max})` : "";
-  const shown = bad.slice(0, max);
-  if (!snapshot.hasFields) {
-    return [...shown.map(runTag), ...(rest ? [rest] : [])].join(", ");
+/** ... short: of an agent with many copies, the ones that are not like the others. `whole`:
+ *  nothing was left out */
+function shortValue(v: FieldValue, max = 32): { text: string; whole: boolean } {
+  const text = valueText(v);
+  if (text.length <= max) {
+    return { text, whole: true };
   }
-  const said = (f: RunFields | undefined): string =>
-    !f
-      ? "configuration not known"
-      : fieldsLine(f) || (f.cut || f.more ? "configuration not known in full" : "every field at its default");
-  return [...shown.map((r) => `${runTag(r)}: ${said(r.fields)}`), ...(rest ? [rest] : [])].join("\n");
+  const copies = v.value.split(" ").map((one) => one || "(no name)");
+  if (copies.length === 1) {
+    return { text: `${text.slice(0, max - 1)}…`, whole: false };
+  }
+  const by = new Map<string, number[]>();
+  copies.forEach((one, i) => by.set(one, [...(by.get(one) ?? []), i]));
+  const [[most], ...others] = [...by].sort(([, a], [, b]) => b.length - a.length);
+  if (!others.length) {
+    return { text: `${most} in all ${copies.length} copies`, whole: true };
+  }
+  const named = others.slice(0, 3).map(([one, at]) =>
+    `${one} in ${at.length > 1 ? "copies" : "copy"} ${at.slice(0, 4).join(", ")}${at.length > 4 ? ", …" : ""}`);
+  const whole = others.length <= 3 && others.every(([, at]) => at.length <= 4);
+  return { text: `${named.join(", ")}${others.length > 3 ? ", …" : ""} of 0-${copies.length - 1}, ${most} in the others`, whole };
 }
 
-/** the menu of a result badge: what the runs its messages come from were built with, where
- *  it is not the defaults. A message is folded over ALL its runs and names the first, so
- *  each of them counts here; the runs with the same values share a row */
+/** run names, the first few */
+const tagList = (runs: Runs, of: readonly number[], max = 3): string =>
+  of.slice(0, max).map((i) => runTag(runs[i])).join(", ") + (of.length > max ? `, … (+${of.length - max})` : "");
+
+/**
+ * What runs were built with, for a tooltip or a menu: a row for each configuration that is
+ * not all defaults, the runs at their defaults and the ones whose log does not say after
+ * them, so that no run is left out without a word. A row names a few fields, in the order
+ * in which they tell one run from another: first what the command line gave, then what
+ * differs between the configurations of the regression, then the rest; where that is not
+ * all, or another configuration reads the same, it has its number in the report. `values`:
+ * the row is of runs that are known to differ from the defaults.
+ */
+function configurationRows(runs: Runs, of: ReadonlySet<number>, max: number): { tags: string; said: string; values: boolean }[] {
+  const { all, unknown } = configurationsOf(runs);
+  const other = (c: Configuration): Configuration["values"] => c.values.filter(({ v }) => differs(v));
+  const whole = (c: Configuration): boolean => !c.fields.cut && !c.fields.more;
+  // by field: its values, and in how many configurations it is not at its default
+  const seen = new Map<string, { values: Set<string>; n: number }>();
+  for (const { v } of all.flatMap(other)) {
+    const at = seen.get(v.address) ?? { values: new Set<string>(), n: 0 };
+    at.values.add(v.value);
+    at.n++;
+    seen.set(v.address, at);
+  }
+  const varies = (address: string): boolean => {
+    const at = seen.get(address);
+    return !!at && (at.values.size > 1 || at.n < all.length);
+  };
+  const reads = (c: Configuration): string =>
+    JSON.stringify([whole(c), ...other(c).map(({ v }) => `${v.address} = ${v.value}`).sort()]);
+  const alike = new Map<string, number>();
+  for (const key of all.map(reads)) {
+    alike.set(key, (alike.get(key) ?? 0) + 1);
+  }
+  const mine = (c: Configuration): number[] => c.runs.filter((i) => of.has(i));
+  const line = (c: Configuration): string => {
+    const at = mine(c);
+    const fields = other(c)
+      .map(({ v, times }, i) => ({ v, i, given: at.filter((r) => times.has(r)).length }))
+      .map((x) => ({ ...x, rank: x.given ? 0 : varies(x.v.address) ? 1 : 2 }))
+      .sort((a, b) => a.rank - b.rank || a.i - b.i);
+    const shown = fields.slice(0, 4).map(({ v, given }) => {
+      const value = shortValue(v);
+      const mark = !given ? "" : given === at.length ? " (command line)" : ` (command line in ${given} of ${at.length})`;
+      return { text: `${v.address} = ${value.text}${mark}`, whole: value.whole };
+    });
+    const rest = fields.length - shown.length;
+    const number = rest || shown.some((s) => !s.whole) || (alike.get(reads(c)) ?? 0) > 1;
+    const notes = [rest ? `+${rest}` : "", number ? `configuration ${c.n} in the report` : ""].filter(Boolean).join("; ");
+    return (
+      shown.map((s) => s.text).join(", ") +
+      (notes ? `${rest ? ", …" : ""} (${notes})` : "") +
+      (whole(c) ? "" : " (there may be others)")
+    );
+  };
+  const row = (at: readonly number[], said: string, values = false): { tags: string; said: string; values: boolean }[] =>
+    at.length ? [{ tags: tagList(runs, at), said, values }] : [];
+  const here = all.filter((c) => mine(c).length);
+  const set = here.filter((c) => other(c).length);
+  const plain = (known: boolean): number[] => here.filter((c) => !other(c).length && whole(c) === known).flatMap(mine);
+  const more = set.slice(max);
+  const left = more.flatMap(mine).length;
+  return [
+    ...set.slice(0, max).flatMap((c) => row(mine(c), line(c), true)),
+    ...(more.length
+      ? [{ tags: "", said: `… and ${more.length} more configuration${more.length === 1 ? "" : "s"}, of ${left} run${left === 1 ? "" : "s"} (see the report)`, values: true }]
+      : []),
+    ...row(plain(true), "every field at its default"),
+    ...row(plain(false), "configuration not known in full"),
+    ...row(unknown.filter((i) => of.has(i)), "configuration not known"),
+  ];
+}
+
+/** the runs that failed, for the header's tooltip: by name; on a bench with configuration
+ *  fields by what they were built with */
+export function failedRuns(snapshot: ResultsSnapshot, max = 5): string {
+  const bad = snapshot.runs.flatMap((r, i) => (r.status === "FAIL" ? [i] : []));
+  if (!snapshot.hasFields) {
+    const rest = bad.length > max ? [`… (+${bad.length - max})`] : [];
+    return [...bad.slice(0, max).map((i) => runTag(snapshot.runs[i])), ...rest].join(", ");
+  }
+  return configurationRows(snapshot.runs, new Set(bad), max)
+    .map(({ tags, said }) => (tags ? `${tags}: ${said}` : said))
+    .join("\n");
+}
+
+/** the menu of a result badge: what the runs its messages come from were built with. A
+ *  message is folded over ALL its runs and names the first, so each of them counts here.
+ *  Nothing where no run is known to differ from the defaults */
 export function messageRunRows(
   snapshot: ResultsSnapshot,
   messages: readonly ResultMessage[],
   max = 4
 ): string[] {
-  const from = new Set(messages.flatMap((m) => m.runs ?? []));
-  const groups = new Map<string, { line: string; tags: string[] }>();
-  for (const r of snapshot.runs.filter((_, i) => from.has(i))) {
-    const line = fieldsLine(r.fields);
-    if (line) {
-      // by ALL the values: the line may be cut short
-      const key = line + JSON.stringify(r.fields?.values.filter(differs).map((v) => [v.address, v.value]));
-      const group = groups.get(key) ?? { line, tags: [] };
-      group.tags.push(runTag(r));
-      groups.set(key, group);
-    }
-  }
-  const rows = [...groups.values()].map(
-    ({ line, tags }) =>
-      `${tags.slice(0, 3).join(", ")}${tags.length > 3 ? `, … (+${tags.length - 3})` : ""} ran with ${line}`
-  );
-  return rows.length > max
-    ? [...rows.slice(0, max), `… and ${rows.length - max} more configurations (see the report)`]
-    : rows;
+  const rows = configurationRows(snapshot.runs, new Set(messages.flatMap((m) => m.runs ?? [])), max);
+  return rows.some((r) => r.values)
+    ? rows.map(({ tags, said }) => (!tags ? said : `${tags}: ${said.startsWith("configuration") ? "" : "built with "}${said}`))
+    : [];
 }
 
 /** the tooltip of the header's sentence; `when` = the time of the newest verdict */
@@ -957,7 +1107,7 @@ export function resultsTitle(
     (is.stale ? " — STALE: the configuration changed after at least one of these runs" : "") +
     (is.covStale ? " — the coverage summary is older than the runs or the configuration" : "") +
     ". Click for the report." +
-    (failed && hasFields ? `\nFailed:\n${failedRuns(snapshot)}` : "")
+    (failed && hasFields ? `\nThe failed runs, by the configuration they were built with:\n${failedRuns(snapshot)}` : "")
   );
 }
 
@@ -991,86 +1141,101 @@ export interface ReportState {
 /** runs named in one entry of the report; the table of the runs names them all */
 const MAX_NAMED_RUNS = 12;
 
+/** a run's name, and its test where that is another name, as code: `_` is markup outside it */
+const shownRun = (tag: string, test: string, name = tag): string =>
+  `\`${tag}\`${name === test ? "" : ` (\`${test}\`)`}`;
+
+/** how the verdicts of some runs are said, in the order in which the runs are named */
+const VERDICTS: readonly (readonly [Verdict, string])[] = [
+  ["FAIL", "failed"],
+  ["UNKNOWN", "without a verdict"],
+  ["PASS", "passed"],
+];
+
 /**
  * The configuration of the runs, for the report: an entry for each DIFFERENT
- * configuration, with its runs and only what is not simply a default, and each run's
- * entry for the table of the runs. A wide seed sweep is one entry, and forty fields at
- * their defaults are a number.
+ * configuration, with the verdicts of its runs and only what is not simply a default, and
+ * each run's entry for the table of the runs. A wide seed sweep is one entry, and forty
+ * fields at their defaults are a number.
  */
-function configurations(runs: ResultsSnapshot["runs"]): { of: string[]; lines: string[] } {
-  const groups = new Map<string, typeof runs>();
-  for (const r of runs) {
-    const key = r.fields ? JSON.stringify(r.fields) : "";
-    const group = groups.get(key) ?? [];
-    group.push(r);
-    groups.set(key, group);
-  }
-  const unknown = groups.get("");
-  groups.delete("");
-  const numbers = new Map([...groups.keys()].map((key, i) => [key, String(i + 1)]));
-  const head = (title: string, of: typeof runs): string[] => [
-    `### ${title} — ${of.length} run${of.length === 1 ? "" : "s"}`,
-    "",
-    of
-      .slice(0, MAX_NAMED_RUNS)
-      .map((r) => (r.run === r.test ? runTag(r) : `${runTag(r)} (${r.test})`))
-      .join(", ") +
-      (of.length > MAX_NAMED_RUNS
-        ? `, … and ${of.length - MAX_NAMED_RUNS} more (the table above says which)`
-        : ""),
-    "",
-  ];
+function configurations(runs: Runs): { of: string[]; lines: string[] } {
+  const { all, unknown } = configurationsOf(runs);
+  const names = (at: readonly number[], max: number): string =>
+    at.slice(0, max).map((i) => shownRun(runTag(runs[i]), runs[i].test, runs[i].run)).join(", ");
+  const head = (title: string, at: readonly number[]): string[] => {
+    const by = VERDICTS.map(([status, said]) => ({ said, at: at.filter((i) => runs[i].status === status) })).filter((v) => v.at.length);
+    const one = by.length === 1;
+    const verdicts = one ? `${at.length > 1 ? "all " : ""}${by[0].said}` : by.map((v) => `${v.at.length} ${v.said}`).join(", ");
+    let left = MAX_NAMED_RUNS;
+    const named = by.flatMap((v) => {
+      const some = left > 0 ? [`${one ? "" : `${v.said}: `}${names(v.at, left)}`] : [];
+      left -= v.at.length;
+      return some;
+    });
+    return [
+      `### ${title} — ${at.length} run${at.length === 1 ? "" : "s"}: ${verdicts}`,
+      "",
+      named.join("; ") + (left < 0 ? `, … and ${-left} more (the table above says which)` : ""),
+      "",
+    ];
+  };
   const lines = [
     "## Configuration of the runs",
     "",
-    "The configuration fields as each run printed them at time 0: the values the environment was built with. Code that changes a field later is not in the log." +
+    "The configuration fields as each run printed them at time 0: the values the environment was built with. Code that changes a field later is not in the log. Runs with the same values are one entry." +
       (runs.some((r) => r.fields?.values.some((v) => v.value.includes(" ")))
         ? " Several values in one field are those of an agent's copies, in order."
         : ""),
     "",
   ];
-  for (const [key, of] of groups) {
-    const f = of[0].fields as RunFields;
-    const list = (vs: FieldValue[]): string =>
+  for (const c of all) {
+    const f = c.fields;
+    const list = (vs: Configuration["values"], last: (at: readonly number[]) => string = () => ""): string =>
       vs
-        .map(
-          (v) =>
-            `\`${v.address} = ${valueText(v)}\` (default ${v.dflt}` +
-            `${v.given > 1 ? `; given ${v.given} times, the first counts` : ""})`
-        )
+        .map(({ v, times }) => {
+          const n = [...new Set(times.values())].sort((a, b) => b - a);
+          const twice = (n[0] ?? 0) < 2 ? "" : `; given ${n.length > 1 ? "up to " : ""}${n[0]} times, the first counts`;
+          return `\`${v.address} = ${valueText(v)}\` (default \`${v.dflt}\`${twice})${last([...times.keys()])}`;
+        })
         .join(", ");
-    const given = f.values.filter((v) => v.given);
-    const set = f.values.filter((v) => !v.given);
-    const n = f.atDefault;
-    lines.push(...head(`Configuration ${numbers.get(key)}`, of));
+    const given = c.values.filter((v) => v.times.size === c.runs.length);
+    const set = c.values.filter((v) => !v.times.size);
+    const some = c.values.filter((v) => v.times.size > 0 && v.times.size < c.runs.length);
+    const n = f.values.length + f.atDefault - c.values.length;
+    lines.push(...head(`Configuration ${c.n}`, c.runs));
     if (given.length) {
       lines.push(`- from the command line: ${list(given)}`);
+    }
+    if (some.length) {
+      lines.push(
+        `- from the command line in some of the runs: ${list(some, (at) =>
+          ` in ${at.slice(0, MAX_NAMED_RUNS).map((i) => `\`${runTag(runs[i])}\``).join(", ")}${at.length > MAX_NAMED_RUNS ? `, … and ${at.length - MAX_NAMED_RUNS} more` : ""}`
+        )}`
+      );
     }
     if (set.length) {
       lines.push(`- set by the test or by code: ${list(set)}`);
     }
     if (n) {
-      lines.push(`- at the default: ${n}${f.values.length ? " other" : ""} field${n === 1 ? "" : "s"}`);
+      lines.push(`- at the default: ${n}${c.values.length ? " other" : ""} field${n === 1 ? "" : "s"}`);
     }
     if (f.cut) {
-      lines.push("- the log ends here: there may be other fields");
+      lines.push("- there may be other fields: the log stops among these lines, or one of them could not be read");
     }
     if (f.more) {
       lines.push(`- not read: ${f.more} more`);
     }
     lines.push("");
   }
-  if (unknown) {
+  if (unknown.length) {
     lines.push(
       ...head("Not known", unknown),
       "No values were read from the logs of these runs, so they may have had any. Possible reasons: the log is missing or was not parsed; the messages were switched off (`+UVM_VERBOSITY=UVM_NONE`); the run has not come that far, or stopped before, as it does when it refuses a value (`UVM_FATAL [KNOB]`); the bench was generated before it had fields.",
       ""
     );
   }
-  return {
-    of: runs.map((r) => (r.fields && numbers.get(JSON.stringify(r.fields))) || "not known"),
-    lines,
-  };
+  const number = new Map(all.flatMap((c) => c.runs.map((i): [number, string] => [i, String(c.n)])));
+  return { of: runs.map((_, i) => number.get(i) ?? "not known"), lines };
 }
 
 /**
@@ -1126,7 +1291,7 @@ export function resultsReport(
   );
   for (const [i, r] of s.runs.entries()) {
     // a named run of `regress.runs`: which test it runs is said beside its name
-    const name = r.run === r.test ? r.run : `${r.run} (${r.test})`;
+    const name = conf ? shownRun(r.run, r.test) : r.run === r.test ? r.run : `${r.run} (${r.test})`;
     lines.push(`| ${name} | ${r.seed || "—"} | ${r.status === "UNKNOWN" ? "no verdict" : r.status} |${conf ? ` ${conf.of[i]} |` : ""}`);
   }
   if (conf) {

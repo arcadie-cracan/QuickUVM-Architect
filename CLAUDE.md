@@ -1971,12 +1971,21 @@ designs — do not reintroduce the name collision.
   file and the exact form of `line()` in quick-uvm's `plusargs.svh.j2`, not by the id:
   a user's message may have it. Scenario 31 of `test:e2e` reads the lines of a generated
   class with `parseSimLog`, so a change of that template fails there. (3) They are printed
-  together, so only a whole line AFTER them says that none is missing (`cut`).
+  together, so only a whole REPORT after them (or the summary, or `$finish`) says that none
+  is missing (`cut`): "any line" took the `End time:` a launcher adds to a killed run's log
+  for that, and a line of theirs that cannot be read is a field nobody knows. The first
+  print at time 0 counts, not the last: a user's later `show()` is not what the environment
+  was built with.
   (4) A folded message names its FIRST run alone; beside that run's values it would
   blame them for the failures of the others, so it carries all its runs (`runs`) on a
   bench with fields. (5) Without fields nothing may change: compare the snapshot and the
   report of the old fixtures with the version before, byte for byte. (6) A message with an
   empty text between `=` and `(default` is an enumeration that holds none of its names.
+  (7) A row that is cut short says so WITH the number of its configuration: two sweeps
+  that differ in the fifth field read as one. A summary by configuration states the
+  verdicts, and accounts for every run it is about: a menu that showed the runs with values
+  and not the two at their defaults blamed the values. One grouping for the three surfaces
+  (`configurationsOf`), its key the values and not who set them.
 
 - **The tutorials' figures are CAPTURED, never drawn** (`npm run shots`,
   `scripts/capture-shots.mjs`, Nov 2026): the shipped `dist/webview.js` in

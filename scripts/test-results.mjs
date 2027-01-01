@@ -561,6 +561,8 @@ const V = (address, value, given = 0, dflt = "0") => ({ address, value, dflt, gi
 /** a line as `line()` of the generated class prints it */
 const K = (text, { id = "KNOB", file = "../gen/x_plusargs.svh(142) ", sev = "UVM_INFO", pre = "" } = {}) =>
   `${pre}${sev} ${file}@ 0: reporter [${id}] ${text}`;
+/** a whole log with these lines where a run prints its fields */
+const logOf = (...lines) => OK_LOG.replace("\n", `\n${lines.map((l) => `${l}\n`).join("")}`);
 const fieldsIn = (...lines) => R.parseSimLog([...lines, "UVM_INFO @ 5: reporter [X] after", ""].join("\n")).fields;
 const reportOf = (snapshot) => R.resultsReport({ snapshot, dir: "d", at: null, unparsed: 0 }, { name: "x", stale: false });
 
@@ -601,16 +603,31 @@ test("fields: only the generated file's own lines are read", () => {
     K("jb.idle_cycles = 9 (default 0)", { file: "" }),
     K("jb.idle_cycles = 9 (default 0)", { id: "KNOBS" }),
     K("jb.idle_cycles = 9 (default 0)", { sev: "UVM_WARNING" }),
-    K("the field jb.idle_cycles = 9 (default 0)"),
-    K("jb.idle_cycles = 9 (default 0) and more"),
-    K("jb.idle_cycles = 9 (default 0, from a file)"),
-    K("jb.idle_cycles = 9"),
-    K("idle_cycles = 9 (default 0)"),
+    K("jb.gap = 7 (default 0)").replace("@ 0:", "@ 500:"), // (a user's own `show()`, later)
+    K("jb.gap = 7").replace("@ 0:", "@ 500:"),
     "[KNOB]     3",
   ];
   for (const line of not) {
     assert.equal(fieldsIn(line), null, line);
     assert.deepEqual(fieldsIn(line, ok), { values: [V("jb.idle_cycles", "9")], atDefault: 0 }, line);
+    assert.deepEqual(fieldsIn(ok, line), { values: [V("jb.idle_cycles", "9")], atDefault: 0 }, line);
+  }
+  // one of its lines that cannot be read is a field that is not known
+  const damaged = [
+    K("the field jb.gap = 9 (default 0)"),
+    K("jb.gap = 9 (default 0) and more"),
+    K("jb.gap = 9 (default 0, from a file)"),
+    K("jb.gap = @@ (default 0)"),
+    K("jb.gap = 9"),
+    K("gap = 9 (default 0)"),
+    K("jb.gap = 9 (default 0)").slice(9),
+    K("jb.gap = 9 (default 0)").slice(0, 45),
+  ];
+  for (const line of damaged) {
+    assert.equal(fieldsIn(line), null, line);
+    for (const lines of [[line, ok], [ok, line]]) {
+      assert.deepEqual(fieldsIn(...lines), { values: [V("jb.idle_cycles", "9")], atDefault: 0, cut: true }, line);
+    }
   }
 });
 
@@ -623,11 +640,25 @@ test("fields: Questa's prefix, CRLF, NULs, an enumeration, a negative number, an
   // an enumeration that holds none of its names prints nothing
   const none = fieldsIn(K("jb.mode =  (default fast)"));
   assert.deepEqual(none, { values: [V("jb.mode", "", 0, "fast")], atDefault: 0 });
-  assert.equal(R.fieldsLine(none), "jb.mode = (no name)");
   // one address, every copy: different as soon as one of them is
   assert.deepEqual(fieldsIn(K("ch.idle_cycles = 2 4 2 (default 0)"), K("ch.gap = 0 0 0 (default 0)"), K("ch.last = 0 0 1 (default 0)"), K("ch.mode = fast  fast (default fast)")), {
     values: [V("ch.idle_cycles", "2 4 2"), V("ch.last", "0 0 1"), V("ch.mode", "fast  fast", 0, "fast")], atDefault: 1,
   });
+});
+
+test("fields: what was printed first, at time 0, is what the environment was built with", () => {
+  const a = (value, at = "0", more = "") => K(`a.x = ${value} (default 0${more})`).replace("@ 0:", `@ ${at}:`);
+  const is = (text, ...values) => assert.deepEqual(R.parseSimLog(text).fields, values.length ? { values, atDefault: 0 } : null, text);
+  is(logOf(a(1), a(9, "500")), V("a.x", "1"));
+  is(logOf(a(1), a(9)), V("a.x", "1"));
+  is(logOf(a(1, "0", ", from the command line"), a(9)), V("a.x", "1", 1));
+  is(logOf(a(9, "500")));
+  is(logOf(a(9, "0.500ns")));
+  is(logOf(a(1, "0.000ns")), V("a.x", "1"));
+  // another simulation in the same log: its own values, or none
+  is(logOf(a(1)) + logOf(a(9)), V("a.x", "9"));
+  is(logOf(a(1), K("a.y = 2 (default 0)")) + logOf(a(9)), V("a.x", "9"));
+  is(logOf(a(1)) + logOf());
 });
 
 test("fields: a cut log says so; one cut before them is unknown; a restart counts once; the list is bounded", () => {
@@ -640,9 +671,20 @@ test("fields: a cut log says so; one cut before them is unknown; a restart count
   assert.deepEqual(upTo("[KNOB] test.bu"), first, "the next one is cut");
   const all = { values: [V("host.idle_cycles", "3", 1), V("test.bursts", "2"), V("test.sweeps", "1")], atDefault: 0 };
   assert.deepEqual(upTo("test.sweeps = 1 (default 0)", 1), { ...all, cut: true }, "nothing says that these are all");
-  assert.deepEqual(upTo("[TEST_DONE] "), { ...all, cut: true });
+  assert.deepEqual(upTo("[TEST_D"), { ...all, cut: true });
+  assert.deepEqual(upTo("[TEST_DONE] "), all, "a report after them, whatever its text");
   assert.deepEqual(upTo("to the 'extract' phase", 1), all);
   assert.deepEqual(R.parseSimLog(log + log).fields, all);
+  // what started the simulator writes on after the cut, wherever that is
+  const start = log.indexOf("UVM_INFO ../gen/regfile_plusargs.svh");
+  const end = log.indexOf("\n", log.indexOf("test.sweeps = 1")) + 1;
+  for (const launcher of ["End time: 10:00:00 on Jan 01,2027, Elapsed time: 0:00:01\n", "\nTOOL:\txrun(64): Exiting\n", "make: *** [regress] Killed\n\n"]) {
+    for (let i = start; i <= end; i++) {
+      const f = R.parseSimLog(`${log.slice(0, i)}\n${launcher}`).fields;
+      assert.ok(!f || f.cut, `${launcher} after ${log.slice(i - 20, i)}: ${JSON.stringify(f)}`);
+    }
+  }
+  assert.deepEqual(R.parseSimLog(`${log}End time: 10:00:00\n`).fields, all);
   const wide = fieldsIn(...Array.from({ length: 2005 }, (_, i) => K(`a.f${i} = ${i % 2} (default 0)`)));
   assert.deepEqual([wide.values.length, wide.atDefault, wide.more, wide.cut], [1000, 1000, 5, undefined]);
 });
@@ -675,90 +717,162 @@ test("fields, report (real): the runs with their configuration's number, one ent
     [
       "| run | seed | status | configuration |",
       "| --- | --- | --- | --- |",
-      "| mix_long (mix_test) | 1 | PASS | 1 |",
-      "| mix_slow (mix_test) | 1 | PASS | 2 |",
-      "| mix_test | 1 | PASS | 3 |",
-      "| rand_test | 1 | PASS | 4 |",
-      "| mix_test | 2 | PASS | 3 |",
-      "| quiet (mix_test) | 1 | PASS | not known |",
-      "| refused (mix_test) | 1 | FAIL | not known |",
-      "| twice (mix_test) | 1 | PASS | 5 |",
+      "| `mix_long` (`mix_test`) | 1 | PASS | 1 |",
+      "| `mix_slow` (`mix_test`) | 1 | PASS | 2 |",
+      "| `mix_test` | 1 | PASS | 3 |",
+      "| `rand_test` | 1 | PASS | 4 |",
+      "| `mix_test` | 2 | PASS | 3 |",
+      "| `quiet` (`mix_test`) | 1 | PASS | not known |",
+      "| `refused` (`mix_test`) | 1 | FAIL | not known |",
+      "| `twice` (`mix_test`) | 1 | PASS | 5 |",
     ].join("\n")
   );
   const section = text.slice(text.indexOf("## Configuration"), text.indexOf("## By element"));
   assert.match(section, /the values the environment was built with\. Code that changes a field later is not in the log\./);
   const has = (s) => assert.ok(section.includes(s), `${s}\n--- in\n${section}`);
-  has("### Configuration 2 — 1 run\n\nmix_slow.1 (mix_test)\n\n- from the command line: `host.idle_cycles = 3` (default 0)\n- set by the test or by code: `test.bursts = 2` (default 0), `test.sweeps = 1` (default 0)\n\n");
-  has("### Configuration 3 — 2 runs\n\nmix_test.1, mix_test.2\n\n- set by the test or by code: `test.bursts = 2` (default 0), `test.sweeps = 1` (default 0)\n- at the default: 1 other field\n\n");
-  has("### Configuration 4 — 1 run\n\nrand_test.1\n\n- at the default: 3 fields\n\n");
+  has("### Configuration 2 — 1 run: passed\n\n`mix_slow.1` (`mix_test`)\n\n- from the command line: `host.idle_cycles = 3` (default `0`)\n- set by the test or by code: `test.bursts = 2` (default `0`), `test.sweeps = 1` (default `0`)\n\n");
+  has("### Configuration 3 — 2 runs: all passed\n\n`mix_test.1`, `mix_test.2`\n\n- set by the test or by code: `test.bursts = 2` (default `0`), `test.sweeps = 1` (default `0`)\n- at the default: 1 other field\n\n");
+  has("### Configuration 4 — 1 run: passed\n\n`rand_test.1`\n\n- at the default: 3 fields\n\n");
   assert.doesNotMatch(section, /copies/);
-  const copies = reportOf(R.summarizeResults([R.runResult("c.1", { log: `${K("ch.idle_cycles = 2 4 2 (default 0)")}\n${OK_LOG}` })], [], RF));
-  assert.match(copies, /not in the log\. Several values in one field are those of an agent's copies, in order\.\n[^]*`ch\.idle_cycles = 2 4 2` \(default 0\)/);
-  has("`test.bursts = 3` (default 0; given 2 times, the first counts)");
-  has("### Not known — 2 runs\n\nquiet.1 (mix_test), refused.1 (mix_test)\n\nNo values were read from the logs of these runs, so they may have had any. Possible reasons:");
+  const copies = reportOf(R.summarizeResults([R.runResult("c.1", { log: logOf(K("ch.idle_cycles = 2 4 2 (default 0)")) })], [], RF));
+  assert.match(copies, /not in the log\. Runs with the same values are one entry\. Several values in one field are those of an agent's copies, in order\.\n[^]*`ch\.idle_cycles = 2 4 2` \(default `0`\)/);
+  has("`test.bursts = 3` (default `0`; given 2 times, the first counts)");
+  has("### Not known — 2 runs: 1 failed, 1 passed\n\nfailed: `refused.1` (`mix_test`); passed: `quiet.1` (`mix_test`)\n\nNo values were read from the logs of these runs, so they may have had any. Possible reasons:");
   assert.match(text, /### `env` — 1 fatal\n\n- UVM_FATAL \[KNOB\] — \+knob\.host\.idle_cycles=300/);
 });
 
 test("fields, report: declared and printed by no run = not known; a cut log; 200 runs and 40 fields stay readable", () => {
   const none = reportOf(R.summarizeResults([run("errors", "smoke_test.1")], [], { ...NAMES, hasFields: true }));
-  assert.match(none, /\| smoke_test \| 1 \| FAIL \| not known \|/);
-  assert.match(none, /### Not known — 1 run\n/);
+  assert.match(none, /\| `smoke_test` \| 1 \| FAIL \| not known \|/);
+  assert.match(none, /### Not known — 1 run: failed\n/);
   assert.doesNotMatch(none, /### Configuration|at the default/);
 
-  const log = (i, n) => [...Array.from({ length: 40 }, (_, k) => K(`a.f${k} = ${k < n ? i : 0} (default 0)`)), OK_LOG].join("\n");
+  const log = (i, n) => logOf(...Array.from({ length: 40 }, (_, k) => K(`a.f${k} = ${k < n ? i : 0} (default 0)`)));
   const sweep = Array.from({ length: 200 }, (_, i) => R.runResult(`t.${i}`, { status: "PASS", log: log(1 + (i % 2), 3) }));
   const wide = reportOf(R.summarizeResults(sweep, [], NAMES));
   const section = wide.slice(wide.indexOf("## Configuration"), wide.indexOf("## By element"));
   assert.ok(section.split("\n").length < 25, section);
-  assert.match(section, /### Configuration 1 — 100 runs\n\nt\.0, t\.2, .*, t\.22, … and 88 more \(the table above says which\)/);
+  assert.match(section, /### Configuration 1 — 100 runs: all passed\n\n`t\.0`, `t\.2`, .*, `t\.22`, … and 88 more \(the table above says which\)/);
   assert.match(section, /- at the default: 37 other fields/);
-  assert.equal(wide.match(/^\| t \| \d+ \| PASS \| [12] \|$/gm).length, 200);
+  assert.equal(wide.match(/^\| `t` \| \d+ \| PASS \| [12] \|$/gm).length, 200);
 
   // the same values, but one log ends among them: not the same entry
   const cut = R.runResult("c.1", { log: K("a.f0 = 1 (default 0)") });
-  const whole = R.runResult("c.2", { status: "PASS", log: `${K("a.f0 = 1 (default 0)")}\n${OK_LOG}` });
+  const whole = R.runResult("c.2", { status: "PASS", log: logOf(K("a.f0 = 1 (default 0)")) });
   const two = reportOf(R.summarizeResults([cut, whole], [], NAMES));
-  assert.match(two, /### Configuration 1 — 1 run\n\nc\.1\n\n- set by the test or by code: `a\.f0 = 1` \(default 0\)\n- the log ends here: there may be other fields\n/);
-  assert.match(two, /### Configuration 2 — 1 run\n\nc\.2\n/);
+  assert.match(two, /### Configuration 1 — 1 run: without a verdict\n\n`c\.1`\n\n- set by the test or by code: `a\.f0 = 1` \(default `0`\)\n- there may be other fields: the log stops among these lines, or one of them could not be read\n/);
+  assert.match(two, /### Configuration 2 — 1 run: passed\n\n`c\.2`\n/);
 });
 
-test("fields, diagram: the failed runs in the tooltip and the rows of a badge's menu, short, by RUN", () => {
+/** a run built with `values`; one that is not a pass reports an error of the scoreboard */
+const built = (dir, status, values, rest = {}) => ({
+  ...R.runResult(dir, { status }),
+  fields: values && { values, atDefault: 0, ...rest },
+  reports: status === "FAIL" ? [rep("uvm_test_top.e.sbd.cmp")] : [],
+});
+const title = (s) => R.resultsTitle(s, { when: null, stale: false, covStale: false, unparsed: 0 }).split("\n").slice(2);
+const menu = (s) => R.messageRunRows(s, s.elements["sb:sbd"].messages);
+
+test("fields: the same values are one configuration, whatever set them; the verdicts are on it, the failed runs first", () => {
+  const x = (given) => V("a.x", "2", given);
+  const runs = [
+    built("t.1", "PASS", [V("a.y", "1")], { atDefault: 1 }),
+    ...Array.from({ length: 34 }, (_, i) => built(`s.${i}`, i === 33 ? "FAIL" : i === 20 ? "" : "PASS", [x(0)], { atDefault: 1 })),
+    built("cl.1", "FAIL", [x(1)], { atDefault: 1 }),
+    built("cl.2", "PASS", [x(2), V("a.y", "0", 1)]), // given, and the default: the same value
+    built("other.1", "PASS", [V("a.x", "3", 1)], { atDefault: 1 }),
+    built("more.1", "PASS", [x(0)], { atDefault: 2 }), // (of a bench that had another field)
+  ];
+  const s = R.summarizeResults(runs, [], RF);
+  const text = reportOf(s);
+  const names = (...list) => list.map((n) => `\`s.${n}\``).join(", ");
+  assert.ok(text.includes(
+    "### Configuration 1 — 36 runs: 2 failed, 1 without a verdict, 33 passed\n\n" +
+      `failed: \`s.33\`, \`cl.1\`; without a verdict: \`s.20\`; passed: ${names(0, 1, 2, 3, 4, 5, 6, 7, 8)}, … and 24 more (the table above says which)\n\n` +
+      "- from the command line in some of the runs: `a.x = 2` (default `0`; given up to 2 times, the first counts) in `cl.1`, `cl.2`, `a.y = 0` (default `0`) in `cl.2`\n\n"
+  ), text);
+  assert.deepEqual([...text.matchAll(/^### Configuration (.*)/gm)].map((m) => m[1]).slice(1), ["2 — 1 run: passed", "3 — 1 run: passed", "4 — 1 run: passed"]);
+  assert.match(text, /\| `cl` \| 1 \| FAIL \| 1 \|\n\| `cl` \| 2 \| PASS \| 1 \|\n\| `other` \| 1 \| PASS \| 3 \|\n\| `more` \| 1 \| PASS \| 4 \|/);
+  // in short: of the runs the row is about. Two that read the same have their numbers
+  const said = "a.x = 2 (command line in 1 of 2) (configuration 1 in the report)";
+  assert.deepEqual([title(s), menu(s)], [[`s.33, cl.1: ${said}`], [`s.33, cl.1: built with ${said}`]]);
+});
+
+test("fields: a row names what tells the runs apart; what it leaves out has its number in the report", () => {
+  const same = ["b", "c", "d", "e", "f"].map((n) => V(`a.${n}`, "1"));
+  const of = (z, given, ...more) => [...same, V("a.v", String(z)), V("a.z", String(z), given), ...more];
+  const s = R.summarizeResults([built("p.1", "FAIL", of(3, 1)), built("q.1", "FAIL", of(4, 1))], [], RF);
+  assert.deepEqual(title(s), [
+    "p.1: a.z = 3 (command line), a.v = 3, a.b = 1, a.c = 1, … (+3; configuration 1 in the report)",
+    "q.1: a.z = 4 (command line), a.v = 4, a.b = 1, a.c = 1, … (+3; configuration 2 in the report)",
+  ]);
+  // whatever the values: two rows of two configurations are two texts
+  const long = "x".repeat(40);
+  const pairs = [
+    [[V("a.m", `${long}1`)], [V("a.m", `${long}2`)]],
+    [[V("a.m", "1", 0, "0")], [V("a.m", "1", 0, "2")]],
+    [[...same.slice(0, 4), V("a.y", "1")], [...same.slice(0, 4), V("a.z", "1")]],
+    [[V("g.m", Array.from({ length: 40 }, (_, i) => i).join(" "))], [V("g.m", Array.from({ length: 40 }, (_, i) => (i === 39 ? 7 : i)).join(" "))]],
+  ];
+  for (const [a, b] of pairs) {
+    const [one, two] = title(R.summarizeResults([built("t.1", "FAIL", a), built("t.2", "FAIL", b)], [], RF)).map((l) => l.replace(/^t\.\d: /, ""));
+    assert.ok(one && two && one !== two, `${one}\n${two}`);
+  }
+  // an agent with many copies: the ones that differ
+  const copies = (at) => title(R.summarizeResults([built("t.1", "FAIL", [V("ch.g", Array.from({ length: 32 }, (_, i) => at[i] ?? 0).join(" "))])], [], RF))[0];
+  assert.equal(copies({ 19: 7 }), "t.1: ch.g = 7 in copy 19 of 0-31, 0 in the others");
+  assert.equal(copies({ 0: 7, 19: 7, 31: 5 }), "t.1: ch.g = 7 in copies 0, 19, 5 in copy 31 of 0-31, 0 in the others");
+  assert.equal(copies(Array(32).fill(12)), "t.1: ch.g = 12 in all 32 copies");
+  assert.match(copies({ 1: 7, 2: 7, 3: 7, 4: 7, 5: 7 }), /7 in copies 1, 2, 3, 4, … of 0-31, 0 in the others \(configuration 1 in the report\)$/);
+});
+
+test("fields, diagram: the failed runs in the tooltip and the rows of a badge's menu, by CONFIGURATION, no run left out", () => {
   const fail = (r, path = "uvm_test_top.e.sbd.cmp") => ({ ...r, status: "FAIL", reports: [rep(path, null, "error", r.run)] });
   const slow = fail(run("fields", "mix_slow.1"));
+  const SLOW = "host.idle_cycles = 3 (command line), test.bursts = 2, test.sweeps = 1";
   const runs = [slow, fail(run("fields", "rand_test.1")), run("fields", "mix_long.1"), extra("refused", "FAIL")];
   const s = R.summarizeResults(runs, [], RF);
   assert.equal(
     R.resultsTitle(s, { when: null, stale: false, covStale: false, unparsed: 0 }),
-    "Simulation results, read from the files the regression left. Click for the report.\nFailed:\n" +
-      "mix_slow.1: host.idle_cycles = 3, test.bursts = 2, test.sweeps = 1\n" +
+    "Simulation results, read from the files the regression left. Click for the report.\n" +
+      "The failed runs, by the configuration they were built with:\n" +
+      `mix_slow.1: ${SLOW}\n` +
       "rand_test.1: every field at its default\n" +
       "refused.1: configuration not known"
   );
   const passed = R.summarizeResults([run("fields", "mix_slow.1")], [], RF);
   assert.doesNotMatch(R.resultsTitle(passed, { when: null, stale: false, covStale: false, unparsed: 0 }), /ailed/);
-  // the menu: only the runs of these messages, and only those with something to say
-  assert.deepEqual(R.messageRunRows(s, s.elements["sb:sbd"].messages), ["mix_slow.1 ran with host.idle_cycles = 3, test.bursts = 2, test.sweeps = 1"]);
-  assert.deepEqual(R.messageRunRows(s, s.elements.env.messages), [], "a run that does not say gets no row");
-  // one message folded over six runs names the first: every run of it counts, the same values once
+  // the menu: the runs of these messages, each in a row
+  assert.deepEqual(menu(s), [`mix_slow.1: built with ${SLOW}`, "rand_test.1: built with every field at its default"]);
+  assert.deepEqual(R.messageRunRows(s, s.elements.env.messages), [], "only a run that does not say: no row");
+  const plain = R.summarizeResults([fail(run("fields", "rand_test.1")), fail(extra("quiet", "FAIL"))], [], RF);
+  assert.deepEqual(menu(plain), [], "nor where none is known to differ");
+  // one message folded over its runs names the first: every one of them counts
   const same = (r) => ({ ...r, reports: [rep("uvm_test_top.e.sbd.cmp")] });
   const six = Array.from({ length: 6 }, (_, i) => same(fail({ ...slow, run: `r${i}` })));
-  const all = R.summarizeResults([...six, same(run("fields", "mix_test.1")), same(run("fields", "rand_test.1")), run("fields", "mix_long.1")], [], RF);
+  const all = R.summarizeResults(
+    [...six, same(run("fields", "mix_test.1")), same(run("fields", "rand_test.1")), run("fields", "mix_long.1"), same(extra("quiet", "PASS")), same(built("cut.1", "PASS", [], { cut: true }))], [], RF
+  );
   const [message, ...others] = all.elements["sb:sbd"].messages;
-  assert.deepEqual([others.length, message.count, message.run, message.runs], [0, 8, "r0.1", [0, 1, 2, 3, 4, 5, 6, 7]]);
-  assert.deepEqual(R.messageRunRows(all, [message]), [
-    "r0.1, r1.1, r2.1, … (+3) ran with host.idle_cycles = 3, test.bursts = 2, test.sweeps = 1",
-    "mix_test.1 ran with test.bursts = 2, test.sweeps = 1",
+  assert.deepEqual([others.length, message.count, message.run, message.runs], [0, 10, "r0.1", [0, 1, 2, 3, 4, 5, 6, 7, 9, 10]]);
+  assert.deepEqual(menu(all), [
+    `r0.1, r1.1, r2.1, … (+3): built with ${SLOW}`,
+    "mix_test.1: built with test.bursts = 2, test.sweeps = 1",
+    "rand_test.1: built with every field at its default",
+    "cut.1: configuration not known in full",
+    "quiet.1: configuration not known",
   ]);
-  const sweep = R.summarizeResults(Array.from({ length: 6 }, (_, i) => same({ ...slow, run: `s${i}`, fields: { values: [V("a.b", String(i + 1))], atDefault: 0 } })), [], RF);
-  assert.deepEqual(R.messageRunRows(sweep, sweep.elements["sb:sbd"].messages).slice(3), ["s3.1 ran with a.b = 4", "… and 2 more configurations (see the report)"]);
-  assert.equal(R.failedRuns(all).split("\n").pop(), "… (+1)");
-  // bounded: many fields, many copies; a value given on the command line that IS the default is not "other"
-  const many = { values: [V("a.back", "0", 1), V("ch.g", Array(40).fill("12").join(" ")), ...["b", "c", "d", "e"].map((n) => V(`a.${n}`, "1"))], atDefault: 9 };
-  assert.equal(R.fieldsLine(many), "ch.g = 12 12 12 12 12 12 12 12 12 12 1…, a.b = 1, a.c = 1, a.d = 1, … (+1)");
-  const named = (fields) => R.failedRuns({ ...passed, runs: [{ run: "t", test: "t", seed: "1", status: "FAIL", fields }] });
-  assert.equal(named({ values: [V("a.back", "0", 1)], atDefault: 2 }), "t.1: every field at its default");
-  assert.equal(named({ values: [], atDefault: 2, cut: true }), "t.1: configuration not known in full");
-  assert.equal(named({ values: [V("a.b", "1")], atDefault: 2, cut: true }), "t.1: a.b = 1 (there may be others)");
+  assert.deepEqual(title(all), [`r0.1, r1.1, r2.1, … (+3): ${SLOW}`], "six failed runs of one configuration are one line");
+  // bounded, and the rest is counted
+  const sweep = R.summarizeResults([...Array.from({ length: 7 }, (_, i) => built(`s${i}.1`, "FAIL", [V("a.b", String(i + 1))])), built("d.1", "FAIL", [], { atDefault: 1 })], [], RF);
+  assert.deepEqual(menu(sweep).slice(3), ["s3.1: built with a.b = 4", "… and 3 more configurations, of 3 runs (see the report)", "d.1: built with every field at its default"]);
+  assert.deepEqual(title(sweep).slice(4), ["s4.1: a.b = 5", "… and 2 more configurations, of 2 runs (see the report)", "d.1: every field at its default"]);
+  // a value given on the command line that IS the default is not "other"; a log that was cut
+  const named = (values, rest) => R.failedRuns(R.summarizeResults([built("t.1", "FAIL", values, rest)], [], RF));
+  assert.equal(named([V("a.back", "0", 1)], { atDefault: 2 }), "t.1: every field at its default");
+  assert.equal(named([], { atDefault: 2, cut: true }), "t.1: configuration not known in full");
+  assert.equal(named([V("a.b", "1")], { atDefault: 2, cut: true }), "t.1: a.b = 1 (there may be others)");
+  assert.equal(named([V("jb.mode", "", 0, "fast")]), "t.1: jb.mode = (no name)");
 });
 
 console.log(`\ntest-results: ${passed} tests passed.`);

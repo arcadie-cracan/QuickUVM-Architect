@@ -1170,11 +1170,15 @@ confirmation) adds its messages here as well, at implementation time.
   the top environment prints one line for each configuration field
   (`[KNOB] host.idle_cycles = 3 (default 0, from the command line)`), and the log's are
   read: INFO, the id KNOB, the file `<dut>_plusargs.svh`, exactly that form. A
-  message of the user's own with the id KNOB is not one of them. In the snapshot a run
+  message of the user's own with the id KNOB is not one of them. Of two prints of a field
+  in one simulation the first counts, and only time 0: the environment was built with that
+  one. (A log that holds two simulations, `[RNTST]` twice: the later one's.) In the snapshot a run
   has `fields {values[{address, value, dflt, given}], atDefault, cut?, more?}`: the
   values that differ from the default or were given on the command line (`given` = how
   many times; 0 = set by the test or by code, which the log does not tell apart), how
-  many others are at the default, and whether the log ends in those lines. The values are
+  many others are at the default, and whether fields may be missing (`cut`): no whole UVM
+  report, summary or `$finish` comes after them, whatever else does (the launcher's `End
+  time:` is none), or one of the lines cannot be read. The values are
   the RUN's: with `regress.runs` the runs of one test differ. They are the ones the
   environment was built with; code that changes a field later is not in the log.
   **A run without `fields` is unknown, never "all at the default"**: a log not parsed,
@@ -1182,13 +1186,21 @@ confirmation) adds its messages here as well, at implementation time.
   `hasFields` is on the snapshot when a run printed some or the configuration declares
   some (a block's and a VIP's included); without it there is no word about fields
   anywhere, and the snapshot and the report are what they were. Shown in three
-  places, no pill and no setting of their own: the report gets a column with the number of
-  each run's configuration and a section with one entry for each DIFFERENT one (its runs,
-  its values by origin, the number of the others; the runs not known apart, with the
-  possible reasons); the chip's tooltip names with each failed run what was not at its
-  default; the menu of a count pill has an information row for the runs its messages come
-  from (a folded message names only the first, so it carries all of them, `runs`, by
-  their place in the snapshot; the same values are one row).
+  places, no pill and no setting of their own, over ONE grouping of the runs
+  (`configurationsOf`): the same values are one configuration, whatever set them, and the
+  ones with a failed run come first. The report gets a column with the number of each run's
+  configuration and a section with an entry for each (`Configuration 3 — 36 runs: 2 failed,
+  34 passed`; the failed runs named first; the values by origin, and for one that only
+  some runs had from the command line, which; the number of the others; the runs not known
+  apart, with the possible reasons). The chip's tooltip has the failed runs by
+  configuration; the menu of a count pill has the runs its messages come from in the same
+  rows (a folded message names only the first, so it carries all of them, `runs`, by their
+  place in the snapshot). No run is left out of these: the ones at their defaults and the
+  ones not known have a row too (in the menu only next to one with values). A row names
+  four fields: what the command line gave, marked, then what differs between the
+  configurations, then the rest; of a field with many copies the ones that are unlike the
+  others. Where that is not all, or two rows would read the same, it gives the number of
+  the configuration in the report.
   What makes the picture incomplete is always SAID, never implied:
   **stale** — the configuration has unsaved edits or was saved after the
   OLDEST verdict shown (one fresh run does not vouch for the old ones): the
