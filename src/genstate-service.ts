@@ -9,12 +9,15 @@
 //   needs no memory of who generated and when. About as slow as the manifest (a
 //   Python start), so it runs only when something it reads has changed: the saved
 //   configuration, a composed block's, or a generated file (`signature`);
+// - where quick-uvm has `describe`, both questions are one, shared with the
+//   ResolveService (`DescribeService`);
 // - recomputes on config change, generate completion, and output-dir file changes
 //   (a debounced watcher, so manual deletes/regens are picked up too).
 
 import * as path from "path";
 import * as vscode from "vscode";
 import { savedKey } from "./benchfiles";
+import { ranAtAll, stampOf, type DescribeService, type Stamps } from "./describe-service";
 import { invokeQuickUvm, type ItemPlan } from "./generate";
 import {
   changedFiles,
@@ -32,7 +35,6 @@ import {
 import { ownedFilesFor } from "./genstate";
 import { testsOf } from "./teststart";
 import { generatorVersion, type QuvmConfig } from "./quickuvm";
-import { NO_PYTHON, missingTool } from "./requirements";
 
 /** what `quick-uvm manifest` answered; `ran` false = it did not run at all */
 interface ManifestAnswer {
@@ -78,7 +80,10 @@ export class GenStateService implements vscode.Disposable {
    *  card's ✓/○ flags come from HERE, not from the manifest's snapshot */
   private present: Set<string> | undefined;
 
-  constructor(private readonly log: vscode.OutputChannel) {}
+  constructor(
+    private readonly log: vscode.OutputChannel,
+    private readonly describe: DescribeService
+  ) {}
 
   get unsaved(): ReadonlySet<string> {
     return this._states.unsaved;
@@ -207,6 +212,9 @@ export class GenStateService implements vscode.Disposable {
     }
     let ask = this.ask;
     if (!ask || ask.key !== key || force) {
+      if (force) {
+        this.describe.forget();
+      }
       void this.recompute(); // with the list at hand: `status` need not wait for the manifest
       ask = this.ask = { key, answer: this.askManifest(configUri, outDirAbs, cwd, cfg) };
     }
@@ -234,10 +242,17 @@ export class GenStateService implements vscode.Disposable {
     cwd: string,
     cfg: vscode.WorkspaceConfiguration
   ): Promise<ManifestAnswer> {
+    const whole = await this.describe.ask(config, outDirAbs);
+    if (whole) {
+      if (whole.code !== 0 && whole.err.trim()) {
+        this.log.appendLine(`[genstate] ${whole.err.trim()}`);
+      }
+      return whole;
+    }
     // `-o`: without it quick-uvm computes the `exists` flags against its default
     // `tb/` under the cwd, not the extension's output dir (review finding)
     const r = await invokeQuickUvm(["manifest", "-c", config.fsPath, "-o", outDirAbs], cwd, cfg);
-    const ran = !r.enoent && r.code >= 0 && r.code !== NO_PYTHON && !missingTool(r.err);
+    const ran = ranAtAll(r);
     if (r.code === 0) {
       try {
         return { ...r, ran, manifest: JSON.parse(r.out) as Manifest };
@@ -280,21 +295,24 @@ export class GenStateService implements vscode.Disposable {
       this.manifest.elements.flatMap((e) => e.files.map((f) => f.file))
     );
     const { config, manifest, outDirAbs } = this;
-    const present = new Set<string>();
-    const seen: string[] = [await savedKey(config)];
+    const saved = await savedKey(config);
+    const stamps = new Map<string, string>();
     for (const f of files) {
-      const stamp = await this.stampOf(vscode.Uri.file(path.join(outDirAbs, f)));
+      const stamp = await stampOf(path.join(outDirAbs, f));
       if (stamp !== null) {
-        present.add(f);
-        seen.push(`${f}:${stamp}`);
+        stamps.set(f, stamp);
       }
     }
+    const present = new Set(stamps.keys());
+    const sign = (of: Stamps): string =>
+      [...files].flatMap((f) => (of.has(f) ? [`${f}:${of.get(f)}`] : [])).join("\n");
     if (config !== this.config || manifest !== this.manifest) {
       return; // a newer refresh recomputes with its own
     }
     this.present = present;
     this.classifyNow();
-    const signature = seen.join("\n");
+    const now = sign(stamps);
+    const signature = `${saved}\n${now}`;
     if (signature === this.asked) {
       return; // answered, or on its way
     }
@@ -303,12 +321,18 @@ export class GenStateService implements vscode.Disposable {
       this.changed = new Set();
       return;
     }
-    this.asking = this.askChanged(signature, config, outDirAbs);
+    this.asking = this.askChanged(signature, config, outDirAbs, (then) => sign(then) === now);
   }
 
-  private async askChanged(signature: string, config: vscode.Uri, outDir: string): Promise<void> {
+  private async askChanged(
+    signature: string,
+    config: vscode.Uri,
+    outDir: string,
+    still: (then: Stamps) => boolean
+  ): Promise<void> {
     const root = vscode.workspace.workspaceFolders?.[0];
-    const r = await invokeQuickUvm(
+    const whole = await this.describe.ask(config, outDir, still);
+    const r = whole ?? await invokeQuickUvm(
       ["status", "-c", config.fsPath, "-o", outDir],
       root?.uri.fsPath ?? path.dirname(config.fsPath),
       vscode.workspace.getConfiguration("quickuvm", root?.uri)
@@ -320,7 +344,7 @@ export class GenStateService implements vscode.Disposable {
       this.log.appendLine(`[genstate] quick-uvm status: ${r.err.trim() || `exit ${r.code}`}`);
       this.asked = ""; // no answer: the next recompute asks again
     }
-    this.changed = r.code === 0 ? changedFiles(r.out) : new Set();
+    this.changed = whole?.changed ?? (r.code === 0 && !whole ? changedFiles(r.out) : new Set());
     this.classifyNow();
   }
 
@@ -335,6 +359,7 @@ export class GenStateService implements vscode.Disposable {
   /** The next refresh asks again: quick-uvm has just been run by the user, and it
    *  may not be the one that answered last. */
   forget(): void {
+    this.describe.forget();
     this.ask = undefined;
   }
 
@@ -352,16 +377,6 @@ export class GenStateService implements vscode.Disposable {
     }
     this.asked = ""; // an answer on its way is about the files before
     await this.recompute();
-  }
-
-  /** a file's modification time and size, null when it is not there */
-  private async stampOf(uri: vscode.Uri): Promise<string | null> {
-    try {
-      const s = await vscode.workspace.fs.stat(uri);
-      return `${s.mtime}/${s.size}`;
-    } catch {
-      return null;
-    }
   }
 
   private set(next: ElementStates): void {

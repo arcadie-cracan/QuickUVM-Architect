@@ -220,6 +220,38 @@ export function changedFiles(statusOutput: string): Set<string> {
   return out;
 }
 
+/** one entry of `quick-uvm describe`'s `status.files`: what `status` prints, as data */
+export interface StatusFile {
+  file: string;
+  state: string;
+  /** for the state `differs` */
+  found?: {
+    orphaned?: string[];
+    stale?: string[];
+    refreshable?: string[];
+    emptied?: string[];
+    structure_changed?: boolean;
+    wrong_line_ends?: boolean;
+  };
+}
+
+/** `changedFiles` of an answer that is data: the same files for the same bench
+ *  (scenario 28 of `test:e2e` compares the two) */
+export function changedEntries(files: readonly StatusFile[]): Set<string> {
+  return new Set(
+    files
+      .filter(({ found: f }) =>
+        Boolean(
+          f &&
+            (f.structure_changed ||
+              f.wrong_line_ends ||
+              [f.orphaned, f.stale, f.refreshable, f.emptied].some((names) => names?.length))
+        )
+      )
+      .map((f) => f.file)
+  );
+}
+
 /**
  * Files of OTHER elements that a run of one element's (`scope`) would leave wrong, in a
  * bench that then does not compile: the ones that are not there, and the ones older

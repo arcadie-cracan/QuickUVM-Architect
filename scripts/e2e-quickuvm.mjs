@@ -4127,7 +4127,10 @@ endpackage
 {
   const outfile = join(outDir, "genstate-28.mjs");
   await esbuild.build({ entryPoints: ["src/genstate.ts"], outfile, bundle: true, format: "esm", platform: "node", logLevel: "silent" });
-  const { changedFiles } = await import(pathToFileURL(outfile));
+  const { changedEntries, changedFiles } = await import(pathToFileURL(outfile));
+  // `describe` (quick-uvm 1.14.0) says the same as data: compared at every step. An older
+  // one does not have it, and the extension asks the three commands there
+  const whole = quickUvm(["describe", "--help"], outDir).status === 0;
   const ws = mkdtempSync(join(tmpdir(), "quickuvm-e2e-status-"));
   const cfg = join(ws, "b.quickuvm.yaml");
   const file = (n) => join(ws, "tb", n);
@@ -4138,7 +4141,18 @@ endpackage
   const changed = () => {
     const r = quickUvm(["status", "-c", cfg, "-o", join(ws, "tb")], ws);
     assert.equal(r.status, 0, (r.stdout + r.stderr).slice(-600));
-    return [...changedFiles(r.stdout)].sort();
+    const names = [...changedFiles(r.stdout)].sort();
+    if (whole) {
+      const d = quickUvm(["describe", "-c", cfg, "-o", join(ws, "tb")], ws);
+      assert.equal(d.status, 0, (d.stdout + d.stderr).slice(-600));
+      const answer = JSON.parse(d.stdout);
+      assert.deepEqual([...changedEntries(answer.status.files)].sort(), names, "`describe` and `status`");
+      for (const [part, args] of [["manifest", ["-o", join(ws, "tb")]], ["resolved", []]]) {
+        const one = quickUvm([part === "resolved" ? "resolve" : part, "-c", cfg, ...args], ws);
+        assert.deepEqual(answer[part], JSON.parse(one.stdout), part);
+      }
+    }
+    return names;
   };
   let base = ops.setDut(ops.newConfigText("cbox"), { module: "cbox", clock: "clk", reset: "rst_n", resetActiveLow: true, combinational: false });
   base = ops.createAgent(base, { name: "a", inputs: [{ name: "ax", width: 4 }], outputs: [{ name: "ay", width: 4 }] });

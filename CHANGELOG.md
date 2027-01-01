@@ -5,6 +5,8 @@
 - Five messages and one setting's description no longer refer to an internal design
   document. The list of "Set as DUT" now says what it holds: what the extension found in
   the design, to be unticked where it is wrong.
+- After a save, quick-uvm is started once instead of three times, where it has the command
+  `describe` (the release after 1.13.0). With an older one nothing changes.
 - The tutorials start from the installed extension. Every step of "Candy Lovers" was done
   in a VS Code window, and the texts were corrected where they differed.
 

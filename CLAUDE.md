@@ -2828,6 +2828,17 @@ designs — do not reintroduce the name collision.
   in a real window, by the user's own steps, before the first fix, not after the
   second; test a gesture through the way the user presses (`test:genstate` activates
   the whole extension over a stub of `vscode` and sends the button's message).
+- **`quick-uvm describe` is `manifest`, `resolve` and `status` in one start**
+  (`src/describe-service.ts`, Jan 2027; `test:host`, scenario 28 of `test:e2e`). Four
+  rules. (1) The three commands stay, for a quick-uvm without it ("No such command") and
+  for a `describe` that crashes: one part may still have an answer. A REFUSED
+  configuration is an answer, and is not asked three times more. (2) The answer is
+  shared by what it was about (`savedKey`, the output folder, the generator), and the
+  part about the generated files holds only for the folder as it was BEFORE quick-uvm
+  looked at it: a file written meanwhile is asked about again. (3) Only the ACTIVE
+  configuration is asked this way; the output folder is not another file's bench. (4) A
+  new question about the saved files goes into `describe`, not into a fourth process.
+  A stub of quick-uvm in a test answers `describe` too, if only with "No such command".
 - **Every gesture that changes the drawing and not the YAML is a step of Ctrl+Z**
   (Dec 2026, the validation): a toggle goes through `changeDrawing`
   (`src/webview/main.ts`), its value through `drawstate.ts` (`test:drawstate`) — a

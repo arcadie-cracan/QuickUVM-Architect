@@ -44,6 +44,8 @@ async function open(files, { settings = {}, answer = {}, parser, folders, script
   );
   writeFileSync(join(ws, "status"), list);
   writeFileSync(join(ws, "resolve"), `${list} process.exit(2);`);
+  // a quick-uvm before `describe` (not in runs.txt: it runs nothing)
+  writeFileSync(join(ws, "describe"), `require("fs").appendFileSync("refused.txt", "describe\\n"); console.error("Error: No such command 'describe'."); process.exit(2);`);
   writeFileSync(
     join(ws, "manifest"),
     `${list} console.log(JSON.stringify({ version: "1", layout: "flat", kind: "bench", output_dir: "tb",
@@ -197,6 +199,75 @@ await test("one element generated after an edit of ANOTHER: the top is not left 
   await item("b");
   assert.match(G.said.at(-1), /generated b\./);
   assert.equal(read("a_if.sv"), "// mine");
+});
+
+// the same quick-uvm with `describe`: the three answers in one, the changed files as data
+const DESCRIBE = {
+  ...PORTS,
+  resolve: `throw new Error("not to be asked")`,
+  describe: `${PORTS.manifest.replace("console.log(JSON.stringify(", "const manifest = ((").replace(/;\s*$/, ";")}
+    const files = Object.keys(want).filter((f) => has(f) && fs.readFileSync("tb/" + f, "utf8") !== want[f]).map((f) => ({ file: f, state: "differs", found: { structure_changed: true, user_modified: ["mine"] } }));
+    const first = /name: (\\w+), ports/.exec(fs.readFileSync("soc.quickuvm.yaml", "utf8"))[1];
+    console.log(JSON.stringify({ version: "1", manifest, status: { generated: true, files },
+      resolved: { version: "1", dut: "soc_top", analysis: { mode: "implicit", scoreboards: [{ name: "sbd", source: first, origin: "inferred" }], coverage: [] }, tests: [], virtual_sequences: [], agents: [], guards: [] } }));`,
+};
+
+await test("a quick-uvm with `describe`: one process where there were three, and the same picture", async () => {
+  const soc = (...agents) => `project: { name: soc }\ndut: { name: soc_top, clock: clk, reset: '' }\nagents:\n${agents.join("")}`;
+  const G = await open({ "soc.quickuvm.yaml": soc(agent("a"), agent("b")) }, { scripts: DESCRIBE, answer: yes });
+  await until(() => G.posts.some((m) => m.type === "config/full" && m.resolved), 15000);
+  await wait(500);
+  assert.deepEqual(G.runs(), ["describe"], "at the start");
+  const own = G.openFile(G.at("soc.quickuvm.yaml")); // hears of every change of state
+  await until(() => own.posts.some((m) => m.type === "status/decorations"), 3000);
+  await wait(300);
+  assert.deepEqual(G.runs(), ["describe"], "the file's own editor shares the answer");
+  const last = (type) => own.posts.filter((m) => m.type === type).at(-1);
+  const state = () => { const s = last("status/decorations"); return [s.genMissing, s.genStale].map((l) => [...l].sort().join()); };
+  assert.equal(last("config/full").resolved.analysis.scoreboards[0].source, "a");
+  const step = async (why, what, runs, want) => {
+    const at = G.runs().length;
+    await what();
+    await until(() => G.runs().length >= at + runs.length && state().join("|") === want, 5000);
+    await wait(700);
+    assert.deepEqual(G.runs().slice(at), runs, why);
+    assert.equal(state().join("|"), want, why);
+  };
+  await step("a generation", () => G.commands["quickuvm.generate"](), ["generate", "describe"], "|");
+  const doc = G.doc(G.at("soc.quickuvm.yaml"));
+  const save = async (text) => { doc.set(text); await doc.save(); G.fire("change", doc.uri); };
+  // another port: the same files, two of them behind
+  await step("a save", () => save(soc(agent("a").replace("p_a", "p_new"), agent("b"))), ["describe"], "|agent:a,env");
+  // another agent, first in the list: other files, and another inferred source
+  await step("a save with a new agent", () => save(soc(agent("c"), agent("a"), agent("b"))), ["describe"], "agent:c|env");
+  assert.equal(last("config/full").resolved.analysis.scoreboards[0].source, "c");
+  // a generated file edited by hand: only the folder has moved
+  await step("a generated file", () => {
+    writeFileSync(G.at("tb/b_if.sv"), "// by hand, outside the sections");
+    G.watch.filter((w) => w.g === "**" && !w.gone).forEach((w) => w.change.forEach((h) => h(G.file(G.at("tb/b_if.sv")))));
+  }, ["describe"], "agent:c|agent:b,env");
+  await step("typing", () => doc.set(`${doc.getText()}# more\n`), [], "agent:c|agent:b,env");
+});
+
+await test("a `describe` that is not there, or that crashes: the three commands, as before", async () => {
+  const G = await open({ "soc.quickuvm.yaml": bench() }, { scripts: PER_AGENT, answer: yes });
+  await ready(G);
+  await until(() => G.runs().includes("resolve"), 5000);
+  const refused = () => readFileSync(G.at("refused.txt"), "utf8").trim().split("\n").length;
+  await G.commands["quickuvm.generate"]();
+  await wait(700);
+  assert.equal(refused(), 1, "not asked for again");
+  assert.ok(G.runs().includes("status"));
+
+  const crash = `console.error("Traceback (most recent call last):\\n  File x\\nKeyError: 1"); process.exit(1);`;
+  const H = await open({ "soc.quickuvm.yaml": bench() }, { scripts: { ...PER_AGENT, describe: crash } });
+  await ready(H);
+  await until(() => H.runs().includes("resolve"), 5000);
+  await wait(500);
+  assert.deepEqual(H.runs().sort(), ["describe", "manifest", "resolve"]);
+  const own = H.openFile(H.at("soc.quickuvm.yaml"));
+  await until(() => own.posts.some((m) => m.type === "status/decorations"), 3000);
+  assert.deepEqual(own.posts.filter((m) => m.type === "status/decorations").at(-1).genMissing, ["agent:x"]);
 });
 
 await test("a save typed over before its debounce: the badges and the ghosts are of the saved file", async () => {
