@@ -742,9 +742,10 @@ await test("a quick-uvm that is not on the PATH is not looked for again until so
   doc.set(bench("# an edit\n"));
   await doc.save();
   G.fire("change", doc.uri);
-  await until(() => G.spawned.length > programs + 1, 5000);
+  await until(() => G.spawned.length > programs, 5000);
   await wait(300);
-  assert.ok(G.spawned.length > programs + 1, "the save ran the generator's commands");
+  // one is enough: the services share the question, and its answer
+  assert.ok(G.spawned.length > programs, "the save asked the generator");
   assert.equal(looked(), once);
   G.said.length = 0;
   await G.commands["quickuvm.generate"]();
