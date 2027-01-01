@@ -154,7 +154,7 @@ import {
   type KnobRename,
   type KnobWhy,
 } from "./knobs";
-import { asRead, exactNumber, KEEP_NUMBERS, nameOf, plainValue, scalarValue, usesMergeKey } from "./yamlread";
+import { asRead, exactNumber, foldMerges, KEEP_NUMBERS, mergedInto, nameOf, plainValue, scalarValue, usesMergeKey } from "./yamlread";
 
 // the rules of the sequence library live in the pure `sequences.ts` (the webview
 // uses them too, and must not bundle the `yaml` package): re-exported, so the
@@ -1081,16 +1081,18 @@ function namesGuarded(before: string, after: string, blocks?: Blocks | null, ren
     return after;
   }
   const others = blocks ?? blocksRead;
-  const doc = parse(after);
-  const [was, now] = [configOf(parse(before)), configOf(doc)];
+  const docs = [parse(before), parse(after)];
+  const [was, now] = docs.map(configOf);
   const bad = newNameProblem(was, now, others);
   if (bad) {
     throw new Error(nameWhyText(bad));
   }
   // the names of the declared configuration fields, and the values given to them: an
   // agent renamed, a port's enumeration or the register model can meet one of them too.
-  // (What a merge key brings is not read here, so a field may be declared there.)
-  const knob = usesMergeKey(doc) ? null : newKnobProblem(was, now, others, renamed);
+  // (A field, or a value, may come through a merge key: asked of what quick-uvm gets.)
+  const merged = docs.some(usesMergeKey);
+  const [had, has] = merged ? docs.map((doc) => configOf(foldMerges(doc))) : [was, now];
+  const knob = newKnobProblem(had, has, others, renamed);
   if (knob) {
     throw new Error(knobWhy(knob));
   }
@@ -3996,11 +3998,7 @@ function moveContainer(doc: Document, text: string, from: string, to: string | n
 /** Throws where a key is about to be written over one that a merge key brings: the new
  *  one alone would count, and the fields or values there would be gone without a word. */
 function assertNotMerged(doc: Document, map: YAMLMap, key: string, whose: string): void {
-  const merged = map.items.filter((p) => keyText(p.key) === "<<").flatMap((p) => {
-    const value = resolvedItem(doc, p.value);
-    return isSeq(value) ? value.items.map((i) => resolvedItem(doc, i)) : [value];
-  });
-  if (!map.has(key) && merged.some((m) => isMap(m) && (m.has(key) || m.items.some((p) => keyText(p.key) === "<<")))) {
+  if (!map.has(key) && mergedInto(doc, map).some((m) => m.has(key))) {
     throw new Error(`${whose} takes its \`${key}:\` through a YAML merge key (<<), which is not read here — write it out in place first`);
   }
 }

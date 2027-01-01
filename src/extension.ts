@@ -732,6 +732,7 @@ export function activate(context: vscode.ExtensionContext): void {
     children: config.childConfigs, // docs/08 R18: the hover preview of a subenv
     resolved: resolve.current,
     generator: resolve.generator,
+    renames: actions.renames,
     parseError: config.parseError, // docs/08 R8: the invalid-config banner
   });
 

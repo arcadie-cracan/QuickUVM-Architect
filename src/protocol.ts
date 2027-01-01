@@ -86,8 +86,9 @@ export type ActionKind =
   // (`<agent>.<sequence>` or "") and `sequence.count`
   | "editSequence"
   // `knobs:` — a declared configuration field of an agent, of the environment (`env`) or
-  // of the tests (`test`), `{op, container, name?, value?, label?}`; and the value one
-  // test gives to a field, `{op: add | set | clear, test, address?, value?}` (docs/05)
+  // of the tests (`test`), `{op, container, name?, value?, label?, nth?, seen?}`; and the
+  // value one test gives to a field, `{op: add | set | clear, test, address?, value?,
+  // seen?}` (docs/05). `seen`: the `renames` of the configuration on screen
   | "editKnob"
   | "editTestKnob"
   // the repair of the `agent-name-shared` finding: {agent} gets `<agent>_if` /
@@ -473,6 +474,11 @@ export type HostMessage =
        *  `resolved.version`: a config that does not resolve has no `resolved`,
        *  and its panel must still offer what this generator does. */
       generator?: string | null;
+      /** how many configuration fields, and values of them, the host has renamed: the
+       *  names in `config` are those after that many. `editKnob` and `editTestKnob` say
+       *  it back as `seen`, so an edit made before the new name was on screen is followed
+       *  to it, and no other */
+      renames?: number;
       /** docs/07 P3c — the agents of each composed child, keyed by subenv name. A
        *  cross-block scoreboard's endpoints are `<subenv>.<agent>`, and the child's
        *  agents live in another file, so they cannot come from `config`. */

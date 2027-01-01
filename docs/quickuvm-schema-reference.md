@@ -502,7 +502,8 @@ a block and `left.expect_error` for the block's environment (no `env` in the mid
 fields of a block's tests are not there). With a field in the bench, no agent and no
 block may be named `env` or `test`, and no test, sequence or block `<dut>_plusargs` (or
 `<dut>_test_cfg`, with a field of the tests). Nor may a port's `enum:` value: in the flat
-layout either of the two, in the packaged one `<dut>_test_cfg` only. With a field of the
+layout either of the two, in the packaged one `<dut>_test_cfg` only, in a composition
+neither. With a field of the
 tests no entry of an agent's `instances:` may be named `test`. A block composed twice has
 its subenv's name before its classes, so a field of its agent `rx` cannot be named
 `left_rx_cfg` or `left_rx_if`, nor one of its environment `left_rx_cfg` or
@@ -516,7 +517,9 @@ values under `configuration` (`declared_in`: `here`, `block` or `vip`).
 The file is YAML 1.1 here as everywhere: `on` without quotes is a boolean and not the
 name of a value, and `010` is 8; a `description:` that is a date or a number needs
 quotes. An explicit tag counts (`!!int 010`, `!!bool yes`), and a merge key (`<<:`) is
-resolved by quick-uvm and not by Architect, which says nothing about such a file.
+resolved by quick-uvm. Architect does not show what it brings, and says nothing about such
+a file in Problems; a gesture there is judged on the resolved file, and is also refused
+where it would write a list over one that the merge key brings.
 
 **In Architect**: the list "Configuration" in Properties edits what this file declares,
 and on a test the values it gives (docs/05). A field of a block or of a VIP is changed in

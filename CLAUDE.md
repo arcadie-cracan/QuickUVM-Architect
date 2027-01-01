@@ -3165,16 +3165,30 @@ designs — do not reintroduce the name collision.
   new name reads as new. (14) **Gestures arrive faster than the panel is redrawn**: leaving a
   field with a click on a button sends two edits, and both were computed on the old text
   (`inTurn` in `src/config.ts` is the one queue, for every `apply`); an edit that follows a
-  rename still says the old name (`calledNow`, `src/actions.ts`). So an edit of a list says
+  rename still says the old name (`calledNow`, `src/actions.ts`; until when: (19)).
+  So an edit of a list says
   what it adds, sets or drops, never the whole list its surface saw (`KnobPatch`). (15) A
-  file with a merge key is not judged, and that holds for a file of ANOTHER bench too: a
+  file with a merge key has no finding, and that holds for a file of ANOTHER bench too: a
   block is read with `blockConfig`, which marks it `partial`, never with `parseQuvm`. (16)
   The host knows the blocks and the mutations need them: `apply` runs every mutation inside
   `withBlocks(childConfigs)`, so a new mutation does not have to ask for them; one that adds
   a block or a VIP is given that one's fields as well. (17) What a field no longer takes
   (`knobNarrowed`: a width, a type, a value renamed or removed) is said where another bench
   composes the file, like a changed address. (18) Without `declaresKnobs` a message must not
-  advise `knob.<address>` either: that version refuses it.
+  advise `knob.<address>` either: that version refuses it. **From the check after it**: (19)
+  a memory needs an END. The renames were followed for ever, so the "×" of an old address
+  typed again by hand took the value of the NEW one away. The panel says which names it
+  showed (`renames` / `seen`), only later renames are followed, and never away from a name
+  that the file, or this test, has. An operation whose `value` is a NAME (`default` of an
+  enumeration) is translated like a label. (20) "Cannot be told" is asked of the KEY, not
+  of the file: one `<<:` on another agent switched the whole wall off, and a merge inside a
+  merge counted as "may have `knobs:`". A gesture judges the document that quick-uvm gets
+  (`foldMerges`; 9000 random files with merge keys read as its loader reads them, and no
+  gesture on a legal one wrote a refused one), and `mergedInto` says whether a key really
+  comes that way. `foldMerges` is for judging only: never write its document. (21) A rule
+  probed on a flat and on a packaged bench says nothing of a COMPOSITION, whose packages are
+  others: a shape rule gets its third row in scenario 31. (22) An input box that calls a
+  rule itself is outside `apply`: it needs `withBlocks` of its own.
 
 ## Current phase
 

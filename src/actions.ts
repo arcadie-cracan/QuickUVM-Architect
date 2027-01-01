@@ -3189,9 +3189,12 @@ export class Actions {
 
   /** the knob gestures, one after another: each reads what the one before it left */
   private lastKnob: Promise<void> = Promise.resolve();
-  /** what was renamed here, in order: an edit sent before the panel showed the new name
-   *  still says the old one */
-  private readonly knobRenames: { file: string; address: string; label?: string; to: string }[] = [];
+  /** how many fields, and values of them, were renamed: `config/full` carries the number
+   *  with the names, and an edit says it back (`seen`) */
+  renames = 0;
+  /** ... the last ones, in order: an edit made on a panel that did not show the new name
+   *  yet says the old one */
+  private readonly knobRenames: { n: number; file: string; address: string; label?: string; to: string }[] = [];
 
   /** Waits for the knob gestures before this one. `hold`: the next ones wait for it, until
    *  the function returned is called (not one that asks the user something: it may wait). */
@@ -3205,17 +3208,38 @@ export class Actions {
     return end;
   }
 
-  /** a field, and a value of it, by the names they have now */
-  private calledNow(cfg: TbEditTarget, address: string, label = ""): { address: string; label: string } {
+  /** writes a rename, and remembers it. (Counted first: the configuration that the edit
+   *  sends to the panels has the number with the new name.) */
+  private async applyRename(
+    cfg: TbEditTarget,
+    what: { address: string; label?: string; to: string },
+    mutate: (t: string) => string
+  ): Promise<boolean> {
+    const r = { n: ++this.renames, file: cfg.configUri?.toString() ?? "", ...what };
+    this.knobRenames.push(r);
+    const done = await cfg.apply(mutate);
+    if (!done) {
+      this.knobRenames.splice(this.knobRenames.indexOf(r), 1);
+    } else if (this.knobRenames.length > 50) {
+      this.knobRenames.shift();
+    }
+    return done;
+  }
+
+  /** A field, and a value of it, by the names they have now: what was renamed after the
+   *  first `seen` renames is followed. A name that the file has (`test`: also as an address
+   *  this test gives) is what it says. */
+  private calledNow(cfg: TbEditTarget, seen: number, address: string, label = "", test?: string): { address: string; label: string } {
     const { fields } = knobView(cfg.current, this.blocksOf(cfg));
     const labels = (of: string): string[] => Object.keys((fields.get(of)?.knob.enum as object | null | undefined) ?? {});
     let now = { address, label };
-    for (const r of this.knobRenames.filter((x) => x.file === cfg.configUri?.toString())) {
+    for (const r of this.knobRenames.filter((x) => x.n > seen && x.file === cfg.configUri?.toString())) {
       if (r.address === now.address && (r.label === undefined || r.label === now.label)) {
         now = r.label === undefined ? { ...now, address: r.to } : { ...now, label: r.to };
       }
     }
-    const at = fields.has(address) || !fields.has(now.address) ? address : now.address;
+    const given = test !== undefined && knobUses(cfg.current).some((u) => u.test === test && u.address === address);
+    const at = given || fields.has(address) || !fields.has(now.address) ? address : now.address;
     return { address: at, label: !label || labels(at).includes(label) || !labels(at).includes(now.label) ? label : now.label };
   }
 
@@ -3237,10 +3261,11 @@ export class Actions {
    * the mutation refuses is not written, and is said.
    */
   async editKnob(
-    args: { op?: string; container?: string; name?: string; value?: string; label?: string; nth?: number },
+    args: { op?: string; container?: string; name?: string; value?: string; label?: string; nth?: number; seen?: number },
     cfg: TbEditTarget = this.config
   ): Promise<void> {
-    const { op = "", container = "", value = "" } = args;
+    const { op = "", container = "", seen = this.renames } = args;
+    let { value = "" } = args;
     if (!cfg.configUri || !container || (op !== "add" && !args.name)) {
       return;
     }
@@ -3252,8 +3277,10 @@ export class Actions {
         }
         return;
       }
-      const now = this.calledNow(cfg, `${container}.${args.name}`, args.label);
+      const isDefault = op === "default"; // (of an enumeration: the name of a value)
+      const now = this.calledNow(cfg, seen, `${container}.${args.name}`, isDefault ? value.trim() : args.label);
       const name = now.address.slice(container.length + 1);
+      value = isDefault ? now.label : value;
       if (await this.changeKnob(op, container, name, value, now.label, Number(args.nth ?? 0), cfg)) {
         this.log.appendLine(`[actions] editKnob ${op} ${now.address}${value ? ` = ${value}` : ""}`);
       }
@@ -3275,7 +3302,6 @@ export class Actions {
     cfg: TbEditTarget
   ): Promise<boolean> {
     const address = `${container}.${name}`;
-    const file = cfg.configUri?.toString() ?? "";
     const to = value.trim();
     const { knob: was, twins } = this.ownKnob(cfg, container, name, nth);
     const uses = twins > 0 ? [] : knobUses(cfg.current).filter((u) => u.address === address);
@@ -3283,20 +3309,18 @@ export class Actions {
       return this.removeKnob(container, name, nth, cfg);
     }
     if (op === "rename") {
-      if (!to || !(await cfg.apply((t) => ops.renameKnob(t, container, name, to, { nth })))) {
+      const what = { address, to: `${container}.${to}` };
+      if (!to || !(await this.applyRename(cfg, what, (t) => ops.renameKnob(t, container, name, to, { nth })))) {
         return false;
       }
-      this.knobRenames.push({ file, address, to: `${container}.${to}` });
-      this.knobRenames.splice(0, this.knobRenames.length - 50);
       await this.saidRenamed(container, name, to, uses.length, cfg);
       return true;
     }
     if (op === "renameValue") {
-      if (!to || !(await cfg.apply((t) => ops.renameKnobValue(t, container, name, label, to, { nth })))) {
+      const what = { address, label, to };
+      if (!to || !(await this.applyRename(cfg, what, (t) => ops.renameKnobValue(t, container, name, label, to, { nth })))) {
         return false;
       }
-      this.knobRenames.push({ file, address, label, to });
-      this.knobRenames.splice(0, this.knobRenames.length - 50);
       await this.saidRenamed(container, name, to, uses.filter((u) => u.value === label).length, cfg, label);
       return true;
     }
@@ -3502,16 +3526,16 @@ export class Actions {
   /** The value one test gives to a configuration field, by address: `add` asks for both,
    *  `set` writes what was typed, `clear` gives the field its default again. */
   async editTestKnob(
-    args: { op?: string; test?: string; address?: string; value?: string },
+    args: { op?: string; test?: string; address?: string; value?: string; seen?: number },
     cfg: TbEditTarget = this.config
   ): Promise<void> {
-    const { op = "", test = "", value = "" } = args;
+    const { op = "", test = "", value = "", seen = this.renames } = args;
     if (!cfg.configUri || !test || (op !== "add" && !args.address)) {
       return;
     }
     const done = await this.knobTurn(op !== "add");
     try {
-      const now = this.calledNow(cfg, args.address ?? "", value.trim());
+      const now = this.calledNow(cfg, seen, args.address ?? "", value.trim(), test);
       let { address } = now;
       let typed: string | null | undefined = op === "clear" ? null : now.label;
       if (op === "add") {
@@ -3725,7 +3749,8 @@ export class Actions {
           const newName = await vscode.window.showInputBox({
             title: vscode.l10n.t("New sequence of agent {0}", agentName),
             value: Actions.uniqueName(`${agentName}_burst`, taken),
-            validateInput: (v) => ops.sequenceNameBlocker(text, v) ?? undefined,
+            // (the classes that the fields of the blocks bring are names too)
+            validateInput: (v) => ops.withBlocks(this.blocksOf(cfg), () => ops.sequenceNameBlocker(text, v)) ?? undefined,
           });
           if (!newName) {
             return;

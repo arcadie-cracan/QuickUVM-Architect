@@ -663,6 +663,71 @@ test("an instance of an agent named `test`, and a port's value named like a clas
   assert.deepEqual(port("duo_test_cfg", ENV), []);
   assert.deepEqual(port("duo_test_cfg", TEST), ["port-class"]);
   assert.deepEqual(port("duo_test_cfg", TEST, PACKED), ["port-class"]);
+  // a composition has that class in another package
+  const comp = `${PACKED}subenvs: [ { name: left, config: a }, { name: right, config: b } ]\n`;
+  assert.deepEqual(port("duo_test_cfg", TEST, comp), []);
+  assert.deepEqual(port("duo_plusargs", TEST, comp), []);
+});
+
+test("a merge key elsewhere, or on the agent, hides no fault from a gesture: judged as quick-uvm gets the file", () => {
+  const AB = "  - name: ab\n";
+  const texts = {
+    "on another agent": (t) => t.replace(AB, "  - <<: { active: true }\n    name: ab\n"),
+    "on the agent itself": (t) => t.replace("  - name: jb\n", "  - <<: { active: true }\n    name: jb\n"),
+    "none": (t) => t,
+  };
+  for (const [where, merge] of Object.entries(texts)) {
+    const t = merge(given("jb.mode: fast, jb.idle: 200"));
+    throws(() => ops.editKnob(t, "jb", "mode", { drop: ["fast"] }), /`jb\.mode` must be slow \(got fast\)/, where);
+    throws(() => ops.editKnob(t, "jb", "idle", { form: { width: 4 } }), /0 to 15 \(got 200\)/);
+    throws(() => ops.renameKnob(t, "jb", "idle", "jb_cfg"), /class `jb_cfg` has the name/);
+    throws(() => ops.addKnob(t, "jb", { name: "vif", width: 1, default: 0 }), /class `jb_cfg` has the name/);
+    throws(() => ops.renameAgent(t, "jb", "test"), /cannot be named "test"/);
+    // the legal neighbours
+    assert.match(ops.editKnob(t, "jb", "idle", { form: { width: 9 } }), /width: 9/, where);
+    assert.match(ops.addKnob(t, "jb", { name: "gap", width: 1, default: 0 }), /name: gap/);
+    assert.match(ops.renameAgent(t, "jb", "tx"), /tx\.idle: 200/);
+  }
+});
+
+test("what comes through a merge key counts where it comes from: a value, a field, one of its keys", () => {
+  const t = (more) => `base: &b { knobs: [ ${IDLE} ] }\nlate: &l { knobs: { jb.idle: 200 } }\n${more}`;
+  // a test's values: the width is refused for them, and for no other width
+  const values = t(jb(IDLE)).replace("  - name: t1\n", "  - <<: *l\n    name: t1\n");
+  throws(() => ops.editKnob(values, "jb", "idle", { form: { width: 4 } }), /0 to 15 \(got 200\)/);
+  assert.match(ops.editKnob(values, "jb", "idle", { form: { width: 12 } }), /width: 12/);
+  // the agent's fields: not read where they are edited, but a value for one is judged
+  const fields = t(bench()).replace("  - name: jb\n", "  - <<: *b\n    name: jb\n");
+  assert.deepEqual(k.knobView(read(fields)).unread, ["jb"]);
+  assert.match(ops.setTestKnob(fields, "t1", "jb.idle", 255), /jb\.idle: 255/);
+  throws(() => ops.setTestKnob(fields, "t1", "jb.idle", 256), /0 to 255/);
+  throws(() => ops.setTestKnob(fields, "t1", "jb.nope", 1), /no configuration field/);
+  // a field with its own merge key, one inside another; what is written here wins
+  const own = `w: &w { width: 2, default: 1 }\n${jb("{ <<: [ { <<: *w }, { width: 5 } ], name: gap }", "{ <<: *w, width: 8, name: idle }")}`;
+  assert.match(ops.setTestKnob(own, "t1", "jb.gap", 3), /jb\.gap: 3/);
+  throws(() => ops.setTestKnob(own, "t1", "jb.gap", 4), /0 to 3/);
+  assert.match(ops.setTestKnob(own, "t1", "jb.idle", 255), /jb\.idle: 255/);
+  // in quotes it is a key like another
+  assert.equal(k.usesMergeKey(k.parseDocument('{ "<<": { a: 1 } }')), false);
+  // an alias of what it stands in, a source that is no mapping: read past
+  for (const odd of ["&o { <<: *o, a: 1 }", "{ <<: [ 1, ~ ] }"]) {
+    assert.match(ops.setTestKnob(`odd: ${odd}\n${jb(IDLE)}`, "t1", "jb.idle", 3), /jb\.idle: 3/, odd);
+  }
+});
+
+test("a list is not written over one that a merge key brings, and only then", () => {
+  const on = (base) => `k: &k { knobs: [ ${IDLE} ] }\nn: &n { <<: *k }\n${bench().replace("  - name: jb\n", `  - <<: ${base}\n    name: jb\n`)}`;
+  const add = (base) => ops.addKnob(on(base), "jb", { name: "gap", width: 8, default: 0 });
+  for (const base of ["*k", "*n", "{ <<: *k }", "[ { active: true }, *n ]"]) {
+    throws(() => add(base), /agent "jb" takes its `knobs:` through a YAML merge key/, base);
+  }
+  for (const base of ["{ active: true }", "{ <<: { active: true } }", "[ { active: true }, { <<: { mode: initiator } } ]"]) {
+    assert.match(add(base), /- <<: .*\n {4}name: jb\n[\s\S]*name: gap, width: 8, default: 0/, base);
+    assert.deepEqual(k.knobView(read(on(base))).unread, [], base);
+  }
+  const test = (base) => `k: &k { knobs: { jb.idle: 2 } }\n${jb(IDLE, MODE)}`.replace("  - name: t1\n", `  - <<: ${base}\n    name: t1\n`);
+  throws(() => ops.setTestKnob(test("{ <<: *k }"), "t1", "jb.mode", "fast"), /test "t1" takes its `knobs:`/);
+  assert.match(ops.setTestKnob(test("{ <<: { num_items: 2 } }"), "t1", "jb.mode", "fast"), /jb\.mode: fast/);
 });
 
 test("an enumeration with two faults is repaired a value at a time", () => {

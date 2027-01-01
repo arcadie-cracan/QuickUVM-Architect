@@ -158,6 +158,14 @@ function fieldsOf(list: unknown, container: string): KnobField[] {
   }));
 }
 
+/** whether `it` takes `key` from elsewhere: YAML's merge key (`<<: *base`) is a key like
+ *  another to this parser, and what it brings has no place here */
+function mergesIn(it: Obj, key: string, seen: unknown[] = []): boolean {
+  return !(key in it) && [it["<<"]].flat().some(
+    (from) => isObj(from) && !seen.includes(from) && (key in from || mergesIn(from, key, [...seen, from]))
+  );
+}
+
 /** the name of the DUT, as quick-uvm names the bench's classes after it */
 const dutOf = (config: QuvmConfig | null | undefined): string => {
   const project = config?.project?.name;
@@ -204,6 +212,9 @@ export function knobView(config: QuvmConfig | null | undefined, blocks?: Blocks 
       if (!read) {
         view.unread.push(name);
         continue;
+      }
+      if (mergesIn(read as unknown as Obj, "knobs")) {
+        view.unread.push(name);
       }
       add(
         {
@@ -754,12 +765,13 @@ function fileProblems(config: QuvmConfig, testFields: boolean): Omit<KnobProblem
 }
 
 /** the values of the ports' enumerations that are the name of a class the fields bring,
- *  where both are in one package, or one imports both */
+ *  where both are in one package, or one imports both (a composition has its
+ *  `<dut>_test_cfg` in the package that uses it, so nothing meets it there) */
 function portClassProblems(config: QuvmConfig, testFields: boolean): (Omit<KnobProblem, "at"> & { at: Path })[] {
   const dut = dutOf(config);
   const flat = config.layout !== "packaged";
   const made = [...(flat ? [`${dut}_plusargs`] : []), ...(testFields ? [`${dut}_test_cfg`] : [])];
-  if (!dut || config.kind === "vip") {
+  if (!dut || config.kind === "vip" || isComposition(config)) {
     return [];
   }
   const labels = (p: Obj): string[] => [

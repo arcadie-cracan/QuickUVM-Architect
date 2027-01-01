@@ -839,6 +839,7 @@ window.addEventListener("message", (e: MessageEvent) => {
       state.configPath = m.configPath;
       state.childAgents = m.childAgents ?? {};
       state.children = m.children;
+      state.renames = m.renames;
       childConfigs = m.children ?? {}; // docs/08 R18: the hover preview of a subenv
       subPreviewCache.clear();
       subPreviewGen++; // a layout still running describes the old children

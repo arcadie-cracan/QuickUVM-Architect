@@ -23,6 +23,8 @@ export interface State {
   childAgents: Record<string, string[]>;
   /** the composed blocks' and the VIP agents' configurations (`config/full.children`) */
   children?: Record<string, QuvmConfig>;
+  /** the host's count of renamed configuration fields (`config/full.renames`) */
+  renames?: number;
   /** docs/07 — the effective topology from `quick-uvm resolve`: what the generator
    *  supplies that the config never mentions, drawn as GHOSTS (src/resolved.ts).
    *  null when quick-uvm is older than 1.1.0 or the config does not resolve. */

@@ -4776,7 +4776,7 @@ print(json.dumps(out))`, JSON.stringify(cases.map((c) => c.file)));
       banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
     });
     const k = await import(pathToFileURL(outfile));
-    const read = (text) => k.asRead(k.parseDocument(text));
+    const read = (text) => k.asRead(k.foldMerges(k.parseDocument(text))); // (as the gestures judge a file with merge keys)
     ops.setGeneratorVersion("1.14.0"); // (the mutations ask; restored below)
     const py = (code, input) => {
       const r = spawnSync("python", ["-c", code], { cwd: ws, env: { ...process.env, PYTHONUTF8: "1" }, encoding: "utf8", input, maxBuffer: 1 << 26 });
@@ -4812,6 +4812,7 @@ print(json.dumps(out))`, JSON.stringify(cases.map((c) => c.file)));
       flat({ jb: "", top }).replace(AG("ab"), "").replace("sequence_item: jb_item,", `sequence_item: jb_item, parameters: [ { name: W, default: 8 } ], instances: [ { name: ${name}, values: { W: 8 } }, { name: b, values: { W: 4 } } ],`);
     const TESTS = `{ test: [ ${IDLE} ] }`;
     const labelled = (label, top, rest = "") => flat({ jb: "", top, rest, port: `, enum: { ${label}: 0, z: 1 }` });
+    const MERGED = "[ { <<: [ { <<: &w { width: 2, default: 1 } }, { width: 5 } ], name: gap }, { <<: *w, name: idle, width: 8 } ]";
     const places = {
       "a word that is none to quick-uvm": [
         ...named("off", "'off'", "yes", "y", ".inf", "inf", "010"),
@@ -4823,6 +4824,8 @@ print(json.dumps(out))`, JSON.stringify(cases.map((c) => c.file)));
       "a name that the fields of other files or a generated class have": [
         instance("test", TESTS), instance("tests", TESTS), instance("test", `{ env: [ ${IDLE} ] }`), instance("test", ""),
         ...["duo_plusargs", "duo_test_cfg", "duo_other"].flatMap((l) => ["", TESTS, `{ env: [ ${IDLE} ] }`].flatMap((top) => [labelled(l, top), labelled(l, top, "layout: packaged\n")])),
+        // (the two classes of the tests are in another package than the port's, in a composition)
+        ...["duo_plusargs", "duo_test_cfg"].map((l) => labelled(l, TESTS, "layout: packaged\nsubenvs: [ { name: left, config: blk.yaml }, { name: right, config: blk.yaml } ]\n")),
         comp("{}", "duo_plusargs", ""), comp("{}", "duo_plus", ""),
         ...["left_rx_cfg", "left_rx_if", "right_rx_cfg", "left_rx_driver", "left_blk_env_cfg"].map((n) => twice(n)),
         twice("left_rx_cfg", ["_x", "_y"]),
@@ -4860,6 +4863,15 @@ print(json.dumps(out))`, JSON.stringify(cases.map((c) => c.file)));
         "{ jb: { idle: 3 } }", "{ jb.idle: [ 1 ] }", "{ knob.jb.idle: 1 }", "[]", "{}", "[ jb.idle ]", "5"
       ),
       "a plusarg of a run": runs("{ knob.jb.idle: 7, FAST: 1 }", "{ knob.jb.idle: 700 }", "{ knob.jb.mode: fast }", "{ knob.jb.nope: 1 }", "{ knob.knob.jb.idle: 1 }", "{ knob: 1 }", "{ jb.idle: 1 }", "{ Knob.jb.mode: fast }", "{ KNOB: 1 }"),
+      "a merge key": [
+        // on another agent, and under a test: one that brings the values, one that holds another
+        ...["{ jb.idle: 255 }", "{ jb.idle: 256 }", "{ jb.gap: 3 }", "{ jb.gap: 4 }"].flatMap((given) => [
+          flat({ jb: MERGED, values: given }).replace("{ name: ab", "{ <<: { active: true }, name: ab"),
+          flat({ jb: MERGED }).replace("name: t1", `<<: { knobs: ${given} }, name: t1`),
+          flat({ jb: MERGED }).replace("name: t1", `<<: [ { <<: { knobs: ${given} } }, { knobs: { jb.nope: 1 } } ], name: t1`),
+        ]),
+        ...[`[ ${IDLE} ]`, "[ { name: vif, width: 8, default: 0 } ]"].map((jb) => flat({ jb: "", values: "{ jb.idle: 7 }" }).replace("{ name: jb", `{ <<: { <<: { knobs: ${jb} } }, name: jb`)),
+      ],
       "a composition": [
         comp("{ left.rx.gap: 15, right.deep: -1, jb.idle: 3 }"), comp("{ left.rx.gap: 16 }"), comp("{ left.env.deep: 1 }"), comp("{ left.test.own: 1 }"), comp("{ rx.gap: 1 }"),
         comp("{ left.ry.gap: 15 }").replace("config: blk.yaml", "config: merged.yaml"), // (read by quick-uvm, unknown here)

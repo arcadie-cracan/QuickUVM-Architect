@@ -20,6 +20,7 @@ import {
   type SchemaOptions,
   type ScalarTag,
   type Tags,
+  type YAMLMap,
 } from "yaml";
 
 const INT_11 =
@@ -101,6 +102,10 @@ export function nameOf(s: Scalar): unknown {
   return typeof value === "boolean" ? readAsBoolean(s.source ?? "") : typeof value === "number" ? (s.source ?? value) : value;
 }
 
+/** (in quotes it is a key like another) */
+const isMergeKey = (key: unknown): boolean =>
+  isScalar(key) && key.value === "<<" && (!key.type || key.type === Scalar.PLAIN);
+
 /** is there a merge key (`<<: *base`)? quick-uvm's loader resolves it and this one does
  *  not, so what the file says is not all here. Read from the nodes: a document with a
  *  syntax error cannot be printed */
@@ -108,11 +113,58 @@ export function usesMergeKey(doc: Document): boolean {
   let found = false;
   visit(doc, {
     Pair(_, pair) {
-      found ||= isScalar(pair.key) && pair.key.value === "<<";
+      found ||= isMergeKey(pair.key);
       return found ? visit.BREAK : undefined;
     },
   });
   return found;
+}
+
+/** The mappings that `map` takes keys from through `<<`, those that they take from
+ *  included. A key comes from the first one that has it, where `map` has none. */
+export function mergedInto(doc: Document, map: YAMLMap): YAMLMap[] {
+  const out: YAMLMap[] = [];
+  const real = (n: unknown): unknown => (isAlias(n) ? n.resolve(doc) : n);
+  const from = (m: YAMLMap): void => {
+    for (const pair of m.items.filter((p) => isMergeKey(p.key))) {
+      const value = real(pair.value);
+      for (const source of (isSeq(value) ? value.items : [value]).map(real)) {
+        if (isMap(source) && source !== map && !out.includes(source)) {
+          out.push(source);
+          from(source);
+        }
+      }
+    }
+  };
+  from(map);
+  return out;
+}
+
+/** The document with what each merge key brings written in its place: the configuration
+ *  that quick-uvm gets. To be read only: the same nodes stand in several places. */
+export function foldMerges(doc: Document): Document {
+  const name = (key: unknown): string => {
+    const node = isAlias(key) ? key.resolve(doc) : key;
+    return String(isScalar(node) ? node.value : node);
+  };
+  const folded: [YAMLMap, YAMLMap["items"]][] = [];
+  visit(doc, {
+    Map(_, map) {
+      const own = map.items.filter((p) => !isMergeKey(p.key));
+      if (own.length < map.items.length) {
+        const has = new Set(own.map((p) => name(p.key)));
+        for (const pair of mergedInto(doc, map).flatMap((m) => m.items)) {
+          if (!isMergeKey(pair.key) && !has.has(name(pair.key))) {
+            has.add(name(pair.key));
+            own.push(pair);
+          }
+        }
+        folded.push([map, own]);
+      }
+    },
+  });
+  folded.forEach(([map, items]) => (map.items = items));
+  return doc;
 }
 
 /**

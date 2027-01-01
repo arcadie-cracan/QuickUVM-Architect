@@ -207,6 +207,7 @@ export class QuvmConfigEditor implements vscode.CustomTextEditorProvider {
           config,
           resolved,
           generator: this.resolve?.generator ?? null,
+          renames: this.actions.renames,
           // docs/08 R8 — this editor is the DEFAULT one for the file: a document
           // that does not parse must say so and offer its text, not sit there
           // as an unexplained empty diagram

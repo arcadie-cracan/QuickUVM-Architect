@@ -1163,6 +1163,15 @@ await test("configuration fields: edits that arrive together, or that still say 
   await send(["editKnob", { op: "default", name: "idle", value: "4" }]);
   assert.match(doc.getText(), /\{ name: idle, width: 6, default: 4,/);
 
+  // an enumeration's value under its old name: as the default, and in a test
+  const before = doc.getText();
+  await send(["editKnob", { op: "renameValue", name: "pace", label: "mid", value: "half" }], ["editKnob", { op: "renameValue", name: "pace", label: "half", value: "calm" }], ["editTestKnob", { op: "set", test: "t1", address: "jb.pace", value: "mid" }], ["editKnob", { op: "default", name: "pace", value: "mid" }]);
+  assert.match(doc.getText(), /calm: 7 \}, default: calm \}/);
+  assert.match(doc.getText(), /jb\.pace: calm/);
+  assert.deepEqual(G.said.filter((s) => /^(error|warning)/.test(s)), []);
+  doc.set(before);
+  await wait(400);
+
   // an enumeration with faults, repaired from its rows: each says what it is about
   const no = (w) => `${w} (a YAML boolean)`;
   await send(["editKnob", { op: "renameValue", name: "pace", label: no("off"), value: "off" }], ["editKnob", { op: "renameValue", name: "pace", label: no("on"), value: "fast" }]);
@@ -1194,6 +1203,78 @@ await test("configuration fields: edits that arrive together, or that still say 
   assert.equal(doc.getText(), one);
   await send(["editKnob", { op: "remove", name: "idle" }]);
   assert.match(G.said[0], /Remove the configuration field jb\.idle\? \| This also removes: the values given to it in "t1"/);
+});
+
+await test("configuration fields: a rename is followed for what was on screen before it, and for nothing else", async () => {
+  const text = `project: { name: soc }\ndut: { name: soc_top, clock: clk, reset: '' }\nagents:\n${AGENT("jb", "      - { name: idle, width: 8, default: 1 }\n      - { name: mode, enum: { slow: 0, fast: 7 }, default: fast }\n")}tests:\n  - { name: t1, knobs: { jb.idle: 2 } }\n  - { name: t2 }\n`;
+  const G = await open({ "soc.quickuvm.yaml": text }, { scripts: V114, settings: { configFile: "soc.quickuvm.yaml" } });
+  await ready(G);
+  await at114(G);
+  const file = G.at("soc.quickuvm.yaml");
+  const doc = G.doc(file);
+  const own = G.openFile(file); // the file's own editor shows the same names
+  own.send({ v: 1, type: "ready" });
+  await wait(300);
+  const shown = (posts) => posts.filter((m) => m.type === "config/full").at(-1);
+  const edit = async (action, args, send) => { G.said.length = 0; G.act(action, { container: "jb", ...args }, send); await wait(300); };
+  const tests = () => doc.getText().match(/tests:\n([\s\S]*)/)[1];
+  const seen = shown(G.posts).renames;
+  assert.equal(seen, 0);
+  await edit("editKnob", { op: "rename", name: "idle", value: "gap", seen });
+  await edit("editKnob", { op: "renameValue", name: "mode", label: "slow", value: "calm", seen });
+  for (const posts of [G.posts, own.posts]) {
+    assert.deepEqual([shown(posts).renames, shown(posts).config.agents[0].knobs[0].name], [2, "gap"]);
+  }
+
+  // a list that was open while the names changed, in either surface: the option it had
+  await edit("editKnob", { op: "default", name: "mode", value: "slow", seen });
+  assert.match(doc.getText(), /calm: 0, fast: 7 \}, default: calm/);
+  await edit("editKnob", { op: "default", name: "idle", value: "3", seen }, own.send);
+  assert.match(doc.getText(), /name: gap, width: 8, default: 3/);
+  // ... and the same words from a panel that has the new names are only what they say
+  await edit("editKnob", { op: "default", name: "mode", value: "slow", seen: 2 });
+  assert.match(G.said[0], /^error: .*must be calm or fast \(got slow\)/);
+  await edit("editKnob", { op: "default", name: "idle", value: "4", seen: 2 });
+  assert.match(G.said[0], /^error: .*no configuration field "idle"/);
+  assert.match(doc.getText(), /name: gap, width: 8, default: 3/);
+
+  // the old address, typed again by hand: the × and the value are that row's
+  const left = doc.getText().replace("jb.gap: 2 }", "jb.gap: 2, jb.idle: 5 }").replace("name: t2 }", "name: t2, knobs: { jb.idle: 7 } }");
+  for (const more of [{}, { seen }, { seen: 2 }]) {
+    doc.set(left);
+    await wait(300);
+    await edit("editTestKnob", { op: "clear", test: "t1", address: "jb.idle", ...more });
+    await edit("editTestKnob", { op: "clear", test: "t2", address: "jb.idle", ...more });
+    assert.equal(tests(), "  - { name: t1, knobs: { jb.gap: 2 } }\n  - { name: t2 }\n", JSON.stringify(more));
+  }
+  // ... and a value that an edit made before the rename gives goes to the new one
+  await edit("editTestKnob", { op: "set", test: "t1", address: "jb.idle", value: "9", seen });
+  assert.match(tests(), /t1, knobs: \{ jb\.gap: 9 \}/);
+
+  // a rename that is refused leaves nothing to follow
+  await edit("editKnob", { op: "rename", name: "gap", value: "vif" });
+  assert.match(G.said[0], /^error: /);
+  await edit("editKnob", { op: "default", name: "gap", value: "5", seen: 2 });
+  assert.match(doc.getText(), /name: gap, width: 8, default: 5/);
+});
+
+await test("the name of a new sequence: the classes that the fields of the blocks bring are taken, where it is typed", async () => {
+  const block = (n, knobs) => `project: { name: ${n} }\nlayout: packaged\ndut: { name: ${n}, combinational: true, reset: '' }\nagents:\n${AGENT(`${n}_a`, knobs)}`;
+  for (const [knobs, taken] of [["      - { name: gap, width: 4, default: 1 }\n", true], ["", false]]) {
+    const said = [];
+    const answer = { box: (o) => void said.push(o.validateInput("soc_top_plusargs"), o.validateInput("soc_top_plus")) };
+    const G = await open(
+      { "top.quickuvm.yaml": `${composed("a", "b")}agents:\n${AGENT("jb")}`, "a.quickuvm.yaml": block("a", knobs), "b.quickuvm.yaml": block("b", "") },
+      { answer, scripts: V114, settings: { configFile: "top.quickuvm.yaml" } }
+    );
+    await ready(G);
+    await at114(G);
+    G.act("editSequence", { op: "add", agent: "jb" });
+    await until(() => said.length, 3000);
+    assert.equal(said.length, 2, G.said.join("\n"));
+    assert.equal(/generated by QuickUVM/.test(said[0] ?? ""), taken, String(said[0]));
+    assert.equal(said[1], undefined);
+  }
 });
 
 await test("configuration fields: the width's box says nothing while it is empty", async () => {

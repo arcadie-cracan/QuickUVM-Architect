@@ -2202,6 +2202,7 @@ function tbKnobs(cfg: QuvmConfig, container: string, agent?: QuvmAgent): void {
   }
   const own = c.fields;
   const whose = container === "env" ? "the environment" : container === "test" ? "the tests" : container;
+  const seen = ctx.state.renames; // (of these rows: the redraw after a rename may wait)
   const why = !declaresKnobs() ? KNOBS_NEED : agent ? null : vipForbids(cfg, "knobs");
   node(
     {
@@ -2221,7 +2222,7 @@ function tbKnobs(cfg: QuvmConfig, container: string, agent?: QuvmAgent): void {
         const nth = own.slice(0, i).filter((o) => o.name === f.name).length;
         const twin = own.filter((o) => o.name === f.name).length > 1;
         const send = (op: string, value = "", label = ""): void =>
-          ctx.postAction("editKnob", { op, container, name: f.name, value, ...(label ? { label } : {}) });
+          ctx.postAction("editKnob", { op, container, name: f.name, value, ...(label ? { label } : {}), seen });
         node(
           {
             id: `knob:${f.address}${nth ? `#${nth + 1}` : ""}`,
@@ -2231,7 +2232,7 @@ function tbKnobs(cfg: QuvmConfig, container: string, agent?: QuvmAgent): void {
             // (two of one name: which of them, in the order of the file)
             del: {
               label: `Delete configuration field ${f.address}${nth ? ` (${nth + 1})` : ""}`,
-              run: () => ctx.postAction("editKnob", { op: "remove", container, name: f.name, ...(nth ? { nth } : {}) }),
+              run: () => ctx.postAction("editKnob", { op: "remove", container, name: f.name, ...(nth ? { nth } : {}), seen }),
             },
           },
           () => {
@@ -2360,6 +2361,7 @@ function knobRows(cfg: QuvmConfig, f: KnobField, send: (op: string, value?: stri
 /** the configuration fields one test gives a value to, by address */
 function tbTestKnobs(cfg: QuvmConfig, test: string): void {
   const { given, free, unread } = testValues(cfg, test, ctx.state.children);
+  const seen = ctx.state.renames;
   const why = !declaresKnobs()
     ? KNOBS_NEED
     : vipForbids(cfg, "knobs") ??
@@ -2386,11 +2388,11 @@ function tbTestKnobs(cfg: QuvmConfig, test: string): void {
         const form = g.field?.form ?? null;
         entryRow(g.address, g.address, [
           knobValueControl(form, g.value, g.address, (value) =>
-            ctx.postAction("editTestKnob", { op: "set", test, address: g.address, value })
+            ctx.postAction("editTestKnob", { op: "set", test, address: g.address, value, seen })
           ),
           actButton("×", "act-del", {
             label: `Give ${g.address} its default again in ${test}`,
-            run: () => ctx.postAction("editTestKnob", { op: "clear", test, address: g.address }),
+            run: () => ctx.postAction("editTestKnob", { op: "clear", test, address: g.address, seen }),
           }),
         ]);
         (out.lastElementChild as HTMLElement).classList.add("address");
