@@ -107,8 +107,9 @@ import {
   countLabel,
   levelResults,
   messageLine,
-  failedRuns,
+  messageRunRows,
   resultsChip,
+  resultsTitle,
   worstOfNode,
   type NodeResult,
 } from "../results";
@@ -2351,7 +2352,8 @@ function applyResultBadges(): void {
   updateResultsChip();
 }
 
-/** the menu of a result badge: its messages (each opens its source line), the report */
+/** the menu of a result badge: its messages (each opens its source line), what their runs
+ *  were configured with, the report */
 function resultItems(res: NodeResult): CtxItem[] {
   const clip = (t: string): string => (t.length > 96 ? `${t.slice(0, 95)}…` : t);
   const items: CtxItem[] = res.messages.map((m) => {
@@ -2368,6 +2370,10 @@ function resultItems(res: NodeResult): CtxItem[] {
   if (all > shown) {
     items.push({ label: `… and ${all - shown} more (see the report)`, action: () => undefined, info: true });
   }
+  // the configuration fields those runs were built with, where they are not the defaults
+  for (const label of state.results ? messageRunRows(state.results.snapshot, res.messages) : []) {
+    items.push({ label, action: () => undefined, info: true });
+  }
   items.push({ label: "Open the results report", action: () => postAction("showResults", {}) });
   return items;
 }
@@ -2382,16 +2388,12 @@ function updateResultsChip(): void {
   }
   const c = resultsChip(r.snapshot, r.stale);
   const chip = h("button", `results-chip tone-${c.tone}${r.stale ? " stale" : ""}`, c.text);
-  const missed = r.snapshot.missed;
-  chip.title =
-    "Simulation results, read from the files the regression left" +
-    (r.at !== null ? ` (${new Date(r.at).toLocaleString()})` : "") +
-    (r.snapshot.failed ? ` — failed: ${failedRuns(r.snapshot)}` : "") +
-    (r.unparsed ? ` — ${r.unparsed} log(s) not parsed: those runs count by verdict only` : "") +
-    (missed ? ` — ${missed} report(s) the simulator counted could not be read: on no block` : "") +
-    (r.stale ? " — STALE: the configuration changed after at least one of these runs" : "") +
-    (r.covStale ? " — the coverage summary is older than the runs or the configuration" : "") +
-    ". Click for the report.";
+  chip.title = resultsTitle(r.snapshot, {
+    when: r.at !== null ? new Date(r.at).toLocaleString() : null,
+    stale: r.stale,
+    covStale: r.covStale,
+    unparsed: r.unparsed,
+  });
   chip.addEventListener("click", () => postAction("showResults", {}));
   // what was reported and has no block on THIS level (the env's own reports
   // at the env level, the rest of the bench inside an agent): a level must

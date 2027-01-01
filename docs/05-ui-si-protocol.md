@@ -1162,6 +1162,29 @@ confirmation) adds its messages here as well, at implementation time.
   opens the report — a read-only document (`quickuvm.showResults`, the
   `showResults` action): the runs, every element worst first with its folded
   messages, the coverage figures.
+  **What each run was configured with** (Jan 2027; a bench with `knobs:`). At time 0
+  the top environment prints one line for each configuration field
+  (`[KNOB] host.idle_cycles = 3 (default 0, from the command line)`), and the log's are
+  read: INFO, the id KNOB, the file `<dut>_plusargs.svh`, exactly that form. A
+  message of the user's own with the id KNOB is not one of them. In the snapshot a run
+  has `fields {values[{address, value, dflt, given}], atDefault, cut?, more?}`: the
+  values that differ from the default or were given on the command line (`given` = how
+  many times; 0 = set by the test or by code, which the log does not tell apart), how
+  many others are at the default, and whether the log ends in those lines. The values are
+  the RUN's: with `regress.runs` the runs of one test differ. They are the ones the
+  environment was built with; code that changes a field later is not in the log.
+  **A run without `fields` is unknown, never "all at the default"**: a log not parsed,
+  messages switched off, a refused value, a bench generated before it had fields.
+  `hasFields` is on the snapshot when a run printed some or the configuration declares
+  some (a block's and a VIP's included); without it there is no word about fields
+  anywhere, and the snapshot and the report are what they were. Shown in three
+  places, no pill and no setting of their own: the report gets a column with the number of
+  each run's configuration and a section with one entry for each DIFFERENT one (its runs,
+  its values by origin, the number of the others; the runs not known apart, with the
+  possible reasons); the chip's tooltip names with each failed run what was not at its
+  default; the menu of a count pill has an information row for the runs its messages come
+  from (a folded message names only the first, so it carries all of them, `runs`, by
+  their place in the snapshot; the same values are one row).
   What makes the picture incomplete is always SAID, never implied:
   **stale** — the configuration has unsaved edits or was saved after the
   OLDEST verdict shown (one fresh run does not vouch for the old ones): the

@@ -21,6 +21,11 @@
   Problems and on the agent, the Env or the test. Renaming or removing an agent or a
   block carries or drops the values that tests and the regression's runs give to its
   fields. With an older quick-uvm the file gets one error that says which release it needs.
+- After a regression, the results say which values of the configuration fields each run
+  was built with, as its log prints them, and which came from the command line: in the
+  results report, where runs with the same values are one entry; in the header's tooltip,
+  beside each failed run; and in the menu of a result badge. A run whose log does not say
+  is listed as not known.
 - A number that a gesture does not touch is written back as it was: `0x00FF`, `010` and
   numbers over 53 bits were written in another form, and the long ones with another value.
 - In a composition, an agent of the top can run on the clock and reset of one of the

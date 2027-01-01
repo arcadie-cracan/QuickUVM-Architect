@@ -43,6 +43,7 @@ import { GenStateService } from "./genstate-service";
 import { ResolveService } from "./resolve-service";
 import { MIN_GENERATOR, generatorBelowMinimum, readableConfig, setGeneratorVersion } from "./quickuvm";
 import { inferredComponents } from "./resolved";
+import { knobView } from "./knobs";
 import { benchNames } from "./results";
 import { ResultsService, type ResultsState } from "./results-service";
 import { ownerToNodeId, sectionStart } from "./genstate";
@@ -140,8 +141,10 @@ export function activate(context: vscode.ExtensionContext): void {
     // configuration that may be half typed. The inferred components matter:
     // in implicit mode the scoreboard is the instance `sbd` and the collector
     // `cov`, and without them every report of such a bench lands on the env
-    names: () =>
-      benchNames(config.current, inferredComponents(resolve.current, config.current)),
+    names: () => ({
+      ...benchNames(config.current, inferredComponents(resolve.current, config.current)),
+      hasFields: knobView(config.current, config.childConfigs).fields.size > 0,
+    }),
     ownerOfFile: (file) => {
       const m = genState.currentManifest;
       const owner = m ? ownerOfFile(m, file) : null;

@@ -346,6 +346,8 @@ field, an agent or a block moves the addresses in this file (`tests[].knobs` and
 the values; those of a bench that composes this file are in that bench, and the gesture
 says so, as it does when a field takes fewer values than before. A rename onto an address
 that a test has already is refused: which of the two values is meant is the user's to say.
+The values a run was really built with are in its log, and are shown with the results
+(docs/05, "Simulation results").
 
 ## The coverage indicator and validation
 

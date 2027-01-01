@@ -1357,5 +1357,47 @@ await test("a field of a composed block takes less than before: the bench that c
   assert.match(await act({ op: "type", name: "gap", value: "enum" }), /gap|^$/);
 });
 
+await test("a regression's results: each run with the configuration it used; declared fields that no run prints are not known", async () => {
+  const fixture = (d, f) => readFileSync(join("scripts/fixtures/results", d, f), "utf8");
+  const runs = (of) => Object.fromEntries(of.flatMap(([dir, name, log]) => [
+    [`tb/out/runs/${name}.1/status`, "PASS\n"], [`tb/out/runs/${name}.1/test.txt`, "mix_test\n"], [`tb/out/runs/${name}.1/seed.txt`, "1\n"], [`tb/out/runs/${name}.1/sim.log`, fixture(dir, log)],
+  ]));
+  const KNOBS = "      - { name: gap, width: 4, default: 1 }\n";
+  const block = (n, knobs) => `project: { name: ${n} }\nlayout: packaged\ndut: { name: ${n}, combinational: true, reset: '' }\nagents:\n${AGENT(`${n}_a`, knobs)}`;
+  const quiet = [["fields/extra/quiet", "quiet", "sim.log"]];
+  const all = [["fields/runs/mix_slow.1", "mix_slow", "sim.log"], ["fields/runs/mix_test.1", "mix_test", "sim.log"], ...quiet];
+  const shown = async (files, configFile) => {
+    const G = await open(files, { settings: { configFile }, scripts: V114 });
+    await ready(G);
+    await Promise.race([G.commands["quickuvm.openVerificationView"](), wait(1500)]);
+    G.panelSend({ v: 1, type: "ready" });
+    const last = () => G.panelPosts.filter((m) => m.type === "results/full").at(-1);
+    await until(() => last()?.results, 5000);
+    await wait(300);
+    assert.ok(last()?.results, G.log.join("\n"));
+    await G.commands["quickuvm.showResults"]();
+    const uri = G.ran.filter(([id]) => id === "markdown.showPreview").at(-1)[1];
+    return [last().results, G.virtual["quickuvm-results"].provideTextDocumentContent(uri)];
+  };
+  const coverage = (t) => t.replaceAll("-covscope regfile", "-covscope soc_top");
+  const mine = (files) => Object.fromEntries(Object.entries(files).map(([f, t]) => [f, coverage(t)]));
+
+  const [s, text] = await shown({ "soc.quickuvm.yaml": bench(), ...mine(runs(all)) }, "soc.quickuvm.yaml");
+  assert.deepEqual(s.runs.map((r) => [r.run, r.test, r.fields?.values.map((v) => `${v.address}=${v.value}/${v.given}`)]), [
+    ["mix_slow", "mix_test", ["host.idle_cycles=3/1", "test.bursts=2/0", "test.sweeps=1/0"]],
+    ["mix_test", "mix_test", ["test.bursts=2/0", "test.sweeps=1/0"]],
+    ["quiet", "mix_test", undefined],
+  ]);
+  assert.match(text, /\| quiet \(mix_test\) \| 1 \| PASS \| not known \|/);
+
+  // no run prints a field: said only where the configuration, or a block of it, has one
+  const none = { ...mine(runs(quiet)), "b.quickuvm.yaml": block("b") };
+  for (const [a, told] of [[block("a", KNOBS), true], [block("a"), false]]) {
+    const [one, report] = await shown({ "top.quickuvm.yaml": composed("a", "b"), "a.quickuvm.yaml": a, ...none }, "top.quickuvm.yaml");
+    assert.equal("hasFields" in one, told);
+    assert.equal(/onfiguration of the runs/.test(report), told, report);
+  }
+});
+
 console.log(`\ntest-host: ${passed} tests passed.`);
 process.exit(0); // the watchers and timers of the hosts

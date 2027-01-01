@@ -45,6 +45,36 @@ export interface UvmReport {
   count: number;
 }
 
+/** one field of `knobs:` as the run printed it: its value is not the default, or it
+ *  was given on the command line */
+export interface FieldValue {
+  /** `host.idle_cycles`, `env.expect_error`, `test.bursts` */
+  address: string;
+  /** as printed; an agent with copies prints one value for each, a space between */
+  value: string;
+  /** the default as compiled, printed on the same line */
+  dflt: string;
+  /** how many times the command line gave it: 0 = the bench set it (the test, or
+   *  code), more than 1 = the first one counted */
+  given: number;
+}
+
+/**
+ * The configuration fields ONE run was built with, as its log says it at time 0. Code
+ * that changes a field later is not in the log. null wherever this is expected: the log
+ * has no such line, which says NOTHING about the values, and never "all defaults".
+ */
+export interface RunFields {
+  /** not at the default, or given on the command line; in the order printed */
+  values: FieldValue[];
+  /** how many others are at their default */
+  atDefault: number;
+  /** the log ends with these lines: fields may be missing */
+  cut?: true;
+  /** fields beyond `MAX_FIELDS`: printed, not kept */
+  more?: number;
+}
+
 export interface SimLog {
   /** the kinds of report of severity WARNING and above (INFOs are only counted) */
   reports: UvmReport[];
@@ -58,6 +88,8 @@ export interface SimLog {
   scope: string | null;
   /** reports of kinds beyond `MAX_KINDS`: parsed, not kept */
   dropped: number;
+  /** the configuration fields the environment was built with; null = not in this log */
+  fields: RunFields | null;
 }
 
 const SEVERITY: Readonly<Record<string, Severity>> = {
@@ -75,6 +107,20 @@ const REPORT_RE =
 // ** Report counts by severity / UVM_ERROR :  102
 const COUNT_RE = /^(UVM_(?:INFO|WARNING|ERROR|FATAL)) :\s*(\d+)\s*$/;
 const SCOPE_RE = /^\s*-covscope\s+(\S+)/;
+
+// The generated `<dut>_plusargs.svh` prints one INFO for each field (`line()` of quick-uvm's
+// plusargs.svh.j2). A message of the user's with the id KNOB comes from another file, or
+// has another form, and is not read.
+//   [KNOB] test.bursts = 3 (default 0, from the command line: the first of 2)
+const FIELD_FILE_RE = /(?:^|[\\/])\w+_plusargs\.svh$/;
+const FIELD_RE =
+  /^([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+) = ([-\w ]*) \(default (-?\w+)(, from the command line(?:: the first of (\d+))?)?\)$/;
+
+/** fields kept per log: far more than a bench has */
+const MAX_FIELDS = 2000;
+
+/** whether a value differs from the default: for copies, the value of any of them */
+const differs = (v: FieldValue): boolean => v.value.split(" ").some((one) => one !== v.dflt);
 
 /** distinct kinds kept per log; a log with more is pathological and is counted */
 const MAX_KINDS = 2000;
@@ -94,8 +140,13 @@ const own = (s: string): string => (s.length ? Array.from(s).join("") : s);
  * even when its text mentions `$finish`.
  */
 export function parseSimLog(text: string): SimLog {
-  const out: SimLog = { reports: [], counts: null, finished: false, scope: null, dropped: 0 };
+  const out: SimLog = {
+    reports: [], counts: null, finished: false, scope: null, dropped: 0, fields: null,
+  };
   const kinds = new Map<string, UvmReport>();
+  const fields = new Map<string, FieldValue | null>(); // null = at its default
+  let more = 0;
+  let lastField = -1; // the line of the last one
   let block: Partial<Record<Severity, number>> | null = null;
   const closeBlock = (): void => {
     // a block cut short (the log ends inside it) is not a summary: pre-zeroed
@@ -110,7 +161,8 @@ export function parseSimLog(text: string): SimLog {
     }
     block = null;
   };
-  for (const raw of text.split(/\r?\n/)) {
+  const lines = text.split(/\r?\n/);
+  for (const [at, raw] of lines.entries()) {
     // Questa prefixes transcript lines with "# "
     const line = (raw.startsWith("# ") ? raw.slice(2) : raw).trimEnd();
     if (line.startsWith("** Report counts by severity")) {
@@ -140,6 +192,25 @@ export function parseSimLog(text: string): SimLog {
     }
     const severity = SEVERITY[m[1]];
     if (severity === "info") {
+      const f =
+        m[6] === "KNOB" && m[2] && FIELD_FILE_RE.test(m[2])
+          ? FIELD_RE.exec(m[7].replace(/\0/g, "")) // (a simulator may pad a text with NULs)
+          : null;
+      if (f) {
+        lastField = at;
+        const v = { address: f[1], value: f[2], dflt: f[3], given: f[4] ? Number(f[5] ?? 1) : 0 };
+        if (fields.has(v.address) || fields.size < MAX_FIELDS) {
+          // (printed again after a restart of the simulation: the later one)
+          fields.set(
+            v.address,
+            v.given || differs(v)
+              ? { ...v, address: own(v.address), value: own(v.value), dflt: own(v.dflt) }
+              : null
+          );
+        } else {
+          more++;
+        }
+      }
       continue;
     }
     const key = `${severity}\0${m[5]}\0${m[6]}\0${m[2] ?? ""}\0${m[3] ?? ""}`;
@@ -163,6 +234,16 @@ export function parseSimLog(text: string): SimLog {
   }
   closeBlock();
   out.reports = [...kinds.values()];
+  if (lastField >= 0) {
+    const values = [...fields.values()].filter((v): v is FieldValue => v !== null);
+    out.fields = {
+      values,
+      atDefault: fields.size - values.length,
+      // printed together: only a whole line after them says that they are all there
+      ...(lastField >= lines.length - 2 ? { cut: true as const } : {}),
+      ...(more ? { more } : {}),
+    };
+  }
   return out;
 }
 
@@ -195,6 +276,9 @@ export interface RunResult {
    *  `reports` (a line format this parser does not know, or kinds beyond the
    *  cap): they exist, and are not on any block */
   missed: number;
+  /** the configuration fields THIS run was built with (the runs of one test differ);
+   *  null = its log does not say */
+  fields: RunFields | null;
 }
 
 /** a run as it is shown: its name, with its seed when it has one */
@@ -234,6 +318,7 @@ export function runResult(
     missed: log?.counts
       ? Math.max(0, counts.warning + counts.error + counts.fatal - kept)
       : log?.dropped ?? 0,
+    fields: log?.fields ?? null,
   };
 }
 
@@ -256,6 +341,9 @@ export interface BenchNames {
    *  `<handle>_sb` — quick-uvm allows these only on a sole-agent bench */
   soleAgent?: string | null;
   hasProbes?: boolean;
+  /** the configuration declares fields (`knobs:`), a composed block's or a VIP's
+   *  included: a run that prints none is then said to be unknown */
+  hasFields?: boolean;
 }
 
 const arr = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
@@ -459,6 +547,9 @@ export interface ResultMessage {
   line: number | null;
   /** the run the first one came from: `<test>.<seed>` */
   run: string;
+  /** every run it came from, by its place in `ResultsSnapshot.runs`; only on a bench
+   *  with configuration fields, where the runs differ in more than their seed */
+  runs?: number[];
 }
 
 export interface ElementResult {
@@ -480,7 +571,17 @@ export interface CoverageFigure {
 
 /** what the diagram draws: per element, and for the bench as a whole */
 export interface ResultsSnapshot {
-  runs: { run: string; test: string; seed: string; status: Verdict }[];
+  runs: {
+    run: string;
+    test: string;
+    seed: string;
+    status: Verdict;
+    /** the configuration fields it was built with; absent = its log does not say */
+    fields?: RunFields;
+  }[];
+  /** the bench has configuration fields: the configuration declares some, or a run
+   *  printed some. Absent = nothing is said about them */
+  hasFields?: true;
   passed: number;
   failed: number;
   /** by diagram id: `agent:cmd`, `agent:cmd:u.monitor`, `sb:pkt_sb`, `env`… */
@@ -517,7 +618,7 @@ function keep(list: ResultMessage[], m: ResultMessage): void {
   list.sort((a, b) => RANK[b.severity] - RANK[a.severity]); // stable: order kept within a severity
 }
 
-function bump(e: ElementResult, r: UvmReport, run: string): void {
+function bump(e: ElementResult, r: UvmReport, run: string, at: number | null): void {
   if (r.severity === "fatal") {
     e.fatals += r.count;
   } else if (r.severity === "error") {
@@ -530,6 +631,9 @@ function bump(e: ElementResult, r: UvmReport, run: string): void {
   );
   if (same) {
     same.count += r.count;
+    if (at !== null && !same.runs?.includes(at)) {
+      same.runs?.push(at);
+    }
   } else {
     keep(e.messages, {
       severity: r.severity,
@@ -539,6 +643,7 @@ function bump(e: ElementResult, r: UvmReport, run: string): void {
       file: r.file,
       line: r.line,
       run,
+      ...(at !== null ? { runs: [at] } : {}),
     });
   }
 }
@@ -571,7 +676,11 @@ export function summarizeResults(
   ownerOfFile?: (file: string) => string | null
 ): ResultsSnapshot {
   const out: ResultsSnapshot = {
-    runs: runs.map((r) => ({ run: r.run, test: r.test, seed: r.seed, status: r.status })),
+    runs: runs.map((r) => ({
+      run: r.run, test: r.test, seed: r.seed, status: r.status,
+      ...(r.fields ? { fields: r.fields } : {}),
+    })),
+    ...(names.hasFields || runs.some((r) => r.fields) ? { hasFields: true as const } : {}),
     passed: runs.filter((r) => r.status === "PASS").length,
     failed: runs.filter((r) => r.status === "FAIL").length,
     elements: {},
@@ -580,15 +689,16 @@ export function summarizeResults(
   };
   const at = (id: string): ElementResult =>
     (out.elements[id] ??= { fatals: 0, errors: 0, warnings: 0, messages: [] });
-  for (const run of runs) {
+  for (const [i, run] of runs.entries()) {
     const tag = runTag(run);
+    const place = out.hasFields ? i : null;
     for (const r of run.reports) {
       const where = elementOfPath(r.path, names);
       const byFile = !where?.exact && r.file ? ownerOfFile?.(r.file) ?? null : null;
       const id = where?.exact ? where.id : byFile ?? where?.id ?? "env";
-      bump(at(id), r, tag);
+      bump(at(id), r, tag, place);
       if (where?.exact && where.unit) {
-        bump(at(`${id}:${where.unit}`), r, tag);
+        bump(at(`${id}:${where.unit}`), r, tag, place);
       }
     }
   }
@@ -769,10 +879,86 @@ export function countLabel(n: Pick<NodeResult, "fatals" | "errors" | "warnings">
   return bad ? `✕ ${bad}` : `! ${n.warnings}`;
 }
 
-/** the runs that failed, by name, for the header's tooltip */
+/** a printed value to be read (an enumeration that holds none of its names prints nothing) */
+const valueText = (v: FieldValue): string => v.value.split(" ").map((one) => one || "(no name)").join(" ");
+
+/**
+ * What a run was built with that is not the default, for a tooltip or a menu row:
+ * `host.idle_cycles = 3, test.bursts = 2, … (+4)`. "" when nothing is known to differ;
+ * it says so where the log may have had more.
+ */
+export function fieldsLine(f: RunFields | undefined, max = 4): string {
+  const other = (f?.values ?? []).filter(differs);
+  const clip = (t: string): string => (t.length > 32 ? `${t.slice(0, 31)}…` : t);
+  return (
+    other.slice(0, max).map((v) => `${v.address} = ${clip(valueText(v))}`).join(", ") +
+    (other.length > max ? `, … (+${other.length - max})` : "") +
+    (other.length && (f?.cut || f?.more) ? " (there may be others)" : "")
+  );
+}
+
+/** the runs that failed, by name, for the header's tooltip; on a bench with
+ *  configuration fields one to a line, with what was not at its default */
 export function failedRuns(snapshot: ResultsSnapshot, max = 5): string {
-  const bad = snapshot.runs.filter((r) => r.status === "FAIL").map(runTag);
-  return bad.slice(0, max).join(", ") + (bad.length > max ? `, … (+${bad.length - max})` : "");
+  const bad = snapshot.runs.filter((r) => r.status === "FAIL");
+  const rest = bad.length > max ? `… (+${bad.length - max})` : "";
+  const shown = bad.slice(0, max);
+  if (!snapshot.hasFields) {
+    return [...shown.map(runTag), ...(rest ? [rest] : [])].join(", ");
+  }
+  const said = (f: RunFields | undefined): string =>
+    !f
+      ? "configuration not known"
+      : fieldsLine(f) || (f.cut || f.more ? "configuration not known in full" : "every field at its default");
+  return [...shown.map((r) => `${runTag(r)}: ${said(r.fields)}`), ...(rest ? [rest] : [])].join("\n");
+}
+
+/** the menu of a result badge: what the runs its messages come from were built with, where
+ *  it is not the defaults. A message is folded over ALL its runs and names the first, so
+ *  each of them counts here; the runs with the same values share a row */
+export function messageRunRows(
+  snapshot: ResultsSnapshot,
+  messages: readonly ResultMessage[],
+  max = 4
+): string[] {
+  const from = new Set(messages.flatMap((m) => m.runs ?? []));
+  const groups = new Map<string, { line: string; tags: string[] }>();
+  for (const r of snapshot.runs.filter((_, i) => from.has(i))) {
+    const line = fieldsLine(r.fields);
+    if (line) {
+      // by ALL the values: the line may be cut short
+      const key = line + JSON.stringify(r.fields?.values.filter(differs).map((v) => [v.address, v.value]));
+      const group = groups.get(key) ?? { line, tags: [] };
+      group.tags.push(runTag(r));
+      groups.set(key, group);
+    }
+  }
+  const rows = [...groups.values()].map(
+    ({ line, tags }) =>
+      `${tags.slice(0, 3).join(", ")}${tags.length > 3 ? `, … (+${tags.length - 3})` : ""} ran with ${line}`
+  );
+  return rows.length > max
+    ? [...rows.slice(0, max), `… and ${rows.length - max} more configurations (see the report)`]
+    : rows;
+}
+
+/** the tooltip of the header's sentence; `when` = the time of the newest verdict */
+export function resultsTitle(
+  snapshot: ResultsSnapshot,
+  is: { when: string | null; stale: boolean; covStale: boolean; unparsed: number }
+): string {
+  const { missed, failed, hasFields } = snapshot;
+  return (
+    "Simulation results, read from the files the regression left" +
+    (is.when !== null ? ` (${is.when})` : "") +
+    (failed && !hasFields ? ` — failed: ${failedRuns(snapshot)}` : "") +
+    (is.unparsed ? ` — ${is.unparsed} log(s) not parsed: those runs count by verdict only` : "") +
+    (missed ? ` — ${missed} report(s) the simulator counted could not be read: on no block` : "") +
+    (is.stale ? " — STALE: the configuration changed after at least one of these runs" : "") +
+    (is.covStale ? " — the coverage summary is older than the runs or the configuration" : "") +
+    ". Click for the report." +
+    (failed && hasFields ? `\nFailed:\n${failedRuns(snapshot)}` : "")
+  );
 }
 
 /** the header's sentence: the VERDICTS of the runs (never an error count: a
@@ -802,10 +988,95 @@ export interface ReportState {
   unparsed: number;
 }
 
+/** runs named in one entry of the report; the table of the runs names them all */
+const MAX_NAMED_RUNS = 12;
+
 /**
- * The results as a document (the "Simulation results" report): the runs, then
- * every element with its folded messages, worst first, then the coverage
- * figures. What makes the picture incomplete — stale, old coverage, runs
+ * The configuration of the runs, for the report: an entry for each DIFFERENT
+ * configuration, with its runs and only what is not simply a default, and each run's
+ * entry for the table of the runs. A wide seed sweep is one entry, and forty fields at
+ * their defaults are a number.
+ */
+function configurations(runs: ResultsSnapshot["runs"]): { of: string[]; lines: string[] } {
+  const groups = new Map<string, typeof runs>();
+  for (const r of runs) {
+    const key = r.fields ? JSON.stringify(r.fields) : "";
+    const group = groups.get(key) ?? [];
+    group.push(r);
+    groups.set(key, group);
+  }
+  const unknown = groups.get("");
+  groups.delete("");
+  const numbers = new Map([...groups.keys()].map((key, i) => [key, String(i + 1)]));
+  const head = (title: string, of: typeof runs): string[] => [
+    `### ${title} — ${of.length} run${of.length === 1 ? "" : "s"}`,
+    "",
+    of
+      .slice(0, MAX_NAMED_RUNS)
+      .map((r) => (r.run === r.test ? runTag(r) : `${runTag(r)} (${r.test})`))
+      .join(", ") +
+      (of.length > MAX_NAMED_RUNS
+        ? `, … and ${of.length - MAX_NAMED_RUNS} more (the table above says which)`
+        : ""),
+    "",
+  ];
+  const lines = [
+    "## Configuration of the runs",
+    "",
+    "The configuration fields as each run printed them at time 0: the values the environment was built with. Code that changes a field later is not in the log." +
+      (runs.some((r) => r.fields?.values.some((v) => v.value.includes(" ")))
+        ? " Several values in one field are those of an agent's copies, in order."
+        : ""),
+    "",
+  ];
+  for (const [key, of] of groups) {
+    const f = of[0].fields as RunFields;
+    const list = (vs: FieldValue[]): string =>
+      vs
+        .map(
+          (v) =>
+            `\`${v.address} = ${valueText(v)}\` (default ${v.dflt}` +
+            `${v.given > 1 ? `; given ${v.given} times, the first counts` : ""})`
+        )
+        .join(", ");
+    const given = f.values.filter((v) => v.given);
+    const set = f.values.filter((v) => !v.given);
+    const n = f.atDefault;
+    lines.push(...head(`Configuration ${numbers.get(key)}`, of));
+    if (given.length) {
+      lines.push(`- from the command line: ${list(given)}`);
+    }
+    if (set.length) {
+      lines.push(`- set by the test or by code: ${list(set)}`);
+    }
+    if (n) {
+      lines.push(`- at the default: ${n}${f.values.length ? " other" : ""} field${n === 1 ? "" : "s"}`);
+    }
+    if (f.cut) {
+      lines.push("- the log ends here: there may be other fields");
+    }
+    if (f.more) {
+      lines.push(`- not read: ${f.more} more`);
+    }
+    lines.push("");
+  }
+  if (unknown) {
+    lines.push(
+      ...head("Not known", unknown),
+      "No values were read from the logs of these runs, so they may have had any. Possible reasons: the log is missing or was not parsed; the messages were switched off (`+UVM_VERBOSITY=UVM_NONE`); the run has not come that far, or stopped before, as it does when it refuses a value (`UVM_FATAL [KNOB]`); the bench was generated before it had fields.",
+      ""
+    );
+  }
+  return {
+    of: runs.map((r) => (r.fields && numbers.get(JSON.stringify(r.fields))) || "not known"),
+    lines,
+  };
+}
+
+/**
+ * The results as a document (the "Simulation results" report): the runs, on a bench
+ * with configuration fields what each was built with, then every element with its
+ * folded messages, worst first, then the coverage figures. What makes the picture incomplete — stale, old coverage, runs
  * without a verdict, logs not parsed, reports not recognised — is SAID at the
  * top: a report that looks complete and is not is the failure this row must
  * not have.
@@ -847,11 +1118,19 @@ export function resultsReport(
       `**Partial:** the simulator counted ${s.missed} more warning / error / fatal report${s.missed === 1 ? "" : "s"} than could be read from the logs — ${s.missed === 1 ? "it is" : "they are"} on no block.`
     );
   }
-  lines.push("", "## Runs", "", "| run | seed | status |", "| --- | --- | --- |");
-  for (const r of s.runs) {
+  const conf = s.hasFields ? configurations(s.runs) : null;
+  lines.push(
+    "", "## Runs", "",
+    `| run | seed | status |${conf ? " configuration |" : ""}`,
+    `| --- | --- | --- |${conf ? " --- |" : ""}`
+  );
+  for (const [i, r] of s.runs.entries()) {
     // a named run of `regress.runs`: which test it runs is said beside its name
     const name = r.run === r.test ? r.run : `${r.run} (${r.test})`;
-    lines.push(`| ${name} | ${r.seed || "—"} | ${r.status === "UNKNOWN" ? "no verdict" : r.status} |`);
+    lines.push(`| ${name} | ${r.seed || "—"} | ${r.status === "UNKNOWN" ? "no verdict" : r.status} |${conf ? ` ${conf.of[i]} |` : ""}`);
+  }
+  if (conf) {
+    lines.push("", ...conf.lines.slice(0, -1));
   }
   const elements = Object.entries(s.elements)
     .filter(([id]) => !/^agent:[^:]+:u\./.test(id)) // a unit is already in its agent

@@ -1964,6 +1964,19 @@ designs — do not reintroduce the name collision.
   quick-uvm 1.1.0 wires `.rst_n(<primary agent>_if_inst.rst_n)` in tb_top,
   while Architect keeps reset pins out of agents — such a bench generates
   clean and fails elaboration (`*E,CUVUNF`).
+  **The configuration of each run** (`knobs:`, Jan 2027; `RunFields`): (1) a run without
+  the `[KNOB]` lines is UNKNOWN, never "all at the default", on every surface: a refused
+  value prints the fatal and no value, `+UVM_VERBOSITY=UVM_NONE` prints nothing, and a
+  log that is not parsed may hold anything. (2) The lines are recognised by the generated
+  file and the exact form of `line()` in quick-uvm's `plusargs.svh.j2`, not by the id:
+  a user's message may have it. Scenario 31 of `test:e2e` reads the lines of a generated
+  class with `parseSimLog`, so a change of that template fails there. (3) They are printed
+  together, so only a whole line AFTER them says that none is missing (`cut`).
+  (4) A folded message names its FIRST run alone; beside that run's values it would
+  blame them for the failures of the others, so it carries all its runs (`runs`) on a
+  bench with fields. (5) Without fields nothing may change: compare the snapshot and the
+  report of the old fixtures with the version before, byte for byte. (6) A message with an
+  empty text between `=` and `(default` is an enumeration that holds none of its names.
 
 - **The tutorials' figures are CAPTURED, never drawn** (`npm run shots`,
   `scripts/capture-shots.mjs`, Nov 2026): the shipped `dist/webview.js` in

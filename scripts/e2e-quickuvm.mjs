@@ -4750,7 +4750,8 @@ print(json.dumps(out))`, JSON.stringify(cases.map((c) => c.file)));
 // those of `resolve`'s `configuration`: of an ordinary bench, of a composition over a
 // block used twice, of a bench that takes an agent from a VIP. Asked of the generator
 // whether it has the key, and not of its version: a quick-uvm being developed has the
-// key before it has the number.
+// key before it has the number. The line that the generated class prints for a field is the
+// one the results read from a log.
 {
   const ws = mkdtempSync(join(tmpdir(), "quickuvm-e2e-knobs-"));
   const put = (name, text) => (writeFileSync(join(ws, name), text), join(ws, name));
@@ -4769,7 +4770,7 @@ print(json.dumps(out))`, JSON.stringify(cases.map((c) => c.file)));
     const outfile = join(outDir, "knobs.mjs");
     await esbuild.build({
       stdin: {
-        contents: 'export * from "./src/knobs"; export * from "./src/yamlread"; export { nameProblems } from "./src/membernames"; export { vipKey } from "./src/teststart"; export { parseDocument } from "yaml";',
+        contents: 'export * from "./src/knobs"; export * from "./src/yamlread"; export { nameProblems } from "./src/membernames"; export { vipKey } from "./src/teststart"; export { parseSimLog } from "./src/results"; export { parseDocument } from "yaml";',
         resolveDir: process.cwd(), loader: "ts",
       },
       outfile, bundle: true, format: "esm", platform: "node", logLevel: "silent",
@@ -4958,6 +4959,22 @@ print(json.dumps(out))`,
     t = ops.setTestKnob(t, "short_test", "test.rounds", "-7");
     t += "regress: { runs: [ { name: quick, test: long_test, plusargs: { knob.jb.idle: 1 } }, { name: other, test: long_test, plusargs: { knob.jb.idle: 1, FAST: 1 } } ] }\n";
     let compared = same("one.quickuvm.yaml", t);
+    // what the bench will print of them is what the results read from a log (`parseSimLog`):
+    // the lines are made from the texts of the generated class, one field in three each way
+    const og = quickUvm(["generate", "-c", join(ws, "one.quickuvm.yaml"), "-o", join(ws, "tb_one")], ws);
+    assert.equal(og.status, 0, (og.stdout + og.stderr).slice(-900));
+    const printer = readFileSync(listFiles(join(ws, "tb_one")).find((f) => /[\\/]one_plusargs\.svh$/.test(f)), "utf8");
+    const filled = (format, ...args) => args.reduce((to, a) => to.replace(/%(?:s|0d)/, a), format);
+    const [, id, said] = /`uvm_info\("(\w+)", \$sformatf\("([^"]+)", address, value, dflt, from\)/.exec(printer);
+    const once = /> 0\) from = "([^"]+)";/.exec(printer)[1];
+    const from = ["", once, filled(/> 1\) from = \$sformatf\("([^"]+)", from,/.exec(printer)[1], once, 2)];
+    const printed = [...printer.matchAll(/^    line\("([^"]+)",/gm)].map((m) => m[1]);
+    assert.deepEqual([...printed].sort(), [...k.knobView(read(t)).fields.keys()].sort());
+    const log = printed.map((a, i) => `UVM_INFO tb/one_plusargs.svh(9) @ 0: reporter [${id}] ${filled(said, a, 1, 1, from[i % 3])}\n`).join("");
+    assert.deepEqual(k.parseSimLog(`${log}after\n`).fields, {
+      values: printed.map((address, i) => ({ address, value: "1", dflt: "1", given: i % 3 })).filter((v) => v.given),
+      atDefault: printed.filter((_, i) => i % 3 === 0).length,
+    });
     // ... and after the gestures that move and drop addresses
     let u = ops.renameKnobValue(ops.renameKnob(ops.renameAgent(t, "jb", "taster"), "taster", "idle", "gap"), "taster", "mode", "on", "turbo");
     u = ops.editKnob(ops.setTestKnob(u, "short_test", "env.big", null), "env", "big", { form: { type: "int" }, default: -9 });

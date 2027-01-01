@@ -509,7 +509,8 @@ export type HostMessage =
   // diagram id. `results: null` = nothing to show (never simulated, hidden, or
   // another bench's); `stale` = the configuration changed after at least one
   // of the runs; `covStale` = the coverage summary is older than the runs or
-  // than the configuration; `unparsed` = runs counted by verdict only
+  // than the configuration; `unparsed` = runs counted by verdict only. Each run carries
+  // the configuration fields (`knobs:`) it printed; one without `fields` is unknown
   | {
       v: 1;
       type: "results/full";
