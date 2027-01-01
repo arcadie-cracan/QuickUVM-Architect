@@ -65,6 +65,9 @@ export function l10nCalls(file, text) {
 
 const placeholders = (s) => [...new Set([...s.matchAll(/\{(\d+)\}/g)].map((m) => Number(m[1])))].sort((a, b) => a - b);
 
+/** what only a reader of the repository can follow: a design document, a decision, a roadmap row */
+const INTERNAL = /\bdocs\/[\w-]+|\bCLAUDE\.md\b|\((?:D|R|K|H)\d+\)/;
+
 const calls = sources("src").flatMap((f) => l10nCalls(relative(".", f).replace(/\\/g, "/"), readFileSync(f, "utf8")));
 const where = (c) => `${c.file}:${c.line}`;
 
@@ -135,6 +138,19 @@ test("package.json's %keys% are in package.nls.json, and the two nls files have 
   assert.deepEqual(Object.keys(nlsRo).filter((k) => !(k in nls)), [], "only in package.nls.ro.json");
   const bad = Object.keys(nls).filter((k) => k in nlsRo && placeholders(nls[k]).join() !== placeholders(nlsRo[k]).join());
   assert.deepEqual(bad, [], "placeholders differ");
+});
+
+test("no text shown to the user names an internal document", () => {
+  const shown = [
+    ...calls.filter((c) => c.key !== null).map((c) => [where(c), c.key]),
+    ...Object.entries(bundle).map(([k, v]) => [`ro: ${k}`, v]),
+    ...Object.entries(nls).map(([k, v]) => [`nls: ${k}`, v]),
+    ...Object.entries(nlsRo).map(([k, v]) => [`nls ro: ${k}`, v]),
+  ];
+  assert.deepEqual(shown.filter(([, s]) => INTERNAL.test(s)), []);
+  for (const s of ["the proposals (docs/03)", "see docs/quickuvm-schema-reference.md", "the env (H1)"]) {
+    assert.ok(INTERNAL.test(s), s);
+  }
 });
 
 console.log(`l10n: ${passed} tests passed (${calls.length} calls, ${new Set(calls.map((c) => c.key)).size} strings)`);

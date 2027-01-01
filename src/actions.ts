@@ -194,7 +194,7 @@ export class Actions {
     const picked = await vscode.window.showQuickPick(items, {
       canPickMany: true,
       title: vscode.l10n.t("Set as DUT: {0}", inst.module),
-      placeHolder: vscode.l10n.t("Confirm the heuristic proposals (docs/03)"),
+      placeHolder: vscode.l10n.t("What the extension found in the design — untick what is wrong"),
     });
     if (!picked) {
       return;
@@ -996,7 +996,7 @@ export class Actions {
         : "";
       void vscode.window.showInformationMessage(
         vscode.l10n.t(
-          "QuickUVM Architect: agent \"{0}\" from {1}.{2}{3}. The original SV interface remains the source of the specification; QuickUVM generates its own {0}_if.sv (known limitation, docs/03).",
+          "QuickUVM Architect: agent \"{0}\" from {1}.{2}{3}. The original SV interface remains the source of the specification; QuickUVM generates its own {0}_if.sv.",
           name,
           ifp.interface,
           modportName,
@@ -1216,7 +1216,7 @@ export class Actions {
             "A composition does not have the scoreboard and coverage quick-uvm adds by itself to this bench"
           )
         : vscode.l10n.t(
-            "Confirm the subenvs to add (docs/03); params require the block agent to declare `parameters:`"
+            "Confirm the subenvs to add; params require the block agent to declare `parameters:`"
           ),
     });
     if (!picked || picked.length === 0) {
@@ -1334,7 +1334,7 @@ export class Actions {
       if (creations.length) {
         notes.push(
           vscode.l10n.t(
-            "{0} new block config(s) — configure their agents next (recursive flow, docs/03)",
+            "{0} new block config(s) — configure their agents next",
             creations.length
           )
         );
@@ -4259,7 +4259,7 @@ export class Actions {
     );
     const pick = await vscode.window.showInformationMessage(
       vscode.l10n.t(
-        'Agents and subenvs for "{0}" belong to its own config, but the active config targets "{1}" (recursive flow, docs/03).',
+        'Agents and subenvs for "{0}" belong to its own config, but the active config targets "{1}".',
         inst.module,
         dut
       ),

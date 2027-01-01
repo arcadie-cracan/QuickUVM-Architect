@@ -65,18 +65,18 @@ written, the other read — and the adapter (step 6) is where that is said.
 > bench, this one stands on hand-written code, so it was also **simulated**: the
 > bench of this part, with the code shown below in its marked sections and the
 > register model of `ral/`, compiles and runs its three tests without an error
-> on Xcelium 25.09 — see ["What was simulated"](tutorial-candy-lovers.md#what-was-simulated).
-> The steps have not been walked in a VS Code window yet.
+> on Xcelium 25.09 — see ["What was simulated"](tutorial-candy-lovers.md#what-was-simulated). The steps were also done
+> one by one in a VS Code window — see ["How the series is kept
+> true"](tutorial-candy-lovers.md#how-the-series-is-kept-true).
 
 ---
 
-## 0. Start the Extension Development Host
+## 0. Open the part's folder
 
-The launch configuration whose name starts with **"Run the extension (candy 3:
-jelly_bean_reg_taster)"**, F5 — as in part 1's step 0. The new window opens on
-`examples-candy/registers/`.
-
-The folder's settings read the design from the `.sv` files at its top level
+With the extension and its two Python packages installed (the index says how:
+[Before you start](tutorial-candy-lovers.md#before-you-start)), open the folder
+`examples-candy/registers` in VS Code: **File > Open Folder…**. Its settings
+name the top module, `jelly_bean_reg_taster`, and read the design from the `.sv` files at its top level
 only (`quickuvm.sourceGlob`): `ral/taster_reg_pkg.sv` is testbench code — it
 imports `uvm_pkg` — and must not be parsed as part of the design.
 
