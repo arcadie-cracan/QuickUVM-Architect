@@ -56,6 +56,7 @@ import {
 } from "../inspector";
 import {
   KNOBS_NEED,
+  mergedWhy,
   knobForm,
   knobRange,
   knobView,
@@ -2203,7 +2204,7 @@ function tbKnobs(cfg: QuvmConfig, container: string, agent?: QuvmAgent): void {
   const own = c.fields;
   const whose = container === "env" ? "the environment" : container === "test" ? "the tests" : container;
   const seen = ctx.state.renames; // (of these rows: the redraw after a rename may wait)
-  const why = !declaresKnobs() ? KNOBS_NEED : agent ? null : vipForbids(cfg, "knobs");
+  const why = !declaresKnobs() ? KNOBS_NEED : (agent ? null : vipForbids(cfg, "knobs")) ?? mergedWhy(cfg, { container });
   node(
     {
       id: `knobs:${container}`,
@@ -2360,11 +2361,12 @@ function knobRows(cfg: QuvmConfig, f: KnobField, send: (op: string, value?: stri
 
 /** the configuration fields one test gives a value to, by address */
 function tbTestKnobs(cfg: QuvmConfig, test: string): void {
-  const { given, free, unread } = testValues(cfg, test, ctx.state.children);
+  const { given, merged, free, unread } = testValues(cfg, test, ctx.state.children);
   const seen = ctx.state.renames;
   const why = !declaresKnobs()
     ? KNOBS_NEED
     : vipForbids(cfg, "knobs") ??
+      mergedWhy(cfg, { test }) ??
       (free.length || unread.length
         ? null
         : given.length
@@ -2405,8 +2407,12 @@ function tbTestKnobs(cfg: QuvmConfig, test: string): void {
           put(h("div", "note", note.join(" · ")));
         }
       }
+      if (merged.length) {
+        const values = merged.map((g) => `${g.address} = ${knobShown(g.field?.form ?? null, g.value)}`).join(", ");
+        put(h("div", "note", `through a YAML merge key (<<), to be changed in the file: ${values}`));
+      }
       compositionNote("Configuration", why);
-      if (given.length) {
+      if (given.length || merged.length) {
         put(h("div", "note", "Configured values: code in this test's own section, then +knob.<address>=… on the command line, may still change them."));
       }
     }

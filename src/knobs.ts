@@ -166,6 +166,50 @@ function mergesIn(it: Obj, key: string, seen: unknown[] = []): boolean {
   );
 }
 
+/** a mapping with what its merge keys bring in their place, as quick-uvm gets it */
+function flat(it: Obj, seen: readonly unknown[] = []): Obj {
+  if (!Object.hasOwn(it, "<<")) {
+    return it;
+  }
+  const { "<<": from, ...out } = it;
+  for (const source of [from].flat()) {
+    if (isObj(source) && !seen.includes(source)) {
+      for (const [key, v] of Object.entries(flat(source, [...seen, it]))) {
+        if (!Object.hasOwn(out, key)) {
+          out[key] = v;
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/** who has a `knobs:`: a container of fields (`env`, `test`, an agent), or one test */
+export type MergedOf = { container: string } | { test: string };
+
+/** why nothing can be added to a `knobs:` that comes through a merge key */
+export function mergedText(of: MergedOf, l10n: Texts = ENGLISH): string {
+  return "test" in of
+    ? l10n.t('Test "{0}" takes its `knobs:` through a YAML merge key (<<), and one written here would replace it. Write it out in place first.', of.test)
+    : of.container === "env" || of.container === "test"
+      ? l10n.t("The top-level `knobs:`, or the list in it, comes through a YAML merge key (<<), and one written here would replace it. Write it out in place first.")
+      : l10n.t('Agent "{0}" takes its `knobs:` through a YAML merge key (<<), and one written here would replace it. Write it out in place first.', of.container);
+}
+
+/** ... where it does, or null: asked before the user is */
+export function mergedWhy(config: QuvmConfig | null | undefined, of: MergedOf, l10n: Texts = ENGLISH): string | null {
+  const top = (config ?? {}) as Obj;
+  const named = (list: unknown, name: string): boolean =>
+    entries(list).some(({ it }) => it.name === name && mergesIn(it, "knobs"));
+  const merged =
+    "test" in of
+      ? named(top.tests, of.test)
+      : of.container === "env" || of.container === "test"
+        ? mergesIn(top, "knobs") || (isObj(top.knobs) && mergesIn(top.knobs, of.container))
+        : named(top.agents, of.container);
+  return merged ? mergedText(of, l10n) : null;
+}
+
 /** the name of the DUT, as quick-uvm names the bench's classes after it */
 const dutOf = (config: QuvmConfig | null | undefined): string => {
   const project = config?.project?.name;
@@ -194,6 +238,7 @@ export function knobView(config: QuvmConfig | null | undefined, blocks?: Blocks 
     const dut = dutOf(cfg);
     const env = top ? "env" : above.slice(0, -1);
     const own = isObj(cfg.knobs) ? cfg.knobs : {};
+    const listMerged = (key: string): boolean => mergesIn(cfg as Obj, "knobs") || mergesIn(own, key);
     const cls = (sfx: string): string | null => (dut ? `${prefix}${dut}${sfx}` : null);
     const agents = named(cfg);
     /** of a block whose classes get a prefix: what the class is, or names, under it */
@@ -206,6 +251,9 @@ export function knobView(config: QuvmConfig | null | undefined, blocks?: Blocks 
       },
       own.env
     );
+    if (listMerged("env")) {
+      view.unread.push(env);
+    }
     for (const { a, i } of agents) {
       const name = above + a.name;
       const read = vip(a) ? (top ? mappings<QuvmAgent>(blocks?.[vipKey(a.name)]?.agents)[0] : undefined) : a;
@@ -240,6 +288,9 @@ export function knobView(config: QuvmConfig | null | undefined, blocks?: Blocks 
     }
     if (top) {
       add({ name: "test", kind: "test", from, cls: cls("_test_cfg"), at: ["knobs", "test"] }, own.test);
+      if (listMerged("test")) {
+        view.unread.push("test");
+      }
     }
   };
   if (isObj(config)) {
@@ -307,6 +358,8 @@ export interface KnobUse {
   at: Path;
   /** a run's: it has no other plusarg */
   only?: boolean;
+  /** it comes through a merge key (`<<`), so it stands elsewhere than at `at` */
+  merged?: true;
 }
 
 /** the runs of the regression, each with its index */
@@ -315,21 +368,30 @@ const runsOf = (config: QuvmConfig | null | undefined): { it: Obj; at: number }[
   return isObj(regress) ? entries(regress.runs) : [];
 };
 
+/** the values under `key` of a test or a run, those of a merge key included */
+function valuesOf(it: Obj, key: string): Obj {
+  const values = flat(it)[key];
+  return isObj(values) ? flat(values) : {};
+}
+
 /** every value the tests and the regression's runs give to a field */
 export function knobUses(config: QuvmConfig | null | undefined): KnobUse[] {
   const out: KnobUse[] = [];
+  /** where a value stands: in the entry itself, or merged into it */
+  const place = (it: Obj, path: Path, key: string, name: string): Pick<KnobUse, "at" | "merged"> =>
+    Object.hasOwn(it, key) && isObj(it[key]) && Object.hasOwn(it[key], name) ? { at: [...path, key, name] } : { at: path, merged: true };
   for (const { it: t, at } of entries(config?.tests)) {
-    for (const [address, value] of isObj(t.knobs) ? Object.entries(t.knobs) : []) {
-      out.push({ test: String(t.name ?? ""), address, value, at: ["tests", at, "knobs", address] });
+    for (const [address, value] of Object.entries(valuesOf(t, "knobs"))) {
+      out.push({ test: String(t.name ?? ""), address, value, ...place(t, ["tests", at], "knobs", address) });
     }
   }
   for (const { it: r, at } of runsOf(config)) {
-    const all = isObj(r.plusargs) ? Object.entries(r.plusargs) : [];
+    const all = Object.entries(valuesOf(r, "plusargs"));
     for (const [key, value] of all) {
       if (key.startsWith(RUN_PREFIX)) {
         out.push({
           run: String(r.name ?? ""), address: key.slice(RUN_PREFIX.length), value,
-          at: ["regress", "runs", at, "plusargs", key], only: all.length === 1,
+          ...place(r, ["regress", "runs", at], "plusargs", key), only: all.length === 1,
         });
       }
     }
@@ -376,7 +438,7 @@ export function knobCascade(
   const uses = knobUses(config).filter((u) => of(u.address));
   const out = { tests: [...new Set(uses.flatMap((u) => (u.test !== undefined ? [u.test] : [])))], runs: [] as string[], removedRuns: [] as string[] };
   for (const { it: r } of runsOf(config)) {
-    const keys = isObj(r.plusargs) ? Object.keys(r.plusargs) : [];
+    const keys = Object.keys(valuesOf(r, "plusargs"));
     const gone = keys.filter((k) => k.startsWith(RUN_PREFIX) && of(k.slice(RUN_PREFIX.length)));
     if (gone.length) {
       (gone.length === keys.length ? out.removedRuns : out.runs).push(String(r.name ?? ""));
@@ -956,7 +1018,7 @@ export function knobProblems(config: QuvmConfig | null | undefined, blocks?: Blo
       say({ why: "values", test: String(t.name ?? ""), at: ["tests", at, "knobs"] });
       continue;
     }
-    for (const [address, value] of Object.entries(values)) {
+    for (const [address, value] of Object.entries(flat(values))) {
       if (isObj(value) || Array.isArray(value)) {
         say({ why: "nested", test: String(t.name ?? ""), address, at: ["tests", at, "knobs", address], onKey: true });
       }
@@ -967,7 +1029,7 @@ export function knobProblems(config: QuvmConfig | null | undefined, blocks?: Blo
     .filter((u) => (u.run !== undefined ? !isComposition(cfg) : !(isObj(u.value) || Array.isArray(u.value))))
     .forEach(judge);
   for (const { it: r, at } of isComposition(cfg) ? [] : runsOf(cfg)) {
-    for (const key of isObj(r.plusargs) ? Object.keys(r.plusargs) : []) {
+    for (const key of Object.keys(valuesOf(r, "plusargs"))) {
       const address = key.replace(/^knobs?\./i, "");
       if (key === "knob" ? view.fields.size > 0 : !key.startsWith(RUN_PREFIX) && /^[A-Za-z_]\w*(\.[A-Za-z_]\w*)+$/.test(address)) {
         say({

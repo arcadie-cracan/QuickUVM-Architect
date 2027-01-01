@@ -517,9 +517,11 @@ values under `configuration` (`declared_in`: `here`, `block` or `vip`).
 The file is YAML 1.1 here as everywhere: `on` without quotes is a boolean and not the
 name of a value, and `010` is 8; a `description:` that is a date or a number needs
 quotes. An explicit tag counts (`!!int 010`, `!!bool yes`), and a merge key (`<<:`) is
-resolved by quick-uvm. Architect does not show what it brings, and says nothing about such
-a file in Problems; a gesture there is judged on the resolved file, and is also refused
-where it would write a list over one that the merge key brings.
+resolved by quick-uvm. Architect says nothing about such a file in Problems, and shows the
+values that come that way, not the fields. A gesture there is judged on the resolved file,
+a removal too, and is refused where it would write a list over one that the merge key
+brings. What is taken away does not let another one in from there: the `knobs:` that is
+left with nothing in it stays (`knobs: {}`).
 
 **In Architect**: the list "Configuration" in Properties edits what this file declares,
 and on a test the values it gives (docs/05). A field of a block or of a VIP is changed in

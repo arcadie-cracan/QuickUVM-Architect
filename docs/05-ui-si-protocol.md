@@ -289,6 +289,10 @@ confirmation) adds its messages here as well, at implementation time.
   named `env` or `test` (an agent's instance named `test` too); no repair.
   Nothing is said about a file with a YAML merge key, and a composed block with one counts as not read; a gesture in such a
   file is judged all the same, on what quick-uvm gets (`foldMerges`, `src/yamlread.ts`).
+  A value that a test or a run takes through the merge key is named like the others
+  (`changed by`, the question before a removal), and stands on the test as a note, since it
+  is changed in the file. Where the whole list comes that way, "+" is disabled with the
+  reason (`mergedWhy`, asked by the host too, before its first question).
   `knobs-version`: the file has `knobs:` and quick-uvm is
   older than 1.14.0 (a warning where the version is unknown), on the Env, and then the only
   finding about the fields.

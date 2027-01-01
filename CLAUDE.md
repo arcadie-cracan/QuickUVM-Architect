@@ -3201,7 +3201,12 @@ designs — do not reintroduce the name collision.
   comes that way. `foldMerges` is for judging only: never write its document. (21) A rule
   probed on a flat and on a packaged bench says nothing of a COMPOSITION, whose packages are
   others: a shape rule gets its third row in scenario 31. (22) An input box that calls a
-  rule itself is outside `apply`: it needs `withBlocks` of its own.
+  rule itself is outside `apply`: it needs `withBlocks` of its own. (23) **With a merge key
+  a removal is an addition**: the last entry of a test's own `knobs:` taken away, and the
+  key with it, the merged one came in its place, values and all. `dropKey` leaves the key
+  empty there; a value is looked for in what quick-uvm gets, and taken away where it stands
+  (`valueHolders`); and a removal is judged like any gesture (`removalGuarded`). A "+" that
+  would be refused says so before its questions (`mergedWhy`).
 
 ## Current phase
 

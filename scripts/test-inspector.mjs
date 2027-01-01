@@ -577,9 +577,21 @@ test("configuration fields of a test: what it gives, what it may give, what was 
   ]);
   assert.deepEqual(t1.unread, ["w", "deep"]);
   assert.deepEqual(testValues(config, "t2", blocks).given, []);
-  assert.deepEqual(testValues(null, "t1"), { given: [], free: [], unread: [] });
+  assert.deepEqual(testValues(null, "t1"), { given: [], merged: [], free: [], unread: [] });
   // nothing was read (a file's own editor): everything of theirs is unknown
   assert.deepEqual(testValues(config, "t1").given.map((g) => g.unread ?? null), ["left", "w", null]);
+});
+
+test("configuration fields of a test: the values a merge key brings are shown apart", () => {
+  const knobs = ["idle", "gap", "len"].map((name) => ({ name, width: 8, default: 0 }));
+  const of = (test) => {
+    const { given, merged, free } = testValues({ agents: [{ name: "a", knobs }], tests: [test] }, "t");
+    return [given.map((g) => `${g.address}=${g.value}`), merged.map((g) => `${g.address}=${g.value}`), free.map((f) => f.field.address)];
+  };
+  assert.deepEqual(of({ "<<": { knobs: { "a.idle": 3 } }, name: "t" }), [[], ["a.idle=3"], ["a.idle", "a.gap", "a.len"]]);
+  // within the values: what is written here is what counts, so the merged one may be given here
+  assert.deepEqual(of({ name: "t", knobs: { "<<": [{ "a.idle": 3, "a.gap": 1 }], "a.gap": 2 } }), [["a.gap=2"], ["a.idle=3"], ["a.idle", "a.len"]]);
+  assert.deepEqual(of({ "<<": { knobs: { "a.idle": 3 } }, name: "t", knobs: { "a.gap": 2 } }), [["a.gap=2"], [], ["a.idle", "a.len"]]);
 });
 
 console.log(`\ntest-inspector: ${passed} tests passed.`);

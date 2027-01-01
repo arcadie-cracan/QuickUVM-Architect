@@ -148,13 +148,15 @@ import {
   knobValue,
   knobView,
   knobWhy,
+  mergedText,
   newKnobProblem,
   RUN_PREFIX,
   type Blocks,
   type KnobRename,
   type KnobWhy,
+  type MergedOf,
 } from "./knobs";
-import { asRead, exactNumber, foldMerges, KEEP_NUMBERS, mergedInto, nameOf, plainValue, scalarValue, usesMergeKey } from "./yamlread";
+import { asRead, exactNumber, foldMerges, isMergeKey, KEEP_NUMBERS, mergedInto, nameOf, plainValue, scalarValue, usesMergeKey } from "./yamlread";
 
 // the rules of the sequence library live in the pure `sequences.ts` (the webview
 // uses them too, and must not bundle the `yaml` package): re-exported, so the
@@ -2303,7 +2305,7 @@ export function removeAgent(
   moveContainer(doc, text, name, null);
   // guarded like every mutation that touches agents (the bridge carries the
   // SOURCE agent's fields, so a removal alone does not introduce a violation)
-  return busAgentGuarded(text, cGuarded(text, serialize(doc)));
+  return removalGuarded(text, busAgentGuarded(text, cGuarded(text, serialize(doc))));
 }
 
 // ------------------------------------------------ in-place rename (docs/08 R14)
@@ -3904,36 +3906,79 @@ export function setSubenvNamespace(
 // agent). `blocks` are the configurations the host read beside this one: without them
 // an address of a block is not judged.
 
-/** each mapping of values, once: a test's `knobs:`, a run's `plusargs:` */
-function valueMaps(doc: Document): { map: YAMLMap; prefix: string; who: string; emptied: () => void }[] {
-  const out: { map: YAMLMap; prefix: string; who: string; emptied: () => void }[] = [];
-  const items = (path: string[]): { list: YAMLSeq; item: YAMLMap }[] => {
+interface ValueHolder {
+  prefix: string;
+  who: string;
+  /** every `knobs:` (`plusargs:`) the entry has or takes through a merge key, the one that
+   *  counts first: the mapping it is a key of, and the mappings its values are in (its
+   *  own, then those merged into it) */
+  from: { item: YAMLMap; maps: YAMLMap[] }[];
+  /** `changed`: the mappings that lost something */
+  clean: (changed: ReadonlySet<YAMLMap>) => void;
+}
+
+/** what gives values by address: each test (`knobs:`), each run of the regression
+ *  (`plusargs:`). What comes through a merge key is a value like another to quick-uvm */
+function valueHolders(doc: Document): ValueHolder[] {
+  const out: ValueHolder[] = [];
+  const each = (path: string[], key: string, add: (item: YAMLMap, from: ValueHolder["from"], list: YAMLSeq) => void): void => {
     const { list } = listAt(doc, path);
-    return (list?.items ?? []).flatMap((i) => {
+    for (const i of list?.items ?? []) {
       const item = resolvedItem(doc, i);
-      return list && isMap(item) ? [{ list, item }] : [];
-    });
-  };
-  for (const { item } of items(["tests"])) {
-    const map = resolvedItem(doc, item.get("knobs", true));
-    if (isMap(map)) {
-      out.push({ map, prefix: "", who: `test "${String(item.get("name"))}"`, emptied: () => void item.delete("knobs") });
+      if (list && isMap(item)) {
+        const from = [item, ...mergedInto(doc, item)].flatMap((m) => {
+          const map = resolvedItem(doc, m.get(key, true));
+          return isMap(map) ? [{ item: m, maps: [map, ...mergedInto(doc, map)] }] : [];
+        });
+        add(item, from, list);
+      }
     }
-  }
-  for (const { list, item } of items(["regress", "runs"])) {
-    const map = resolvedItem(doc, item.get("plusargs", true));
-    if (isMap(map)) {
-      // quick-uvm refuses a run with no plusarg: it would repeat its test
-      const emptied = (): void => {
-        list.items = list.items.filter((i) => resolvedItem(doc, i) !== item);
+  };
+  each(["tests"], "knobs", (test, from) => {
+    const clean = (changed: ReadonlySet<YAMLMap>): void =>
+      from.filter((f) => changed.has(f.maps[0]) && !f.maps[0].items.length).forEach((f) => dropKey(doc, f.item, "knobs"));
+    out.push({ prefix: "", who: `test "${String(test.get("name"))}"`, from, clean });
+  });
+  each(["regress", "runs"], "plusargs", (run, from, list) => {
+    // quick-uvm refuses a run with no plusarg: it would repeat its test
+    const clean = (changed: ReadonlySet<YAMLMap>): void => {
+      const maps = from[0]?.maps ?? [];
+      if (maps.some((m) => changed.has(m)) && !maps.some((m) => keysOf(doc, m).length)) {
+        list.items = list.items.filter((i) => resolvedItem(doc, i) !== run);
         if (!list.items.length) {
           doc.deleteIn(["regress", "runs"]);
         }
-      };
-      out.push({ map, prefix: RUN_PREFIX, who: `run "${String(item.get("name"))}" of the regression`, emptied });
-    }
-  }
+      }
+    };
+    out.push({ prefix: RUN_PREFIX, who: `run "${String(run.get("name"))}" of the regression`, from, clean });
+  });
   return out;
+}
+
+/** the keys of a mapping that are its own */
+const keysOf = (doc: Document, map: YAMLMap): string[] =>
+  map.items.filter((p) => !isMergeKey(p.key)).map((p) => keyText(p.key, doc));
+
+/** Takes an emptied list or mapping away with its key, but where a merge key would then
+ *  bring another one in its place, here or in an entry that merges this one: there the
+ *  key stays, with nothing in it. */
+function dropKey(doc: Document, map: YAMLMap, key: string): void {
+  const at = map.items.findIndex((p) => keyText(p.key, doc) === key);
+  if (at < 0) {
+    return;
+  }
+  const [pair] = map.items.splice(at, 1);
+  let back = false;
+  visit(doc, {
+    Map(_, m) {
+      const from = m.has(key) ? [] : mergedInto(doc, m);
+      back ||= (m === map || from.includes(map)) && from.some((s) => s.has(key));
+      return back ? visit.BREAK : undefined;
+    },
+  });
+  if (back) {
+    map.items.splice(at, 0, pair);
+  }
 }
 
 /** what a key says, also one that is an alias (`*a : 3`) */
@@ -3949,28 +3994,39 @@ const pairOf = (doc: Document, map: YAMLMap, key: string): YAMLMap["items"][numb
 /**
  * Carries the addresses that `which` takes — one field's, or an agent's — from the name
  * they begin with to a new one, or drops them with their values (`to`: null), in every
- * test and in every run of the regression. What this leaves empty goes: a test's
- * `knobs:`, and a run that had no other plusarg. Throws where the new address has a
- * value already: which of the two is meant is the user's to say.
+ * test and in every run of the regression, also where they come through a merge key. What
+ * this leaves empty goes: a test's `knobs:`, and a run that had no other plusarg. Throws
+ * where the new address has a value already: which of the two is meant is the user's to say.
  */
 function moveAddresses(doc: Document, from: string, to: string | null, which: (address: string) => boolean): void {
+  const holders = valueHolders(doc);
+  const its = (key: string, prefix: string): boolean => key.startsWith(prefix) && which(key.slice(prefix.length));
+  const moved = (key: string, prefix: string): string => `${to}${key.slice(prefix.length + from.length)}`;
+  for (const { prefix, who, from: all } of to === null ? [] : holders) {
+    for (const { maps } of all) {
+      const keys = maps.flatMap((m) => keysOf(doc, m));
+      const twice = keys.find((key) => its(key, prefix) && keys.includes(prefix + moved(key, prefix)));
+      if (twice !== undefined) {
+        throw new Error(`${who} gives a value to \`${moved(twice, prefix)}\` already, and would have two: remove one of them first`);
+      }
+    }
+  }
   const done = new Set<YAMLMap>();
-  for (const { map, prefix, who, emptied } of valueMaps(doc)) {
-    const had = map.items.length;
-    if (!done.has(map)) {
+  const changed = new Set<YAMLMap>();
+  for (const { prefix, from: all } of holders) {
+    for (const map of all.flatMap((f) => f.maps)) {
+      if (done.has(map)) {
+        continue;
+      }
       done.add(map);
       const kept: typeof map.items = [];
       for (const pair of map.items) {
         const key = keyText(pair.key, doc);
-        if (!key.startsWith(prefix) || !which(key.slice(prefix.length))) {
+        if (!its(key, prefix)) {
           kept.push(pair);
         } else if (to !== null) {
-          const address = to + key.slice(prefix.length + from.length);
-          if (pairOf(doc, map, prefix + address)) {
-            throw new Error(`${who} gives a value to \`${address}\` already, and would have two: remove one of them first`);
-          }
           const old = pair.key;
-          const name = new Scalar(prefix + address);
+          const name = new Scalar(prefix + moved(key, prefix));
           name.comment = (old as Scalar | null)?.comment;
           name.commentBefore = (old as Scalar | null)?.commentBefore;
           name.spaceBefore = (old as Scalar | null)?.spaceBefore;
@@ -3980,14 +4036,13 @@ function moveAddresses(doc: Document, from: string, to: string | null, which: (a
         } else {
           handAnchorOver(doc, pair.key);
           handAnchorOver(doc, pair.value);
+          changed.add(map);
         }
       }
       map.items = kept;
     }
-    if (!map.items.length && (had || to === null)) {
-      emptied();
-    }
   }
+  holders.forEach((h) => h.clean(changed));
 }
 
 /** The same for an agent or a block by its name, as `text` has it. */
@@ -3995,12 +4050,38 @@ function moveContainer(doc: Document, text: string, from: string, to: string | n
   moveAddresses(doc, from, to, addressesOf(configOf(parse(text)), from, blocks ?? blocksRead));
 }
 
-/** Throws where a key is about to be written over one that a merge key brings: the new
- *  one alone would count, and the fields or values there would be gone without a word. */
-function assertNotMerged(doc: Document, map: YAMLMap, key: string, whose: string): void {
-  if (!map.has(key) && mergedInto(doc, map).some((m) => m.has(key))) {
-    throw new Error(`${whose} takes its \`${key}:\` through a YAML merge key (<<), which is not read here — write it out in place first`);
+/** whether a merge key brings `key` to a mapping that has none of its own */
+const mergedKey = (doc: Document, map: YAMLMap, key: string): boolean =>
+  !map.has(key) && mergedInto(doc, map).some((m) => m.has(key));
+
+/** Throws where a `knobs:` is about to be written over one that a merge key brings: the
+ *  new one alone would count, and the fields or values there would be gone without a word. */
+function assertNotMerged(doc: Document, map: YAMLMap, whose: MergedOf, key = "knobs"): void {
+  if (mergedKey(doc, map, key)) {
+    throw new Error(mergedText(whose));
   }
+}
+
+/** Throws where something is about to be taken away and a merge key would bring another
+ *  one in its place: what goes there then is the user's to say. */
+function assertNotBelow(doc: Document, map: YAMLMap, key: string, whose: string): void {
+  if (mergedInto(doc, map).some((m) => pairOf(doc, m, key))) {
+    throw new Error(`${whose} takes \`${key}\` through a YAML merge key (<<) too, and would have that one — write it out in place first`);
+  }
+}
+
+/** A removal in a file with merge keys, judged on what quick-uvm gets, like every other
+ *  gesture (`namesGuarded`). Without one a removal takes away what it breaks. */
+function removalGuarded(before: string, after: string, blocks?: Blocks | null): string {
+  const docs = after === before ? [] : [parse(before), parse(after)];
+  if (docs.some(usesMergeKey)) {
+    const [had, has] = docs.map((doc) => configOf(foldMerges(doc)));
+    const bad = newKnobProblem(had, has, blocks ?? blocksRead);
+    if (bad) {
+      throw new Error(knobWhy(bad));
+    }
+  }
+  return after;
 }
 
 /** something the user wrote where a list belongs: a field added there would replace it */
@@ -4024,6 +4105,10 @@ function knobList(doc: Document, container: string): { list: YAMLSeq | undefined
     return {
       list,
       create: () => {
+        assertNotMerged(doc, doc.contents as YAMLMap, { container });
+        if (isMap(top)) {
+          assertNotMerged(doc, top, { container }, container);
+        }
         const seq = doc.createNode([]) as YAMLSeq;
         // (`knobs: []` is an empty one: its two lists are to be in a mapping)
         if (!isMap(doc.get("knobs", true))) {
@@ -4033,10 +4118,9 @@ function knobList(doc: Document, container: string): { list: YAMLSeq | undefined
         return seq;
       },
       prune: () => {
-        doc.deleteIn(path);
-        const top = doc.get("knobs", true);
-        if (isMap(top) && !top.items.length) {
-          doc.delete("knobs");
+        dropKey(doc, top as YAMLMap, container);
+        if (!(top as YAMLMap).items.length) {
+          dropKey(doc, doc.contents as YAMLMap, "knobs");
         }
       },
     };
@@ -4064,7 +4148,7 @@ function knobList(doc: Document, container: string): { list: YAMLSeq | undefined
   return {
     list: isSeq(target) ? target : undefined,
     create: () => {
-      assertNotMerged(doc, agent, "knobs", `agent "${container}"`);
+      assertNotMerged(doc, agent, { container });
       const seq = doc.createNode([]) as YAMLSeq;
       if (agent.has("knobs")) {
         agent.set("knobs", seq);
@@ -4075,7 +4159,7 @@ function knobList(doc: Document, container: string): { list: YAMLSeq | undefined
       }
       return seq;
     },
-    prune: () => void agent.delete("knobs"),
+    prune: () => dropKey(doc, agent, "knobs"),
   };
 }
 
@@ -4314,6 +4398,7 @@ export function editKnob(text: string, container: string, name: string, patch: K
   if (patch.description !== undefined) {
     const said = patch.description.trim();
     if (!said) {
+      assertNotBelow(doc, entry, "description", `configuration field "${field}"`);
       entry.delete("description");
     } else if (entry.get("description") !== said) {
       setScalar(doc, entry, "description", stringNode(said));
@@ -4427,10 +4512,12 @@ export function renameKnobValue(
   if (is(entry.get("default", true))) {
     setScalar(doc, entry, "default", stringNode(to));
   }
-  for (const { map, prefix } of only ? valueMaps(doc) : []) {
-    const given = pairOf(doc, map, prefix + field);
-    if (given && is(given.value)) {
-      setScalar(doc, map, prefix + field, stringNode(to));
+  for (const { prefix, from } of only ? valueHolders(doc) : []) {
+    for (const map of from.flatMap((f) => f.maps)) {
+      const given = pairOf(doc, map, prefix + field);
+      if (given && is(given.value)) {
+        setScalar(doc, map, prefix + field, stringNode(to));
+      }
     }
   }
   const out = serialize(doc);
@@ -4459,7 +4546,7 @@ export function removeKnob(text: string, container: string, name: string, opts: 
     const address = `${container}.${name}`;
     moveAddresses(doc, address, null, (a) => a === address);
   }
-  return serialize(doc);
+  return removalGuarded(text, serialize(doc), opts.blocks);
 }
 
 /**
@@ -4490,18 +4577,24 @@ export function setTestKnob(
   const node = entry.get("knobs", true);
   const map = resolvedItem(doc, node);
   const pair = isMap(map) ? pairOf(doc, map, address) : undefined;
+  const whose = `test "${test}"`;
   if (value === null && !pair) {
+    if (isMap(map)) {
+      assertNotBelow(doc, map, address, whose);
+    }
+    assertNotMerged(doc, entry, { test });
     return text;
   }
   if (shared || nodeShared(doc, raw) || (isMap(map) && nodeShared(doc, node))) {
     throw new Error(listShared(["tests", test, "knobs"]));
   }
   if (value === null) {
+    assertNotBelow(doc, map as YAMLMap, address, whose);
     handAnchorOver(doc, pair?.key);
     handAnchorOver(doc, pair?.value);
     (map as YAMLMap).items = (map as YAMLMap).items.filter((p) => p !== pair);
     if (!(map as YAMLMap).items.length) {
-      entry.delete("knobs");
+      dropKey(doc, entry, "knobs");
     }
     return serialize(doc);
   }
@@ -4529,7 +4622,7 @@ export function setTestKnob(
 function setTestKnobNode(doc: Document, test: YAMLMap, address: string, node: Scalar): Document {
   let map = resolvedItem(doc, test.get("knobs", true));
   if (!isMap(map)) {
-    assertNotMerged(doc, test, "knobs", `test "${String(test.get("name"))}"`);
+    assertNotMerged(doc, test, { test: String(test.get("name")) });
     map = doc.createNode({}) as YAMLMap;
     (map as YAMLMap).flow = test.flow;
     test.set("knobs", map);

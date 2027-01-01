@@ -1294,6 +1294,39 @@ await test("configuration fields: the width's box says nothing while it is empty
   assert.equal(G.doc(G.at("soc.quickuvm.yaml")).getText(), text);
 });
 
+await test("configuration fields: where a merge key brings the list, '+' says so before it asks anything", async () => {
+  const FIELD = "{ name: idle, width: 8, default: 0 }";
+  const text = `base: &b { knobs: [ ${FIELD} ] }\nslow: &s { knobs: { tx.idle: 7 } }\nproject: { name: soc }\ndut: { name: soc_top, clock: clk, reset: '' }\nagents:\n` +
+    `${AGENT("jb").replace("  - name: jb\n", "  - <<: *b\n    name: jb\n")}${AGENT("tx", `      - ${FIELD}\n`)}` +
+    `knobs:\n  <<: { test: [ ${FIELD} ] }\n  env: [ ${FIELD} ]\ntests:\n  - { <<: *s, name: t1 }\n  - name: t2\n`;
+  let asked = 0;
+  const answer = { box: () => { asked++; return undefined; }, pick: () => { asked++; return null; }, message: (m, b) => b[0] };
+  const G = await open({ "soc.quickuvm.yaml": text }, { answer, scripts: V114, settings: { configFile: "soc.quickuvm.yaml" } });
+  await ready(G);
+  await at114(G);
+  const add = async (kind, args) => { asked = 0; G.said.length = 0; G.act(kind, { op: "add", ...args }); await wait(300); return [asked, G.said.join("\n")]; };
+  for (const [kind, args, why] of [
+    ["editKnob", { container: "jb" }, /^warning: .*Agent "jb" takes its `knobs:` through a YAML merge key/],
+    ["editKnob", { container: "test" }, /^warning: .*The top-level `knobs:`, or the list in it, comes through/],
+    ["editTestKnob", { test: "t1" }, /^warning: .*Test "t1" takes its `knobs:` through/],
+  ]) {
+    const [n, said] = await add(kind, args);
+    assert.equal(n, 0, said);
+    assert.match(said, why);
+  }
+  for (const [kind, args] of [["editKnob", { container: "tx" }], ["editKnob", { container: "env" }], ["editTestKnob", { test: "t2" }]]) {
+    assert.deepEqual(await add(kind, args), [1, ""], JSON.stringify(args));
+  }
+  // the question before a removal names the test whose value comes that way; one undo step, one edit
+  const doc = G.doc(G.at("soc.quickuvm.yaml"));
+  let question = "";
+  answer.message = (m, b, o) => { question = `${m} ${o?.detail ?? ""}`; return undefined; };
+  G.act("editKnob", { op: "remove", container: "tx", name: "idle" });
+  await wait(300);
+  assert.match(question, /t1/);
+  assert.equal(doc.getText(), text);
+});
+
 await test("the fields of a VIP and of a block that is there already meet the names of the bench that takes them in", async () => {
   const text = (test) => `project: { name: soc }\nlayout: packaged\ndut: { name: soc_top, clock: clk, reset: '' }\nagents:\n${AGENT("jb")}tests:\n  - name: ${test}\n`;
   const qvip = `agents:\n  bus: { interface: bus_if, config: { ports: { inputs: [ { name: d } ] }, knobs: [ { name: gap, width: 4, default: 0 } ] } }\n`;

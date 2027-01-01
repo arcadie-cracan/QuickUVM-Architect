@@ -4988,6 +4988,31 @@ print(json.dumps(out))`,
       assert.notEqual(r.status, 0);
       assert.match(r.stdout + r.stderr, re);
     };
+    // what is taken away from an entry that merges another (`<<`): the file stays legal, and
+    // no value comes, or stays, that the gesture does not say
+    {
+      const given = (text) => {
+        const file = put("taken.quickuvm.yaml", text);
+        const r = quickUvm(["resolve", "-c", file], ws);
+        assert.equal(r.status, 0, `${(r.stdout + r.stderr).slice(-900)}\n${text}`);
+        return JSON.parse(r.stdout).configuration.tests;
+      };
+      const first = "&t1 { name: t1, knobs: { jb.idle: 7, jb.gap: 3 } }";
+      const tests = (...list) => flat({ jb: `[ ${IDLE}, { name: gap, width: 4, default: 0 } ]`, top: `{ env: [ ${IDLE} ] }` }).replace("{ name: t1 }", list.join(", "));
+      const own = tests(first, "{ <<: *t1, name: t2, knobs: { jb.gap: 5 } }", "{ <<: *t1, name: t3 }", "{ name: t4, knobs: { <<: { jb.gap: 1 }, jb.idle: 2 } }");
+      const all = { t1: { "jb.idle": 7, "jb.gap": 3 }, t2: { "jb.gap": 5 }, t3: { "jb.idle": 7, "jb.gap": 3 }, t4: { "jb.gap": 1, "jb.idle": 2 } };
+      const without = (name, of = all) => Object.fromEntries(Object.entries(of).map(([test, v]) => [test, Object.fromEntries(Object.entries(v).filter(([a]) => a !== name))]));
+      const values = (answer) => Object.fromEntries(Object.entries(answer).map(([test, v]) => [test, Object.fromEntries(Object.entries(v).map(([a, x]) => [a, Number(x)]))]));
+      assert.deepEqual(values(given(own)), all, "the control: what quick-uvm takes from the merge keys");
+      assert.deepEqual(values(given(ops.setTestKnob(own, "t2", "jb.gap", null))), { ...all, t2: {} });
+      assert.deepEqual(values(given(ops.removeKnob(own, "jb", "gap"))), without("jb.gap"));
+      assert.deepEqual(values(given(ops.removeKnob(own, "jb", "idle"))), without("jb.idle"));
+      assert.deepEqual(values(given(ops.removeAgent(own, "jb"))), { t1: {}, t2: {}, t3: {}, t4: {} });
+      const inMerge = flat({ values: "{ env.deep: 1 }", top: "{ <<: { env: [ { name: deep, width: 4, default: 0 } ] } }" });
+      assert.deepEqual(values(given(inMerge)), { t1: { "env.deep": 1 } });
+      assert.throws(() => ops.addKnob(inMerge, "env", { name: "wide", width: 1, default: 0 }), /merge key/);
+      refused(inMerge.replace("deep, width: 4, default: 0 } ] }", "deep, width: 4, default: 0 } ] }, env: [ { name: wide, width: 1, default: 0 } ]"), /env\.deep/); // what it would have written
+    }
     refused(t.replace("width: 8, default: 0x10", "width: 4, default: 0x1"), /jb\.idle/); // what `editKnob` refuses
     assert.throws(() => ops.editKnob(t, "jb", "idle", { form: { width: 4 }, default: 1 }), /jb\.idle/);
 

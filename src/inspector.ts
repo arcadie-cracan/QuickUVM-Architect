@@ -697,22 +697,25 @@ export interface TestValue {
 }
 
 /** The configuration fields of one test: the values it gives, and the ones it does not
- *  give, which "+" offers. `unread`: what was not read, and may have more. */
+ *  give, which "+" offers. `merged`: the values that come through a YAML merge key, which
+ *  a gesture cannot change where they are. `unread`: what was not read, and may have more. */
 export function testValues(
   config: QuvmConfig | null | undefined,
   test: string,
   blocks?: Blocks | null,
   l10n: Texts = ENGLISH
-): { given: TestValue[]; free: { field: KnobField; home: string | null }[]; unread: string[] } {
+): { given: TestValue[]; merged: TestValue[]; free: { field: KnobField; home: string | null }[]; unread: string[] } {
   const view = knobView(config, blocks);
   const all = view.containers.flatMap((c) => c.fields.map((field) => ({ field, home: knobHome(c, l10n) })));
-  const given = knobUses(config)
-    .filter((u) => u.test === test)
-    .map(({ address, value }): TestValue => {
+  const uses = knobUses(config).filter((u) => u.test === test);
+  const values = (of: typeof uses): TestValue[] =>
+    of.map(({ address, value }) => {
       const at = all.find((f) => f.field.address === address);
       return { address, value, ...(at ?? { unread: view.unread.find((p) => address.startsWith(`${p}.`)) }) };
     });
-  return { given, free: all.filter((f) => !given.some((g) => g.address === f.field.address)), unread: view.unread };
+  const given = values(uses.filter((u) => !u.merged));
+  const merged = values(uses.filter((u) => u.merged));
+  return { given, merged, free: all.filter((f) => !given.some((g) => g.address === f.field.address)), unread: view.unread };
 }
 
 /** why a value of an enumeration cannot be taken away */

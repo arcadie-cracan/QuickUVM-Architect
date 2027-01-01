@@ -63,6 +63,7 @@ import {
   knobValue,
   knobView,
   knobWhy,
+  mergedWhy,
   newKnobProblem,
   parseKnobValues,
   withFields,
@@ -3150,7 +3151,7 @@ export class Actions {
         ? knobWhy({ why: "vip", container, at: [] }, vscode.l10n)
         : cfg.current.kind === "vip" && (container === "env" || container === "test")
           ? knobWhy({ why: "vip", at: [] }, vscode.l10n)
-          : null;
+          : mergedWhy(cfg.current, { container }, vscode.l10n);
     if (no) {
       void vscode.window.showWarningMessage(vscode.l10n.t("QuickUVM Architect: {0}", no));
       return false;
@@ -3557,10 +3558,11 @@ export class Actions {
 
   /** the address and the value of a test's new entry */
   private async askTestKnob(test: string, cfg: TbEditTarget): Promise<[string, string] | undefined> {
-    if (!ops.declaresKnobs()) {
-      void vscode.window.showWarningMessage(
-        vscode.l10n.t("QuickUVM Architect: {0}", knobsNeedWhy(ops.generatorVersion(), vscode.l10n))
-      );
+    const no = !ops.declaresKnobs()
+      ? knobsNeedWhy(ops.generatorVersion(), vscode.l10n)
+      : mergedWhy(cfg.current, { test }, vscode.l10n);
+    if (no) {
+      void vscode.window.showWarningMessage(vscode.l10n.t("QuickUVM Architect: {0}", no));
       return undefined;
     }
     const blocks = this.blocksOf(cfg);

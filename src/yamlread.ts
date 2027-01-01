@@ -103,7 +103,7 @@ export function nameOf(s: Scalar): unknown {
 }
 
 /** (in quotes it is a key like another) */
-const isMergeKey = (key: unknown): boolean =>
+export const isMergeKey = (key: unknown): boolean =>
   isScalar(key) && key.value === "<<" && (!key.type || key.type === Scalar.PLAIN);
 
 /** is there a merge key (`<<: *base`)? quick-uvm's loader resolves it and this one does

@@ -719,15 +719,87 @@ test("a list is not written over one that a merge key brings, and only then", ()
   const on = (base) => `k: &k { knobs: [ ${IDLE} ] }\nn: &n { <<: *k }\n${bench().replace("  - name: jb\n", `  - <<: ${base}\n    name: jb\n`)}`;
   const add = (base) => ops.addKnob(on(base), "jb", { name: "gap", width: 8, default: 0 });
   for (const base of ["*k", "*n", "{ <<: *k }", "[ { active: true }, *n ]"]) {
-    throws(() => add(base), /agent "jb" takes its `knobs:` through a YAML merge key/, base);
+    throws(() => add(base), /^Error: Agent "jb" takes its `knobs:` through a YAML merge key/, base);
   }
   for (const base of ["{ active: true }", "{ <<: { active: true } }", "[ { active: true }, { <<: { mode: initiator } } ]"]) {
     assert.match(add(base), /- <<: .*\n {4}name: jb\n[\s\S]*name: gap, width: 8, default: 0/, base);
     assert.deepEqual(k.knobView(read(on(base))).unread, [], base);
   }
   const test = (base) => `k: &k { knobs: { jb.idle: 2 } }\n${jb(IDLE, MODE)}`.replace("  - name: t1\n", `  - <<: ${base}\n    name: t1\n`);
-  throws(() => ops.setTestKnob(test("{ <<: *k }"), "t1", "jb.mode", "fast"), /test "t1" takes its `knobs:`/);
+  throws(() => ops.setTestKnob(test("{ <<: *k }"), "t1", "jb.mode", "fast"), /Test "t1" takes its `knobs:`/);
   assert.match(ops.setTestKnob(test("{ <<: { num_items: 2 } }"), "t1", "jb.mode", "fast"), /jb\.mode: fast/);
+});
+
+/** a bench whose tests are `tests`, one to a line, over the fields of `jb` */
+const tests = (...list) => bench({ knobs: `[ ${IDLE}, ${MODE} ]`, tests: list.map((t) => `  - ${t}\n`).join("") });
+/** what quick-uvm gets: the values by test */
+const got = (text) => Object.fromEntries(k.asRead(k.foldMerges(k.parseDocument(text))).tests.map((t) => [t.name, t.knobs]));
+
+test("the last value, or field, taken away: what a merge key brings does not come in its place", () => {
+  const t = tests("&t0 { name: slow_test, knobs: { jb.idle: 7, jb.mode: fast } }", "{ <<: *t0, name: own_test, knobs: { jb.mode: slow } }", "{ name: t3, knobs: { jb.mode: fast } }");
+  const cleared = ops.setTestKnob(t, "own_test", "jb.mode", null);
+  assert.deepEqual(got(cleared), { slow_test: { "jb.idle": 7, "jb.mode": "fast" }, own_test: {}, t3: { "jb.mode": "fast" } });
+  assert.match(ops.setTestKnob(t, "t3", "jb.mode", null), /- \{ name: t3 \}/, "where none would come the key goes");
+  const without = ops.removeKnob(t, "jb", "mode");
+  assert.deepEqual([got(without), k.knobCascade(read(t), "jb.mode").tests], [{ slow_test: { "jb.idle": 7 }, own_test: {}, t3: undefined }, ["slow_test", "own_test", "t3"]]);
+  // an entry that merges this one, and another with a `knobs:` of its own
+  const below = tests("&t0 { name: t0, knobs: { jb.mode: fast } }", "{ <<: [ *t0, { knobs: { jb.idle: 7 } } ], name: t1 }");
+  assert.deepEqual(got(ops.removeKnob(below, "jb", "mode")), { t0: {}, t1: {} });
+  // the fields of an agent, and the two lists at the top
+  const agent = (base) => bench({ knobs: `[ ${IDLE} ]` }).replace("  - name: jb\n", `  - <<: ${base}\n    name: jb\n`);
+  const gap = "[ { name: gap, width: 4, default: 0 } ]";
+  const fields = (text) => k.asRead(k.foldMerges(k.parseDocument(text))).agents[0].knobs;
+  assert.deepEqual(fields(ops.removeKnob(agent(`{ knobs: ${gap} }`), "jb", "idle")), []);
+  assert.equal(fields(ops.removeKnob(agent("{ active: true }"), "jb", "idle")), undefined);
+  const top = (text) => k.asRead(k.foldMerges(k.parseDocument(text))).knobs;
+  assert.deepEqual(top(ops.removeKnob(bench({ top: `{ <<: { env: ${gap} }, env: [ ${IDLE} ] }` }), "env", "idle")), { env: [] });
+  assert.deepEqual(top(ops.removeKnob(`<<: { knobs: { env: ${gap} } }\n${bench({ top: `{ env: [ ${IDLE} ] }` })}`, "env", "idle")), {});
+  assert.equal(top(ops.removeKnob(bench({ top: `{ env: [ ${IDLE} ] }` }), "env", "idle")), undefined);
+  // under the one address, or key, another: which is meant is the user's to say
+  const under = tests("{ name: t1, knobs: { <<: { jb.mode: fast }, jb.mode: slow, jb.idle: 2 } }");
+  throws(() => ops.setTestKnob(under, "t1", "jb.mode", null), /test "t1" takes `jb\.mode` through a YAML merge key/);
+  assert.deepEqual(got(ops.setTestKnob(under, "t1", "jb.idle", null)), { t1: { "jb.mode": "slow" } });
+  const said = jb("{ <<: { description: old }, name: idle, width: 8, default: 0, description: new }");
+  throws(() => ops.editKnob(said, "jb", "idle", { description: "" }), /`description` through a YAML merge key/);
+});
+
+test("a removal and a rename reach the values that come through a merge key", () => {
+  const t = (values) => tests(`{ <<: { knobs: ${values} }, name: t1 }`);
+  for (const text of [ops.removeKnob(t("{ jb.idle: 7 }"), "jb", "idle"), ops.removeAgent(t("{ jb.idle: 7, jb.mode: fast }"), "jb")]) {
+    assert.deepEqual(got(text).t1 ?? {}, {});
+  }
+  assert.deepEqual(got(ops.removeKnob(t("{ <<: { jb.idle: 7 }, jb.mode: fast }"), "jb", "idle")), { t1: { "jb.mode": "fast" } });
+  assert.deepEqual(got(ops.renameKnob(t("{ <<: { jb.idle: 7 }, jb.mode: fast }"), "jb", "idle", "gap")), { t1: { "jb.gap": 7, "jb.mode": "fast" } });
+  assert.deepEqual(got(ops.renameAgent(t("{ jb.idle: 7 }"), "jb", "tx")), { t1: { "tx.idle": 7 } });
+  assert.deepEqual(got(ops.renameKnobValue(t("{ jb.mode: fast }"), "jb", "mode", "fast", "turbo")), { t1: { "jb.mode": "turbo" } });
+  throws(() => ops.renameKnob(t("{ <<: { jb.gap: 1 }, jb.idle: 7 }"), "jb", "idle", "gap"), /test "t1" gives a value to `jb\.gap` already/);
+  // a run that only had this one goes, also where it took it from another run
+  const runs = (...list) => `${jb(IDLE, MODE)}regress:\n  runs:\n${list.map((r) => `    - ${r}\n`).join("")}`;
+  const r = runs("{ <<: { plusargs: { knob.jb.idle: 7 } }, name: r1, test: t1 }", "{ <<: { plusargs: { knob.jb.idle: 7, FAST: 1 } }, name: r2, test: t1 }");
+  assert.deepEqual(read(ops.removeKnob(r, "jb", "idle")).regress.runs.map((x) => x.name), ["r2"]);
+  assert.deepEqual(k.knobCascade(read(r), "jb.idle"), { tests: [], runs: ["r2"], removedRuns: ["r1"] });
+});
+
+test("the fields of the environment and of the tests are not written over a merged list either", () => {
+  const add = (text, container) => ops.addKnob(text, container, { name: "more", width: 1, default: 0 });
+  const inside = bench({ top: `{ <<: { test: [ ${IDLE} ] }, env: [ ${MODE} ] }` });
+  const above = `<<: { knobs: { test: [ ${IDLE} ] } }\n${bench({ tests: "  - { name: t1, knobs: { test.idle: 3 } }\n" })}`;
+  const list = /The top-level `knobs:`, or the list in it, comes through a YAML merge key/;
+  throws(() => add(inside, "test"), list);
+  throws(() => add(above, "test"), list);
+  throws(() => add(above, "env"), list);
+  assert.match(add(inside, "env"), /name: more/, "the list that is written here");
+  assert.match(add(bench({ top: `{ <<: { env: [ ${MODE} ] }, env: [ ${IDLE} ] }` }), "test"), /test: \[ \{ name: more/);
+  // ... and the reason is there before anything is asked
+  const why = (text, of) => k.mergedWhy(read(text), of);
+  assert.match(why(inside, { container: "test" }), list);
+  assert.match(why(above, { container: "env" }), list);
+  assert.deepEqual([why(inside, { container: "env" }), why(jb(IDLE), { container: "jb" }), why(tests("{ name: t1, knobs: { <<: { jb.idle: 1 } } }"), { test: "t1" })], [null, null, null]);
+  assert.match(why(tests("{ <<: { knobs: { jb.idle: 1 } }, name: t1 }"), { test: "t1" }), /^Test "t1"/);
+  assert.match(why(bench().replace("  - name: jb\n", `  - <<: { knobs: [ ${IDLE} ] }\n    name: jb\n`), { container: "jb" }), /^Agent "jb"/);
+  // what was not read is unknown, also here
+  assert.deepEqual(k.knobView(read(inside)).unread, ["test"]);
+  assert.match(ops.setTestKnob(inside, "t1", "test.idle", 3), /test\.idle: 3/);
 });
 
 test("an enumeration with two faults is repaired a value at a time", () => {
