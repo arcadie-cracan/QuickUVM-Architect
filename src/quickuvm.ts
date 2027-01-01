@@ -811,6 +811,14 @@ export function generatorAtLeast(major: number, minor: number, patch = 0): boole
     : atLeast(MIN_AT, false, want);
 }
 
+/** Does a composition carry its blocks' probes? quick-uvm 1.14.0 gives each composed
+ *  block an interface for them in the subsystem's top; 1.10.0 to 1.13.0 refuse the
+ *  composition, and what the extension says about that (`probedBlocks`,
+ *  `probes-composed`, the gestures) holds for those alone. */
+export function composesProbes(): boolean {
+  return generatorAtLeast(1, 14);
+}
+
 /** `compositionBlockers`, one entry per violation (see `CompositionViolation`) */
 export function compositionViolations(config: QuvmConfig): CompositionViolation[] {
   const out: CompositionViolation[] = [];
@@ -942,8 +950,12 @@ const COMPOSITION_WHY: Record<CompositionViolation["kind"], string> = {
   coverage: "a composition's top wires no collector: coverage belongs to the blocks",
   "single-stream": "a composition's scoreboard compares two streams: give it a monitor",
   option: "a composition's scoreboard is in-order and predicts in SystemVerilog",
-  probe:
-    "a probe's path is relative to one DUT, and a composition has one per block: put the probe in a separate configuration of the block, one that no bench composes",
+  get probe() {
+    const where = composesProbes()
+      ? "in the block's own configuration"
+      : "in a separate configuration of the block, one that no bench composes";
+    return `a probe's path is relative to one DUT, and a composition has one per block: put the probe ${where}`;
+  },
   regress: "QuickUVM generates no regression for a composition",
   "register-model": "it belongs to a block's configuration",
   "agent-reset": "a composition's top declares no reset: its blocks carry their own",
@@ -1732,8 +1744,8 @@ export function probeNames(config: QuvmConfig | null | undefined): string[] {
 }
 
 /**
- * The composed blocks whose own configuration declares probes: quick-uvm 1.10.0
- * refuses the composition ("block 'p' declares whitebox `probes` … which a
+ * The composed blocks whose own configuration declares probes, where quick-uvm
+ * does not carry them (`composesProbes`): 1.10.0 to 1.13.0 refuse the composition ("block 'p' declares whitebox `probes` … which a
  * composition does not carry yet"), whatever the probes ask for and the block's
  * layout, because the subsystem top connects no probe interface. The block's
  * own bench generates. Nothing is claimed of a block that was not read, nor of
@@ -1743,7 +1755,7 @@ export function probedBlocks(
   config: QuvmConfig | null | undefined,
   blocks: Record<string, QuvmConfig | null | undefined> | null | undefined
 ): { index: number; block: string; probes: string[] }[] {
-  if (!config || !isComposition(config) || !Array.isArray(config.subenvs)) {
+  if (composesProbes() || !config || !isComposition(config) || !Array.isArray(config.subenvs)) {
     return [];
   }
   return config.subenvs.flatMap((s, index) => {

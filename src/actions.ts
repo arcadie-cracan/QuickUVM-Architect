@@ -1140,7 +1140,7 @@ export class Actions {
     // the missing child configs: skeleton + heuristic dut, summarized in the confirmation
     const dir = vscode.Uri.joinPath(topUri, "..");
     const newConfigs = new Map<string, { uri: vscode.Uri; spec: ops.DutSpec }>();
-    // and the ones there that have probes: quick-uvm refuses to compose those
+    // and the ones there that have probes, where quick-uvm refuses to compose those
     const probed = new Map<string, string[]>();
     for (const p of proposals) {
       if (newConfigs.has(p.module)) {
@@ -1149,7 +1149,7 @@ export class Actions {
       const uri = vscode.Uri.joinPath(dir, p.configFile);
       try {
         await vscode.workspace.fs.stat(uri);
-        const probes = await this.probesOf(uri);
+        const probes = await this.probesRefused(uri);
         if (probes.length) {
           probed.set(p.module, probes);
         }
@@ -3744,8 +3744,8 @@ export class Actions {
     const p = check.proposal;
 
     // a block another bench composes: its own bench takes the probe, and the
-    // composition is refused from then on (quick-uvm 1.10.0) — asked first
-    if (await this.isComposedChild()) {
+    // composition is refused from then on (quick-uvm 1.10.0 to 1.13.0) — asked first
+    if (!ops.composesProbes() && (await this.isComposedChild())) {
       const go = vscode.l10n.t("Create the probe");
       const answer = await vscode.window.showWarningMessage(
         vscode.l10n.t("Another bench composes this block, and quick-uvm refuses a composition whose block has probes."),
@@ -3851,9 +3851,12 @@ export class Actions {
     return uri ? this.config.referencedByAnotherConfig(uri) : false;
   }
 
-  /** The probes of a block's configuration that is already there ([] = none, or no
-   *  such file): quick-uvm refuses to compose it (1.10.0). */
-  private async probesOf(uri: vscode.Uri): Promise<string[]> {
+  /** The probes of a block's configuration that is already there, for which quick-uvm
+   *  refuses to compose it ([] = none, no such file, or a quick-uvm that carries them). */
+  private async probesRefused(uri: vscode.Uri): Promise<string[]> {
+    if (ops.composesProbes()) {
+      return [];
+    }
     try {
       return ops.probeNames(ops.parseQuvm((await vscode.workspace.openTextDocument(uri)).getText()));
     } catch {
@@ -4183,7 +4186,7 @@ export class Actions {
     const own = model.instances.find((i) => i.path === viewId)?.module;
     if (own && this.config.configUri) {
       const file = `${own}.quickuvm.yaml`;
-      const probes = await this.probesOf(vscode.Uri.joinPath(this.config.configUri, "..", file));
+      const probes = await this.probesRefused(vscode.Uri.joinPath(this.config.configUri, "..", file));
       if (probes.length) {
         this.refuseProbedBlock(file, probes);
         return;

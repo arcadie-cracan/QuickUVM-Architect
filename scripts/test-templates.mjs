@@ -13,10 +13,10 @@ import { pathToFileURL } from "node:url";
 import esbuild from "esbuild";
 
 const outDir = mkdtempSync(join(tmpdir(), "quickuvm-templates-"));
-async function build(entry) {
+async function build(entry, more = "") {
   const out = join(outDir, entry.replace(/\W/g, "_") + ".mjs");
   await esbuild.build({
-    entryPoints: [entry],
+    stdin: { contents: `export * from "./${entry}"; ${more}`, resolveDir: ".", loader: "ts" },
     outfile: out,
     bundle: true,
     format: "esm",
@@ -28,7 +28,8 @@ async function build(entry) {
   });
   return import(pathToFileURL(out));
 }
-const T = await build("src/templates.ts");
+// each bundle has its own copy of the generator's version
+const T = await build("src/templates.ts", 'export { setGeneratorVersion } from "./src/quickuvm";');
 const { parseQuvm } = await build("src/yamlops.ts");
 const model = JSON.parse(readFileSync("examples/model.json", "utf8"));
 
@@ -330,13 +331,22 @@ test("composition: an existing block config is never recreated — edited only t
   assert.ok(!p.children[0].text.includes("cons_a"), "no boundary agent is added to a file that exists");
 });
 
-test("composition: an existing block config with probes is left out, and said (quick-uvm 1.10.0 refuses it)", () => {
+test("composition: an existing block config with probes is left out, and said, where quick-uvm refuses it (1.10.0 to 1.13.0)", () => {
   const three = structuredClone(SYS);
   three.instances.push({ path: "sys.u_p2", module: "prod", params: {}, loc: null });
   const probed = "project: {name: cons}\ndut: {name: cons, clock: clk, reset: ''}\nprobes: [{name: st, path: u.st}]\n";
-  const p = T.planTemplate(three, "sys", "composition", { existing: new Map([["cons.quickuvm.yaml", probed]]) });
+  const plan = () => T.planTemplate(three, "sys", "composition", { existing: new Map([["cons.quickuvm.yaml", probed]]) });
+  const p = plan();
   assert.deepEqual(parseQuvm(p.text).subenvs.map((s) => s.name), ["u_p", "u_p2"]);
   assert.ok(p.notes.some((n) => /u_c: cons\.quickuvm\.yaml has probes \(st\) — left out/.test(n)), p.notes.join("\n"));
+  T.setGeneratorVersion("1.14.0"); // carries them
+  try {
+    const q = plan();
+    assert.deepEqual(parseQuvm(q.text).subenvs.map((s) => s.name).sort(), ["u_c", "u_p", "u_p2"]);
+    assert.ok(!q.notes.some((n) => /probes/.test(n)), q.notes.join("\n"));
+  } finally {
+    T.setGeneratorVersion(null);
+  }
 });
 
 test("composition: refused below two blocks; names that collide are left out, and said", () => {

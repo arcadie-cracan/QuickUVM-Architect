@@ -674,8 +674,10 @@ function generate(name, yamlText, expectFiles, extraFiles = {}) {
   assert.equal(pkg.length, 1, "no package of the packaged bench includes the probe monitor");
   console.log("  ok    probe: coverage on a packaged bench — its package includes the monitor");
 
-  // a composed BLOCK with probes: refused since 1.10.0, and `probedBlocks` says
-  // so of the same benches and of no other
+  // a composed BLOCK with probes: refused by 1.10.0 to 1.13.0, and `probedBlocks`
+  // says so of the same benches and of no other; carried from 1.14.0 on, each block
+  // with an interface of its own, tapped inside that block's DUT
+  const carried = ops.composesProbes();
   const leaf = (n, probes) => {
     const t = ops.createAgent(
       ops.setDut(ops.newConfigText(n), { module: n, clock: null, reset: null, resetActiveLow: true, combinational: true }),
@@ -697,14 +699,20 @@ function generate(name, yamlText, expectFiles, extraFiles = {}) {
     const run = quickUvm(["generate", "-c", join(ws, "pair.quickuvm.yaml"), "-o", join(ws, "tb")], ws);
     const said = `${run.stdout ?? ""}${run.stderr ?? ""}`;
     const rule = ops.probedBlocks(ops.parseQuvm(shell), { u_p: ops.parseQuvm(p) });
-    assert.deepEqual(rule.map((b) => b.block), probes ? ["u_p"] : [], String(probes));
+    assert.deepEqual(rule.map((b) => b.block), probes && !carried ? ["u_p"] : [], String(probes));
     assert.equal(run.status !== 0, rule.length > 0, `${probes}: ${said.slice(-600)}`);
-    if (probes) {
+    if (carried) {
+      const tb = readFileSync(join(ws, "tb", "tb_top.sv"), "utf8");
+      assert.equal(/assign u_p_probes\.st = u_p_dut\.u\.st;/.test(tb), !!probes, `${probes}: the tap`);
+      assert.equal(/uvm_config_db#\(virtual p_probe_if\)::set\(\s*null, "[^"]*u_p[^"]*"/.test(tb), !!probes, `${probes}: for the block's components`);
+      assert.equal(/^p_probe_if\.sv$/m.test(readFileSync(join(ws, "tb", "run.f"), "utf8")), !!probes, `${probes}: compiled`);
+      assert.equal(existsSync(join(ws, "tb", "p_probe_monitor.svh")), probes === "coverage");
+    } else if (probes) {
       assert.match(said, /block 'p' declares whitebox `probes` \('st'\)/);
       assert.ok(!existsSync(join(ws, "tb")), "a refused generation wrote something");
     }
   }
-  console.log("  ok    probe: a composed block with probes is refused, and `probedBlocks` says so (none, plain, with coverage)");
+  console.log(`  ok    probe: a composed block with probes is ${carried ? "carried into the subsystem's bench" : "refused, and `probedBlocks` says so"} (none, plain, with coverage)`);
 }
 
 // --- scenario 6: DERIVED COMPOSITION (slice 3) — the inter-block connections

@@ -7,7 +7,8 @@
 // The constraints below are NOT invented — they are probed empirically on
 // quick-uvm 0.9.2 (`quick_uvm/models.py` ProbeConfig + validate_probes):
 //   - `probes` + `subenvs` => hard error (H1: they don't work on a subsystem bench);
-//     since 1.10.0 a composed BLOCK with probes is refused too (`probedBlocks`);
+//     a composed BLOCK with probes is refused by 1.10.0 to 1.13.0 (`probedBlocks`),
+//     and carried into the subsystem's bench from 1.14.0 on (`composesProbes`);
 //   - the probe name collides in the tb_top/config-DB namespace with the names
 //     of the agent interfaces and ports, with the clock and with the reset;
 //   - `path` is glued VERBATIM after `dut_inst.` in tb_top, so it is relative to

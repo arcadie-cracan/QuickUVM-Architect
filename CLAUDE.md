@@ -969,7 +969,11 @@ designs — do not reintroduce the name collision.
   `probe_monitor` (xmvlog *E,NOIPRT) — FIXED in 1.10.0 (compiled and
   simulated), so the gesture offers `coverage` in every layout; (2) a leaf
   block **composed as a subenv** generated its probe files and nothing
-  connected them, exit 0 — since 1.10.0 the COMPOSITION is refused, whatever
+  connected them, exit 0. **Since 1.14.0 the subsystem's bench carries them** (an
+  interface `<block>_probes` per instance, tapped inside that block's DUT), and
+  everything below is for 1.10.0 to 1.13.0 alone: `composesProbes`
+  (`src/quickuvm.ts`) is the ONE place that says so, and goes, with all of it, when the
+  minimum is 1.14.0. Those refuse the COMPOSITION, whatever
   the probe asks for and the block's layout, nested too, while the block's own
   bench generates (`probes: []` is no probe). Said on both files: `probedBlocks`
   → `composition-refused` / `block-probes` on the top, the `probes-composed`
@@ -989,7 +993,7 @@ designs — do not reintroduce the name collision.
   nothing, without a word. A finding that rests on another file is computed
   again when THAT document changes, whatever its name. The advice is always "a
   separate configuration that no bench composes", never "probe the block's own
-  configuration": the second is what quick-uvm refuses.
+  configuration": the second is what those versions of quick-uvm refuse.
 - **The width of a net is NOT in the model** and the naive derivation is
   WRONG: `ViewNet` has only `{name, endpoints, fanout, render}`. The width is
   taken ONLY from an endpoint that is **the same signal** — the own port of

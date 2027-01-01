@@ -5,6 +5,11 @@
 - Five messages and one setting's description no longer refer to an internal design
   document. The list of "Set as DUT" now says what it holds: what the extension found in
   the design, to be unticked where it is wrong.
+- Probes in a block that another bench composes: with the quick-uvm release after 1.13.0
+  the composition carries them, each block observed inside its own DUT, and "Create
+  probe", "Create subenv", "Compose into parent bench" and the composition template no
+  longer ask, refuse or leave the block out. With 1.10.0 to 1.13.0, which refuse such a
+  composition, nothing changes.
 - The tutorials start from the installed extension. Every step of "Candy Lovers" was done
   in a VS Code window, and the texts were corrected where they differed.
 

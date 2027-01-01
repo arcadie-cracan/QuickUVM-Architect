@@ -31,6 +31,7 @@ import {
   clocksWithoutHalf,
   lateDrives,
   dutClockPorts,
+  composesProbes,
   generatorAtLeast,
   unlistedDutClock,
   ownNamesBlocker,
@@ -937,7 +938,7 @@ export function checkConfig(
       params: { what: b.why === "passive" ? "block-reset" : "block-reset-output", names: b.agent, block: b.block, port: b.port },
     });
   }
-  // probes and a composition (quick-uvm 1.10.0), said on both files
+  // probes and a composition (quick-uvm 1.10.0 to 1.13.0), said on both files
   if (!usesMerge) {
     for (const b of probedBlocks(cfg, opts.blocks)) {
       findings.push({
@@ -949,7 +950,7 @@ export function checkConfig(
         params: { what: "block-probes", names: b.probes.join(", "), block: b.block },
       });
     }
-    const probes = opts.composedChild ? probeNames(cfg) : [];
+    const probes = opts.composedChild && !composesProbes() ? probeNames(cfg) : [];
     if (probes.length) {
       findings.push({
         kind: "probes-composed",
