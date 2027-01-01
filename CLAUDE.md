@@ -3154,8 +3154,27 @@ designs — do not reintroduce the name collision.
   theirs is unknown there. (11) After a rename the message says where the old WORD is in
   the code the user wrote (`src/handwritten.ts`), not that it is the field; with nothing
   generated it says nothing. (12) An edit is made by name: two fields of one name, and an
-  agent called `env` or `test`, have no rows until one is renamed. A `knobs:` that holds
-  something else than a list is refused, not written over.
+  agent called `env` or `test`, have no rows until one is renamed or removed (`nth` says
+  which one the "×" is on). A `knobs:` that holds something else than a list is refused, not
+  written over. **From its review** (three reviewers; each reproduced first, each with a
+  test that fails on the version before): (13) a repair is judged by the part it writes.
+  `knobProblemAt` takes the reasons and the values an edit is about; asked of the whole
+  field, a list with two bad values could not be repaired one at a time, and asked of the
+  whole file by the field's NAME, another agent's `idle` refused the rename of this one.
+  `newKnobProblem` is told what a rename moved (`KnobRename`), or the old problem under the
+  new name reads as new. (14) **Gestures arrive faster than the panel is redrawn**: leaving a
+  field with a click on a button sends two edits, and both were computed on the old text
+  (`inTurn` in `src/config.ts` is the one queue, for every `apply`); an edit that follows a
+  rename still says the old name (`calledNow`, `src/actions.ts`). So an edit of a list says
+  what it adds, sets or drops, never the whole list its surface saw (`KnobPatch`). (15) A
+  file with a merge key is not judged, and that holds for a file of ANOTHER bench too: a
+  block is read with `blockConfig`, which marks it `partial`, never with `parseQuvm`. (16)
+  The host knows the blocks and the mutations need them: `apply` runs every mutation inside
+  `withBlocks(childConfigs)`, so a new mutation does not have to ask for them; one that adds
+  a block or a VIP is given that one's fields as well. (17) What a field no longer takes
+  (`knobNarrowed`: a width, a type, a value renamed or removed) is said where another bench
+  composes the file, like a changed address. (18) Without `declaresKnobs` a message must not
+  advise `knob.<address>` either: that version refuses it.
 
 ## Current phase
 

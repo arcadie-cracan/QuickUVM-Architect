@@ -163,7 +163,7 @@ test("where an address is used, and what goes with it", () => {
     ["t1", "jb.idle", 3], ["t2", "jb.mode", "fast"], ["r1", "jb.idle", 1], ["r1", "jb.mode", "fast"], ["r2", "jb.idle", 2], ["r3", "jb.idlers", 2],
   ]);
   assert.deepEqual(k.knobCascade(cfg, "jb.idle"), { tests: ["t1"], runs: ["r1", "r2"], removedRuns: [] });
-  assert.deepEqual(k.knobCascade(cfg, "jb"), { tests: ["t1", "t2"], runs: ["r2"], removedRuns: ["r1", "r3"] });
+  assert.deepEqual(k.knobCascade(cfg, k.addressesOf(cfg, "jb")), { tests: ["t1", "t2"], runs: ["r2"], removedRuns: ["r1", "r3"] });
 });
 
 // ------------------------------------------------ what quick-uvm refuses
@@ -570,6 +570,211 @@ test("a gesture elsewhere leaves the numbers as they were written", () => {
   const u = ops.addTest(t, "t2");
   for (const word of ["0x0F", "18446744073709551615", "0xFFFFFFFFFFFFFFFF", "jb.o: 010", "width: 010"]) {
     assert.ok(u.includes(word), word);
+  }
+});
+
+// ------------------------------------------------ what three reviewers of the first version found
+
+const pair = (left, right = left, more = "") =>
+  `${HEAD.replace("clock: clk", "combinational: true")}layout: packaged\nsubenvs:\n  - { name: left, config: ${left}.yaml }\n  - { name: right, config: ${right}.yaml }\n${more}`;
+const BLK = (knobs) => `project: { name: b }\nlayout: packaged\ndut: { name: b, clock: clk, reset: '' }\nagents:\n${AGENT("rx", knobs && `    knobs: [ ${knobs} ]\n`)}`;
+
+test("a block that takes its fields through a merge key was not read, which is no refusal", () => {
+  const merged = ops.blockConfig(`base: &b { knobs: [ { name: gap, width: 4, default: 0 } ] }\n${BLK("").replace("  - name: rx", "  - <<: *b\n    name: rx")}`);
+  const own = ops.blockConfig(BLK("{ name: gap, width: 4, default: 0 }"));
+  const t = pair("a", "b", "tests:\n  - { name: t1, knobs: { left.rx.gap: 30 } }\n");
+  assert.deepEqual(whys(t, { left: merged }), []);
+  assert.match(ops.setTestKnob(t, "t1", "left.rx.gap", 31, { blocks: { left: merged } }), /gap: 31/);
+  assert.deepEqual(whys(t, { left: own }), ["value"]);
+  throws(() => ops.setTestKnob(t, "t1", "left.rx.gap", 31, { blocks: { left: own } }), /0 to 15/);
+  assert.equal(ops.blockConfig("agents: [").partial, true, "a file with an error in it");
+});
+
+test("a name or a description that is no text to quick-uvm: the word is the one that was written", () => {
+  const why = (fields) => k.knobProblems(read(jb(`{ ${fields} }`))).map((p) => k.knobWhy(p));
+  for (const word of ["off", "on", "yes"]) {
+    assert.match(why(`name: ${word}, width: 4, default: 0`)[0], new RegExp(`^"${word} .*write such a name in quotes`), word);
+  }
+  assert.deepEqual(why("name: 'off', width: 4, default: 0"), []);
+  assert.deepEqual(why("name: y, width: 4, default: 0"), [], "a text to PyYAML");
+  const said = (d) => why(`name: x, width: 4, default: 0, description: ${d}`);
+  for (const d of ["2026-12-31", "99999999999999999999", "on", "3.5"]) {
+    assert.equal(said(d).length, 1, d);
+    assert.match(said(d)[0], /quot/, d);
+  }
+  assert.deepEqual([...said("'2026-12-31'"), ...said("since 2026-12-31")], []);
+  for (const label of [".inf", ".nan", "on"]) {
+    assert.deepEqual(whys(jb(`{ name: m, enum: { ${label}: 1, z: 0 }, default: z }`)), ["label"], label);
+  }
+  assert.deepEqual(whys(jb("{ name: m, enum: { inf: 1, nan: 0 }, default: nan }")), []);
+});
+
+test("an explicit tag is read as quick-uvm reads it; an alias inside its own anchor does not throw", () => {
+  const value = (v) => read(jb(`{ name: x, width: 8, default: ${v} }`)).agents[0].knobs[0].default;
+  for (const [v, want] of [["!!bool yes", true], ["!!int 010", 8], ["!!int '010'", 8], ["!!str 7", "7"], ["!!str yes", "yes"], ["!!int 0x1F", 31], ["! 7", "7"]]) {
+    assert.equal(value(v), want, v);
+  }
+  assert.deepEqual(whys(jb("{ name: x, width: 2, default: !!int 010 }")), ["default"]);
+  const loop = jb("&k { name: x, width: 8, default: *k }");
+  const doc = k.parseDocument(loop);
+  const found = k.checkConfig(doc, ops.parseQuvm(loop)).findings.filter((f) => f.kind === "knob-refused");
+  assert.deepEqual(found.map((f) => f.params.why), ["default"]);
+  assert.ok(k.knobWhy(found[0].params).length < 300);
+});
+
+test("a run's `jb.idle=3`: an address to be written with `knob.` only where quick-uvm knows it", () => {
+  const why = (key) => k.knobProblems(read(run(`${key}: 1`))).map((p) => k.knobWhy(p))[0];
+  assert.match(why("jb.idle"), /knob\.jb\.idle/);
+  for (const version of ["1.13.0", null]) {
+    k.setGeneratorVersion(version);
+    assert.doesNotMatch(why("jb.idle"), /knob\.jb\.idle/, "refused too");
+  }
+  k.setGeneratorVersion("1.14.0");
+});
+
+test("the classes that only blocks bring, and those of a block that is there twice", () => {
+  const own = ops.blockConfig(BLK("{ name: gap, width: 4, default: 0 }"));
+  throws(() => ops.renameSubenv(pair("a", "b"), "left", "duo_plusargs", { blocks: { left: own } }), /duo_plusargs/);
+  assert.match(ops.renameSubenv(pair("a", "b"), "left", "duo_plus", { blocks: { left: own } }), /name: duo_plus,/);
+  const twice = (name, files = ["b", "b"]) => {
+    const b = ops.blockConfig(BLK(`{ name: ${name}, width: 4, default: 0 }`));
+    return k.knobProblems(read(pair(...files)), { left: b, right: b }).map((p) => [p.why, p.at]);
+  };
+  assert.deepEqual(twice("left_rx_cfg"), [["taken", ["subenvs", 0]]]);
+  assert.deepEqual(twice("right_rx_if"), [["taken", ["subenvs", 1]]]);
+  assert.deepEqual(twice("left_rx_driver"), []);
+  assert.deepEqual(twice("left_rx_cfg", ["a", "b"]), [], "once each: no name before its classes");
+  const env = ops.blockConfig(`${BLK("")}knobs: { env: [ { name: left_rx_if, width: 1, default: 0 } ] }\n`);
+  assert.deepEqual(whys(pair("b"), { left: env, right: env }), [], "the environment has no such handle");
+});
+
+test("an instance of an agent named `test`, and a port's value named like a class of the fields", () => {
+  const inst = (name, top) => whys(bench({ top }).replace("    interface: jb_if\n", `    interface: jb_if\n    instances: [ { name: ${name} }, { name: b } ]\n`));
+  const TEST = `{ test: [ ${IDLE} ] }`;
+  assert.deepEqual(inst("test", TEST), ["word"]);
+  assert.deepEqual(inst("tests", TEST), []);
+  assert.deepEqual(inst("test", `{ env: [ ${IDLE} ] }`), []);
+  const port = (label, top, layout = "") => whys(bench({ top, port: `, enum: { ${label}: 0, z: 1 }`, rest: layout }));
+  const ENV = `{ env: [ ${IDLE} ] }`;
+  const PACKED = "layout: packaged\n";
+  assert.deepEqual(port("duo_plusargs", ENV), ["port-class"]);
+  assert.deepEqual(port("duo_plusargs", ""), []);
+  assert.deepEqual(port("duo_plusargs", ENV, PACKED), [], "another package");
+  assert.deepEqual(port("duo_test_cfg", ENV), []);
+  assert.deepEqual(port("duo_test_cfg", TEST), ["port-class"]);
+  assert.deepEqual(port("duo_test_cfg", TEST, PACKED), ["port-class"]);
+});
+
+test("an enumeration with two faults is repaired a value at a time", () => {
+  const label = (w) => k.readAsBoolean(w);
+  let t = jb("{ name: pace, enum: { off: 0, on: 1 }, default: 'off' }");
+  t = ops.renameKnobValue(t, "jb", "pace", label("off"), "off");
+  assert.deepEqual(whys(t), ["label"]);
+  t = ops.renameKnobValue(t, "jb", "pace", label("on"), "on");
+  assert.deepEqual(whys(t), []);
+  // numbers that are missing, or the same
+  const gaps = jb("{ name: pace, enum: { fast: , slow: , mid: 7 }, default: fast }");
+  const one = ops.editKnob(gaps, "jb", "pace", { set: { fast: "0" } });
+  assert.match(one, /enum: \{ fast: 0, slow: *, mid: 7 \}/);
+  assert.deepEqual(whys(ops.editKnob(one, "jb", "pace", { set: { slow: 1 } })), []);
+  const same = jb("{ name: pace, enum: { fast: 0, slow: 0, mid: 0 }, default: fast }");
+  assert.deepEqual(whys(ops.editKnob(ops.editKnob(same, "jb", "pace", { drop: ["mid"] }), "jb", "pace", { set: { slow: 2 } })), []);
+  // what the edit writes itself is good, whatever was wrong before
+  throws(() => ops.editKnob(gaps, "jb", "pace", { set: { fast: 7 } }), /same number/);
+  throws(() => ops.editKnob(gaps, "jb", "pace", { add: { "no good": 3 } }), /no good/);
+  throws(() => ops.editKnob(same, "jb", "pace", { set: { mid: "x" } }), /number/);
+  throws(() => ops.editKnob(same, "jb", "pace", { set: { none: 1 } }), /none/);
+});
+
+test("values are added, changed and removed in the list that is there, comments and all", () => {
+  const t = bench({ knobs: "\n      - name: pace\n        enum:\n          slow: 0 # by far\n          fast: 1\n        default: slow" });
+  const more = ops.editKnob(t, "jb", "pace", { add: { mid: 5 } });
+  assert.equal(more, t.replace("knobs: \n", "knobs:\n").replace("fast: 1\n", "fast: 1\n          mid: 5\n"));
+  // two edits, each of what its surface saw: both are there
+  assert.deepEqual(read(ops.editKnob(more, "jb", "pace", { drop: ["fast"] })).agents[0].knobs[0].enum, { slow: 0, mid: 5 });
+  assert.match(ops.editKnob(more, "jb", "pace", { drop: ["fast"] }), /slow: 0 # by far/);
+  assert.equal(ops.editKnob(t, "jb", "pace", { set: { fast: "0x1" } }), t, "the same number");
+  throws(() => ops.editKnob(t, "jb", "pace", { add: { fast: 4 } }), /fast/);
+  // an alias of another field's list: this field gets its own
+  const shared = jb("{ name: a, enum: &e { s: 0, f: 1 }, default: s }", "{ name: b, enum: *e, default: s }");
+  throws(() => ops.editKnob(shared, "jb", "a", { add: { m: 2 } }), /anchor|alias|share/i);
+});
+
+test("the repair of an agent called `test` or `env`, with the values that the tests give it", () => {
+  for (const word of ["test", "env"]) {
+    const t = bench({ jb: word, knobs: `[ ${IDLE} ]`, tests: `  - { name: t1, knobs: { ${word}.idle: 3 } }\n` });
+    const ok = ops.renameAgent(t, word, "taster");
+    assert.match(ok, /taster\.idle: 3/);
+    assert.deepEqual(whys(ok), []);
+    throws(() => ops.renameAgent(t, word, word === "env" ? "test" : "env"), /cannot be named/);
+  }
+});
+
+test("a rename is judged by what it writes, not by what another agent's field of that name has", () => {
+  const two = (values, port) => bench({ knobs: `[ ${IDLE}, ${MODE} ]`, ab: `[ ${IDLE}, ${MODE} ]`, port, tests: `  - { name: t1, knobs: { ${values} } }\n` });
+  assert.match(ops.renameKnob(two("ab.idle: 300, jb.idle: 1"), "jb", "idle", "gap"), /ab\.idle: 300, jb\.gap: 1/);
+  assert.match(ops.renameKnob(two("jx.idle: 3"), "jb", "idle", "gap"), /name: gap/);
+  // a port's value of the same name and another number: each of the two modes is renamed
+  const clash = two("jb.mode: slow", ", enum: { slow: 3, z: 7 }");
+  const one = ops.renameKnobValue(clash, "jb", "mode", "slow", "calm");
+  assert.match(one, /jb\.mode: calm/);
+  assert.deepEqual(whys(ops.renameKnobValue(one, "ab", "mode", "slow", "calm")), []);
+  throws(() => ops.renameKnobValue(one, "jb", "mode", "calm", "z"), /"z"/);
+});
+
+test("the fields of a block and of a VIP that were read meet the names of this bench", () => {
+  const withMode = ops.blockConfig(BLK(MODE));
+  const blocks = { left: withMode, right: { agents: [] } };
+  const flat = `${bench({ jb: "jb" })}`;
+  const vip = { [k.vipKey("bus")]: { agents: [{ name: "bus", knobs: [{ name: "gap", width: 4, default: 0 }] }] } };
+  const plain = { [k.vipKey("bus")]: { agents: [{ name: "bus" }] } };
+  const named = flat.replace("name: t1", "name: duo_plusargs");
+  throws(() => ops.addVipAgent(named, "bus", "v.qvip", { blocks: vip }), /duo_plusargs/);
+  assert.match(ops.addVipAgent(named, "bus", "v.qvip", { blocks: plain }), /from_vip/);
+  assert.match(ops.addVipAgent(named, "bus", "v.qvip"), /from_vip/, "not read");
+  const specs = ["left", "right"].map((name) => ({ name, config: `${name}.yaml`, params: {} }));
+  throws(() => ops.createSubenvs(named, specs, { blocks }), /duo_plusargs/);
+  assert.match(ops.createSubenvs(named, specs, { blocks: { left: { agents: [] }, right: { agents: [] } } }), /subenvs/);
+  // what the host read is known to every mutation it runs
+  const comp = pair("a", "b", "tests:\n  - name: t1\n");
+  throws(() => ops.withBlocks(blocks, () => ops.addTest(comp, "duo_plusargs")), /duo_plusargs/);
+  assert.match(ops.addTest(comp, "duo_plusargs"), /duo_plusargs/, "and to none after");
+});
+
+test("a rename onto an address that a test has already; an address under an anchor", () => {
+  const both = given("jb.gap: 3, jb.idle: 2");
+  throws(() => ops.renameKnob(both, "jb", "idle", "gap"), /jb\.gap/);
+  assert.match(ops.renameKnob(both, "jb", "idle", "gaps"), /jb\.gap: 3, jb\.gaps: 2/);
+  const t = bench({ knobs: `[ ${IDLE} ]`, tests: "  - { name: t1, knobs: { &a jb.idle : 3 } }\n  - { name: t2, knobs: { *a : 3 } }\n" });
+  const set = ops.setTestKnob(t, "t2", "jb.idle", 9);
+  assert.deepEqual(read(set).tests.map((x) => x.knobs), [{ "jb.idle": 3 }, { "jb.idle": 9 }]);
+  assert.equal(set.match(/idle/g).length, 2, "no second key");
+  assert.deepEqual(read(ops.setTestKnob(t, "t1", "jb.idle", null)).tests.map((x) => x.knobs), [undefined, { "jb.idle": 3 }]);
+});
+
+test("two fields of one name: the one that was pressed, and the values stay with the other", () => {
+  const t = bench({ knobs: "[ { name: idle, width: 8, default: 1 }, { name: idle, width: 4, default: 2 } ]", tests: "  - { name: t1, knobs: { jb.idle: 3 } }\n" });
+  const fields = (x) => read(x).agents[0].knobs.map((f) => `${f.name}:${f.width}`);
+  const second = ops.removeKnob(t, "jb", "idle", { nth: 1 });
+  assert.deepEqual([fields(second), read(second).tests[0].knobs], [["idle:8"], { "jb.idle": 3 }]);
+  assert.deepEqual(fields(ops.removeKnob(t, "jb", "idle", { nth: 0 })), ["idle:4"]);
+  const gone = ops.removeKnob(second, "jb", "idle");
+  assert.equal(read(gone).tests[0].knobs, undefined, "the only one takes them along");
+  const named = ops.renameKnob(t, "jb", "idle", "gap", { nth: 1 });
+  assert.deepEqual([fields(named), read(named).tests[0].knobs], [["idle:8", "gap:4"], { "jb.idle": 3 }]);
+  assert.deepEqual(fields(ops.editKnob(t, "jb", "idle", { form: { width: 5 } }, { nth: 1 })), ["idle:8", "idle:5"]);
+  assert.equal(ops.removeKnob(t, "jb", "idle", { nth: 2 }), t);
+});
+
+test("what a field no longer takes, for the tests of a bench that is another file", () => {
+  const w = (width) => ({ name: "x", width, default: 0 });
+  const int = { name: "x", type: "int", default: 0 };
+  const e = (...labels) => ({ name: "x", enum: Object.fromEntries(labels.map((l, i) => [l, i])), default: labels[0] });
+  for (const [a, b, want] of [
+    [w(8), w(4), true], [w(4), w(8), false], [w(8), { ...w(8), default: 3 }, false], [w(8), int, false], [int, w(8), true], [w(40), int, true],
+    [e("a", "b"), e("a"), true], [e("a"), e("a", "b"), false], [e("a"), w(8), true], [w(8), e("a"), true], [w(99), w(4), false],
+  ]) {
+    assert.equal(k.knobNarrowed(a, b), want, JSON.stringify([a, b]));
   }
 });
 

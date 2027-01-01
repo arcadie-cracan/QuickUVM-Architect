@@ -342,8 +342,10 @@ declared: `agents[].knobs`, `knobs.env` or `knobs.test`; on a test it writes
 `tests[].knobs: {<address>: <value>}`. A composed block's fields stay in the block's
 file, a VIP's in the VIP: the bench that uses them only gives them values. Renaming a
 field, an agent or a block moves the addresses in this file (`tests[].knobs` and the
-`knob.` keys of `regress.runs[].plusargs`); those of a bench that composes this file are
-in that bench, and the gesture says so.
+`knob.` keys of `regress.runs[].plusargs`), as renaming a value of an enumeration moves
+the values; those of a bench that composes this file are in that bench, and the gesture
+says so, as it does when a field takes fewer values than before. A rename onto an address
+that a test has already is refused: which of the two values is meant is the user's to say.
 
 ## The coverage indicator and validation
 

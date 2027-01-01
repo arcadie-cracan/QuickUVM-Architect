@@ -24,9 +24,9 @@ import { decosFromFindings, statusIdsTree, type ElementStatus } from "./status";
 import { gestureChange } from "./textedit";
 import { overlayOf } from "./overlay";
 import { QuvmConfig } from "./quickuvm";
-import { docParseError, parseQuvm, quvmParseError, type QuvmParseError } from "./yamlops";
+import { docParseError, type QuvmParseError } from "./yamlops";
 import { asRead } from "./yamlread";
-import { isComposedChild, newConfigText, topConfigPaths, vipAgentConfig, vipAgentDriveSkew } from "./yamlops";
+import { blockConfig, isComposedChild, newConfigText, topConfigPaths, vipAgentConfig, vipAgentDriveSkew, withBlocks } from "./yamlops";
 import { vipKey } from "./teststart";
 import { idleBlockResets, type AgentBlockWhy } from "./refusals";
 import { clocksWithoutHalf, lateDrives, enumClashes, idleResetPort, probeNames, replicatedAgents } from "./quickuvm";
@@ -130,6 +130,18 @@ export interface TbEditTarget {
    *  previewed BEFORE `apply` (which runs the mutation again on the then-current text) */
   readText(): Promise<string>;
   apply(mutate: (text: string) => string): Promise<boolean>;
+}
+
+/**
+ * One gesture's edit after another's: each mutation reads the text that the one before
+ * it left. Two that arrived together (a field left by a click on a button) were both
+ * computed on the old text, and the second took the first away.
+ */
+let lastTurn: Promise<unknown> = Promise.resolve();
+export function inTurn<T>(run: () => Promise<T>): Promise<T> {
+  const mine = lastTurn.then(run);
+  lastTurn = mine.catch(() => undefined);
+  return mine;
 }
 
 const GLOB = "**/*.quickuvm.yaml";
@@ -500,7 +512,11 @@ export class ConfigService implements vscode.Disposable {
    * Applies a yamlops mutation on the current text, as a single WorkspaceEdit
    * (native undo/redo). The document stays unsaved — the user decides.
    */
-  async apply(mutate: (text: string) => string): Promise<boolean> {
+  apply(mutate: (text: string) => string): Promise<boolean> {
+    return inTurn(() => this.applyNow(mutate));
+  }
+
+  private async applyNow(mutate: (text: string) => string): Promise<boolean> {
     if (!this.uri) {
       return false;
     }
@@ -508,7 +524,7 @@ export class ConfigService implements vscode.Disposable {
     const oldText = doc.getText();
     let newText: string;
     try {
-      newText = mutate(oldText);
+      newText = withBlocks(this.childConfigs, () => mutate(oldText));
     } catch (e) {
       void vscode.window.showErrorMessage(vscode.l10n.t("QuickUVM Architect: {0}", String(e instanceof Error ? e.message : e)));
       return false;
@@ -692,10 +708,7 @@ export class ConfigService implements vscode.Disposable {
           const at = vscode.Uri.joinPath(dir, sub.config);
           uris.add(at.toString());
           const child = await vscode.workspace.openTextDocument(at);
-          const parsed = parseQuvm(child.getText());
-          if (quvmParseError(child.getText())) {
-            parsed.partial = true;
-          }
+          const parsed = blockConfig(child.getText());
           nextCfg[sub.name] = parsed;
           const names = (parsed.agents ?? [])
             .map((a) => a.name)

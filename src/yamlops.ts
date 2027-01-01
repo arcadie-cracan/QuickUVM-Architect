@@ -122,7 +122,7 @@ export {
   resetDriver,
   testChoiceRemovalBlocker,
 } from "./quickuvm";
-import type { CompositionViolation, QuvmAgent, QuvmConfig, QuvmPort, QuvmScoreboard } from "./quickuvm";
+import type { CompositionViolation, QuvmAgent, QuvmConfig, QuvmKnob, QuvmPort, QuvmScoreboard } from "./quickuvm";
 import {
   SEQUENCE_DEFAULT_COUNT,
   SEQUENCE_DEFAULT_KIND,
@@ -140,6 +140,9 @@ import {
 } from "./sequences";
 import { nameWhyText, newNameProblem, sequenceMemberBlocker } from "./membernames";
 import {
+  addressesOf,
+  knobForm,
+  knobProblemAt,
   knobProblems,
   knobsNeedWhy,
   knobValue,
@@ -148,9 +151,10 @@ import {
   newKnobProblem,
   RUN_PREFIX,
   type Blocks,
+  type KnobRename,
   type KnobWhy,
 } from "./knobs";
-import { asRead, exactNumber, KEEP_NUMBERS, plainValue, readAsBoolean } from "./yamlread";
+import { asRead, exactNumber, KEEP_NUMBERS, nameOf, plainValue, scalarValue, usesMergeKey } from "./yamlread";
 
 // the rules of the sequence library live in the pure `sequences.ts` (the webview
 // uses them too, and must not bundle the `yaml` package): re-exported, so the
@@ -371,6 +375,17 @@ export function parseQuvm(text: string): QuvmConfig {
   } catch {
     return {};
   }
+}
+
+/** A configuration another one names (a composed block's, next to the bench's own): what
+ *  is not all there — the file does not parse, or takes keys through a YAML merge key,
+ *  which this parser does not resolve — is `partial`: what it does not say is unknown. */
+export function blockConfig(text: string): QuvmConfig {
+  const cfg = parseQuvm(text);
+  if (quvmParseError(text) || usesMergeKey(parseDocument(text))) {
+    cfg.partial = true;
+  }
+  return cfg;
 }
 
 /** docs/08 R8 — why a configuration text cannot be read as a QuickUVM config */
@@ -1022,13 +1037,6 @@ function lateGuarded(before: string, after: string, opts: { composedChild?: bool
   return after;
 }
 
-/**
- * `after`, unless this edit makes a name mean two things in a generated class: a
- * sequence, test, scoreboard, port, probe or class of the register model that is
- * named like something the class it is used in has already (`nameProblems`).
- * quick-uvm 1.13.0 refuses the configuration; the releases before it generated most
- * of these, and the bench did not compile in every simulator.
- */
 /** refuses coverage that quick-uvm cannot generate (`deadCoverage`), where the edit adds it */
 function coverageGuarded(before: string, after: string): string {
   const now = after === before ? [] : deadCoverage(configOf(parse(after)));
@@ -1042,18 +1050,47 @@ function coverageGuarded(before: string, after: string): string {
   return after;
 }
 
-function namesGuarded(before: string, after: string, blocks?: Blocks | null, renamed?: { from: string; to: string }): string {
+/** the configurations of the other files, as the host read them (`withBlocks`) */
+let blocksRead: Blocks | null | undefined;
+
+/**
+ * Runs a mutation with the configurations of the composed blocks (by subenv name) and
+ * of the VIP agents (`vipKey`) at hand: what an edit can meet THERE — a field of a VIP
+ * and the value of a port, a class of a block — is in no text a mutation is given. The
+ * host's `apply` runs every gesture so; `opts.blocks` of a mutation says it for one.
+ */
+export function withBlocks<T>(blocks: Blocks | null | undefined, run: () => T): T {
+  const before = blocksRead;
+  blocksRead = blocks;
+  try {
+    return run();
+  } finally {
+    blocksRead = before;
+  }
+}
+
+/**
+ * `after`, unless this edit makes a name mean two things in a generated class: a
+ * sequence, test, scoreboard, port, probe or class of the register model that is
+ * named like something the class it is used in has already (`nameProblems`).
+ * quick-uvm 1.13.0 refuses the configuration; the releases before it generated most
+ * of these, and the bench did not compile in every simulator.
+ */
+function namesGuarded(before: string, after: string, blocks?: Blocks | null, renamed?: KnobRename): string {
   if (after === before) {
     return after;
   }
-  const [was, now] = [configOf(parse(before)), configOf(parse(after))];
-  const bad = newNameProblem(was, now);
+  const others = blocks ?? blocksRead;
+  const doc = parse(after);
+  const [was, now] = [configOf(parse(before)), configOf(doc)];
+  const bad = newNameProblem(was, now, others);
   if (bad) {
     throw new Error(nameWhyText(bad));
   }
   // the names of the declared configuration fields, and the values given to them: an
-  // agent renamed, a port's enumeration or the register model can meet one of them too
-  const knob = newKnobProblem(was, now, blocks, renamed);
+  // agent renamed, a port's enumeration or the register model can meet one of them too.
+  // (What a merge key brings is not read here, so a field may be declared there.)
+  const knob = usesMergeKey(doc) ? null : newKnobProblem(was, now, others, renamed);
   if (knob) {
     throw new Error(knobWhy(knob));
   }
@@ -1419,7 +1456,8 @@ function nodeShared(doc: Document, node: unknown): boolean {
 
 /** gives an anchored value that is about to leave the document to the first key that
  *  takes it through an alias (`block: &b p1` … `block: *b`): the anchor is then there,
- *  and the other aliases, which come after it, name the same value as before */
+ *  and the other aliases, which come after it, name the same value as before. Called
+ *  while the value is still in its place */
 function handAnchorOver(doc: Document, node: unknown): void {
   if (!isNode(node) || isAlias(node) || !anchoredAndAliased(doc, node)) {
     return;
@@ -2260,7 +2298,7 @@ export function removeAgent(
     }
   }
   // the values the tests and the regression's runs give to its configuration fields
-  moveContainer(doc, name, null);
+  moveContainer(doc, text, name, null);
   // guarded like every mutation that touches agents (the bridge carries the
   // SOURCE agent's fields, so a removal alone does not introduce a violation)
   return busAgentGuarded(text, cGuarded(text, serialize(doc)));
@@ -2420,9 +2458,9 @@ export function renameAgent(text: string, oldName: string, newName: string, opts
   if (doc.getIn(["register_model", "bus_agent"]) === oldName) {
     doc.setIn(["register_model", "bus_agent"], newName);
   }
-  moveContainer(doc, oldName, newName);
+  moveContainer(doc, text, oldName, newName, opts.blocks);
   // a C scoreboard may name `newName` already (a source that named no agent)
-  return namesGuarded(text, cGuarded(text, serialize(doc)), opts.blocks);
+  return namesGuarded(text, cGuarded(text, serialize(doc)), opts.blocks, { from: oldName, to: newName });
 }
 
 /**
@@ -2523,8 +2561,9 @@ export function renameSubenv(text: string, oldName: string, newName: string, opt
       }
     }
   }
-  moveContainer(doc, oldName, newName);
-  return namesGuarded(text, serialize(doc), { ...opts.blocks, [newName]: opts.blocks?.[oldName] });
+  const blocks = opts.blocks ?? blocksRead;
+  moveContainer(doc, text, oldName, newName, blocks);
+  return namesGuarded(text, serialize(doc), { ...blocks, [newName]: blocks?.[oldName] }, { from: oldName, to: newName });
 }
 
 /** docs/07 line 3 (P1) — the agent fields the inspector edits. `active` is NOT here:
@@ -2811,7 +2850,8 @@ export function sequenceNameBlocker(text: string, name: string): string | null {
     const generated = [
       "", "_env", "_env_cfg", "_base_test", "_base_vseq", "_vseq", "_virtual_sequencer",
       // the reader of the command line, and the fields every test has (`knobs:`)
-      ...(knobView(cfg).fields.size ? ["_plusargs", "_test_cfg"] : []),
+      ...(knobView(cfg, blocksRead).fields.size ? ["_plusargs"] : []),
+      ...(Array.isArray(cfg.knobs?.test) && cfg.knobs.test.length ? ["_test_cfg"] : []),
       "_tb_pkg", "_env_pkg", "_test_pkg", "_reg_test", "_probe_if", "_probe_monitor",
       ...parts.map((x) => `_${x}`),
       // with several scoreboards each one's files carry its name
@@ -3791,9 +3831,11 @@ export function setTestField(
  *
  * A reference entry carries ONLY those two keys — the agent's configuration comes
  * from the manifest, so anything else is rejected. Consuming one also requires
- * `layout: packaged`, which this sets. Throws on a duplicate agent name.
+ * `layout: packaged`, which this sets. Throws on a duplicate agent name, and where a
+ * configuration field of the VIP meets something of this bench (`opts.blocks`, with the
+ * agent's configuration under `vipKey(name)`).
  */
-export function addVipAgent(text: string, name: string, manifest: string): string {
+export function addVipAgent(text: string, name: string, manifest: string, opts: { blocks?: Blocks | null } = {}): string {
   const doc = parse(text);
   // Consuming by reference needs the packaged layout — the referenced VIP IS an
   // external package, and flat folds everything into one tb_pkg with nothing to
@@ -3818,7 +3860,7 @@ export function addVipAgent(text: string, name: string, manifest: string): strin
   }
   // a composition generates a boundary agent again instead of referencing it;
   // the packaged layout it sets carries no replicated agent
-  return namesGuarded(text, packagedReplicasGuarded(text, compGuarded(text, serialize(doc))));
+  return namesGuarded(text, packagedReplicasGuarded(text, compGuarded(text, serialize(doc))), opts.blocks);
 }
 
 /**
@@ -3845,7 +3887,8 @@ export function setSubenvNamespace(
         } else {
           item.set("namespace", value);
         }
-        return serialize(doc);
+        // (the prefix is before the names of the block's classes: a field may meet one)
+        return namesGuarded(text, serialize(doc));
       }
     }
   }
@@ -3860,8 +3903,8 @@ export function setSubenvNamespace(
 // an address of a block is not judged.
 
 /** each mapping of values, once: a test's `knobs:`, a run's `plusargs:` */
-function valueMaps(doc: Document): { map: YAMLMap; prefix: string; emptied: () => void }[] {
-  const out: { map: YAMLMap; prefix: string; emptied: () => void }[] = [];
+function valueMaps(doc: Document): { map: YAMLMap; prefix: string; who: string; emptied: () => void }[] {
+  const out: { map: YAMLMap; prefix: string; who: string; emptied: () => void }[] = [];
   const items = (path: string[]): { list: YAMLSeq; item: YAMLMap }[] => {
     const { list } = listAt(doc, path);
     return (list?.items ?? []).flatMap((i) => {
@@ -3872,7 +3915,7 @@ function valueMaps(doc: Document): { map: YAMLMap; prefix: string; emptied: () =
   for (const { item } of items(["tests"])) {
     const map = resolvedItem(doc, item.get("knobs", true));
     if (isMap(map)) {
-      out.push({ map, prefix: "", emptied: () => void item.delete("knobs") });
+      out.push({ map, prefix: "", who: `test "${String(item.get("name"))}"`, emptied: () => void item.delete("knobs") });
     }
   }
   for (const { list, item } of items(["regress", "runs"])) {
@@ -3885,41 +3928,55 @@ function valueMaps(doc: Document): { map: YAMLMap; prefix: string; emptied: () =
           doc.deleteIn(["regress", "runs"]);
         }
       };
-      out.push({ map, prefix: RUN_PREFIX, emptied });
+      out.push({ map, prefix: RUN_PREFIX, who: `run "${String(item.get("name"))}" of the regression`, emptied });
     }
   }
   return out;
 }
 
-const keyText = (key: unknown): string => String(isScalar(key) ? key.value : key);
+/** what a key says, also one that is an alias (`*a : 3`) */
+function keyText(key: unknown, doc?: Document): string {
+  const node = doc ? resolvedItem(doc, key) : key;
+  return String(isScalar(node) ? node.value : node);
+}
+
+/** the entry of a mapping under `key` (`map.get` does not know an alias for a key) */
+const pairOf = (doc: Document, map: YAMLMap, key: string): YAMLMap["items"][number] | undefined =>
+  map.items.find((p) => keyText(p.key, doc) === key);
 
 /**
- * Carries the addresses of a container (`jb`, `left`), or of one field (`jb.idle`), to
- * its new name — or drops them, with their values (`to`: null) — in every test and in
- * every run of the regression. What this leaves empty goes: a test's `knobs:`, and a
- * run that had no other plusarg.
+ * Carries the addresses that `which` takes — one field's, or an agent's — from the name
+ * they begin with to a new one, or drops them with their values (`to`: null), in every
+ * test and in every run of the regression. What this leaves empty goes: a test's
+ * `knobs:`, and a run that had no other plusarg. Throws where the new address has a
+ * value already: which of the two is meant is the user's to say.
  */
-function moveAddresses(doc: Document, from: string, to: string | null): void {
+function moveAddresses(doc: Document, from: string, to: string | null, which: (address: string) => boolean): void {
   const done = new Set<YAMLMap>();
-  for (const { map, prefix, emptied } of valueMaps(doc)) {
+  for (const { map, prefix, who, emptied } of valueMaps(doc)) {
     const had = map.items.length;
     if (!done.has(map)) {
       done.add(map);
       const kept: typeof map.items = [];
       for (const pair of map.items) {
-        const key = keyText(pair.key);
-        const at = prefix + from;
-        if (key !== at && !key.startsWith(`${at}.`)) {
+        const key = keyText(pair.key, doc);
+        if (!key.startsWith(prefix) || !which(key.slice(prefix.length))) {
           kept.push(pair);
         } else if (to !== null) {
-          const name = prefix + to + key.slice(at.length);
-          if (isScalar(pair.key)) {
-            pair.key.value = name;
-          } else {
-            pair.key = new Scalar(name);
+          const address = to + key.slice(prefix.length + from.length);
+          if (pairOf(doc, map, prefix + address)) {
+            throw new Error(`${who} gives a value to \`${address}\` already, and would have two: remove one of them first`);
           }
+          const old = pair.key;
+          const name = new Scalar(prefix + address);
+          name.comment = (old as Scalar | null)?.comment;
+          name.commentBefore = (old as Scalar | null)?.commentBefore;
+          name.spaceBefore = (old as Scalar | null)?.spaceBefore;
+          handAnchorOver(doc, old);
+          pair.key = name;
           kept.push(pair);
         } else {
+          handAnchorOver(doc, pair.key);
           handAnchorOver(doc, pair.value);
         }
       }
@@ -3931,11 +3988,20 @@ function moveAddresses(doc: Document, from: string, to: string | null): void {
   }
 }
 
-/** The same for an agent or a block by its name. One called `env` or `test` by hand has
- *  no address of its own: those are the environment's and the tests'. */
-function moveContainer(doc: Document, from: string, to: string | null): void {
-  if (from !== "env" && from !== "test") {
-    moveAddresses(doc, from, to);
+/** The same for an agent or a block by its name, as `text` has it. */
+function moveContainer(doc: Document, text: string, from: string, to: string | null, blocks?: Blocks | null): void {
+  moveAddresses(doc, from, to, addressesOf(configOf(parse(text)), from, blocks ?? blocksRead));
+}
+
+/** Throws where a key is about to be written over one that a merge key brings: the new
+ *  one alone would count, and the fields or values there would be gone without a word. */
+function assertNotMerged(doc: Document, map: YAMLMap, key: string, whose: string): void {
+  const merged = map.items.filter((p) => keyText(p.key) === "<<").flatMap((p) => {
+    const value = resolvedItem(doc, p.value);
+    return isSeq(value) ? value.items.map((i) => resolvedItem(doc, i)) : [value];
+  });
+  if (!map.has(key) && merged.some((m) => isMap(m) && (m.has(key) || m.items.some((p) => keyText(p.key) === "<<")))) {
+    throw new Error(`${whose} takes its \`${key}:\` through a YAML merge key (<<), which is not read here — write it out in place first`);
   }
 }
 
@@ -4000,6 +4066,7 @@ function knobList(doc: Document, container: string): { list: YAMLSeq | undefined
   return {
     list: isSeq(target) ? target : undefined,
     create: () => {
+      assertNotMerged(doc, agent, "knobs", `agent "${container}"`);
       const seq = doc.createNode([]) as YAMLSeq;
       if (agent.has("knobs")) {
         agent.set("knobs", seq);
@@ -4054,12 +4121,25 @@ function enumNode(doc: Document, values: Record<string, number | string>): YAMLM
   return map;
 }
 
-/** throws what quick-uvm refuses of the given kinds in this field as it is now: an edit
- *  that writes a value writes a good one, also where it replaces a bad one */
-function assertKnob(text: string, container: string, field: string, whys: readonly KnobWhy[], blocks?: Blocks | null): void {
-  const bad = knobProblems(configOf(parse(text)), blocks).find(
-    (p) => p.container === container && p.field === field && whys.includes(p.why)
-  );
+/** the other configurations, and which of several fields of one name is meant (from 0):
+ *  a file can have such, and each is to be edited, renamed or removed by itself */
+export interface KnobOpts {
+  blocks?: Blocks | null;
+  nth?: number;
+}
+
+/** throws what quick-uvm refuses of the given kinds in a field as it is now, `index` of
+ *  its list: an edit that writes a value writes a good one, also where it replaces a bad
+ *  one. `labels`: of an enumeration, only what is wrong with these */
+function assertKnob(
+  text: string,
+  container: string,
+  index: number,
+  whys: readonly KnobWhy[],
+  blocks?: Blocks | null,
+  labels?: readonly string[]
+): void {
+  const bad = knobProblemAt(configOf(parse(text)), blocks ?? blocksRead, container, index, whys, labels);
   if (bad) {
     throw new Error(knobWhy(bad));
   }
@@ -4088,84 +4168,149 @@ export function addKnob(text: string, container: string, spec: KnobSpec, opts: {
   if (spec.description?.trim()) {
     node.set("description", stringNode(spec.description.trim()));
   }
+  const at = list?.items.length ?? 0;
   (list ?? create()).add(node);
   const out = serialize(doc);
-  assertKnob(out, container, spec.name, [...FORM_WHYS, "name", "default", "description", "twice"], opts.blocks);
+  assertKnob(out, container, at, [...FORM_WHYS, "name", "default", "description", "twice"], opts.blocks);
   return namesGuarded(text, vipGuarded(text, out), opts.blocks);
 }
 
-/** the entry of a field in its container's list */
-function knobEntry(doc: Document, container: string, name: string): { entry: YAMLMap; list: YAMLSeq; prune: () => void } {
-  const { list, prune } = knobList(doc, container);
-  const raw = list?.items.find((i) => {
-    const k = resolvedItem(doc, i);
-    return isMap(k) && String(k.get("name")) === name;
-  });
-  const entry = resolvedItem(doc, raw);
+/** the name a field has, as the configuration has it (`asRead`) */
+function knobName(doc: Document, item: unknown): string | undefined {
+  const k = resolvedItem(doc, item);
+  const name = isMap(k) ? resolvedItem(doc, k.get("name", true)) : undefined;
+  return isScalar(name) && name.value !== null ? String(nameOf(name)) : undefined;
+}
+
+/** the entry of a field in its container's list; `names`: of all the fields there */
+function knobEntry(
+  doc: Document,
+  container: string,
+  name: string,
+  nth = 0
+): { entry: YAMLMap; index: number; names: (string | undefined)[] } {
+  const { list } = knobList(doc, container);
+  const names = (list?.items ?? []).map((i) => knobName(doc, i));
+  const index = names.flatMap((n, at) => (n === name ? [at] : []))[nth];
+  const entry = resolvedItem(doc, list?.items[index]);
   if (!list || !isMap(entry)) {
     throw new Error(`"${container}" has no configuration field "${name}"`);
   }
-  if (nodeShared(doc, raw)) {
+  if (nodeShared(doc, list.items[index])) {
     throw new Error(listShared([container, name]));
   }
-  return { entry, list, prune };
+  return { entry, index, names };
 }
 
 /** what an edit changes of a field: the type, whole (with the default, where the old one
- *  does not fit), the default, the description ("" takes it away) */
+ *  does not fit), or single values of its enumeration; the default; the description (""
+ *  takes it away) */
 export interface KnobPatch {
   form?: Pick<KnobSpec, "width" | "type" | "enum">;
+  /** values that are new, that get another number, that go. Of the values that the file
+   *  has at that moment: two edits that arrive together are both there after */
+  add?: Record<string, number | string>;
+  set?: Record<string, number | string>;
+  drop?: readonly string[];
   default?: number | string;
   description?: string;
 }
 
+/** the values of an enumeration, for an edit of some of them: of one that is an alias,
+ *  the field gets its own */
+function ownEnum(doc: Document, entry: YAMLMap, field: string): YAMLMap {
+  const node = entry.get("enum", true);
+  const map = resolvedItem(doc, node);
+  if (!isMap(map)) {
+    throw new Error(`configuration field "${field}" has no list of values`);
+  }
+  if (!isAlias(node)) {
+    if (nodeShared(doc, map)) {
+      throw new Error(listShared([field, "enum"]));
+    }
+    return map;
+  }
+  const own = map.clone() as YAMLMap;
+  visit(own, { Node: (_, n) => void (isAlias(n) || delete (n as Scalar).anchor) });
+  entry.set("enum", own);
+  return own;
+}
+
+/** the names of the values an edit is about, after changing them in the document */
+function editValues(doc: Document, entry: YAMLMap, field: string, patch: KnobPatch): string[] {
+  const { add = {}, set = {}, drop = [] } = patch;
+  const touched = [...Object.keys(add), ...Object.keys(set)];
+  if (!touched.length && !drop.length) {
+    return [];
+  }
+  const map = ownEnum(doc, entry, field);
+  const of = (label: string): YAMLMap["items"][number] | undefined => map.items.find((p) => labelText(doc, p.key) === label);
+  const there = (label: string): YAMLMap["items"][number] => {
+    const pair = of(label);
+    if (!pair) {
+      throw new Error(`configuration field "${field}" has no value "${label}"`);
+    }
+    return pair;
+  };
+  for (const label of drop) {
+    const pair = there(label);
+    handAnchorOver(doc, pair.key);
+    handAnchorOver(doc, pair.value);
+    map.items = map.items.filter((p) => p !== pair);
+  }
+  for (const [label, n] of Object.entries(set)) {
+    const pair = there(label);
+    const node = numberNode(n);
+    if (String(node.value) !== String(readNumber(doc, pair.value))) {
+      const old = pair.value;
+      node.comment = (old as Scalar | null)?.comment;
+      handAnchorOver(doc, old);
+      pair.value = node;
+    }
+  }
+  for (const [label, n] of Object.entries(add)) {
+    if (of(label)) {
+      throw new Error(`configuration field "${field}" has a value "${label}" already`);
+    }
+    map.items.push(doc.createPair(stringNode(label), numberNode(n)) as (typeof map.items)[number]);
+  }
+  return touched;
+}
+
 /**
  * Changes a declared field. Refused, with the test or the run named, where a value given
- * to it would no longer fit: which value is meant then is the user's to say. The name has
- * its own gesture (`renameKnob`), and so has the name of a value (`renameKnobValue`),
- * which carry what names them.
+ * to it would no longer fit: which value is meant then is the user's to say. What was
+ * wrong with the field before does not stand in the way: it can be put right one step
+ * at a time. The name has its own gesture (`renameKnob`), and so has the name of a value
+ * (`renameKnobValue`), which carry what names them.
  */
-export function editKnob(
-  text: string,
-  container: string,
-  name: string,
-  patch: KnobPatch,
-  opts: { blocks?: Blocks | null } = {}
-): string {
+export function editKnob(text: string, container: string, name: string, patch: KnobPatch, opts: KnobOpts = {}): string {
   const doc = parse(text);
-  const { entry } = knobEntry(doc, container, name);
+  const field = `${container}.${name}`;
+  const { entry, index } = knobEntry(doc, container, name, opts.nth);
   const { form } = patch;
   if (form) {
     const key = form.enum ? "enum" : form.type ? "type" : "width";
     const old = entry.items.filter((p) => ["width", "type", "enum"].includes(keyText(p.key)));
-    const same = old.find((p) => keyText(p.key) === key);
-    const map = same?.value;
-    if (key === "enum" && isMap(map) && old.length === 1 && !nodeShared(doc, map)) {
-      // value by value: the others keep their comments
-      const values = form.enum ?? {};
-      map.items = map.items.filter((p) => labelText(p.key) in values);
-      for (const [label, n] of Object.entries(values)) {
-        const pair = map.items.find((p) => labelText(p.key) === label);
-        if (!pair) {
-          map.items.push(doc.createPair(stringNode(label), numberNode(n)) as (typeof map.items)[number]);
-        } else if (String(numberNode(n).value) !== String(readNumber(pair.value))) {
-          pair.value = numberNode(n);
-        }
-      }
-    } else if (!(same && old.length === 1 && key === "width" && String(readNumber(map)) === String(numberNode(form.width ?? "").value))) {
+    const was = old.length === 1 && keyText(old[0].key) === key ? old[0].value : undefined;
+    const same =
+      key === "width"
+        ? was !== undefined && String(readNumber(doc, was)) === String(numberNode(form.width ?? "").value)
+        : key === "type" && isScalar(was) && was.value === form.type;
+    if (!same) {
       const value = key === "enum" ? enumNode(doc, form.enum ?? {}) : key === "type" ? form.type : numberNode(form.width ?? "");
-      if (!(key === "type" && same && old.length === 1 && isScalar(map) && map.value === form.type)) {
-        const at = old.length ? entry.items.indexOf(old[0]) : 1;
-        entry.items.splice(at, 0, doc.createPair(key, value) as (typeof entry.items)[number]);
-        entry.items = entry.items.filter((p) => !old.includes(p));
-      }
+      const at = old.length ? entry.items.indexOf(old[0]) : 1;
+      entry.items.splice(at, 0, doc.createPair(key, value) as (typeof entry.items)[number]);
+      entry.items = entry.items.filter((p) => !old.includes(p));
     }
   }
+  const labels = editValues(doc, entry, field, patch);
   if (patch.default !== undefined) {
-    const now = knobView(configOf(doc), opts.blocks).fields.get(`${container}.${name}`);
-    const node = valueNode({ name, default: "", ...(now?.knob.enum ? { enum: {} } : {}) }, patch.default);
-    if (!now?.form || knobValue(now.form, now.knob.default) !== knobValue(now.form, exactOf(node)) || knobValue(now.form, exactOf(node)) === null) {
-      setScalar(entry, "default", node);
+    const now = readKnob(doc, container, index);
+    const is = knobForm(now);
+    const node = valueNode({ name, default: "", ...(now?.enum ? { enum: {} } : {}) }, patch.default);
+    if (!is || knobValue(is, now?.default) !== knobValue(is, exactOf(node)) || knobValue(is, exactOf(node)) === null) {
+      setScalar(doc, entry, "default", node);
     }
   }
   if (patch.description !== undefined) {
@@ -4173,56 +4318,80 @@ export function editKnob(
     if (!said) {
       entry.delete("description");
     } else if (entry.get("description") !== said) {
-      setScalar(entry, "description", stringNode(said));
+      setScalar(doc, entry, "description", stringNode(said));
     }
   }
   const out = textOrOriginal(text, doc);
   if (out === text) {
     return text;
   }
-  const asked: KnobWhy[] = [
-    ...(form ? [...FORM_WHYS, "default" as const] : []),
-    ...(patch.default !== undefined ? ["default" as const] : []),
-    ...(patch.description ? ["description" as const] : []),
-  ];
-  assertKnob(out, container, name, asked, opts.blocks);
+  assertKnob(out, container, index, form ? FORM_WHYS : [], opts.blocks);
+  assertKnob(out, container, index, ["enum", "label", "label-number", "label-again"], opts.blocks, labels);
+  assertKnob(
+    out, container, index,
+    [...(patch.default !== undefined ? ["default" as const] : []), ...(patch.description ? ["description" as const] : [])],
+    opts.blocks
+  );
   return namesGuarded(text, out, opts.blocks);
 }
 
+/** a field of this file as it is read, by its place in the list */
+function readKnob(doc: Document, container: string, index: number): QuvmKnob | undefined {
+  const cfg = configOf(doc);
+  const list: unknown =
+    container === "env" || container === "test" ? cfg.knobs?.[container] : cfg.agents?.find((a) => a?.name === container)?.knobs;
+  return Array.isArray(list) ? (list[index] as QuvmKnob) : undefined;
+}
+
 /** a value under `key`, in the place and with the comments of the one it replaces */
-function setScalar(map: YAMLMap, key: string, node: Scalar): void {
-  const old = map.get(key, true) as Scalar | undefined;
+function setScalar(doc: Document, map: YAMLMap, key: string, node: Scalar): void {
+  const pair = pairOf(doc, map, key);
+  const old = pair?.value as Scalar | undefined;
   node.comment = old?.comment;
   node.commentBefore = old?.commentBefore;
-  map.set(key, node);
+  if (pair) {
+    handAnchorOver(doc, old);
+    pair.value = node;
+  } else {
+    map.set(key, node);
+  }
 }
 
 /** the name a key of `enum:` has in a configuration (`asRead`) */
-function labelText(key: unknown): string {
-  const plain = isScalar(key) && key.type === Scalar.PLAIN && typeof key.source === "string";
-  return plain && typeof plainValue(key.source as string) === "boolean" ? readAsBoolean(key.source as string) : keyText(key);
+function labelText(doc: Document, key: unknown): string {
+  const node = resolvedItem(doc, key);
+  return isScalar(node) ? String(nameOf(node)) : keyText(node);
 }
 
 /** the whole number a scalar holds, exactly */
 function exactOf(node: Scalar): unknown {
   return typeof node.value === "number" && typeof node.source === "string" ? exactNumber(BigInt(node.source)) : node.value;
 }
-const readNumber = (node: unknown): unknown =>
-  isScalar(node) ? (node.type === Scalar.PLAIN && typeof node.source === "string" ? plainValue(node.source) : node.value) : undefined;
+function readNumber(doc: Document, node: unknown): unknown {
+  const scalar = resolvedItem(doc, node);
+  return isScalar(scalar) ? scalarValue(scalar) : undefined;
+}
 
 /** Renames a declared field, with its address in every test and run of this file (a
- *  bench that composes this one has its own: the host says so). */
-export function renameKnob(text: string, container: string, name: string, to: string, opts: { blocks?: Blocks | null } = {}): string {
+ *  bench that composes this one has its own: the host says so). Of two fields of one
+ *  name the other one keeps the address, and the values with it. */
+export function renameKnob(text: string, container: string, name: string, to: string, opts: KnobOpts = {}): string {
   if (name === to) {
     return text;
   }
   const doc = parse(text);
-  const { entry } = knobEntry(doc, container, name);
-  setScalar(entry, "name", stringNode(to));
-  moveAddresses(doc, `${container}.${name}`, `${container}.${to}`);
-  const out = serialize(doc);
-  assertKnob(out, container, to, ["name", "twice"], opts.blocks);
-  return namesGuarded(text, out, opts.blocks, { from: name, to });
+  const { entry, index, names } = knobEntry(doc, container, name, opts.nth);
+  if (names.includes(to)) {
+    throw new Error(knobWhy({ why: "twice", container, name: to, at: [] }));
+  }
+  const only = names.filter((n) => n === name).length === 1;
+  setScalar(doc, entry, "name", stringNode(to));
+  assertKnob(serialize(doc), container, index, ["name"], opts.blocks);
+  const from = `${container}.${name}`;
+  if (only) {
+    moveAddresses(doc, from, `${container}.${to}`, (address) => address === from);
+  }
+  return namesGuarded(text, serialize(doc), opts.blocks, { from, to: `${container}.${to}` });
 }
 
 /** Renames a value of a field's enumeration, where it is the default and where a test or
@@ -4233,68 +4402,64 @@ export function renameKnobValue(
   name: string,
   value: string,
   to: string,
-  opts: { blocks?: Blocks | null } = {}
+  opts: KnobOpts = {}
 ): string {
   if (value === to) {
     return text;
   }
   const doc = parse(text);
-  const { entry } = knobEntry(doc, container, name);
-  const values = entry.get("enum", true);
-  const pair = isMap(values) ? values.items.find((p) => labelText(p.key) === value) : undefined;
-  if (!isMap(values) || !pair) {
-    throw new Error(`configuration field "${container}.${name}" has no value "${value}"`);
+  const field = `${container}.${name}`;
+  const { entry, index, names } = knobEntry(doc, container, name, opts.nth);
+  const only = names.filter((n) => n === name).length === 1;
+  const values = ownEnum(doc, entry, field);
+  const pair = values.items.find((p) => labelText(doc, p.key) === value);
+  if (!pair) {
+    throw new Error(`configuration field "${field}" has no value "${value}"`);
   }
-  if (nodeShared(doc, values)) {
-    throw new Error(listShared([container, name, "enum"]));
+  if (values.items.some((p) => labelText(doc, p.key) === to)) {
+    throw new Error(`configuration field "${field}" has a value "${to}" already`);
   }
-  if (values.items.some((p) => labelText(p.key) === to)) {
-    throw new Error(`configuration field "${container}.${name}" has a value "${to}" already`);
-  }
+  const old = pair.key as Scalar;
   const key = stringNode(to);
-  key.comment = (pair.key as Scalar).comment;
-  key.commentBefore = (pair.key as Scalar).commentBefore;
+  key.comment = old.comment;
+  key.commentBefore = old.commentBefore;
+  handAnchorOver(doc, old);
   pair.key = key as typeof pair.key;
-  const is = (node: unknown): boolean => isScalar(node) && labelText(node) === value;
+  const is = (node: unknown): boolean => isScalar(resolvedItem(doc, node)) && labelText(doc, node) === value;
   if (is(entry.get("default", true))) {
-    setScalar(entry, "default", stringNode(to));
+    setScalar(doc, entry, "default", stringNode(to));
   }
-  for (const { map, prefix } of valueMaps(doc)) {
-    for (const p of map.items) {
-      if (keyText(p.key) === `${prefix}${container}.${name}` && is(p.value)) {
-        setScalar(map, keyText(p.key), stringNode(to));
-      }
+  for (const { map, prefix } of only ? valueMaps(doc) : []) {
+    const given = pairOf(doc, map, prefix + field);
+    if (given && is(given.value)) {
+      setScalar(doc, map, prefix + field, stringNode(to));
     }
   }
   const out = serialize(doc);
-  assertKnob(out, container, name, ["label"], opts.blocks);
-  return namesGuarded(text, out, opts.blocks, { from: value, to });
+  assertKnob(out, container, index, ["label"], opts.blocks, [to]);
+  return namesGuarded(text, out, opts.blocks, { of: field, from: value, to });
 }
 
-/** Removes a declared field with the values the tests and runs give it (`knobCascade`).
- *  A field that is not there is the original text. */
-export function removeKnob(text: string, container: string, name: string): string {
+/** Removes a declared field with the values the tests and runs give it (`knobCascade`);
+ *  of two fields of one name, only the one that is meant. A field that is not there is
+ *  the original text. */
+export function removeKnob(text: string, container: string, name: string, opts: KnobOpts = {}): string {
   const doc = parse(text);
   const { list, prune } = knobList(doc, container);
-  const at = list?.items.findIndex((i) => {
-    const k = resolvedItem(doc, i);
-    return isMap(k) && String(k.get("name")) === name;
-  }) ?? -1;
-  if (!list || at < 0) {
+  const all = (list?.items ?? []).flatMap((i, at) => (knobName(doc, i) === name ? [at] : []));
+  const at = all[opts.nth ?? 0];
+  if (!list || at === undefined) {
     return text;
   }
   handAnchorOver(doc, list.items[at]);
-  list.delete(at);
+  list.items.splice(at, 1);
   if (!list.items.length) {
     prune();
   }
   // (one of two fields of a name leaves the other, and the addresses are its)
-  const left = list.items.some((i) => {
-    const k = resolvedItem(doc, i);
-    return isMap(k) && String(k.get("name")) === name;
-  });
-  if (!left) {
-    moveAddresses(doc, `${container}.${name}`, null);
+  if (all.length === 1) {
+    const address = `${container}.${name}`;
+    moveAddresses(doc, address, null, (a) => a === address);
   }
   return serialize(doc);
 }
@@ -4303,7 +4468,8 @@ export function removeKnob(text: string, container: string, name: string): strin
  * Gives a field the value it has in one test, by address; null takes the value away (the
  * field has its default again). `value` is what was typed: a number (`0x1F` is kept as
  * it is), or the name of a value. Throws the reason quick-uvm would refuse it for; of a
- * field that was not read (`blocks`) nothing is known, and the value is written.
+ * field that was not read (`blocks`, a merge key) nothing is known, and the value is
+ * written.
  */
 export function setTestKnob(
   text: string,
@@ -4313,6 +4479,7 @@ export function setTestKnob(
   opts: { blocks?: Blocks | null } = {}
 ): string {
   const doc = parse(text);
+  const blocks = opts.blocks ?? blocksRead;
   const { list, shared } = listAt(doc, ["tests"]);
   const raw = list?.items.find((i) => {
     const t = resolvedItem(doc, i);
@@ -4324,7 +4491,7 @@ export function setTestKnob(
   }
   const node = entry.get("knobs", true);
   const map = resolvedItem(doc, node);
-  const pair = isMap(map) ? map.items.find((p) => keyText(p.key) === address) : undefined;
+  const pair = isMap(map) ? pairOf(doc, map, address) : undefined;
   if (value === null && !pair) {
     return text;
   }
@@ -4332,6 +4499,7 @@ export function setTestKnob(
     throw new Error(listShared(["tests", test, "knobs"]));
   }
   if (value === null) {
+    handAnchorOver(doc, pair?.key);
     handAnchorOver(doc, pair?.value);
     (map as YAMLMap).items = (map as YAMLMap).items.filter((p) => p !== pair);
     if (!(map as YAMLMap).items.length) {
@@ -4342,14 +4510,14 @@ export function setTestKnob(
   if (!declaresKnobs() && !pair) {
     throw new Error(knobsNeedWhy(generatorVersion()));
   }
-  const field = knobView(configOf(doc), opts.blocks).fields.get(address);
+  const field = knobView(configOf(doc), blocks).fields.get(address);
   const fresh = field?.knob.enum ? stringNode(String(value).trim()) : numberNode(value);
   if (field?.form) {
     const held = knobValue(field.form, exactOf(fresh));
     const was = pair && configOf(doc).tests?.find((t) => t?.name === test)?.knobs?.[address];
     if (held === null) {
       const probe = setTestKnobNode(doc, entry, address, fresh);
-      const bad = knobProblems(configOf(probe), opts.blocks).find((p) => p.test === test && p.address === address);
+      const bad = knobProblems(configOf(probe), blocks).find((p) => p.test === test && p.address === address);
       throw new Error(bad ? knobWhy(bad) : `\`${address}\` cannot be ${String(value)}`);
     }
     if (pair && held === knobValue(field.form, was)) {
@@ -4357,17 +4525,18 @@ export function setTestKnob(
     }
   }
   setTestKnobNode(doc, entry, address, fresh);
-  return namesGuarded(text, compGuarded(text, serialize(doc)), opts.blocks);
+  return namesGuarded(text, compGuarded(text, serialize(doc)), blocks);
 }
 
 function setTestKnobNode(doc: Document, test: YAMLMap, address: string, node: Scalar): Document {
   let map = resolvedItem(doc, test.get("knobs", true));
   if (!isMap(map)) {
+    assertNotMerged(doc, test, "knobs", `test "${String(test.get("name"))}"`);
     map = doc.createNode({}) as YAMLMap;
     (map as YAMLMap).flow = test.flow;
     test.set("knobs", map);
   }
-  setScalar(map as YAMLMap, address, node);
+  setScalar(doc, map as YAMLMap, address, node);
   return doc;
 }
 

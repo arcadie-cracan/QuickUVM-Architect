@@ -1099,7 +1099,7 @@ await test("configuration fields of a block and of a VIP: given values by the be
   const G = await open(
     {
       "top.quickuvm.yaml": text,
-      "a.quickuvm.yaml": block("a", "    knobs: [ { name: gap, width: 4, default: 1 } ]\n"),
+      "a.quickuvm.yaml": block("a", "    knobs: [ { name: gap, width: 4, default: 1, description: clocks between items } ]\n"),
       "b.quickuvm.yaml": block("b"),
       "v.qvip": "agents:\n  v: { interface: v_if, config: { ports: { inputs: [ { name: d } ] }, knobs: [ { name: pace, type: int, default: 2 } ] } }\n",
     },
@@ -1114,7 +1114,7 @@ await test("configuration fields of a block and of a VIP: given values by the be
   boxes = [[["16"], "3"]];
   picks = ["a.a_a.gap"];
   await value({ op: "add" });
-  assert.match(offered[0].join("\n"), /^v\.pace: declared in the VIP of agent v \(v\.qvip\)\na\.a_a\.gap: declared in block a \(a\.quickuvm\.yaml\)\nAnother address…: the configuration of w was not read/);
+  assert.match(offered[0].join("\n"), /^v\.pace: declared in the VIP of agent v \(v\.qvip\)\na\.a_a\.gap: declared in block a \(a\.quickuvm\.yaml\) · clocks between items\nAnother address…: the configuration of w was not read/);
   assert.match(no[0], /0 to 15/);
   assert.match(doc.getText(), /a\.a_a\.gap: 3/);
   // what was not read is unknown, which is no refusal; what was read is
@@ -1135,6 +1135,145 @@ await test("configuration fields of a block and of a VIP: given values by the be
   await act("editKnob", { op: "remove", container: "a_a", name: "wait_n" });
   assert.match(G.said[0], /Another bench composes this configuration/);
   assert.match(a.getText(), /name: wait_n/, "not confirmed");
+});
+
+const V114 = { resolve: `console.log(JSON.stringify({ version: "1.14.0", analysis: { mode: "declared", scoreboards: [], coverage: [] } }));` };
+const at114 = (G) => until(() => G.posts.filter((m) => m.type === "config/full").at(-1)?.generator === "1.14.0", 5000);
+const AGENT = (n, knobs = "") => `  - name: ${n}\n    interface: ${n}_if\n    sequence_item: ${n}_item\n${knobs && `    knobs:\n${knobs}`}    ports: { inputs: [ { name: ${n}_d, width: 8 } ] }\n`;
+
+await test("configuration fields: edits that arrive together, or that still say the old name, are all written", async () => {
+  const text = `project: { name: soc }\ndut: { name: soc_top, clock: clk, reset: '' }\nagents:\n${AGENT("jb", "      - { name: idle, width: 8, default: 1 }\n      - { name: pace, enum: { off: , on: , mid: 7 }, default: mid }\n")}tests:\n  - { name: t1, knobs: { jb.idle: 2 } }\n`;
+  const answer = { message: (m, buttons) => buttons[0] };
+  const G = await open({ "soc.quickuvm.yaml": text }, { answer, scripts: V114, settings: { configFile: "soc.quickuvm.yaml" } });
+  await ready(G);
+  await at114(G);
+  const doc = G.doc(G.at("soc.quickuvm.yaml"));
+  const send = async (...all) => { G.said.length = 0; all.forEach(([action, args]) => G.act(action, { container: "jb", ...args })); await wait(300); };
+  // leaving the width's field with a click on another control sends two
+  await send(["editKnob", { op: "width", name: "idle", value: "6" }], ["editKnob", { op: "description", name: "idle", value: "gaps" }], ["editTestKnob", { op: "set", test: "t1", address: "jb.idle", value: "5" }]);
+  assert.match(doc.getText(), /\{ name: idle, width: 6, default: 1, description: gaps \}/);
+  assert.match(doc.getText(), /jb\.idle: 5/);
+  // the panel shows the new name a moment later than the next edit is made
+  await send(["editKnob", { op: "rename", name: "idle", value: "gap" }], ["editKnob", { op: "default", name: "idle", value: "3" }], ["editTestKnob", { op: "set", test: "t1", address: "jb.idle", value: "9" }]);
+  assert.match(doc.getText(), /\{ name: gap, width: 6, default: 3, description: gaps \}/);
+  assert.match(doc.getText(), /jb\.gap: 9/);
+  assert.deepEqual(G.said.filter((s) => /^(error|warning)/.test(s)), []);
+  // ... and a name that is there is the field of that name, whatever was called so before
+  await send(["editKnob", { op: "rename", name: "gap", value: "idle" }]);
+  await send(["editKnob", { op: "default", name: "idle", value: "4" }]);
+  assert.match(doc.getText(), /\{ name: idle, width: 6, default: 4,/);
+
+  // an enumeration with faults, repaired from its rows: each says what it is about
+  const no = (w) => `${w} (a YAML boolean)`;
+  await send(["editKnob", { op: "renameValue", name: "pace", label: no("off"), value: "off" }], ["editKnob", { op: "renameValue", name: "pace", label: no("on"), value: "fast" }]);
+  await send(["editKnob", { op: "setValue", name: "pace", label: "off", value: "0" }], ["editKnob", { op: "setValue", name: "pace", label: "fast", value: "1" }]);
+  assert.match(doc.getText(), /enum: \{ "off": 0, fast: 1, mid: 7 \}/);
+  assert.deepEqual(G.said.filter((s) => /^(error|warning)/.test(s)), []);
+  await send(["editKnob", { op: "setValue", name: "pace", label: "fast", value: "7" }]);
+  assert.match(G.said[0], /^error: .*same number/);
+  // a value that got another name, in the configuration and in the code
+  await send(["editTestKnob", { op: "set", test: "t1", address: "jb.pace", value: "fast" }]);
+  mkdirSync(G.at("tb"), { recursive: true });
+  writeFileSync(G.at("tb/x_agent.svh"), "// pragma quickuvm custom drive_item begin\n  if (cfg.pace == fast) return;\n// pragma quickuvm custom drive_item end\n");
+  writeFileSync(G.at("manifest"), readFileSync(G.at("manifest"), "utf8").replace("exists: false", "exists: true"));
+  const had = G.runs().length;
+  await doc.save();
+  await until(() => G.runs().slice(had).includes("manifest"), 5000);
+  await wait(400);
+  await send(["editKnob", { op: "renameValue", name: "pace", label: "fast", value: "quick" }]);
+  assert.match(G.said[0], /^info: .*value "fast" of configuration field "jb\.pace" renamed to "quick" \(1 references updated\)\..* The word "fast" is in the code you wrote in x_agent\.svh \(drive_item\)\.$/);
+  assert.equal(G.said.length, 1);
+
+  // two fields of one name: the × says which, and the tests' values stay with the other
+  const one = text.replace(/ {6}- \{ name: pace.*\n/, "");
+  doc.set(one.replace("default: 1 }\n", "default: 1 }\n      - { name: idle, width: 4, default: 2 }\n"));
+  await wait(400);
+  await send(["editKnob", { op: "remove", name: "idle", nth: 1 }]);
+  assert.match(G.said[0], /Remove one of the configuration fields named jb\.idle \(number 2 in the file\)\? \| Another field of this name stays/);
+  assert.doesNotMatch(G.said[0], /t1/);
+  assert.equal(doc.getText(), one);
+  await send(["editKnob", { op: "remove", name: "idle" }]);
+  assert.match(G.said[0], /Remove the configuration field jb\.idle\? \| This also removes: the values given to it in "t1"/);
+});
+
+await test("configuration fields: the width's box says nothing while it is empty", async () => {
+  const text = `project: { name: soc }\ndut: { name: soc_top, clock: clk, reset: '' }\nagents:\n${AGENT("jb")}`;
+  const said = [];
+  const answer = {
+    box: (o) => { const width = /bits/.test(o.title); if (width) { said.push(o.validateInput(""), o.validateInput(" "), o.validateInput("65"), o.validateInput("12")); } return width ? "" : "idle"; },
+    pick: (items) => items.find((i) => i.label === "Unsigned number"),
+  };
+  const G = await open({ "soc.quickuvm.yaml": text }, { answer, scripts: V114, settings: { configFile: "soc.quickuvm.yaml" } });
+  await ready(G);
+  await at114(G);
+  G.act("editKnob", { op: "add", container: "jb" });
+  await until(() => said.length, 3000);
+  assert.deepEqual([said[0], said[1], said[3]], [undefined, undefined, undefined]);
+  assert.match(said[2], /1 to 64.*65/);
+  assert.equal(G.doc(G.at("soc.quickuvm.yaml")).getText(), text);
+});
+
+await test("the fields of a VIP and of a block that is there already meet the names of the bench that takes them in", async () => {
+  const text = (test) => `project: { name: soc }\nlayout: packaged\ndut: { name: soc_top, clock: clk, reset: '' }\nagents:\n${AGENT("jb")}tests:\n  - name: ${test}\n`;
+  const qvip = `agents:\n  bus: { interface: bus_if, config: { ports: { inputs: [ { name: d } ] }, knobs: [ { name: gap, width: 4, default: 0 } ] } }\n`;
+  const block = `project: { name: chan }\nlayout: packaged\ndut: { name: chan, clock: clk, reset: '' }\nagents:\n${AGENT("ch", "      - { name: gap, width: 4, default: 0 }\n")}`;
+  for (const [name, refused] of [["soc_top_plusargs", true], ["soc_top_plus", false]]) {
+    const answer = { pick: (items, o) => (o?.canPickMany ? items : items[0]), message: (m, b) => b[0] };
+    const G = await open({ "soc.quickuvm.yaml": text(name), "bus.qvip": qvip, "chan.quickuvm.yaml": block }, { answer, scripts: V114, settings: { configFile: "soc.quickuvm.yaml" } });
+    answer.open = () => [G.at("bus.qvip")];
+    await ready(G);
+    await at114(G);
+    const doc = G.doc(G.at("soc.quickuvm.yaml"));
+    G.act("addVipAgent", {});
+    await wait(400);
+    assert.equal(/from_vip/.test(doc.getText()), !refused, G.said.join("\n"));
+    doc.set(text(name));
+    await wait(400);
+    G.said.length = 0;
+    await Promise.race([G.commands["quickuvm.openSchematicView"](SOC), wait(500)]);
+    G.act("createSubenv", { nodes: ["g_ch[0].u_ch", "g_ch[1].u_ch"] });
+    await wait(600);
+    assert.equal(/subenvs:/.test(doc.getText()), !refused, G.said.join("\n"));
+    if (refused) {
+      assert.match(G.said.at(-1), /^error: .*soc_top_plusargs/);
+    }
+  }
+});
+
+await test("a field of a composed block takes less than before: the bench that composes it is named", async () => {
+  const block = (n, first) => `project: { name: ${n} }\nlayout: packaged\ndut: { name: ${n}, combinational: true, reset: '' }\nagents:\n${first}`;
+  const KNOBS = "      - { name: gap, width: 4, default: 1 }\n      - { name: pace, enum: { slow: 0, fast: 1 }, default: slow }\n";
+  const text = `${composed("a", "b")}tests:\n  - { name: t1, knobs: { a.a_a.gap: 30, b.b_a.gap: 30 } }\n`;
+  const merged = block("a", AGENT("a_a")).replace("agents:\n  - name: a_a\n", "base: &b { knobs: [ { name: gap, width: 4, default: 1 } ] }\nagents:\n  - <<: *b\n    name: a_a\n");
+  const answer = { box: (o) => "3", message: (m, b) => b[0] };
+  const G = await open(
+    { "top.quickuvm.yaml": text, "a.quickuvm.yaml": merged, "b.quickuvm.yaml": block("b", AGENT("b_a", KNOBS)) },
+    { answer, scripts: V114, settings: { configFile: "top.quickuvm.yaml" } }
+  );
+  await ready(G);
+  await at114(G);
+  // the block with a merge key was not read: nothing is said about its fields, nor refused
+  const doc = G.doc(G.at("top.quickuvm.yaml"));
+  const found = () => Object.values(G.diags).flatMap((m) => m.get(doc.uri.fsPath) ?? []).filter((d) => /knob|gap/.test(`${d.code} ${d.message}`)).map((d) => d.message);
+  await until(() => found().length, 5000);
+  assert.equal(found().length, 1, found().join("\n"));
+  assert.match(found()[0], /b\.b_a\.gap/);
+  G.act("editTestKnob", { op: "set", test: "t1", address: "a.a_a.gap", value: "31" });
+  await wait(300);
+  assert.match(doc.getText(), /a\.a_a\.gap: 31/);
+
+  const ed = G.openFile(G.at("b.quickuvm.yaml"));
+  const b = G.doc(G.at("b.quickuvm.yaml"));
+  const act = async (args) => { G.said.length = 0; G.act("editKnob", { container: "b_a", ...args }, ed.send); await wait(400); return G.said.join("\n"); };
+  const PARENT = /^warning: .*composed as a subenv of another bench.*b_a\.gap/m;
+  assert.match(await act({ op: "width", name: "gap", value: "2" }), PARENT);
+  assert.match(b.getText(), /name: gap, width: 2/);
+  assert.equal(await act({ op: "width", name: "gap", value: "9" }), "", "what was given before still fits");
+  assert.equal(await act({ op: "default", name: "gap", value: "0" }), "");
+  assert.match(await act({ op: "renameValue", name: "pace", label: "fast", value: "quick" }), /a test there that gives b_a\.pace the value "fast" is not updated/);
+  assert.equal(await act({ op: "setValue", name: "pace", label: "quick", value: "4" }), "", "a test gives the name");
+  assert.match(await act({ op: "removeValue", name: "pace", label: "quick" }), /^warning: .*composed as a subenv.*b_a\.pace no longer takes/m);
+  assert.match(await act({ op: "type", name: "gap", value: "enum" }), /gap|^$/);
 });
 
 console.log(`\ntest-host: ${passed} tests passed.`);

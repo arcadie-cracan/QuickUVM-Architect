@@ -538,14 +538,15 @@ test("configuration fields: one line each, who changes them, which value is held
   const config = {
     agents: [{ name: "jb", knobs: [{ name: "idle", width: 8, default: "0x10" }, { name: "on", width: 1, default: 1 }, { name: "pace", enum: { slow: 0, fast: 1, max: 9 }, default: "slow" }, { name: "odd", width: 99, default: 0 }] }],
     knobs: { test: [{ name: "rounds", type: "int", default: -2 }] },
-    tests: [{ name: "t1", knobs: { "jb.idle": 3, "jb.pace": "fast" } }, { name: "t2", knobs: { "jb.idle": "0xFF" } }, { name: "t3" }],
+    tests: [{ name: "t1", knobs: { "jb.idle": 3, "jb.pace": "fast" } }, { name: "t2", knobs: { "jb.idle": "0xFF" } }, { name: "t3", knobs: { "jb.idle": 16, "jb.on": "1" } }],
     regress: { tests: [{ name: "t1", runs: [{ name: "r9", plusargs: { "knob.jb.idle": 9 } }] }] },
   };
   const of = (address) => knobView(config).fields.get(address);
   assert.deepEqual(["jb.idle", "jb.on", "jb.pace", "jb.odd", "test.rounds"].map((a) => knobSummary(of(a))), [
     "8 bits · default 16", "1 bit · default 1", "slow, fast or max · default slow", "not valid: quick-uvm refuses it", "int · default -2",
   ]);
-  assert.match(knobChangedBy(config, of("jb.idle")), /^t1 = 3, t2 = 255/);
+  // (a test that says the default, t3, changes nothing)
+  assert.equal(knobChangedBy(config, of("jb.idle")), "t1 = 3, t2 = 255");
   assert.equal(knobChangedBy(config, of("jb.on")), "");
   assert.deepEqual(["slow", "fast", "max"].map((v) => knobValueHeld(config, of("jb.pace"), v)), ["it is the default", "t1 gives it", null]);
   assert.match(knobValueHeld(config, { ...of("jb.pace"), form: { kind: "enum", labels: ["max"], values: {} } }, "max"), /at least one/);

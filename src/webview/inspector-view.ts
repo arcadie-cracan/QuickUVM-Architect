@@ -2219,18 +2219,24 @@ function tbKnobs(cfg: QuvmConfig, container: string, agent?: QuvmAgent): void {
     () => {
       own.forEach((f, i) => {
         const nth = own.slice(0, i).filter((o) => o.name === f.name).length;
+        const twin = own.filter((o) => o.name === f.name).length > 1;
         const send = (op: string, value = "", label = ""): void =>
           ctx.postAction("editKnob", { op, container, name: f.name, value, ...(label ? { label } : {}) });
         node(
           {
             id: `knob:${f.address}${nth ? `#${nth + 1}` : ""}`,
             name: f.name,
-            text: knobSummary(f),
-            del: { label: `Delete configuration field ${f.address}`, run: () => send("remove") },
+            // (the "×" is on one of two: each says what it is)
+            text: twin ? `${knobSummary({ ...f, form: knobForm(f.knob) })} · the name is there twice` : knobSummary(f),
+            // (two of one name: which of them, in the order of the file)
+            del: {
+              label: `Delete configuration field ${f.address}${nth ? ` (${nth + 1})` : ""}`,
+              run: () => ctx.postAction("editKnob", { op: "remove", container, name: f.name, ...(nth ? { nth } : {}) }),
+            },
           },
           () => {
-            // (two of one name: an edit is made by name, and would change the first)
-            if (own.filter((o) => o.name === f.name).length === 1) {
+            // (two of one name: the addresses are of neither until one is gone)
+            if (!twin) {
               knobRows(cfg, f, send);
             }
             const changed = knobChangedBy(cfg, f);

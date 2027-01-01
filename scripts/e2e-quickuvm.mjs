@@ -4799,7 +4799,34 @@ print(json.dumps(out))`, JSON.stringify(cases.map((c) => c.file)));
     const runs = (...all) => all.map((run) => flat({ run }));
     const comp = (vals, left = "left", own = `[ ${IDLE} ]`) =>
       `${HEAD}layout: packaged\nagents:\n${AG("jb", own)}subenvs: [ { name: ${left}, config: blk.yaml }, { name: right, config: blk.yaml } ]\ntests: [ { name: t1, knobs: ${vals} } ]\n`;
+    // (blocks with one field each, whose name meets a class of its own block once it is there twice)
+    const BLK = (agents) => `project: { name: blk }\ndut: { name: blk, combinational: true }\nagents:\n${agents}`;
+    put("merged.yaml", BLK(AG("ry").replace("{ name: ry", "{ <<: { knobs: [ { name: gap, width: 4, default: 1 } ] }, name: ry")).replaceAll("blk", "bly"));
+    const twice = (name, files = ["_x", "_x"]) => {
+      const text = (agent) => BLK(AG(agent, `[ { name: ${name}, width: 4, default: 0 } ]`));
+      put(`${name}_x.yaml`, text("rx"));
+      put(`${name}_y.yaml`, text("ry").replaceAll("blk", "bly"));
+      return `${HEAD}layout: packaged\nsubenvs: [ { name: left, config: ${name}${files[0]}.yaml }, { name: right, config: ${name}${files[1]}.yaml } ]\n`;
+    };
+    const instance = (name, top) =>
+      flat({ jb: "", top }).replace(AG("ab"), "").replace("sequence_item: jb_item,", `sequence_item: jb_item, parameters: [ { name: W, default: 8 } ], instances: [ { name: ${name}, values: { W: 8 } }, { name: b, values: { W: 4 } } ],`);
+    const TESTS = `{ test: [ ${IDLE} ] }`;
+    const labelled = (label, top, rest = "") => flat({ jb: "", top, rest, port: `, enum: { ${label}: 0, z: 1 }` });
     const places = {
+      "a word that is none to quick-uvm": [
+        ...named("off", "'off'", "yes", "y", ".inf", "inf", "010"),
+        ...field("width: 8, default: !!int 010", "width: 2, default: !!int 010", "width: 8, default: !!bool yes", "width: 8, default: !!str 7", "width: 8, default: !!int '010'"),
+        ...field("width: 8, default: 0, description: 2026-12-31", "width: 8, default: 0, description: '2026-12-31'", "width: 8, default: 0, description: 99999999999999999999", "width: 8, default: 0, description: since 2026-12-31"),
+        ...field("enum: { .inf: 1, z: 0 }, default: z", "enum: { .nan: 1, z: 0 }, default: z", "enum: { inf: 1, z: 0 }, default: z"),
+        flat({ jb: "[ &k { name: x, width: 8, default: *k } ]" }),
+      ],
+      "a name that the fields of other files or a generated class have": [
+        instance("test", TESTS), instance("tests", TESTS), instance("test", `{ env: [ ${IDLE} ] }`), instance("test", ""),
+        ...["duo_plusargs", "duo_test_cfg", "duo_other"].flatMap((l) => ["", TESTS, `{ env: [ ${IDLE} ] }`].flatMap((top) => [labelled(l, top), labelled(l, top, "layout: packaged\n")])),
+        comp("{}", "duo_plusargs", ""), comp("{}", "duo_plus", ""),
+        ...["left_rx_cfg", "left_rx_if", "right_rx_cfg", "left_rx_driver", "left_blk_env_cfg"].map((n) => twice(n)),
+        twice("left_rx_cfg", ["_x", "_y"]),
+      ],
       "a declaration": [
         ...field("width: 8, default: 255", "width: 8, default: 256", "width: 8, default: -1", "width: 8", "width: 8, default: ~", "width: 8, default: '0x1f'", "width: 8, default: 2.5"),
         ...field("width: 64, default: 0xFFFFFFFFFFFFFFFF", "width: 64, default: 18446744073709551616", "width: 65, default: 0", "width: 0, default: 0", "width: 010, default: 255", "width: 1e1, default: 0"),
@@ -4835,6 +4862,7 @@ print(json.dumps(out))`, JSON.stringify(cases.map((c) => c.file)));
       "a plusarg of a run": runs("{ knob.jb.idle: 7, FAST: 1 }", "{ knob.jb.idle: 700 }", "{ knob.jb.mode: fast }", "{ knob.jb.nope: 1 }", "{ knob.knob.jb.idle: 1 }", "{ knob: 1 }", "{ jb.idle: 1 }", "{ Knob.jb.mode: fast }", "{ KNOB: 1 }"),
       "a composition": [
         comp("{ left.rx.gap: 15, right.deep: -1, jb.idle: 3 }"), comp("{ left.rx.gap: 16 }"), comp("{ left.env.deep: 1 }"), comp("{ left.test.own: 1 }"), comp("{ rx.gap: 1 }"),
+        comp("{ left.ry.gap: 15 }").replace("config: blk.yaml", "config: merged.yaml"), // (read by quick-uvm, unknown here)
         comp("{ left.nope: 1 }"), comp("{}", "env"), comp("{}", "test"), comp("{}", "test", ""), comp("{}", "tests"), comp("{}", "duo_plusargs"),
       ],
     };
@@ -4854,8 +4882,8 @@ print(json.dumps(out))`,
     const block = read(readFileSync(blk, "utf8"));
     const ours = cases.map(({ text }) => {
       const cfg = read(text);
-      const blocks = Object.fromEntries((cfg.subenvs ?? []).map((s) => [s.name, block]));
-      return [...k.knobProblems(cfg, blocks), ...k.nameProblems(cfg)].map((p) => p.why);
+      const blocks = Object.fromEntries((cfg.subenvs ?? []).map((s) => [s.name, ops.blockConfig(readFileSync(join(ws, s.config), "utf8"))]));
+      return [...k.knobProblems(cfg, blocks), ...k.nameProblems(cfg, blocks)].map((p) => p.why);
     });
     assert.deepEqual(
       cases.flatMap(({ place, text }, i) => ((theirs[i] !== null) === ours[i].length > 0 ? [] : [{ place, text, theirs: theirs[i]?.slice(0, 400) ?? "generates", ours: ours[i] }])),

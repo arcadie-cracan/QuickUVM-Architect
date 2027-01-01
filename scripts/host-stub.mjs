@@ -58,6 +58,7 @@ export async function start({ ws, folders, settings = {}, answer = {}, asset = (
       withProgress: (o, f) => f(),
       showInputBox: async (o) => { G.picks.push("box: " + o.title); return G.answer.box ? G.answer.box(o) : o.value; },
       showQuickPick: async (items, o) => { items = await items; G.picks.push("pick: " + o?.title + " -> " + items.map((i) => i.label ?? i).join(" / ")); if (G.answer.pick) { const r = G.answer.pick(items, o); if (r !== undefined) return r ?? undefined; } return o?.canPickMany ? items.filter((i) => i.picked) : items[0]; },
+      showOpenDialog: async (o) => G.answer.open?.(o)?.map(file),
       registerWebviewViewProvider: (id, p) => { G.views[id] = p; return { dispose() {} }; },
       // as VS Code does it: a press selects the row and runs its command; a press on a row STUCK at the top only selects it; a press on the arrow of a stuck row selects it and folds it; a reveal reports its selection before it is answered
       createTreeView: (id, o) => { const m = new EventEmitter(), fold = new EventEmitter(), p = o.treeDataProvider; let now; const select = (n) => { const k = p.getTreeItem(n).id; if (k !== now) { now = k; m.fire({ selection: [n] }); } };

@@ -286,7 +286,9 @@ confirmation) adds its messages here as well, at implementation time.
   values: docs/quickuvm-schema-reference.md §1.9.1). `knob-refused` (`knobProblems`,
   `src/knobs.ts`): on the agent whose field it is, on the
   Env for the top-level ones, on the test for a value it gives, on the block or the agent
-  named `env` or `test`; no repair. `knobs-version`: the file has `knobs:` and quick-uvm is
+  named `env` or `test` (an agent's instance named `test` too); no repair. A file with a
+  YAML merge key is not judged, and a composed block with one counts as not read.
+  `knobs-version`: the file has `knobs:` and quick-uvm is
   older than 1.14.0 (a warning where the version is unknown), on the Env, and then the only
   finding about the fields.
   **The editor** is a list "Configuration" in Properties (the property tree), where each
@@ -294,16 +296,20 @@ confirmation) adds its messages here as well, at implementation time.
   Tests in the testbench's properties. "+" declares a field (the host asks for the name,
   the type, the width or the values, and the default), its rows are Name, Type, Width or
   Values, Default and Description, and under them stands which tests and runs give it
-  another value (`changed by: slow_test = 3`). On a test the list holds the values this
+  another value (`changed by: slow_test = 3`; a test that gives the default is not one). On a test the list holds the values this
   test gives: "+" offers every address it does not give yet, those of composed blocks
   and VIPs included (each says where it is declared), and "×" goes back to the default.
-  Two actions: `editKnob {op, container, name?, value?, label?}`, where `container` is an
+  Two actions: `editKnob {op, container, name?, value?, label?, nth?}`, where `container` is an
   agent's name, `env` or `test` and `op` is `add` · `rename` · `type` (`width` / `int` /
   `enum`; the host asks for the width or the values, and for a default that fits) ·
   `width` · `addValues` · `renameValue` / `setValue` / `removeValue` (of an enumeration:
   `label`, and the new name or number in `value`) · `default` · `description` ("" takes
-  it away) · `remove` (asks first, and names the values that go); and `editTestKnob {op:
-  add | set | clear, test, address?, value?}`. Values go as they were typed: a number of
+  it away) · `remove` (asks first, and names the values that go; `nth`, from 0: which of
+  several fields of one name, and then the tests' values stay with the other); and
+  `editTestKnob {op: add | set | clear, test, address?, value?}`. The host runs them in
+  the order they came, each on the text the one before it left, and an edit that still
+  says the name from before a rename is about the renamed field. One value of an
+  enumeration is judged alone, so a list with two faults is repaired row by row. Values go as they were typed: a number of
   64 bits is no JavaScript number. A refused value is not written, the host says why, and
   the row shows the YAML's again. With a quick-uvm older than 1.14.0, or not known, "+" is
   disabled with that reason, and what the file has can still be taken away. What was not

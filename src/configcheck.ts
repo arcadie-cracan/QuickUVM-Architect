@@ -6,7 +6,7 @@
 // `subenvs` + `agents` is LEGAL now (boundary agents, H2) — the old
 // hard "hybrid" diagnostic was REMOVED; do not reintroduce it.
 
-import { Document, isAlias, isMap, isScalar, isSeq, visit, type Pair } from "yaml";
+import { Document, isAlias, isMap, isScalar, isSeq, type Pair } from "yaml";
 import type { ProjectModel } from "./model";
 import { coveredAgent, coverpointProblem, isRich } from "./coverage";
 import {
@@ -57,7 +57,7 @@ import {
 } from "./refusals";
 import { nameProblems } from "./membernames";
 import { firstKnobKey, knobProblems } from "./knobs";
-import { readAsBoolean } from "./yamlread";
+import { nameOf, usesMergeKey } from "./yamlread";
 import { no, refusedItems, sequenceIssues } from "./sequences";
 
 /** the prefix of the diagnostic code that carries the width quick-fix */
@@ -319,7 +319,10 @@ function spanAt(ydoc: Document, path: (string | number)[], onKey = false): [numb
     let pair: Pair | undefined;
     if (isMap(at)) {
       pair = at.items.find(
-        ({ key }) => isScalar(key) && (String(key.value) === step || (key.source !== undefined && readAsBoolean(key.source) === step))
+        ({ key }) => {
+          const name = isAlias(key) ? key.resolve(ydoc) : key;
+          return isScalar(name) && (String(name.value) === step || String(nameOf(name)) === step);
+        }
       );
     }
     node = pair ? pair.value : isSeq(at) ? at.items[Number(step)] : undefined;
@@ -439,16 +442,7 @@ export function checkConfig(
   // cut tested `ydoc.toString()`, which THROWS on a document with a syntax
   // error ("Document with errors cannot be stringified"): the host calls this
   // on every edit, so a half-typed file stopped the diagnostics altogether.
-  let usesMerge = false;
-  visit(ydoc, {
-    Pair(_key, pair) {
-      if (isScalar(pair.key) && pair.key.value === "<<") {
-        usesMerge = true;
-        return visit.BREAK;
-      }
-      return undefined;
-    },
-  });
+  const usesMerge = usesMergeKey(ydoc);
   const modelPorts = new Map((def?.ports ?? []).map((p) => [p.name, p.width]));
   const modelDirs = new Map((def?.ports ?? []).map((p) => [p.name, p.dir]));
   const claimedBy = new Map<string, string>();
@@ -760,7 +754,7 @@ export function checkConfig(
       }
     }
   }
-  for (const p of usesMerge ? [] : nameProblems(cfg)) {
+  for (const p of usesMerge ? [] : nameProblems(cfg, opts.blocks)) {
     const old = !generatorAtLeast(1, 13);
     const composed = opts.composedChild === true && (p.why === "test" || p.why === "started");
     const node = ydoc.getIn(p.at, true);

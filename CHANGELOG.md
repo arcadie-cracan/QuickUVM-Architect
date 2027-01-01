@@ -8,9 +8,13 @@
   default and a description. Under it stands which tests give it another value.
 - On a test, "Configuration" gives a field another value for that test. The list offers
   the fields of composed blocks and of VIPs too, and says where each is declared.
-- Renaming a configuration field moves the values that the tests give it, and the
-  message says in which of your hand-written sections the old word is found. Removing one
-  names first the values that go with it.
+- Renaming a configuration field, or a value of an enumeration, moves what the tests
+  give it, and the message says in which of your hand-written sections the old word is
+  found. Removing a field names first the values that go with it. Where another bench
+  composes the file, a change after which a field takes fewer values than before says
+  that the tests of that bench are not checked.
+- Two edits that arrive together, as when a click on a button leaves a field that was
+  typed in, are both written. The second one used to take the first away.
 - Renaming a composed block in a configuration that another bench composes warns that
   the addresses in that bench are not updated, as renaming an agent does.
 - Configuration fields are checked as you type: a field, a name or a value that quick-uvm refuses is an error in

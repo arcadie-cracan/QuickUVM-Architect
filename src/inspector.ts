@@ -36,6 +36,7 @@ import {
   knobValue,
   knobView,
   rangeIn,
+  shown,
   type Blocks,
   type KnobContainer,
   type KnobField,
@@ -654,7 +655,7 @@ export function knobType(form: KnobForm, l10n: Texts = ENGLISH): string {
 /** a value as the row shows it: the number, whatever form it was written in; what
  *  quick-uvm refuses, as it is */
 export const knobShown = (form: KnobForm | null, v: unknown): string =>
-  (form && knobValue(form, v)) ?? (v === undefined || v === null ? "" : typeof v === "object" ? JSON.stringify(v) : String(v));
+  (form && knobValue(form, v)) ?? (v === undefined || v === null ? "" : shown(v));
 
 /** a declared field on one line, for its folded row and for the pick lists of the host */
 export function knobSummary(f: KnobField, l10n: Texts = ENGLISH): string {
@@ -663,10 +664,12 @@ export function knobSummary(f: KnobField, l10n: Texts = ENGLISH): string {
     : l10n.t("not valid: quick-uvm refuses it");
 }
 
-/** who gives a field another value than its default: `slow_test = 3, run pace9 = 9` */
+/** who gives a field another value than its default: `slow_test = 3, run pace9 = 9` (a
+ *  test may say the default too: that changes nothing) */
 export function knobChangedBy(config: QuvmConfig | null | undefined, field: KnobField): string {
+  const normal = knobShown(field.form, field.knob.default);
   return knobUses(config)
-    .filter((u) => u.address === field.address)
+    .filter((u) => u.address === field.address && knobShown(field.form, u.value) !== normal)
     .map((u) => `${u.run !== undefined ? `run ${u.run}` : u.test} = ${knobShown(field.form, u.value)}`)
     .join(", ");
 }

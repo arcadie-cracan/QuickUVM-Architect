@@ -15,8 +15,9 @@ runs it for you.
   kept in the workspace.
 - **Builds the testbench on the diagram.** Choose the design under test, select pins or
   an interface to make an agent, draw wires to scoreboards and coverage collectors,
-  add sequences, tests, configuration fields, clock and reset domains, probes, a
-  register model, or compose the benches of several blocks into a subsystem.
+  add sequences, tests, clock and reset domains, probes, a register model, or compose
+  the benches of several blocks into a subsystem. Configuration fields can be declared
+  too, with a quick-uvm newer than the 1.13.0 installed below (from 1.14).
 - **Keeps the YAML yours.** Each gesture is a small edit of the configuration file: undo
   works, comments stay, and you can edit the text by hand at any time.
 - **Generates and checks.** "Generate testbench" runs QuickUVM. Mismatches between the

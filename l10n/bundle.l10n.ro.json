@@ -618,9 +618,19 @@
   "{0} in {1}": "{0} în {1}",
   "a number, or the name of a value: quick-uvm checks it": "un număr sau numele unei valori: quick-uvm îl verifică",
   "1 bit": "1 bit",
-  "{0} bits": "{0} biți",
+  "{0} bits": "lățime {0}",
   "{0} · default {1}": "{0} · implicit {1}",
   "not valid: quick-uvm refuses it": "nevalid: quick-uvm îl refuză",
   "declared in block {0}": "declarat în blocul {0}",
-  "declared in the VIP of agent {0}": "declarat în VIP-ul agentului {0}"
+  "declared in the VIP of agent {0}": "declarat în VIP-ul agentului {0}",
+  "QuickUVM Architect: {0} no longer has the value \"{1}\".": "QuickUVM Architect: {0} nu mai are valoarea „{1}”.",
+  "Remove one of the configuration fields named {0} (number {1} in the file)?": "Ștergi unul dintre câmpurile de configurare cu numele {0} (al {1}-lea din fișier)?",
+  "Another field of this name stays, and with it the values that the tests give to {0}.": "Un alt câmp cu acest nume rămâne și, odată cu el, valorile pe care testele le dau lui {0}.",
+  "QuickUVM Architect: value \"{0}\" of configuration field \"{1}\" renamed to \"{2}\"{3}. Code that uses the old name is not changed.": "QuickUVM Architect: valoarea „{0}” a câmpului de configurare „{1}” a fost redenumită „{2}”{3}. Codul care folosește numele vechi nu se schimbă.",
+  "QuickUVM Architect: this configuration is composed as a subenv of another bench, whose tests are in its own file — quick-uvm will refuse a value there that {0} no longer takes.": "QuickUVM Architect: această configurație este compusă ca subenv în alt bench, ale cărui teste sunt în fișierul lui — quick-uvm va refuza acolo o valoare pe care {0} nu o mai acceptă.",
+  "QuickUVM Architect: this configuration is composed as a subenv of another bench — a test there that gives {0} the value \"{1}\" is not updated; change it in the parent config.": "QuickUVM Architect: această configurație este compusă ca subenv în alt bench — un test de acolo care îi dă lui {0} valoarea „{1}” nu este actualizat; schimb-o în configurația părinte.",
+  "{0}: YAML reads the description ({1}) as something else than a text: write it in quotes.": "{0}: YAML nu citește descrierea ({1}) ca pe un text: scrie-o între ghilimele.",
+  "An instance of an agent cannot be named \"{0}\" here: the class of the environment's configuration has the member `{0}_cfg` already, for the configuration fields of the tests. Rename the instance.": "O instanță a unui agent nu se poate numi „{0}” aici: clasa de configurare a mediului are deja membrul `{0}_cfg`, pentru câmpurile de configurare ale testelor. Redenumește instanța.",
+  "\"{0}\" is the name of a class that the configuration fields bring, and also a value of port \"{1}\" of agent \"{2}\": the bench would declare both in one place. Rename the value.": "„{0}” este numele unei clase aduse de câmpurile de configurare, dar și o valoare a portului „{1}” al agentului „{2}”: bench-ul le-ar declara pe amândouă în același loc. Redenumește valoarea.",
+  "{0}: `{1}` cannot name a plusarg: a name has letters, digits and underscores.": "{0}: `{1}` nu poate fi numele unui plusarg: un nume este format din litere, cifre și liniuțe de subliniere."
 }

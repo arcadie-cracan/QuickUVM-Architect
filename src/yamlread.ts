@@ -51,15 +51,69 @@ export function plainValue(source: string): string | number | boolean | null {
     return exactNumber(m[1] === "-" ? -n : n);
   }
   if (FLOAT_11.test(source)) {
-    // (a whole one of 64 bits is a number too, and a bigger one is refused as it is written)
-    const x = Number(source.replace(/_/g, ""));
-    return !Number.isInteger(x) || Number.isSafeInteger(x) ? x : Math.abs(x) < 2 ** 63 ? String(BigInt(x)) : source;
+    return plainFloat(Number(source.replace(/_/g, "")), source);
   }
   return source;
 }
 
-/** what an unquoted `on:` is called where a key has to be a name: not a name */
+/** (a whole one of 64 bits is a number too, and a bigger one is refused as it is written) */
+const plainFloat = (x: number, source: string): string | number =>
+  !Number.isInteger(x) || Number.isSafeInteger(x) ? x : Math.abs(x) < 2 ** 63 ? String(BigInt(x)) : source;
+
+/** a date or a time, which quick-uvm's loader makes one of */
+const DATE_11 = /^\d{4}-(?:\d\d-\d\d|\d\d?-\d\d?(?:[Tt]|[ \t]+)\d\d?:\d\d:\d\d(?:\.\d*)?(?:[ \t]*(?:Z|[-+]\d\d?(?::\d\d)?))?)$/;
+
+/** ... of one with a tag of YAML's own before it (`!!bool yes`, `!!int 010`), quoted or
+ *  not; what such a tag cannot be is a text here, and no YAML to quick-uvm. Undefined:
+ *  another tag */
+function taggedValue(tag: string, source: string): string | number | boolean | null | undefined {
+  const digits = source.replace(/_/g, "");
+  switch (tag.replace(/^tag:yaml\.org,2002:/, "")) {
+    case "null":
+      return null;
+    case "bool":
+      return /^(?:yes|no|true|false|on|off)$/i.test(source) ? /^(?:yes|true|on)$/i.test(source) : source;
+    case "int":
+      return INT_11.test(source) ? plainValue(source) : source;
+    case "float":
+      return /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/.test(digits) ? plainFloat(Number(digits), source) : source;
+    default:
+      return undefined;
+  }
+}
+
+/** the value of a scalar of the document as quick-uvm's loader reads it */
+export function scalarValue(s: Scalar): unknown {
+  const { source, type, tag } = s;
+  const read = typeof source !== "string" ? undefined : tag ? taggedValue(tag, source) : type === Scalar.PLAIN ? plainValue(source) : undefined;
+  // (a text is the node's own: a mutation may have changed it)
+  return read === undefined || (typeof read === "string" && typeof s.value === "string") ? s.value : read;
+}
+
+/** what an unquoted `on:` is called where a name has to be: not a name */
 export const readAsBoolean = (word: string): string => `${word} (a YAML boolean)`;
+
+/** A scalar that stands where a name belongs (a field, a value of an enumeration, an
+ *  address): a word quick-uvm reads as a boolean is called so, and a number is what the
+ *  file has, neither being a name. */
+export function nameOf(s: Scalar): unknown {
+  const value = scalarValue(s);
+  return typeof value === "boolean" ? readAsBoolean(s.source ?? "") : typeof value === "number" ? (s.source ?? value) : value;
+}
+
+/** is there a merge key (`<<: *base`)? quick-uvm's loader resolves it and this one does
+ *  not, so what the file says is not all here. Read from the nodes: a document with a
+ *  syntax error cannot be printed */
+export function usesMergeKey(doc: Document): boolean {
+  let found = false;
+  visit(doc, {
+    Pair(_, pair) {
+      found ||= isScalar(pair.key) && pair.key.value === "<<";
+      return found ? visit.BREAK : undefined;
+    },
+  });
+  return found;
+}
 
 /**
  * `doc.toJS()`, with everything that has to do with `knobs:` — the declarations, the
@@ -75,8 +129,6 @@ export function asRead(doc: Document): unknown {
       s.value = value;
     }
   };
-  const plain = (n: unknown): n is Scalar & { source: string } =>
-    isScalar(n) && n.type === Scalar.PLAIN && !n.tag && typeof n.source === "string";
   const real = (n: unknown): unknown => (isAlias(n) ? n.resolve(doc) : n);
   const seen = new Set<unknown>(); // (an alias may stand inside what it names)
   const values = (n: unknown): void => {
@@ -85,21 +137,15 @@ export function asRead(doc: Document): unknown {
       return;
     }
     seen.add(node);
-    if (plain(node)) {
-      set(node, plainValue(node.source));
+    if (isScalar(node)) {
+      set(node, scalarValue(node));
     } else if (isMap(node) || isSeq(node)) {
       visit(node, {
         Alias: (_, a) => {
           values(a);
         },
         Scalar: (key, s) => {
-          if (key === "key") {
-            if (plain(s) && BOOL_11.test(s.source)) {
-              set(s, readAsBoolean(s.source));
-            }
-          } else if (plain(s)) {
-            set(s, plainValue(s.source));
-          }
+          set(s, key === "key" ? nameOf(s) : scalarValue(s));
         },
       });
     }
@@ -114,13 +160,32 @@ export function asRead(doc: Document): unknown {
       node.items.forEach(run);
     }
   };
+  const fields = (list: unknown): void => {
+    values(list);
+    each(list, (field) => {
+      const name = real(at(field, "name"));
+      const said = real(at(field, "description"));
+      if (isScalar(name) && name.value !== null) {
+        set(name, nameOf(name));
+      }
+      // (a description that looks like a text here and is none to quick-uvm: a long
+      // number, which `values` keeps as its digits, and a date)
+      if (isScalar(said) && typeof said.value === "string" && said.type === Scalar.PLAIN && !said.tag && said.source) {
+        const { source } = said;
+        set(said, INT_11.test(source) || FLOAT_11.test(source) ? Number(source) : DATE_11.test(source) ? new Date(source) : said.value);
+      }
+    });
+  };
   try {
     const root = doc.contents;
     values(at(root, "knobs"));
-    each(at(root, "agents"), (a) => values(at(a, "knobs")));
+    for (const list of ["env", "test"]) {
+      fields(at(at(root, "knobs"), list));
+    }
+    each(at(root, "agents"), (a) => fields(at(a, "knobs")));
     const agents = real(at(root, "agents"));
     if (isMap(agents)) { // a VIP's manifest: its agents by name
-      agents.items.forEach((p) => values(at(at(p.value, "config"), "knobs")));
+      agents.items.forEach((p) => fields(at(at(p.value, "config"), "knobs")));
     }
     each(at(root, "tests"), (t) => values(at(t, "knobs")));
     each(at(at(root, "regress"), "runs"), (r) => values(at(r, "plusargs")));

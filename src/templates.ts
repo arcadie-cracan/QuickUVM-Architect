@@ -670,7 +670,13 @@ function planComposition(
   // the connections the design draws between the blocks — the plan of "Wire
   // connections from design", which also sets the destination agents passive
   const subenvs = chosen.map((c) => ({ name: c.name, config: configFileOf(c.child.module), params: {} }));
-  let text = ops.createSubenvs(base(module, dutGuess(module, def)), subenvs);
+  const blocks = Object.fromEntries(
+    chosen.flatMap((c) => {
+      const file = children.get(c.child.module);
+      return file ? [[c.name, ops.blockConfig(file.text)]] : [];
+    })
+  );
+  let text = ops.createSubenvs(base(module, dutGuess(module, def)), subenvs, { blocks });
   summary.unshift(`${chosen.length} subenvs: ${chosen.map((c) => c.name).join(", ")}`);
   const mapping = subenvMapping(model, viewId, chosen.map((c) => c.name));
   const derived = deriveConnections(model, viewId, mapping.subenvOf);

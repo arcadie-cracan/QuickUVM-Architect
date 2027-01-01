@@ -15,7 +15,7 @@ import {
   type QuvmPort,
   type QuvmScoreboard,
 } from "./quickuvm";
-import { knobView } from "./knobs";
+import { knobView, type Blocks } from "./knobs";
 import { no, sequencesOf, yes } from "./sequences";
 
 const words = (text: string): readonly string[] => text.trim().split(/\s+/);
@@ -302,9 +302,10 @@ function agentNames(config: QuvmConfig, a: QuvmAgent, index: number, compared: S
  * its own. Of the names a gesture can write: quick-uvm refuses more (an item `tr`, an
  * interface `dut`, a parameter), and says so itself.
  *
- * Silent about what another file holds (a VIP's agent, a composed block's names).
+ * Silent about what another file holds (a VIP's agent, a composed block's names);
+ * `others`, those files as far as they were read, only say whether there are configuration fields.
  */
-export function nameProblems(config: QuvmConfig | null | undefined): NameProblem[] {
+export function nameProblems(config: QuvmConfig | null | undefined, others?: Blocks | null): NameProblem[] {
   if (!config || typeof config !== "object") {
     return [];
   }
@@ -402,7 +403,7 @@ export function nameProblems(config: QuvmConfig | null | undefined): NameProblem
     taken.set("vsqr", itself).set(`${dut}_virtual_sequencer`, itself);
   }
   taken.set(`${dut}_env_cfg`, itself);
-  if (knobView(config).fields.size) {
+  if (knobView(config, others).fields.size) {
     taken.set(`${dut}_plusargs`, itself); // the reader of the command line
   }
   const analysis = config.analysis as { coverage?: unknown } | null | undefined;
@@ -505,16 +506,17 @@ export function nameProblems(config: QuvmConfig | null | undefined): NameProblem
  *  same one in another place of the list, or of a renamed agent, is not new */
 export function newNameProblem(
   before: QuvmConfig | null | undefined,
-  after: QuvmConfig | null | undefined
+  after: QuvmConfig | null | undefined,
+  blocks?: Blocks | null
 ): NameProblem | null {
-  const now = nameProblems(after);
+  const now = nameProblems(after, blocks);
   if (!now.length) {
     return null;
   }
   const key = (p: NameProblem): string =>
     [p.owner, p.why, p.name, p.field ?? "", p.why === "started" || p.why === "handle" ? p.by : ""].join(" ");
   const had = new Map<string, number>();
-  for (const p of nameProblems(before)) {
+  for (const p of nameProblems(before, blocks)) {
     had.set(key(p), (had.get(key(p)) ?? 0) + 1);
   }
   return (

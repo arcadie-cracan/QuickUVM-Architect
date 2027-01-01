@@ -19,7 +19,7 @@
 // manifest) is UNKNOWN, and nothing is said about it.
 
 import { isSvName } from "./heuristics";
-import { isComposition, mappings, sameFileName, type QuvmAgent, type QuvmConfig, type QuvmKnob } from "./quickuvm";
+import { declaresKnobs, isComposition, mappings, sameFileName, type QuvmAgent, type QuvmConfig, type QuvmKnob } from "./quickuvm";
 import { agentGeneratedNames } from "./sequences";
 import { blockPrefix, vipKey } from "./teststart";
 
@@ -129,6 +129,10 @@ export interface KnobContainer {
   fields: KnobField[];
   /** `here`: where the list is, as a path of the document */
   at?: Path;
+  /** `block`: which entry of `subenvs`; `has`: names that its class has only here, where
+   *  the block's classes get a prefix (its own file is asked with its own names) */
+  sub?: number;
+  has?: string[];
 }
 
 export interface KnobView {
@@ -176,15 +180,25 @@ export function knobView(config: QuvmConfig | null | undefined, blocks?: Blocks 
     const all = entries(cfg.agents).map(({ it, at }) => ({ a: it as unknown as QuvmAgent & { name: string }, i: at }));
     return all.filter(({ a }) => isText(a.name) && all.filter((o) => o.a.name === a.name).length === 1);
   };
-  const walk = (cfg: QuvmConfig, above: string, prefix: string, file?: string): void => {
+  const walk = (cfg: QuvmConfig, above: string, prefix: string, file?: string, sub?: number): void => {
     const top = above === "";
     const from = top ? "here" : "block";
     const dut = dutOf(cfg);
     const env = top ? "env" : above.slice(0, -1);
     const own = isObj(cfg.knobs) ? cfg.knobs : {};
     const cls = (sfx: string): string | null => (dut ? `${prefix}${dut}${sfx}` : null);
-    add({ name: env, kind: "env", from, file, cls: cls("_env_cfg"), ...(top ? { at: ["knobs", "env"] } : {}) }, own.env);
-    for (const { a, i } of named(cfg)) {
+    const agents = named(cfg);
+    /** of a block whose classes get a prefix: what the class is, or names, under it */
+    const here = (...names: unknown[]): Pick<KnobContainer, "sub" | "has"> =>
+      sub !== undefined && prefix ? { sub, has: names.filter(isText).map((n) => prefix + n) } : {};
+    add(
+      {
+        name: env, kind: "env", from, file, cls: cls("_env_cfg"), ...(top ? { at: ["knobs", "env"] } : {}),
+        ...here(`${dut}_env_cfg`, ...agents.map(({ a }) => `${a.name}_cfg`)),
+      },
+      own.env
+    );
+    for (const { a, i } of agents) {
       const name = above + a.name;
       const read = vip(a) ? (top ? mappings<QuvmAgent>(blocks?.[vipKey(a.name)]?.agents)[0] : undefined) : a;
       if (!read) {
@@ -195,12 +209,13 @@ export function knobView(config: QuvmConfig | null | undefined, blocks?: Blocks 
         {
           name, kind: "agent", from: vip(a) ? "vip" : from, file: vip(a) ? String(a.from_vip) : file,
           cls: `${prefix}${a.name}_cfg`, ...(top && !vip(a) ? { at: ["agents", i, "knobs"] } : {}),
+          ...here(`${a.name}_cfg`, a.interface),
         },
         read.knobs
       );
     }
     const subs = entries(cfg.subenvs).filter(({ it }) => isText(it.name));
-    for (const { it: s } of subs) {
+    for (const { it: s, at } of subs) {
       const name = `${above}${String(s.name)}`;
       const block = top && subs.filter((o) => o.it.name === s.name).length === 1 ? blocks?.[String(s.name)] : undefined;
       // (a file being typed: what it does not say yet is not "no field")
@@ -210,7 +225,7 @@ export function knobView(config: QuvmConfig | null | undefined, blocks?: Blocks 
       }
       type Sub = Parameters<typeof blockPrefix>[0];
       const all = subs.map((o) => o.it as Sub);
-      walk(block as QuvmConfig, `${name}.`, prefix + blockPrefix(s as Sub, all), isText(s.config) ? s.config : undefined);
+      walk(block as QuvmConfig, `${name}.`, prefix + blockPrefix(s as Sub, all), isText(s.config) ? s.config : undefined, at);
     }
     if (top) {
       add({ name: "test", kind: "test", from, cls: cls("_test_cfg"), at: ["knobs", "test"] }, own.test);
@@ -311,13 +326,42 @@ export function knobUses(config: QuvmConfig | null | undefined): KnobUse[] {
   return out;
 }
 
-/** what goes with a field (`jb.idle_cycles`), or with a whole container (`jb`): the tests
- *  and the runs that lose a value, and the runs that had nothing else and go too */
+/**
+ * Whether an address is one of an agent's, or of a block's. One that is called `env` or
+ * `test` (which quick-uvm refuses, next to fields) shares its name with the addresses of
+ * the environment or of the tests: its own are those of the fields it declares and the
+ * list of that name does not.
+ */
+export function addressesOf(
+  config: QuvmConfig | null | undefined,
+  name: string,
+  blocks?: Blocks | null
+): (address: string) => boolean {
+  const under = (address: string): boolean => address.startsWith(`${name}.`);
+  if (name !== "env" && name !== "test") {
+    return (address) => address === name || under(address);
+  }
+  const names = (list: unknown): string[] => entries(list).map(({ it }) => String(it.name));
+  const top = config?.knobs as Obj | undefined;
+  const theirs = names(isObj(top) ? top[name] : undefined);
+  const agent = mappings<QuvmAgent>(config?.agents).find((a) => a.name === name);
+  const read = agent && vip(agent) ? mappings<QuvmAgent>(blocks?.[vipKey(name)]?.agents)[0] : agent;
+  const block = agent ? undefined : blocks?.[name];
+  const own = agent ? read?.knobs : isObj(block?.knobs) ? block.knobs.env : undefined;
+  const known = agent ? read !== undefined : isObj(block) && !block.partial;
+  return (address) => {
+    const rest = address.slice(name.length + 1);
+    return under(address) && !theirs.includes(rest) && ((!agent && rest.includes(".")) || !known || names(own).includes(rest));
+  };
+}
+
+/** what goes with a field (`jb.idle_cycles`), or with a whole agent (`addressesOf`): the
+ *  tests and the runs that lose a value, and the runs that had nothing else and go too */
 export function knobCascade(
   config: QuvmConfig | null | undefined,
-  address: string
+  address: string | ((address: string) => boolean)
 ): { tests: string[]; runs: string[]; removedRuns: string[] } {
-  const of = (a: string): boolean => a === address || a.startsWith(`${address}.`);
+  const of = typeof address === "function" ? address : (a: string): boolean => a === address;
   const uses = knobUses(config).filter((u) => of(u.address));
   const out = { tests: [...new Set(uses.flatMap((u) => (u.test !== undefined ? [u.test] : [])))], runs: [] as string[], removedRuns: [] as string[] };
   for (const { it: r } of runsOf(config)) {
@@ -386,17 +430,20 @@ export type KnobWhy =
   | "port-value"
   /** a VIP has no environment and no tests */
   | "vip"
-  /** an agent, or a block, named `env` or `test` */
+  /** an agent, or a block, named `env` or `test`; an instance of an agent named `test` */
   | "word"
-  /** another generated file (`by`) has the name of one these fields bring */
+  /** another generated file (`by`) has the name of one these fields bring; or a value of
+   *  a port's enumeration has it (`by`: the port, `cls`: its agent) */
   | "file"
+  | "port-class"
   /** a test's `knobs:` is no mapping; an address with a mapping under it */
   | "values"
   | "nested"
   /** no such field; `hint`: what was meant */
   | "no-field"
   | "value"
-  /** the key `knob` with no address, or an address without `knob.` before it */
+  /** the key `knob` with no address, or an address without `knob.` before it (`address`
+   *  absent: the installed quick-uvm has no fields) */
   | "run-key";
 
 export interface KnobProblem {
@@ -450,12 +497,23 @@ export const UVM_ENUM_VALUES: ReadonlySet<string> = new Set(
   `.trim().split(/\s+/)
 );
 
-/** a value as the file has it, on one line */
-function shown(v: unknown): string {
-  return isObj(v) || Array.isArray(v) ? JSON.stringify(v) : String(v);
+/** a value as the file has it, on one line (one that is an alias of what it stands in
+ *  has no end) */
+export function shown(v: unknown): string {
+  if (v === null || typeof v !== "object") {
+    return String(v);
+  }
+  try {
+    return JSON.stringify(v);
+  } catch {
+    return "…";
+  }
 }
 
 type Draft = Omit<KnobProblem, "at"> & { at?: Path };
+
+/** whether a name is a word that YAML read as a boolean (`readAsBoolean`) */
+const asBoolean = (name: unknown): { bool?: true } => (/ \(a YAML boolean\)$/.test(String(name)) ? { bool: true } : {});
 
 /** what is wrong with the width, type or enumeration of a declaration */
 function formProblems(k: Obj): Draft[] {
@@ -479,7 +537,7 @@ function formProblems(k: Obj): Draft[] {
   for (const [name, v] of Object.entries(k.enum)) {
     const at: Path = [key, name];
     if (!isSvName(name)) {
-      out.push({ why: "label", name, at, onKey: true, ...(/ \(a YAML boolean\)$/.test(name) ? { bool: true } : {}) });
+      out.push({ why: "label", name, at, onKey: true, ...asBoolean(name) });
     }
     const n = whole(v);
     if (typeof n !== "bigint" || n < 0n || n > INT_HIGH) {
@@ -535,7 +593,7 @@ function declarationProblems(it: unknown): Draft[] {
     .filter((key) => !KEYS.includes(key))
     .map((key) => ({ why: "key", name: key, at: [key], onKey: true }));
   if (typeof it.name !== "string" || !isSvName(it.name)) {
-    out.push({ why: "name", at: there(it.name) ? ["name"] : [], ...(there(it.name) ? { name: shown(it.name) } : {}) });
+    out.push({ why: "name", ...(there(it.name) ? { at: ["name"], name: shown(it.name), ...asBoolean(it.name) } : {}) });
   }
   const form = formProblems(it);
   out.push(...form);
@@ -552,7 +610,7 @@ function declarationProblems(it: unknown): Draft[] {
     there(it.description) &&
     (typeof it.description !== "string" || (isText(value) && readsLikeMarker(it, formOf(it), value)))
   ) {
-    out.push({ why: "description", at: ["description"] });
+    out.push({ why: "description", at: ["description"], ...(typeof it.description === "string" ? {} : { got: shown(it.description) }) });
   }
   return out;
 }
@@ -695,6 +753,35 @@ function fileProblems(config: QuvmConfig, testFields: boolean): Omit<KnobProblem
   );
 }
 
+/** the values of the ports' enumerations that are the name of a class the fields bring,
+ *  where both are in one package, or one imports both */
+function portClassProblems(config: QuvmConfig, testFields: boolean): (Omit<KnobProblem, "at"> & { at: Path })[] {
+  const dut = dutOf(config);
+  const flat = config.layout !== "packaged";
+  const made = [...(flat ? [`${dut}_plusargs`] : []), ...(testFields ? [`${dut}_test_cfg`] : [])];
+  if (!dut || config.kind === "vip") {
+    return [];
+  }
+  const labels = (p: Obj): string[] => [
+    ...(isObj(p.enum) ? Object.keys(p.enum) : []),
+    ...mappings<Obj>(p.struct).flatMap(labels),
+  ];
+  return entries(config.agents).flatMap(({ it: a, at }) =>
+    vip(a as QuvmAgent)
+      ? []
+      : ["inputs", "outputs"].flatMap((side) =>
+          entries(isObj(a.ports) ? a.ports[side] : undefined).flatMap(({ it: p, at: i }) =>
+            labels(p)
+              .filter((label) => made.includes(label))
+              .map((name) => ({
+                why: "port-class" as const, name, by: String(p.name), cls: String(a.name),
+                at: ["agents", at, "ports", side, i],
+              }))
+          )
+        )
+  );
+}
+
 /** no field at `address`: what quick-uvm says of it, or null where it may be one that
  *  was not read */
 function noField(view: KnobView, config: QuvmConfig, address: string): Pick<KnobProblem, "why" | "address" | "hint" | "none" | "name"> | null {
@@ -719,7 +806,9 @@ function noField(view: KnobView, config: QuvmConfig, address: string): Pick<Knob
  * them: of a field whose declaration is refused, no value is judged.
  *
  * Silent about what was not read (`blocks`), and about a file that says nothing of
- * fields. Not asked: whether the installed quick-uvm has the key (`declaresKnobs`).
+ * fields. Whether the installed quick-uvm has the key (`declaresKnobs`) decides one
+ * thing only: a run's key that no plusarg can have is refused by an older one too, but
+ * `knob.<address>`, the advice, is then refused as well.
  */
 export function knobProblems(config: QuvmConfig | null | undefined, blocks?: Blocks | null): KnobProblem[] {
   if (!isObj(config)) {
@@ -796,7 +885,22 @@ export function knobProblems(config: QuvmConfig | null | undefined, blocks?: Blo
       }
     });
   }
+  // ---- a name that the class of a block has only here, where it gets a prefix
+  for (const c of view.containers) {
+    const has = new Set(c.has);
+    for (const { name, knob } of has.size ? c.fields : []) {
+      const names = [name, ...(isObj(knob.enum) ? Object.keys(knob.enum) : [])].filter((n) => has.has(n));
+      names.forEach((n) => say({ why: "taken", container: c.name, field: name, name: n, cls: c.cls ?? "", at: ["subenvs", c.sub as number] }));
+    }
+  }
   // ---- the two words an address begins with, and the files the fields bring
+  if (testFields) {
+    for (const { it: a, at } of entries(cfg.agents)) {
+      entries(a.instances).filter(({ it }) => it.name === "test").forEach(({ at: i }) =>
+        say({ why: "word", name: "test", by: "instance", at: ["agents", at, "instances", i, "name"] })
+      );
+    }
+  }
   if (view.fields.size) {
     for (const [key, what] of [["agents", "agent"], ["subenvs", "block"]] as const) {
       for (const { it, at } of entries((cfg as Obj)[key])) {
@@ -806,6 +910,7 @@ export function knobProblems(config: QuvmConfig | null | undefined, blocks?: Blo
       }
     }
     fileProblems(cfg, testFields).forEach((p) => say({ ...p, at: firstKnobKey(cfg) ?? [] }));
+    portClassProblems(cfg, testFields).forEach(say);
   }
   if (isVip) {
     return out; // its tests and its regression are refused as such
@@ -855,7 +960,7 @@ export function knobProblems(config: QuvmConfig | null | undefined, blocks?: Blo
       if (key === "knob" ? view.fields.size > 0 : !key.startsWith(RUN_PREFIX) && /^[A-Za-z_]\w*(\.[A-Za-z_]\w*)+$/.test(address)) {
         say({
           why: "run-key", run: String(r.name ?? ""), name: key, at: ["regress", "runs", at, "plusargs", key], onKey: true,
-          ...(key === "knob" ? {} : { address }),
+          ...(key !== "knob" && declaresKnobs() ? { address } : {}),
         });
       }
     }
@@ -866,18 +971,73 @@ export function knobProblems(config: QuvmConfig | null | undefined, blocks?: Blo
 const valueAt = (config: unknown, path: Path): unknown =>
   path.reduce<unknown>((v, key) => (v !== null && typeof v === "object" ? (v as Obj)[key] : undefined), config);
 
-/** what tells one problem from another across an edit: not where it is, nor the name of
- *  the container (a rename moves both) */
-const problemKey = (p: KnobProblem, name = (n: string): string => n): string =>
-  [p.why, name(p.name ?? ""), name(p.field ?? ""), name(p.address?.split(".").pop() ?? ""), p.test ?? "", p.run ?? ""].join(" ");
+/** What an edit renames: a container or a field (`jb`, `jb.idle`: what an address begins
+ *  with), or, `of` a field, one value of its enumeration. */
+export interface KnobRename {
+  from: string;
+  to: string;
+  of?: string;
+}
 
-/** the first problem an edit ADDS, or null: what the file had before stays editable.
- *  `renamed`: a field or a value that the edit renames, whose problems are the old ones */
+/** what a problem is about, as an address */
+const placeOf = (p: KnobProblem): string =>
+  p.address ?? [p.container, p.field].filter((x) => x !== undefined && x !== "").join(".");
+
+/**
+ * What tells one problem from another across an edit: what is wrong, of which field (or
+ * address), in which test or run, and about which name. Not where it is in the file.
+ * With `renamed`, as the edit leaves it: the problems of a field move with its name. A
+ * name that is being WRITTEN is judged for itself, so of a renamed value only what is
+ * wrong with its number moves.
+ */
+function problemKey(p: KnobProblem, renamed?: KnobRename): string {
+  let place = placeOf(p);
+  let name = p.address === undefined || p.why === "run-key" ? (p.name ?? "") : "";
+  if (renamed?.of !== undefined) {
+    if (place === renamed.of && name === renamed.from && (p.why === "label-number" || p.why === "label-again")) {
+      name = renamed.to;
+    }
+  } else if (renamed && (place === renamed.from || place.startsWith(`${renamed.from}.`))) {
+    place = renamed.to + place.slice(renamed.from.length);
+  }
+  return [p.why, place, name, p.test ?? "", p.run ?? ""].join(" ");
+}
+
+/**
+ * The first problem of one field of this file, `index` of its container's list. `whys`:
+ * only of these kinds; `labels`: of an enumeration only what is wrong with these values
+ * (what an edit of them writes must be good, whatever was wrong with the others).
+ */
+export function knobProblemAt(
+  config: QuvmConfig | null | undefined,
+  blocks: Blocks | null | undefined,
+  container: string,
+  index: number,
+  whys?: readonly KnobWhy[],
+  labels?: readonly string[]
+): KnobProblem | undefined {
+  // `knobs.<env|test>[i]`, `agents[a].knobs[i]`
+  const [list, depth] = container === "env" || container === "test" ? ["knobs", 2] : ["agents", 3];
+  return knobProblems(config, blocks).find(
+    (p) =>
+      p.container === container && p.at[0] === list && p.at[depth] === index && (!whys || whys.includes(p.why)) &&
+      (!labels || p.name === undefined || labels.includes(p.name) || (p.why === "label-again" && labels.includes(p.by ?? "")))
+  );
+}
+
+/** what is judged only once the declaration itself is good (`knobProblems`) */
+const AFTER_FORM: readonly KnobWhy[] = ["default", "description", "value"];
+
+/**
+ * The first problem an edit ADDS, or null: what the file had before stays editable, one
+ * step at a time. That includes what it had and could not be said: of a field whose
+ * type was refused, or that was there twice, no default and no value was judged.
+ */
 export function newKnobProblem(
   before: QuvmConfig | null | undefined,
   after: QuvmConfig | null | undefined,
   blocks?: Blocks | null,
-  renamed?: { from: string; to: string }
+  renamed?: KnobRename
 ): KnobProblem | null {
   const now = knobProblems(after, blocks);
   if (!now.length) {
@@ -885,16 +1045,40 @@ export function newKnobProblem(
   }
   const had = new Map<string, number>();
   for (const p of knobProblems(before, blocks)) {
-    const key = problemKey(p, (n) => (n === renamed?.from ? renamed.to : n));
-    had.set(key, (had.get(key) ?? 0) + 1);
+    // (two fields of one name: the one renamed may be either)
+    for (const key of new Set([problemKey(p), problemKey(p, renamed)])) {
+      had.set(key, (had.get(key) ?? 0) + 1);
+    }
   }
+  const unjudged = new Set(
+    [...knobView(before, blocks).fields.values()]
+      .filter((f) => !f.form)
+      .map((f) => problemKey({ why: "value", at: [], address: f.address }, renamed))
+  );
   return (
     now.find((p) => {
-      const left = had.get(problemKey(p)) ?? 0;
-      had.set(problemKey(p), left - 1);
+      if (AFTER_FORM.includes(p.why) && unjudged.has(problemKey({ why: "value", at: [], address: placeOf(p) }))) {
+        return false;
+      }
+      const key = problemKey(p);
+      const left = had.get(key) ?? 0;
+      had.set(key, left - 1);
       return left <= 0;
     }) ?? null
   );
+}
+
+/** whether a field that is changed so refuses a value it took before: a bench that
+ *  composes this one may give it in its tests, which are in another file */
+export function knobNarrowed(before: QuvmKnob | null | undefined, after: QuvmKnob | null | undefined): boolean {
+  const was = knobForm(before);
+  const now = knobForm(after);
+  if (!was || !now) {
+    return false;
+  }
+  return was.kind === "enum" || now.kind === "enum"
+    ? !(was.kind === "enum" && now.kind === "enum" && was.labels.every((l) => now.labels.includes(l)))
+    : now.low > was.low || now.high < was.high;
 }
 
 // ------------------------------------------------- the same in words
@@ -963,7 +1147,7 @@ export function knobWhy(p: KnobProblem, l10n: Texts = ENGLISH): string {
       return l10n.t("{0}: `{1}` is no key of a configuration field. The keys are name, width, type, enum, default and description.", who, name);
     case "name":
       return name
-        ? l10n.t('"{0}" cannot name a configuration field: it is no SystemVerilog name, or a reserved word.', name)
+        ? l10n.t('"{0}" cannot name a configuration field: it is no SystemVerilog name, or a reserved word.', name) + quotes
         : l10n.t("{0} has no name.", who);
     case "one-of":
       return p.got
@@ -988,6 +1172,9 @@ export function knobWhy(p: KnobProblem, l10n: Texts = ENGLISH): string {
           : l10n.t("{0}: the default must be {1} (got {2}).", who, range, p.got)) + quotes
       );
     case "description":
+      if (p.got !== undefined) {
+        return l10n.t("{0}: YAML reads the description ({1}) as something else than a text: write it in quotes.", who, p.got);
+      }
       return l10n.t("{0}: the description is written as a comment in the class, and this one reads there like a line that fences your own code (`pragma quickuvm custom …`). Write it with other words.", who);
     case "taken":
       return by
@@ -1010,11 +1197,16 @@ export function knobWhy(p: KnobProblem, l10n: Texts = ENGLISH): string {
         ? l10n.t('The configuration fields of agent "{0}" are declared in its VIP. Here they can only be given values, in the tests.', container)
         : l10n.t("A VIP has no environment and no tests, so the top-level `knobs:` has no place in it: declare the field on the agent.");
     case "word":
+      if (by === "instance") {
+        return l10n.t('An instance of an agent cannot be named "{0}" here: the class of the environment\'s configuration has the member `{0}_cfg` already, for the configuration fields of the tests. Rename the instance.', name);
+      }
       return by === "block"
         ? l10n.t('A block cannot be named "{0}" here: the addresses of the configuration fields of the environment begin with `env`, those of the tests with `test`. Rename the block.', name)
         : l10n.t('An agent cannot be named "{0}" here: the addresses of the configuration fields of the environment begin with `env`, those of the tests with `test`. Rename the agent.', name);
     case "file":
       return l10n.t('"{0}" is the name of a class that the configuration fields bring, and also of {1}: both would be one generated file. Choose another name.', name, fileOwner(by, l10n));
+    case "port-class":
+      return l10n.t('"{0}" is the name of a class that the configuration fields bring, and also a value of port "{1}" of agent "{2}": the bench would declare both in one place. Rename the value.', name, by, p.cls ?? "");
     case "values":
       return l10n.t("{0}: here `knobs:` gives values, as lines `address: value` (`jb.idle_cycles: 3`). The fields are declared on the agent, or in the top-level `knobs:`.", who);
     case "nested":
@@ -1043,6 +1235,8 @@ export function knobWhy(p: KnobProblem, l10n: Texts = ENGLISH): string {
     case "run-key":
       return p.address
         ? l10n.t("{0}: `{1}` cannot name a plusarg. For a configuration field write `knob.{2}`.", who, name, p.address)
-        : l10n.t("{0}: the plusarg `knob` has no address: write `knob.<address>`.", who);
+        : name === "knob"
+          ? l10n.t("{0}: the plusarg `knob` has no address: write `knob.<address>`.", who)
+          : l10n.t("{0}: `{1}` cannot name a plusarg: a name has letters, digits and underscores.", who, name);
   }
 }
