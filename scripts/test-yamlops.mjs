@@ -5159,6 +5159,29 @@ agents:
   assert.equal(ops.parseQuvm(ops.setAgentBlock(listed, "h", "p1", blocks)).agents[0].block, "p1");
 });
 
+test("a file with an alias that names nothing: it is read, and every refused edit says so in its own words", () => {
+  const bench = "dut: { name: d, clock: clk, reset: '' }\nagents:\n  - name: a\n    interface: a_if\n    sequence_item: a_item\n    ports: { inputs: [ { name: x, width: 8 }, { name: y } ] }\n";
+  // also next to a YAML error, which hides the alias from the library
+  for (const more of ["extra: *nope\n", "extra: *nope\nlist: [ 1\n"]) {
+    assert.equal(ops.parseQuvm(bench + more).agents?.length, 1, more);
+  }
+  const text = `${bench}extra: *nope\n`;
+  const edits = {
+    addTest: (t) => ops.addTest(t, { name: "t1" }),
+    removeAgentPort: (t) => ops.removeAgentPort(t, "a", "x"),
+    enum: (t) => ops.setAgentPortField(t, "a", "x", "enum", { ON_A: 1 }),
+    addAgentSequence: (t) => ops.addAgentSequence(t, "a", { name: "s", kind: "random" }),
+    setAgentActive: (t) => ops.setAgentActive(t, "a", false),
+  };
+  for (const [name, edit] of Object.entries(edits)) {
+    assert.doesNotThrow(() => ops.runMutation(null, bench, edit), name);
+    assert.throws(() => ops.runMutation(null, text, edit), /^Error: `\*nope` names nothing .*until it is repaired$/, name);
+  }
+  assert.throws(() => ops.runMutation(null, text.replace(/^dut:.*$/m, "dut: *nope"), (t) => ops.clearDutReset(t)), /names nothing/);
+  // a refusal of a sound file is said as it is
+  assert.throws(() => ops.runMutation(null, bench, (t) => ops.addAgentSequence(t, "zz", { name: "s", kind: "random" })), /agent "zz" does not exist/);
+});
+
 if (failures) {
   console.error(`\n${failures} tests failed`);
   process.exit(1);

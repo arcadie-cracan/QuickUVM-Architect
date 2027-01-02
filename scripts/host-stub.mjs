@@ -20,6 +20,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import esbuild from "esbuild";
+import { askStub } from "./ask-stub.mjs";
 
 let realSpawn;
 export async function start({ ws, folders, settings = {}, answer = {}, asset = (p) => join(process.cwd(), p) }) {
@@ -44,8 +45,9 @@ export async function start({ ws, folders, settings = {}, answer = {}, asset = (
   const wf = G.folders.map((f, i) => ({ uri: file(f), name: path.basename(f), index: i }));
   const inside = (p, f) => p === f || p.startsWith(f + path.sep);
   const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? (e.name === "node_modules" ? [] : walk(path.join(d, e.name))) : [path.join(d, e.name)]);
-  module.exports = {
-    EventEmitter, DataTransferItem: class { constructor(v) { this.value = v; } }, TreeItem: class {}, ThemeIcon: class {}, ThemeColor: class {}, EndOfLine: { LF: 1, CRLF: 2 }, DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2, Hint: 3 }, ConfigurationTarget: { Global: 1, Workspace: 2 }, ProgressLocation: { Window: 10 }, FileType: { File: 1, Directory: 2 },
+  const W = () => module.exports.window;
+${askStub}  module.exports = {
+    EventEmitter, DataTransferItem: class { constructor(v) { this.value = v; } }, TreeItem: class {}, ThemeIcon: class {}, ThemeColor: class {}, EndOfLine: { LF: 1, CRLF: 2 }, DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2, Hint: 3 }, ViewColumn: { Beside: -2 }, ConfigurationTarget: { Global: 1, Workspace: 2 }, ProgressLocation: { Window: 10 }, FileType: { File: 1, Directory: 2 },
     Range: class { constructor(a, b) { this.start = a; this.end = b; } }, Position: class { constructor(l, c) { this.line = l; this.character = c; } },
     Diagnostic: class { constructor(r, m, s) { this.range = r; this.message = m; this.severity = s; } }, RelativePattern: class { constructor(b, p) { this.base = b; this.pattern = p; } },
     WorkspaceEdit: class { constructor() { this.ops = []; } replace(u, r, t) { this.ops.push(["replace", u, r, t]); } createFile(u, o) { this.ops.push(["create", u, o]); } },
@@ -57,6 +59,7 @@ export async function start({ ws, folders, settings = {}, answer = {}, asset = (
       createOutputChannel: () => ({ appendLine: (s) => { G.log.push(s); }, show() {}, dispose() {} }),
       showInformationMessage: say("info"), showWarningMessage: say("warning"), showErrorMessage: say("error"),
       withProgress: (o, f) => f(),
+      createInputBox, createQuickPick,
       showInputBox: async (o) => { G.picks.push("box: " + o.title); return G.answer.box ? G.answer.box(o) : o.value; },
       showQuickPick: async (items, o) => { items = await items; G.picks.push("pick: " + o?.title + " -> " + items.map((i) => i.label ?? i).join(" / ")); if (G.answer.pick) { const r = G.answer.pick(items, o); if (r !== undefined) return r ?? undefined; } return o?.canPickMany ? items.filter((i) => i.picked) : items[0]; },
       showOpenDialog: async (o) => G.answer.open?.(o)?.map(file),

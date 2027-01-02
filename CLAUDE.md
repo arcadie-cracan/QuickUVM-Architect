@@ -3248,6 +3248,30 @@ designs — do not reintroduce the name collision.
   no end is still refused at once). (32) A test that waits a fixed time for a gesture that
   starts quick-uvm fails on a loaded machine: wait for its answer.
 
+- **What a walk of the `knobs:` editor in a real window found** (2 Jan 2027, VS Code driven
+  by script on a busy two-core machine; none of it showed in a suite): (1) **every question
+  of a gesture goes through `askInput` / `askPick`** (`src/ask.ts`, `test:host`), never
+  through `showInputBox` / `showQuickPick`. A box that closes with its answer gives the
+  focus back to the webview twice, the second time some 50 ms later, and a question opened
+  in between closed by itself: a cancelled gesture, without a word. A stub of `vscode` needs
+  `createInputBox` / `createQuickPick` (`scripts/ask-stub.mjs`). (2) The panel is redrawn
+  while a field is being used: what is selected is carried over too (`HeldFocus.all`), and a
+  number field does not say what is selected in it, only `document.getSelection()` does. A
+  header button replaced between press and release still gets its click. (3) Right after
+  a click into the panel VS Code still takes Ctrl+A for the text editor's (it looks for the
+  focus every 250 ms): the whole YAML was selected there and the value typed next replaced
+  the file. A field keeps that key for itself (`fieldKeys`). (4) A message for the user never holds the `yaml`
+  library's words: a mutation is run through `runMutation`, which says first what is wrong
+  in the FILE (`brokenFile`; asked in `serialize` alone it missed every edit that reads the
+  file before it writes), and a reader goes through `readable`, never `doc.toJS()`, where an
+  alias without its anchor is an empty value: one of those emptied every surface. (5) An error that quick-uvm gave is about the files as they WERE:
+  it leaves Problems when `savedKey`, taken BEFORE the run, changes; and only the first
+  line of a refusal is about this file. (6) A notification is cut to one line
+  unless it has a button; what must be read in full gets one (`sayWithCode`). (7) In a
+  script that drives the window, a press needs the button's place measured at that moment:
+  the panel scrolls to what was added. (8) `until` of the
+  stub gives up without an error: a test asserts what it waited for.
+
 ## Current phase
 
 Phases 0–2 are closed: 0 (backend validation), 1 (extension skeleton + the

@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import esbuild from "esbuild";
+import { askStub } from "./ask-stub.mjs";
 
 const outDir = mkdtempSync(join(tmpdir(), "quickuvm-composed-"));
 const G = (globalThis.__composed = {});
@@ -29,7 +30,8 @@ const stub = `
   G.type = (p, text) => { const u = file(p); G.open[p] = { uri: u, fileName: p, isDirty: text !== G.disk[p], eol: 1, getText: () => text, positionAt: (o) => o, save: async () => { G.disk[p] = text; return true; } }; G.changed.fire({ document: G.open[p] }); };
   G.close = (p) => { const d = G.open[p]; delete G.open[p]; G.closed.fire(d); };
   const say = (kind) => async (message, ...rest) => { const o = rest.find((r) => r && typeof r === "object") ?? {}; G.said.push({ kind, message, modal: !!o.modal }); return o.modal && G.answer ? rest.filter((r) => typeof r === "string")[0] : undefined; };
-  module.exports = {
+  const W = () => module.exports.window;
+${askStub}  module.exports = {
     EventEmitter, Range: class { constructor(a, b) { this.a = a; this.b = b; } }, Position: class {}, RelativePattern: class { constructor(b, p) { this.pattern = p; } },
     Diagnostic: class { constructor(range, message, severity) { Object.assign(this, { range, message, severity }); } },
     DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2, Hint: 3 }, EndOfLine: { LF: 1, CRLF: 2 },
@@ -38,6 +40,7 @@ const stub = `
     l10n: { t: (s, ...a) => String(s).replace(/\\{(\\d+)\\}/g, (_, i) => a[i]) },
     window: over({
       showInformationMessage: say("info"), showWarningMessage: say("warning"), showErrorMessage: say("error"),
+      createInputBox, createQuickPick,
       showInputBox: async (o) => { G.boxes.push(o.title); const v = G.typed ?? o.value, bad = o.validateInput?.(v); if (bad) { G.refused.push(bad); return undefined; } return v; },
       showQuickPick: async (items, o) => { G.lists.push({ title: o?.title, hint: o?.placeHolder, items: items.map((i) => (typeof i === "string" ? i : { label: i.label, detail: i.detail, picked: i.picked })) }); return o?.canPickMany ? items.filter((i) => i.picked || G.tickAll) : (G.pick && items.find((i) => G.pick.test(i.label ?? i))) || items[0]; },
       visibleTextEditors: [],

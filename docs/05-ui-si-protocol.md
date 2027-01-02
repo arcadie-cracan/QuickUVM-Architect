@@ -183,6 +183,14 @@ confirmation) adds its messages here as well, at implementation time.
   Not offered for a VIP's agent (the class is in the VIP's folder) nor for the
   Env of a VIP (it has none). It writes nothing: the fields are SystemVerilog, not
   YAML.
+- **The questions of a gesture** go through `askInput` / `askPick` (`src/ask.ts`, Jan
+  2027), never through `showInputBox` / `showQuickPick`: an answered box stays until the
+  next one takes its place. Closed with the answer, it gave the focus back to the webview,
+  and the next question, opened in between, lost it and closed by itself.
+- **The button on a test** is called "Write configuration code in this test" (Jan 2027; it
+  was "Change the configuration in this test"): the values of declared fields are given
+  in Properties. "Open" on a composed block in the Actions section sends
+  `openSubenvConfig`, as a double click in the diagram does.
 - **Editing — adding** (slice 2, Jul 2026): in QuickUVM the connections are
   NOT free edges — `source`/`monitor` are fields, so "add" creates the
   component already connected. The "Add …" rows of the Actions section (the selected agent preloads the source) sends `action/request` with
@@ -282,10 +290,16 @@ confirmation) adds its messages here as well, at implementation time.
   in a selftest) are errors too. The three are warnings where the installed quick-uvm
   is older than 1.13.0 or unknown; `name-taken` about a test is one also in a block that
   another bench composes, which does not generate the block's tests.
+- **What quick-uvm refused at "Generate testbench"** is in Problems on the line that it
+  names, until the saved files it was about change (`savedKey`); it is asked again only by
+  the next generation. An alias whose anchor is gone is an error at the alias, and
+  `config/full.parseError` has it too: the diagram shows what can be read, the alias read
+  as an empty value (`readable`, `src/yamlops.ts`).
 - **Declared configuration fields** (`knobs:`, Jan 2027; the fields, their addresses and
   values: docs/quickuvm-schema-reference.md §1.9.1). `knob-refused` (`knobProblems`,
   `src/knobs.ts`): on the agent whose field it is, on the
-  Env for the top-level ones, on the test for a value it gives, on the block or the agent
+  Env for the top-level ones, on the test **and** on the Env for a value a test gives,
+  on the block or the agent
   named `env` or `test` (an agent's instance named `test` too); no repair.
   Nothing is said about a file with a YAML merge key, and a composed block with one counts as not read; a gesture in such a
   file is judged all the same, on what quick-uvm gets (`foldMerges`, `src/yamlread.ts`).

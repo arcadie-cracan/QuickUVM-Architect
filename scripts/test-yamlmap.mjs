@@ -150,4 +150,11 @@ test("a test (D37): its entry both ways, on the testbench level", () => {
   assert.equal(elementRange(text, "test:test1"), null, "the default test has no entry");
 });
 
+test("a scoreboard is found also in a file with an alias that names nothing", () => {
+  const text = "agents:\n  - name: a\nextra: [ *nowhere ]\nanalysis:\n  scoreboards:\n    - { name: sbd, source: a }\n";
+  const span = elementRange(text, "sb:sbd");
+  assert.equal(text.slice(span.start, span.end), "{ name: sbd, source: a }");
+  assert.equal(elementAtOffset(text, span.start + 3)?.id, "sb:sbd");
+});
+
 console.log(`\ntest-yamlmap: ${passed} tests passed.`);

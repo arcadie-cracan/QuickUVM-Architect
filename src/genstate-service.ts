@@ -139,7 +139,7 @@ export class GenStateService implements vscode.Disposable {
 
   /** Where a word stands in the code the user wrote in the generated files there are;
    *  null when they are not known */
-  async writtenWhere(word: string): Promise<{ file: string; section: string }[] | null> {
+  async writtenWhere(word: string): Promise<{ file: string; section: string; path: string }[] | null> {
     const dir = this.outDirAbs;
     if (!dir || !this.present?.size) {
       return null;
@@ -147,7 +147,7 @@ export class GenStateService implements vscode.Disposable {
     const read = (file: string): Promise<string | null> =>
       fs.promises.readFile(path.join(dir, file), "utf8").catch(() => null);
     const files = await Promise.all([...this.present].map(async (file) => ({ file, text: (await read(file)) ?? "" })));
-    return sectionsWithWord(files, word, await read(SECTIONS_RECORD));
+    return sectionsWithWord(files, word, await read(SECTIONS_RECORD)).map((s) => ({ ...s, path: path.join(dir, s.file) }));
   }
 
   /** The absolute path of the representative file to OPEN for an element (2.3),

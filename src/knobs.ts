@@ -397,6 +397,18 @@ function valuesOf(it: Obj, key: string): Obj {
   return isObj(values) ? flat(values) : {};
 }
 
+/** The values the tests and the runs give to a field that no field of another kind could
+ *  take, whatever its width or its names: a name where numbers are wanted, or a number
+ *  where names are. Asked before the questions a new type brings. Only the values the
+ *  field takes now: one that is refused already does not stand in the way of a repair. */
+export function knobMisfits(config: QuvmConfig | null | undefined, address: string, kind: string): KnobUse[] {
+  const wide = formOf(kind === "int" ? {} : { width: 64 });
+  const now = knobView(config).fields.get(address)?.form;
+  return knobUses(config).filter(
+    (u) => u.address === address && !!now && knobValue(now, u.value) !== null && (kind === "enum" ? typeof u.value !== "string" || !isSvName(u.value) : knobValue(wide, u.value) === null)
+  );
+}
+
 /** every value the tests and the regression's runs give to a field */
 export function knobUses(config: QuvmConfig | null | undefined): KnobUse[] {
   const out: KnobUse[] = [];
@@ -599,6 +611,9 @@ export function shown(v: unknown): string {
   if (v === null || typeof v !== "object") {
     return String(v);
   }
+  if ("source" in v && Object.keys(v).length === 1) {
+    return String(v.source); // (a date: `asRead`)
+  }
   try {
     return JSON.stringify(v);
   } catch {
@@ -683,7 +698,7 @@ function readsLikeMarker(k: Obj, form: KnobForm, value: string): boolean {
 /** what quick-uvm refuses in one declaration, whatever stands around it */
 function declarationProblems(it: unknown): Draft[] {
   if (!isObj(it)) {
-    return [{ why: "entry" }];
+    return [{ why: "entry", ...(there(it) ? { got: shown(it) } : {}) }];
   }
   const out: Draft[] = Object.keys(it)
     .filter((key) => !KEYS.includes(key))
@@ -890,11 +905,14 @@ function noField(view: KnobView, config: QuvmConfig, address: string): Pick<Knob
   const word = path[path.length - 2];
   const block = path.slice(0, -2).join(".");
   const known = view.containers.some((c) => c.name === block && c.kind === "env" && c.from === "block");
-  const sub = mappings<{ name?: unknown }>(config.subenvs).some((s) => s.name === block);
-  if ((word === "env" || word === "test") && (known || sub)) {
+  const reserved = (word === "env" || word === "test") && block !== "";
+  const sub = (name: string): boolean => mappings<{ name?: unknown }>(config.subenvs).some((s) => s.name === name);
+  if (reserved && (known || sub(block))) {
     return { why: "no-field", address, hint: word, name: word === "env" ? `${block}.${path[path.length - 1]}` : block };
   }
-  return unknownAt(view, address) ? null : { why: "no-field", address, none: view.fields.size === 0 && !view.unread.length };
+  // below a block that was not read, no address has such a part either; whether a block or
+  // an agent stands before it is not known, so nothing is advised
+  return !(reserved && sub(path[0])) && unknownAt(view, address) ? null : { why: "no-field", address, none: view.fields.size === 0 && !view.unread.length };
 }
 
 /**
@@ -997,7 +1015,8 @@ export function knobProblems(config: QuvmConfig | null | undefined, blocks?: Blo
       );
     }
   }
-  if (view.fields.size) {
+  // (a value for something below such a block: there is a field there, read or not)
+  if (view.fields.size || knobUses(cfg).some((u) => /^(env|test)\.[^.]+\./.test(u.address))) {
     for (const [key, what] of [["agents", "agent"], ["subenvs", "block"]] as const) {
       for (const { it, at } of entries((cfg as Obj)[key])) {
         if (it.name === "env" || it.name === "test") {
@@ -1005,6 +1024,8 @@ export function knobProblems(config: QuvmConfig | null | undefined, blocks?: Blo
         }
       }
     }
+  }
+  if (view.fields.size) {
     fileProblems(cfg, testFields).forEach((p) => say({ ...p, at: firstKnobKey(cfg) ?? [] }));
     portClassProblems(cfg, testFields).forEach(say);
   }
@@ -1053,7 +1074,12 @@ export function knobProblems(config: QuvmConfig | null | undefined, blocks?: Blo
   for (const { it: r, at } of isComposition(cfg) ? [] : runsOf(cfg)) {
     for (const key of Object.keys(valuesOf(r, "plusargs"))) {
       const address = key.replace(/^knobs?\./i, "");
-      if (key === "knob" ? view.fields.size > 0 : !key.startsWith(RUN_PREFIX) && /^[A-Za-z_]\w*(\.[A-Za-z_]\w*)+$/.test(address)) {
+      if (/^\+/.test(key) && /^\+knobs?(\.|$)/i.test(key)) {
+        say({
+          why: "run-key", run: String(r.name ?? ""), name: key, at: ["regress", "runs", at, "plusargs", key], onKey: true,
+          ...(declaresKnobs() && /\./.test(key) ? { address: address.replace(/^\+knobs?\./i, "") } : {}),
+        });
+      } else if (key === "knob" ? view.fields.size > 0 : !key.startsWith(RUN_PREFIX) && /^[A-Za-z_]\w*(\.[A-Za-z_]\w*)+$/.test(address)) {
         say({
           why: "run-key", run: String(r.name ?? ""), name: key, at: ["regress", "runs", at, "plusargs", key], onKey: true,
           ...(key !== "knob" && declaresKnobs() ? { address } : {}),
@@ -1246,7 +1272,9 @@ export function knobWhy(p: KnobProblem, l10n: Texts = ENGLISH): string {
     case "top":
       return l10n.t("The top-level `knobs:` holds two lists: `env:`, the fields of the environment, and `test:`, those of the tests. The fields of an agent go in the agent.");
     case "entry":
-      return l10n.t('"{0}": an entry of `knobs:` is empty: a configuration field has a name, a default, and one of width, type and enum.', container);
+      return p.got
+        ? l10n.t('"{0}": an entry of `knobs:` is `{1}`, and not a configuration field: `- {name: idle_cycles, width: 8, default: 0}`.', container, p.got)
+        : l10n.t('"{0}": an entry of `knobs:` is empty: a configuration field has a name, a default, and one of width, type and enum.', container);
     case "key":
       return l10n.t("{0}: `{1}` is no key of a configuration field. The keys are name, width, type, enum, default and description.", who, name);
     case "name":
@@ -1285,7 +1313,7 @@ export function knobWhy(p: KnobProblem, l10n: Texts = ENGLISH): string {
         ? l10n.t('{0}: class `{1}` has the name "{2}" already, as the type of the field "{3}". Choose another name.', who, p.cls ?? "", name, by)
         : l10n.t('{0}: class `{1}` has the name "{2}" already, for something of its own. Choose another name.', who, p.cls ?? "", name);
     case "twice":
-      return l10n.t('"{0}" has two configuration fields named "{1}".', container, name);
+      return l10n.t('"{0}" has a configuration field named "{1}" already, and two cannot have one name. Choose another name.', container, name);
     case "uvm":
       return l10n.t('{0}: "{1}" begins with `uvm_`, and such names are UVM\'s. Choose another name.', who, name);
     case "uvm-value":
@@ -1305,8 +1333,8 @@ export function knobWhy(p: KnobProblem, l10n: Texts = ENGLISH): string {
         return l10n.t('An instance of an agent cannot be named "{0}" here: the class of the environment\'s configuration has the member `{0}_cfg` already, for the configuration fields of the tests. Rename the instance.', name);
       }
       return by === "block"
-        ? l10n.t('A block cannot be named "{0}" here: the addresses of the configuration fields of the environment begin with `env`, those of the tests with `test`. Rename the block.', name)
-        : l10n.t('An agent cannot be named "{0}" here: the addresses of the configuration fields of the environment begin with `env`, those of the tests with `test`. Rename the agent.', name);
+        ? l10n.t('A block cannot be named "{0}" here: the addresses of the configuration fields of the environment begin with `env`, those of the tests with `test`. Choose another name.', name)
+        : l10n.t('An agent cannot be named "{0}" here: the addresses of the configuration fields of the environment begin with `env`, those of the tests with `test`. Choose another name.', name);
     case "file":
       return l10n.t('"{0}" is the name of a class that the configuration fields bring, and also of {1}: both would be one generated file. Choose another name.', name, fileOwner(by, l10n));
     case "port-class":

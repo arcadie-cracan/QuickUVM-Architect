@@ -60,6 +60,7 @@ import {
   knobForm,
   knobRange,
   knobView,
+  shown,
   type KnobField,
   type KnobForm,
 } from "../knobs";
@@ -185,6 +186,8 @@ interface NodeOpts {
 const entries = new Map<string, Set<string>>();
 /** a "+" was pressed: the entry that appears in this list is opened */
 let added: { list: string; known: Set<string> } | null = null;
+/** the entry just added: it goes at the end of its list, often below what is seen */
+let toShow: string | null = null;
 
 function addTo(o: NodeOpts, open: boolean): void {
   added = open ? { list: o.id, known: new Set(entries.get(o.id)) } : null;
@@ -205,6 +208,9 @@ function actButton(glyph: string, cls: string, a: RowAction): HTMLButtonElement 
   b.dataset.group = listName;
   b.addEventListener("click", (e) => {
     e.stopPropagation(); // the row under it opens and closes
+    if (e.detail > 1) {
+      return; // the second press of a double click: the question would come twice
+    }
     a.run();
   });
   return b;
@@ -219,6 +225,7 @@ function node(o: NodeOpts, body?: () => void): void {
       openSections.delete(`!${o.id}`); // just added: open, to be filled in
       openSections.add(o.id);
       added = null;
+      toShow = o.id;
       persistSections();
     }
     (entries.get(inside) ?? entries.set(inside, new Set()).get(inside))?.add(o.id);
@@ -294,6 +301,20 @@ function node(o: NodeOpts, body?: () => void): void {
     }
   }
   listName = around;
+}
+
+/** scrolls to the entry just added: all its rows if there is room, and always its title */
+function showAdded(root: HTMLElement): void {
+  const head = toShow === null ? undefined : [...root.querySelectorAll<HTMLElement>(".tree-head")].find((e) => e.dataset.path === toShow);
+  toShow = null;
+  if (!head) {
+    return;
+  }
+  const rows = head.nextElementSibling;
+  const end = (rows?.classList.contains("tree-kids") ? rows : head).getBoundingClientRect().bottom;
+  const top = root.querySelector(".subject")?.getBoundingClientRect().bottom ?? root.getBoundingClientRect().top;
+  const below = end - Math.min(root.getBoundingClientRect().bottom, window.innerHeight);
+  root.scrollTop += Math.max(0, Math.min(below, head.getBoundingClientRect().top - top));
 }
 
 /** the keys of a tree: ↑ ↓ move, → opens, ← closes or goes to the entry around it,
@@ -2313,6 +2334,7 @@ function knobRows(cfg: QuvmConfig, f: KnobField, send: (op: string, value?: stri
         values.forEach(([label, n], i) => {
           const kIn = h("input", "prop");
           kIn.value = label;
+          kIn.title = label; // (a long one is cut)
           kIn.setAttribute("aria-label", "Name");
           kIn.addEventListener("change", () =>
             sendName(kIn, label, (_f, v) => void (v.trim() && send("renameValue", v, label)))
@@ -2346,11 +2368,14 @@ function knobRows(cfg: QuvmConfig, f: KnobField, send: (op: string, value?: stri
     );
   }
   put(tbPropRow("Default", knobValueControl(f.form ?? knobForm({ ...f.knob, default: 0 }), f.knob.default, "Default", (v) => send("default", v))));
-  const described = typeof f.knob.description === "string" ? f.knob.description : "";
+  // (a number, a date or `on` without quotes is no text to quick-uvm: shown, and whatever
+  // is typed over it, the same too, is written in quotes)
+  const told = f.knob.description as unknown;
+  const described = typeof told === "string" ? told : "";
   put(
     tbPropRow(
       "Description",
-      longText(described, "what it is for", "a comment next to the field in the generated class; empty: none", (v) => {
+      longText(described, described || told === undefined || told === null ? "what it is for" : `${shown(told)}: no text to YAML without quotes; type it again`, "a comment next to the field in the generated class; empty: none", (v) => {
         if (v !== described) {
           send("description", v);
         }
@@ -3494,6 +3519,7 @@ export function renderInspector(c: InspectorCtx): void {
   if (!keep) {
     asked.clear();
     added = null;
+    toShow = null;
   }
   const root = ctx.root;
   out = root;
@@ -3502,6 +3528,7 @@ export function renderInspector(c: InspectorCtx): void {
   queueMicrotask(() => {
     root.scrollTop = scrollTop; // the browser clamps if the content got shorter
     restoreFocus(root, afterRename(root, held));
+    showAdded(root);
     if (focusNext !== null) {
       // the property just asked for with "+ add property…"
       const at = [...root.querySelectorAll<HTMLElement>("[data-field]")].find((e) => e.dataset.field === focusNext);

@@ -6,6 +6,7 @@
 import * as path from "path";
 import * as vscode from "vscode";
 import { Actions } from "./actions";
+import { askInput, askPick } from "./ask";
 import { PreviewProvider } from "./previewdiff";
 import { proposalsFor } from "./proposals";
 import type { ProposalApply } from "./protocol";
@@ -96,6 +97,7 @@ export function activate(context: vscode.ExtensionContext): void {
       return genState.plan(id);
     }
   );
+  context.subscriptions.push(generator);
   const layout = new LayoutStore(log);
   // docs/07 line 1 — the "not generated" star on the verification tree, driven by
   // `quick-uvm manifest` (which elements have no generated code behind them yet).
@@ -1259,7 +1261,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
     vscode.commands.registerCommand("quickuvm.setTop", async () => {
       const cfg = vscode.workspace.getConfiguration("quickuvm");
-      const top = await vscode.window.showInputBox({
+      const top = await askInput({
         title: vscode.l10n.t("QuickUVM Architect: top module"),
         prompt: vscode.l10n.t(
           "Name of the top module for elaboration (e.g. demo_top)"
@@ -1805,7 +1807,7 @@ export function activate(context: vscode.ExtensionContext): void {
             }),
         uri: u,
       }));
-      const pick = await vscode.window.showQuickPick(items, {
+      const pick = await askPick(items, {
         title: vscode.l10n.t("QuickUVM Architect: active configuration"),
         placeHolder: vscode.l10n.t(
           "The choice is pinned in the quickuvm.configFile setting"
@@ -1919,7 +1921,7 @@ async function pickInstance(
       description: i.module + (params ? ` #(${params})` : ""),
     };
   });
-  const pick = await vscode.window.showQuickPick(items, {
+  const pick = await askPick(items, {
     title: vscode.l10n.t("QuickUVM Architect: symbol view"),
     placeHolder: vscode.l10n.t("Choose an instance"),
   });

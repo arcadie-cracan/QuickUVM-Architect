@@ -24,7 +24,7 @@ await esbuild.build({
       export { readableConfig, setGeneratorVersion, declaresKnobs } from "./src/quickuvm";
       export { checkConfig } from "./src/configcheck";
       export { decosFromFindings } from "./src/status";
-      export { sectionsWithWord } from "./src/handwritten";
+      export { sectionsWithWord, wholeWord } from "./src/handwritten";
       export { parseDocument } from "yaml";`,
     resolveDir: process.cwd(),
     loader: "ts",
@@ -288,6 +288,8 @@ test("the plusargs of a run: `knob.<address>`, and nothing that only looks like 
   assert.deepEqual(whys(run("knob.knob.jb.idle: 1")), ["no-field"]);
   assert.deepEqual(whys(run("knob: 1")), ["run-key"]);
   assert.deepEqual(whys(run("jb.idle: 1")), ["run-key"]);
+  // as on the command line: the key is the name alone
+  assert.deepEqual(k.knobProblems(read(run('"+knob.jb.idle": 1'))).map((p) => [p.why, p.address]), [["run-key", "jb.idle"]]);
   assert.deepEqual(whys(run("Knob.jb.mode: fast")), ["run-key"]);
   // without a field `+knob` is a plusarg as any other
   assert.deepEqual(whys(bench({ rest: "regress:\n  runs:\n    - { name: r1, test: t1, plusargs: { knob: 1 } }\n" })), []);
@@ -358,7 +360,7 @@ test("a field is declared: on an agent, for the environment, for the tests", () 
 test("... and refused with the reason quick-uvm has", () => {
   const t = jb(IDLE);
   const add = (container, spec) => () => ops.addKnob(t, container, spec);
-  throws(add("jb", { name: "idle", width: 1, default: 0 }), /two configuration fields named "idle"/);
+  throws(add("jb", { name: "idle", width: 1, default: 0 }), /"jb" has a configuration field named "idle" already/);
   throws(add("jb", { name: "x", width: 2, default: 4 }), /must be 0 to 3 \(got 4\)/);
   throws(add("jb", { name: "x", width: 2, default: "" }), /default/);
   throws(add("jb", { name: "x", width: "", default: 0 }), /width/);
@@ -454,7 +456,7 @@ test("a rename carries the addresses, in the tests and in the runs", () => {
   assert.match(t, /jb\.gap: 0x1F # long/);
   assert.match(t, /\{ knob\.jb\.gap: 7, FAST: 1 \}/);
   assert.doesNotMatch(t, /idle/);
-  throws(() => ops.renameKnob(USED, "jb", "idle", "mode"), /two configuration fields/);
+  throws(() => ops.renameKnob(USED, "jb", "idle", "mode"), /configuration field named "mode" already/);
   assert.equal(ops.renameKnob(USED, "jb", "idle", "idle"), USED);
   const a = ops.renameAgent(USED, "jb", "taster");
   assert.match(a, /taster\.idle: 0x1F/);
@@ -549,6 +551,11 @@ test("where a word stands in the code the user wrote", () => {
   for (const none of [null, "", "5", "{}", '{"files": 5}']) {
     assert.deepEqual(at(none), ["a.svh one", "b.svh made", "b.svh edited", "run.f more"], String(none));
   }
+});
+
+test("a word in the user's code is not a part of a longer name", () => {
+  assert.equal("int gap_left = 3; repeat (cfg.gap)".search(k.wholeWord("gap")), 30);
+  assert.equal("$gap gap$ xgap".search(k.wholeWord("gap")), -1);
 });
 
 test("anchors: what another key shares is not changed under it", () => {
@@ -863,6 +870,61 @@ test("an anchor inside a merge key, taken by an alias elsewhere, hides no fault 
   assert.deepEqual(none.get("b").items.map((p) => String(p.key)), ["<<"]);
 });
 
+test("a value for a field nobody has read still says what is wrong with the names around it", () => {
+  const top = (sub, value) => `project: { name: p }\ndut: { name: d, combinational: true, reset: "" }\nlayout: packaged\nsubenvs:\n  - { name: ${sub}, config: lane.quickuvm.yaml }\n  - { name: right, config: lane.quickuvm.yaml }\ntests:\n  - { name: t1, knobs: { ${value} } }\n`;
+  const found = (t) => k.knobProblems(read(t)).map((p) => [p.why, p.hint ?? p.name, p.name]);
+  // the block's file was not read: of its fields nothing is known, and nothing is said
+  assert.deepEqual(found(top("left", "left.src.increment: 1")), []);
+  // `.env` and `.test` after a block never are in an address
+  assert.deepEqual(found(top("left", "left.src.env.increment: 1")), [["no-field", undefined, undefined]]);
+  assert.deepEqual(found(top("left", "left.src.test.n: 1")), [["no-field", undefined, undefined]]);
+  // (after the block itself the right address is known)
+  assert.deepEqual(found(top("left", "left.env.increment: 1")), [["no-field", "env", "left.increment"]]);
+  // an agent of a block that WAS read is no block: nothing is advised
+  const read1 = { left: read(jb("{ name: idle, width: 8, default: 0 }")) };
+  for (const a of ["left.jb.env.idle", "left.jb.test.idle", "left.nosuch.env.gap"]) {
+    assert.deepEqual(k.knobProblems(read(top("left", `${a}: 1`)), read1).map((p) => [p.why, p.hint]), [["no-field", undefined]]);
+  }
+  // a value below a block called `test`: there is a field there, and then the name is taken
+  assert.deepEqual(found(top("test", "test.src.sa.idle: 1")), [["word", "test", "test"]]);
+  throws(() => ops.renameSubenv(top("left", "left.src.sa.idle: 1"), "left", "test"), /cannot be named "test" here.*Choose another name/);
+  // with no value there, nobody can tell
+  assert.deepEqual(found(top("test", "")), []);
+});
+
+test("the values that no field of another type could take", () => {
+  const t = `${tests("{ name: t1, knobs: { jb.idle: 7, jb.mode: fast } }", "{ name: t2, knobs: { jb.idle: -1 } }")}regress:\n  runs:\n    - { name: r1, test: t1, plusargs: { knob.jb.mode: slow } }\n`;
+  const of = (address, kind) => k.knobMisfits(read(t), address, kind).map((u) => u.run ?? u.test);
+  // (-1 is refused already on an unsigned field: it does not stand in the way)
+  assert.deepEqual(of("jb.idle", "enum"), ["t1"]);
+  assert.deepEqual(of("jb.idle", "int"), []);
+  assert.deepEqual(of("jb.idle", "width"), []);
+  assert.deepEqual(of("jb.mode", "width"), ["t1", "r1"]);
+  assert.deepEqual(of("jb.mode", "enum"), []);
+  // nor does any value of a field whose declaration is refused: a new type is its repair
+  const broken = read(t.replace(/\{ name: idle,[^}]*\}/, "{ name: idle, type: logic, default: 0 }"));
+  assert.ok(k.knobProblems(broken).some((p) => p.why !== "value"), "the fixture is not refused");
+  assert.deepEqual(k.knobMisfits(broken, "jb.idle", "enum"), []);
+});
+
+test("a description that YAML reads as something else is repaired by typing it again", () => {
+  for (const [said, shows] of [["2026-01-02", "2026-01-02"], ["on", "true"], ["12", "12"]]) {
+    const t = jb(`{ name: x, width: 8, default: 0, description: ${said} }`);
+    const [bad] = k.knobProblems(read(t));
+    assert.deepEqual([bad.why, bad.got], ["description", shows]);
+    const fixed = ops.editKnob(t, "jb", "x", { description: said });
+    assert.match(fixed, new RegExp(`description: "${said}"`));
+    assert.deepEqual(whys(fixed), []);
+    assert.equal(ops.editKnob(fixed, "jb", "x", { description: said }), fixed);
+  }
+});
+
+test("an entry of `knobs:` that holds a word is not called empty", () => {
+  const said = (entry) => k.knobWhy(k.knobProblems(read(jb(entry)))[0]);
+  assert.match(said("gap"), /an entry of `knobs:` is `gap`, and not a configuration field/);
+  assert.match(said("~"), /an entry of `knobs:` is empty/);
+});
+
 test("a value is not written over something else that stands in a test's `knobs:`", () => {
   const list = "\n      - { name: gap, width: 8, default: 3 } # mine";
   const at = (v, rest = "") => bench({ knobs: `[ ${IDLE} ]`, tests: `  - name: t1\n    knobs: ${v}\n  - name: t2\n`, rest });
@@ -887,12 +949,16 @@ test("nothing can be added to a file with a YAML error, and that is said first, 
   const good = tests("{ name: t1 }");
   for (const bad of [good + "x: 'open\n", good + "x: [ 1\n", good + "project: { name: again }\n"]) {
     for (const of of [{ container: "jb" }, { container: "env" }, { test: "t1" }]) {
-      assert.match(ops.knobAddBlocker(bad, of) ?? "", /^the file has a YAML error at line \d+, and nothing can be added until it is repaired: /);
+      assert.match(ops.knobAddBlocker(bad, of) ?? "", /^the file has a YAML error at line \d+, and nothing can be changed here until it is repaired: /);
     }
+    // ... and so is every other gesture, not in the library's words
+    throws(() => ops.removeAgent(bad, "jb"), /^Error: the file has a YAML error at line \d+/);
   }
   for (const of of [{ container: "jb" }, { test: "t1" }]) {
     assert.match(ops.knobAddBlocker(good + "x: *nope\n", of) ?? "", /^`\*nope` names nothing/);
   }
+  // an alias that had no anchor before the edit is not the edit's doing
+  throws(() => ops.removeAgent(good + "x: *nope\n", "jb"), /^Error: `\*nope` names nothing \(no `&nope` stands above it\), and nothing can be changed here/);
   for (const fine of [good + "virtual_sequences:\n  -\n", good + "x: !mine 1\n", good + "x: &a 1\ny: *a\n"]) {
     assert.deepEqual([{ container: "jb" }, { container: "env" }, { test: "t1" }].map((of) => ops.knobAddBlocker(fine, of)), [null, null, null], fine);
   }

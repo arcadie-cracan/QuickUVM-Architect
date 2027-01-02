@@ -267,10 +267,10 @@ export function asRead(doc: Document): unknown {
         set(name, nameOf(name));
       }
       // (a description that looks like a text here and is none to quick-uvm: a long
-      // number, which `values` keeps as its digits, and a date)
+      // number, which `values` keeps as its digits, and a date, which stays as it is written)
       if (isScalar(said) && typeof said.value === "string" && said.type === Scalar.PLAIN && !said.tag && said.source) {
         const { source } = said;
-        set(said, INT_11.test(source) || FLOAT_11.test(source) ? Number(source) : DATE_11.test(source) ? new Date(source) : said.value);
+        set(said, INT_11.test(source) || FLOAT_11.test(source) ? Number(source) : DATE_11.test(source) ? { source } : said.value);
       }
     });
   };

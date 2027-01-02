@@ -12,6 +12,7 @@ import {
   agentPorts,
   BOUNDARY_RESET,
   boundaryResetGenerated,
+  dutClockPorts,
   isComposition,
   mappings,
   type QuvmAgent,
@@ -53,6 +54,14 @@ export function overlayOf(
   }
 
   const claimed = new Set(agents.flatMap((a) => a.pins));
+  // the clock's port is `clk` also where the file does not say it, and each domain of a
+  // list has its own: quick-uvm connects them, so "1 unmapped port (clk)" was asked at
+  // every generation of a bench that was complete
+  for (const name of dutClockPorts(cfg)) {
+    if (!roles[name] && !claimed.has(name) && (def?.ports ?? []).some((p) => p.name === name)) {
+      roles[name] = "clock";
+    }
+  }
   // a composition's top is a shell, and for its boundary
   // agents without `block:` the top generates `rst_n` (quick-uvm 1.8.0,
   // QuickUVM#145) when a composed block is clocked with a top-driven reset.

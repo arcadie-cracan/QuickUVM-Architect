@@ -409,7 +409,7 @@ await test("a file quick-uvm refuses: asked about once, not after every edit", a
     // one element asked for: quick-uvm's own reason, and nothing about its version
     await G.commands["quickuvm.generateItem"]({ id: "v:agent:x", label: "x" });
     assert.match(G.said.at(-1), /quick-uvm failed \(code 1\)/);
-    assert.match(Object.values(G.diags).flatMap((m) => [...m.values()]).flat().map((d) => d.message).join(), /Error: refused/);
+    assert.match(Object.values(G.diags).flatMap((m) => [...m.values()]).flat().map((d) => d.message).join(), /(^|,)refused$/);
     assert.ok(!G.runs().includes("generate"));
   }
 });
@@ -1018,7 +1018,7 @@ await test("configuration fields: the boxes refuse while typing, a rename says w
   // what the word is found in: a section the user wrote, in the ACTIVE bench's folder
   await knob({ op: "rename", container: "jb", name: "idle", value: "gap" });
   assert.equal(G.said.length, 1);
-  assert.match(G.said[0], /"jb\.idle" renamed to "gap" \(1 references updated\)\. Code that uses the old name is not changed\.$/, "nothing was generated: nothing is said about the code");
+  assert.match(G.said[0], /"jb\.idle" renamed to "gap" \(1 reference updated\)\. Code that uses the old name is not changed\.$/, "nothing was generated: nothing is said about the code");
   assert.match(doc.getText(), /jb\.gap: 9/);
   const part = (name, body) => `// pragma quickuvm custom ${name} begin\n${body}// pragma quickuvm custom ${name} end\n`;
   mkdirSync(G.at("tb"), { recursive: true });
@@ -1029,7 +1029,8 @@ await test("configuration fields: the boxes refuse while typing, a rename says w
   await until(() => G.runs().slice(had).includes("manifest"), 5000);
   await wait(400);
   await knob({ op: "rename", container: "jb", name: "gap", value: "idle" });
-  assert.match(G.said[0], /The word "gap" is in the code you wrote in x_agent\.svh \(drive_item\)\.$/);
+  // (with a button, or the notification is cut before the place)
+  assert.match(G.said[0], /The word "gap" is in the code you wrote in x_agent\.svh \(drive_item\)\. {2}\[Open x_agent\.svh\]$/);
 
   // the question names what goes with the field; refused, nothing goes
   const before = doc.getText();
@@ -1197,7 +1198,7 @@ await test("configuration fields: edits that arrive together, or that still say 
   await until(() => G.runs().slice(had).includes("manifest"), 5000);
   await wait(400);
   await send(["editKnob", { op: "renameValue", name: "pace", label: "fast", value: "quick" }]);
-  assert.match(G.said[0], /^info: .*value "fast" of configuration field "jb\.pace" renamed to "quick" \(1 references updated\)\..* The word "fast" is in the code you wrote in x_agent\.svh \(drive_item\)\.$/);
+  assert.match(G.said[0], /^warning: .*value "fast" of configuration field "jb\.pace" renamed to "quick" \(1 reference updated\)\..* The word "fast" is in the code you wrote in x_agent\.svh \(drive_item\)\. /);
   assert.equal(G.said.length, 1);
 
   // two fields of one name: the × says which, and the tests' values stay with the other
@@ -1299,6 +1300,125 @@ await test("configuration fields: the width's box says nothing while it is empty
   assert.deepEqual([said[0], said[1], said[3]], [undefined, undefined, undefined]);
   assert.match(said[2], /1 to 64.*65/);
   assert.equal(G.doc(G.at("soc.quickuvm.yaml")).getText(), text);
+});
+
+await test("configuration fields: a type that cannot hold the values the tests give is refused before any question", async () => {
+  const text = `project: {name: demo}\nlayout: flat\ndut: {name: soc_top, clock: clk, reset: ''}\nagents:\n  - name: jb\n    interface: jb_if\n    sequence_item: jb_item\n    knobs:\n      - { name: idle, width: 8, default: 0 }\n    ports: { inputs: [ { name: din, width: 8 } ] }\ntests:\n  - { name: t1, knobs: { jb.idle: 7 } }\nregress:\n  runs:\n    - { name: r1, test: t1, plusargs: { knob.jb.idle: 9 } }\n`;
+  const answer = {};
+  const G = await open({ "soc.quickuvm.yaml": text }, { answer, scripts: V114, settings: { configFile: "soc.quickuvm.yaml" } });
+  await ready(G);
+  await at114(G);
+  G.said.length = G.picks.length = 0;
+  G.act("editKnob", { op: "type", container: "jb", name: "idle", value: "enum" });
+  await until(() => G.said.length, 10000);
+  assert.match(G.said[0], /jb\.idle cannot change its type .*: t1 = 7, run r1 = 9\. Take these values away first\./);
+  assert.deepEqual(G.picks, []);
+  // the question before a removal tells a run from a test
+  G.said.length = 0;
+  answer.message = () => null;
+  G.act("editKnob", { op: "remove", container: "jb", name: "idle" });
+  await until(() => G.said.length, 10000);
+  assert.match(G.said[0], /the values given to it in "t1"\.?.*run "r1"/);
+});
+
+await test("an alias of a name that nothing has: in Problems at its place, the rest is read, and an edit says why it cannot be made", async () => {
+  const good = `project: {name: demo}\nlayout: flat\ndut: {name: soc_top, clock: clk, reset: ''}\nagents:\n  - name: jb\n    interface: jb_if\n    sequence_item: jb_item\n    ports: { inputs: [ { name: din, width: 8 } ] }\n`;
+  const G = await open({ "soc.quickuvm.yaml": good, version: "1.14.0" }, { scripts: V114, settings: { configFile: "soc.quickuvm.yaml" } });
+  await ready(G);
+  await at114(G);
+  const doc = G.doc(G.at("soc.quickuvm.yaml"));
+  const problems = () => [...Object.values(G.diags)].flatMap((m) => [...m.values()].flat());
+  doc.set(`${good.replace("name: jb\n", "name: tx\n")}    knobs: [ *nowhere ]\n`);
+  await until(() => problems().some((d) => /nowhere/.test(d.message)), 10000);
+  const [bad] = problems().filter((d) => /nowhere/.test(d.message));
+  assert.match(bad.message, /^`\*nowhere` names nothing/);
+  assert.equal(doc.getText().slice(bad.range.start.o, bad.range.end.o), "*nowhere");
+  // read as an empty value, it is not accused of being an empty entry too
+  await wait(400);
+  assert.deepEqual(problems().filter((d) => /entry/.test(d.message)).map((d) => d.message), []);
+  G.said.length = 0;
+  G.act("editAgent", { name: "tx", field: "active", value: "false" });
+  await until(() => G.said.length, 10000);
+  assert.match(G.said[0], /^error: .*`\*nowhere` names nothing .* nothing can be changed here until it is repaired/);
+});
+
+await test("what a refused generation left in Problems goes when the file is another, and stands on its line", async () => {
+  const text = `project: {name: demo}\nlayout: flat\ndut: {name: soc_top, clock: clk, reset: ''}\nbogus: 1\n`;
+  const scripts = { generate: `if (/bogus/.test(fs.readFileSync("soc.quickuvm.yaml", "utf8"))) { console.error("Error: Invalid config: line 4, unknown key \`bogus\`"); process.exit(1); }` };
+  const G = await open({ "soc.quickuvm.yaml": text }, { scripts, answer: { message: (m, b) => b[0] }, settings: { configFile: "soc.quickuvm.yaml" } });
+  await ready(G);
+  const left = () => Object.values(G.diags).flatMap((m) => [...m.values()].flat()).filter((d) => d.source === "quickuvm/generate");
+  void G.commands["quickuvm.generate"]();
+  await until(() => left().length, 10000);
+  assert.match(left()[0].message, /^Invalid config: line 4/);
+  assert.equal(left()[0].range.start ?? left()[0].range.a, 3);
+  // typed and not saved: it is still about the file on the disk
+  const doc = G.doc(G.at("soc.quickuvm.yaml"));
+  doc.set(text.replace("bogus: 1\n", ""));
+  await wait(600);
+  assert.equal(left().length, 1);
+  await doc.save();
+  await until(() => !left().length, 10000);
+  assert.equal(left().length, 0);
+});
+
+await test("a refused generation: a repair saved while quick-uvm runs, and the lines of another file", async () => {
+  const text = `project: {name: demo}\nlayout: flat\ndut: {name: soc_top, clock: clk, reset: ''}\nbogus: 1\n`;
+  const scripts = { generate: `const was = fs.readFileSync("soc.quickuvm.yaml", "utf8"); fs.writeFileSync("started", "");
+    setTimeout(() => { console.error(/bogus/.test(was) ? "Error: Invalid config: line 4, unknown key" : was.includes("block") ? "Error: Invalid config: subenv 'a' (chan.quickuvm.yaml): line 11, x\\n  line 3, y" : "Error: Malformed pragma markers in tb/a.svh:\\n  line 2: z"); process.exit(1); }, 1500);` };
+  const G = await open({ "soc.quickuvm.yaml": text }, { scripts, answer: { message: (m, b) => b[0] }, settings: { configFile: "soc.quickuvm.yaml" } });
+  await ready(G);
+  const left = () => Object.values(G.diags).flatMap((m) => [...m.values()].flat()).filter((d) => d.source === "quickuvm/generate");
+  const doc = G.doc(G.at("soc.quickuvm.yaml"));
+  const over = () => G.said.some((m) => /quick-uvm failed/.test(m));
+  void G.commands["quickuvm.generate"]();
+  await until(() => existsSync(G.at("started")), 10000);
+  doc.set(text.replace("bogus: 1\n", "# block\n"));
+  await doc.save();
+  await until(over, 10000);
+  await until(() => !left().length, 10000);
+  assert.equal(left().length, 0);
+  for (const next of ["# marker\n", null]) {
+    G.said.length = 0;
+    void G.commands["quickuvm.generate"]();
+    await until(over, 10000);
+    assert.equal(left().length, 1);
+    assert.equal(left()[0].range.start ?? left()[0].range.a, 0, left()[0].message);
+    if (next) {
+      doc.set(text.replace("bogus: 1\n", next));
+      await doc.save();
+    }
+  }
+});
+
+await test("the questions of one gesture: a box stays until the next one takes its place", async () => {
+  // closed first, VS Code gives the focus back to the panel, and then once more: the next
+  // box lost it, closed by itself, and nothing was written
+  const text = `project: {name: demo}\nlayout: flat\ndut: {name: soc_top, clock: clk, reset: ''}\nagents:\n  - name: jb\n    interface: jb_if\n    sequence_item: jb_item\n    ports: { inputs: [ { name: din, width: 8 } ] }\n`;
+  const answer = { box: (o) => (/^New/.test(o.title) ? "gap" : o.value) };
+  const G = await open({ "soc.quickuvm.yaml": text }, { answer, scripts: V114, settings: { configFile: "soc.quickuvm.yaml" } });
+  await ready(G);
+  await at114(G);
+  G.order.length = 0;
+  G.act("editKnob", { op: "add", container: "jb" });
+  const doc = G.doc(G.at("soc.quickuvm.yaml"));
+  await until(() => /name: gap/.test(doc.getText()), 10000);
+  await until(() => G.order.length === 8, 10000);
+  const at = (what) => G.order.findIndex((o) => o.startsWith(what));
+  const titles = ["New configuration", "Type of", "Width of", "Default of"];
+  titles.slice(1).forEach((next, i) => assert.ok(at(`shown: ${next}`) < at(`closed: ${titles[i]}`), G.order.join("\n")));
+  // one that is dismissed ends the gesture
+  answer.box = () => undefined;
+  const had = doc.getText();
+  G.order.length = 0;
+  G.act("editKnob", { op: "add", container: "jb" });
+  await until(() => G.order.length === 2, 10000);
+  assert.equal(doc.getText(), had);
+  // a box that opens empty shows its prompt, not what is wrong with an empty text
+  G.order.length = 0;
+  G.act("editCoverage", { op: "askBin", agent: "jb", field: "din" });
+  await until(() => G.order.length === 2, 10000);
+  assert.deepEqual(G.order, ["shown: New bin of din", "closed: New bin of din"]);
 });
 
 await test("configuration fields: where a merge key brings the list, '+' says so before it asks anything", async () => {

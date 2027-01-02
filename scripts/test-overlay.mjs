@@ -100,4 +100,15 @@ test("a composition's top (quick-uvm 1.8.0): its `rst_n` is the boundary agents'
   assert.deepEqual(overlayOf({ ...shell, dut: { name: "sys", clock: "clk", reset: "arst_ni" } }, def, null, [], { p1: noReset, c1: comb }).roles, { clk: "clock", arst_ni: "reset" });
 });
 
+test("a clock the file does not name is the DUT's `clk`; a list names its own ports", () => {
+  const said = (cfg) => overlayOf({ agents: [], ...cfg }, DEF, null);
+  assert.equal(said({ dut: { name: "buf" } }).roles.clk, "clock");
+  assert.ok(!said({ dut: { name: "buf" } }).coverage.unmapped.includes("clk"));
+  assert.equal(said({ dut: { name: "buf", combinational: true } }).roles.clk, undefined, "no clock is connected there");
+  assert.equal(said({ dut: { name: "buf", clock: "scan_en" }, clock: [{ name: "scan_en" }, { name: "in_valid" }] }).roles.in_valid, "clock");
+  // a port the DUT does not have gets no role, and an agent's stays its own
+  assert.deepEqual(overlayOf({ dut: { name: "buf" } }, { ...DEF, ports: [] }, null).roles, {});
+  assert.equal(said({ dut: { name: "buf" }, agents: [{ name: "a", ports: { inputs: [{ name: "clk" }] } }] }).roles.clk, undefined);
+});
+
 console.log(`\ntest-overlay: ${passed} tests passed.`);

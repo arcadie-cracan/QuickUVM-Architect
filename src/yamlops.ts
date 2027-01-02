@@ -196,6 +196,10 @@ function serialize(doc: Document): string {
   try {
     return doc.toString(TO_STRING);
   } catch (e) {
+    const broken = brokenFile(sources.get(doc) ?? "");
+    if (broken) {
+      throw new Error(broken); // (as the user left it: not the edit's doing)
+    }
     const m = /Unresolved alias[^:]*:\s*(\S+)/.exec(String((e as Error)?.message ?? e));
     if (m) {
       throw new Error(
@@ -203,6 +207,34 @@ function serialize(doc: Document): string {
       );
     }
     throw e;
+  }
+}
+
+/** the text each document of `parse` was read from */
+const sources = new WeakMap<Document, string>();
+
+/** Why nothing can be written in a file as it stands, or null: a YAML error, or an alias
+ *  of a name that nothing has. */
+function brokenFile(text: string): string | null {
+  const doc = parseDocument(text);
+  const [error] = doc.errors;
+  if (error) {
+    const at = docParseError(doc);
+    return `the file has a YAML error${at?.line ? ` at line ${at.line}` : ""}, and nothing can be changed here until it is repaired: ${at?.message ?? error.message}`;
+  }
+  const nothing = unresolvedAlias(doc);
+  return nothing && `${nothingNamed(nothing)}, and nothing can be changed here until it is repaired`;
+}
+
+const nothingNamed = (name: string): string => `\`*${name}\` names nothing (no \`&${name}\` stands above it)`;
+
+/** the alias of a file, as it is, that has no anchor */
+function unresolvedAlias(doc: Document): string | null {
+  try {
+    doc.toString(TO_STRING);
+    return null;
+  } catch (e) {
+    return /Unresolved alias[^:]*:\s*(\S+)/.exec(String((e as Error)?.message ?? e))?.[1] ?? null;
   }
 }
 
@@ -323,6 +355,7 @@ function parse(text: string): Document {
     doc.contents = doc.createNode({}) as unknown as typeof doc.contents;
   }
   keepKeyLineComments(doc, text);
+  sources.set(doc, text);
   return doc;
 }
 
@@ -355,9 +388,22 @@ function keepKeyLineComments(doc: Document, text: string): void {
   });
 }
 
+/** `asRead` of a file being typed: an alias of a name that nothing has reads as no value
+ *  (`docParseError` reports it; asked as it is, the library throws and nothing is read).
+ *  Changes the document. */
+export function readable(doc: ReturnType<typeof parseDocument>): unknown {
+  // (a file with a YAML error cannot be asked: it may have such an alias as well)
+  if (doc.errors.length || unresolvedAlias(doc) !== null) {
+    visit(doc, {
+      Alias: (_, a) => (a.resolve(doc) ? undefined : Object.assign(new Scalar(null), { range: a.range })),
+    });
+  }
+  return asRead(doc);
+}
+
 export function parseQuvm(text: string): QuvmConfig {
   try {
-    const cfg = (asRead(parseDocument(text)) as QuvmConfig) ?? {};
+    const cfg = (readable(parseDocument(text)) as QuvmConfig) ?? {};
     // quick-uvm's connection keys are `from`/`to`; its field names `src`/`dst`
     // are accepted too: mirrored here, so the scene, the wire's "one driver per
     // input" rule and the composition planner read ONE shape (review finding —
@@ -398,6 +444,8 @@ export interface QuvmParseError {
   message: string;
   /** 1-based line of the problem, when the parser knows it */
   line: number | null;
+  /** ... and its place, for what is not among the parser's own errors */
+  span?: [number, number];
 }
 
 /**
@@ -437,12 +485,33 @@ export function docParseError(
   try {
     js = doc.toJS();
   } catch (e) {
-    return { message: e instanceof Error ? e.message : String(e), line: null };
+    const name = unresolvedAlias(doc);
+    const at = name === null ? null : aliasSpan(doc, name);
+    return {
+      message: name === null ? (e instanceof Error ? e.message : String(e)) : nothingNamed(name),
+      line: at && text ? text.slice(0, at[0]).split("\n").length : null,
+      ...(at ? { span: at } : {}),
+    };
   }
   if (js !== null && js !== undefined && (typeof js !== "object" || Array.isArray(js))) {
     return { message: "the top level must be a mapping (key: value)", line: 1 };
   }
   return shapeError(doc, js as Record<string, unknown> | null | undefined, text);
+}
+
+/** where the first alias of a name stands that no anchor above it has */
+function aliasSpan(doc: ReturnType<typeof parseDocument>, name: string): [number, number] | null {
+  let at: [number, number] | null = null;
+  visit(doc, {
+    Alias(_, a) {
+      if (a.source === name && a.range && !a.resolve(doc)) {
+        at = [a.range[0], a.range[1]];
+        return visit.BREAK;
+      }
+      return undefined;
+    },
+  });
+  return at;
 }
 
 /** the sections every reader of a config walks as LISTS OF MAPPINGS */
@@ -1070,6 +1139,19 @@ export function withBlocks<T>(blocks: Blocks | null | undefined, run: () => T): 
     return run();
   } finally {
     blocksRead = before;
+  }
+}
+
+/** A gesture's mutation, as the three places that show its refusal run it (`apply` of the
+ *  two editing targets, the question before a removal). Whatever stopped it, a file that
+ *  cannot be written is said first: an edit that reads the whole file met the library's
+ *  words, or "agent x does not exist" about an agent the diagram draws. */
+export function runMutation(blocks: Blocks | null | undefined, text: string, mutate: (text: string) => string): string {
+  try {
+    return withBlocks(blocks, () => mutate(text));
+  } catch (e) {
+    const broken = brokenFile(text);
+    throw broken ? new Error(broken) : e;
   }
 }
 
@@ -4437,7 +4519,7 @@ export function editKnob(text: string, container: string, name: string, patch: K
     if (!said) {
       assertNotBelow(doc, entry, "description", `configuration field "${field}"`);
       entry.delete("description");
-    } else if (entry.get("description") !== said) {
+    } else if (flatOf(readKnob(doc, container, index))?.description !== said) {
       setScalar(doc, entry, "description", stringNode(said));
     }
   }
@@ -4613,32 +4695,17 @@ function assertTestValues(doc: Document, entry: YAMLMap, test: string): void {
   }
 }
 
-/** the alias of a file, as it is, that has no anchor: nothing can be written in it */
-function unresolvedAlias(doc: Document): string | null {
-  try {
-    doc.toString(TO_STRING);
-    return null;
-  } catch (e) {
-    return /Unresolved alias[^:]*:\s*(\S+)/.exec(String((e as Error)?.message ?? e))?.[1] ?? null;
-  }
-}
-
 /** Why nothing can be added to the `knobs:` of an agent, the environment, the tests or
  *  one test, whatever it is: another key shares it, a merge key brings it, something
  *  else stands there, or nothing can be written in the file at all. Null: it can. Asked
  *  before the user is asked anything. */
 export function knobAddBlocker(text: string, of: MergedOf): string | null {
   try {
+    const broken = brokenFile(text);
+    if (broken) {
+      return broken;
+    }
     const doc = parse(text);
-    const [error] = doc.errors;
-    if (error) {
-      const at = docParseError(doc as ReturnType<typeof parseDocument>);
-      return `the file has a YAML error${at?.line ? ` at line ${at.line}` : ""}, and nothing can be added until it is repaired: ${at?.message ?? error.message}`;
-    }
-    const nothing = unresolvedAlias(doc);
-    if (nothing) {
-      return `\`*${nothing}\` names nothing (no \`&${nothing}\` stands above it), and nothing can be added to the file until it is repaired`;
-    }
     if ("container" in of) {
       const { list, create } = knobList(doc, of.container);
       if (!list) {

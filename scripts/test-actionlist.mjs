@@ -224,7 +224,7 @@ test("Open the configuration: an agent, the Env, a test — and why not elsewher
   assert.deepEqual(says(row(BENCH, [])), [open, { id: "env", label: "Env" }], "inside the Env");
   const test = { focus: "" };
   assert.deepEqual(says(row({ ...BENCH, tests: [{ name: "slow" }] }, ["test:slow"], test)), [
-    "Change the configuration in this test", { id: "test:slow", label: "slow" },
+    "Write configuration code in this test", { id: "test:slow", label: "slow" },
   ]);
   assert.equal(row(BENCH, ["test:test1"], test).blocked, null, "quick-uvm's default test has a file too");
   assert.match(says(row(BENCH, [], test)), /select an agent, the Env or a test/);

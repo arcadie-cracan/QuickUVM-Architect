@@ -26,7 +26,7 @@ import type { ActionKind, HostMessage, ProposalApply, WebviewMessage } from "./p
 import { ghostProposals } from "./proposals";
 import type { QuvmConfig } from "./quickuvm";
 import { elementRange, entryText } from "./yamlmap";
-import { parseQuvm, quvmParseError, withBlocks } from "./yamlops";
+import { parseQuvm, quvmParseError, runMutation } from "./yamlops";
 import type { LayoutStore } from "./sidecar";
 
 /** `TbEditTarget` bound to a TextDocument: the config is its current text,
@@ -59,7 +59,7 @@ class DocumentEditTarget implements TbEditTarget {
     const oldText = this.doc.getText();
     let newText: string;
     try {
-      newText = withBlocks(this.blocks(), () => mutate(oldText));
+      newText = runMutation(this.blocks(), oldText, mutate);
     } catch (e) {
       void vscode.window.showErrorMessage(
         vscode.l10n.t(
