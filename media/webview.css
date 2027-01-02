@@ -498,6 +498,24 @@ body.sidebar #inspector .subject {
   flex: 0 0 64px;
 }
 
+/* the address of a configuration field is too long for the label column */
+#inspector .prop-row.address {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+
+#inspector .prop-row.address .prop-label {
+  flex: 0 0 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+#inspector .prop-row.address :is(input, select) {
+  flex: 1 1 0;
+  width: 0;
+  min-width: 0;
+}
+
 #inspector .sec-twisty,
 #actions .sec-twisty {
   flex: none;

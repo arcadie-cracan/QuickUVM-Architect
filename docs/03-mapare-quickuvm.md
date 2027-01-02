@@ -336,6 +336,19 @@ representation and direct editing in the verification view (docs/05, decision
 D16); the mapping of the gestures onto YAML fields is added to this document at
 implementation time.
 
+**Declared configuration fields** (`knobs:`, quick-uvm 1.14.0) come from the user, not
+from the design. The list "Configuration" in Properties writes a field where it is
+declared: `agents[].knobs`, `knobs.env` or `knobs.test`; on a test it writes
+`tests[].knobs: {<address>: <value>}`. A composed block's fields stay in the block's
+file, a VIP's in the VIP: the bench that uses them only gives them values. Renaming a
+field, an agent or a block moves the addresses in this file (`tests[].knobs` and the
+`knob.` keys of `regress.runs[].plusargs`), as renaming a value of an enumeration moves
+the values; those of a bench that composes this file are in that bench, and the gesture
+says so, as it does when a field takes fewer values than before. A rename onto an address
+that a test has already is refused: which of the two values is meant is the user's to say.
+The values a run was really built with are in its log, and are shown with the results
+(docs/05, "Simulation results").
+
 ## The coverage indicator and validation
 
 An invariant displayed permanently: every port of the DUT is in exactly one of

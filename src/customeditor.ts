@@ -12,7 +12,7 @@
 import * as vscode from "vscode";
 import type { Actions } from "./actions";
 import type { ResolveService } from "./resolve-service";
-import { applyTextChange, type TbEditTarget } from "./config";
+import { applyTextChange, inTurn, type TbEditTarget } from "./config";
 import type { YamlLink } from "./yamllink";
 import {
   clearActiveExporter,
@@ -26,14 +26,18 @@ import type { ActionKind, HostMessage, ProposalApply, WebviewMessage } from "./p
 import { ghostProposals } from "./proposals";
 import type { QuvmConfig } from "./quickuvm";
 import { elementRange, entryText } from "./yamlmap";
-import { parseQuvm, quvmParseError } from "./yamlops";
+import { parseQuvm, quvmParseError, withBlocks } from "./yamlops";
 import type { LayoutStore } from "./sidecar";
 
 /** `TbEditTarget` bound to a TextDocument: the config is its current text,
  *  and `apply` writes a WorkspaceEdit on it (like `ConfigService.apply`, but on
  *  the open document, not the active config). */
 class DocumentEditTarget implements TbEditTarget {
-  constructor(private readonly doc: vscode.TextDocument) {}
+  constructor(
+    private readonly doc: vscode.TextDocument,
+    /** the configurations of the other files, where the host read them for this one */
+    private readonly blocks: () => Record<string, QuvmConfig> | undefined
+  ) {}
 
   get current(): QuvmConfig {
     return parseQuvm(this.doc.getText());
@@ -47,11 +51,15 @@ class DocumentEditTarget implements TbEditTarget {
     return this.doc.getText();
   }
 
-  async apply(mutate: (text: string) => string): Promise<boolean> {
+  apply(mutate: (text: string) => string): Promise<boolean> {
+    return inTurn(() => this.applyNow(mutate));
+  }
+
+  private async applyNow(mutate: (text: string) => string): Promise<boolean> {
     const oldText = this.doc.getText();
     let newText: string;
     try {
-      newText = mutate(oldText);
+      newText = withBlocks(this.blocks(), () => mutate(oldText));
     } catch (e) {
       void vscode.window.showErrorMessage(
         vscode.l10n.t(
@@ -184,7 +192,7 @@ export class QuvmConfigEditor implements vscode.CustomTextEditorProvider {
 
     const configPath = vscode.workspace.asRelativePath(document.uri);
     const viewId = `tb:${configPath}`;
-    const target = new DocumentEditTarget(document);
+    const target = new DocumentEditTarget(document, () => this.actions.blocksOf({ configUri: document.uri }));
     let ready = false;
 
     const postConfig = (): void => {
@@ -199,6 +207,7 @@ export class QuvmConfigEditor implements vscode.CustomTextEditorProvider {
           config,
           resolved,
           generator: this.resolve?.generator ?? null,
+          renames: this.actions.renames,
           // docs/08 R8 — this editor is the DEFAULT one for the file: a document
           // that does not parse must say so and offer its text, not sit there
           // as an unexplained empty diagram
@@ -582,6 +591,12 @@ export class QuvmConfigEditor implements vscode.CustomTextEditorProvider {
           args as Parameters<typeof this.actions.editSequence>[1],
           target
         );
+        break;
+      case "editKnob":
+        void this.actions.editKnob(args as Parameters<typeof this.actions.editKnob>[0], target);
+        break;
+      case "editTestKnob":
+        void this.actions.editTestKnob(args as Parameters<typeof this.actions.editTestKnob>[0], target);
         break;
       case "addTest":
         void this.actions.addTest(target);

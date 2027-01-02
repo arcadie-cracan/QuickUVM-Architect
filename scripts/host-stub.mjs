@@ -11,6 +11,7 @@
 //   trees[id].press(row) / .stuck(row) / .fold(row)   a press on a row of a tree, by the row's id
 //   trees[id].drop([rows], on) / .row(id)             rows dropped on another; a row as the tree draws it
 //   fire(kind, uri)           a file event of the configuration files
+//   virtual[scheme]           the provider of a virtual document (a report)
 // `asset(path)` replaces a file of the extension (the parser), so that a suite needs
 // no Python. cwd = the repository.
 import childProcess from "node:child_process";
@@ -44,7 +45,7 @@ export async function start({ ws, folders, settings = {}, answer = {}, asset = (
   const inside = (p, f) => p === f || p.startsWith(f + path.sep);
   const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? (e.name === "node_modules" ? [] : walk(path.join(d, e.name))) : [path.join(d, e.name)]);
   module.exports = {
-    EventEmitter, DataTransferItem: class { constructor(v) { this.value = v; } }, TreeItem: class {}, ThemeIcon: class {}, ThemeColor: class {}, EndOfLine: { LF: 1, CRLF: 2 }, DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2, Hint: 3 }, ConfigurationTarget: { Global: 1, Workspace: 2 }, ProgressLocation: { Window: 10 },
+    EventEmitter, DataTransferItem: class { constructor(v) { this.value = v; } }, TreeItem: class {}, ThemeIcon: class {}, ThemeColor: class {}, EndOfLine: { LF: 1, CRLF: 2 }, DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2, Hint: 3 }, ConfigurationTarget: { Global: 1, Workspace: 2 }, ProgressLocation: { Window: 10 }, FileType: { File: 1, Directory: 2 },
     Range: class { constructor(a, b) { this.start = a; this.end = b; } }, Position: class { constructor(l, c) { this.line = l; this.character = c; } },
     Diagnostic: class { constructor(r, m, s) { this.range = r; this.message = m; this.severity = s; } }, RelativePattern: class { constructor(b, p) { this.base = b; this.pattern = p; } },
     WorkspaceEdit: class { constructor() { this.ops = []; } replace(u, r, t) { this.ops.push(["replace", u, r, t]); } createFile(u, o) { this.ops.push(["create", u, o]); } },
@@ -58,6 +59,7 @@ export async function start({ ws, folders, settings = {}, answer = {}, asset = (
       withProgress: (o, f) => f(),
       showInputBox: async (o) => { G.picks.push("box: " + o.title); return G.answer.box ? G.answer.box(o) : o.value; },
       showQuickPick: async (items, o) => { items = await items; G.picks.push("pick: " + o?.title + " -> " + items.map((i) => i.label ?? i).join(" / ")); if (G.answer.pick) { const r = G.answer.pick(items, o); if (r !== undefined) return r ?? undefined; } return o?.canPickMany ? items.filter((i) => i.picked) : items[0]; },
+      showOpenDialog: async (o) => G.answer.open?.(o)?.map(file),
       registerWebviewViewProvider: (id, p) => { G.views[id] = p; return { dispose() {} }; },
       // as VS Code does it: a press selects the row and runs its command; a press on a row STUCK at the top only selects it; a press on the arrow of a stuck row selects it and folds it; a reveal reports its selection before it is answered
       createTreeView: (id, o) => { const m = new EventEmitter(), fold = new EventEmitter(), p = o.treeDataProvider; let now; const select = (n) => { const k = p.getTreeItem(n).id; if (k !== now) { now = k; m.fire({ selection: [n] }); } };
@@ -76,10 +78,11 @@ export async function start({ ws, folders, settings = {}, answer = {}, asset = (
       asRelativePath: (u, inc) => { const p = path.resolve(u.fsPath ?? u); const f = wf.filter((x) => inside(p, x.uri.fsPath)).sort((a, b) => b.uri.fsPath.length - a.uri.fsPath.length)[0]; if (!f) return p.replace(/\\\\/g, "/"); const r = path.relative(f.uri.fsPath, p).replace(/\\\\/g, "/"); return (inc ?? wf.length > 1) ? f.name + "/" + r : r; },
       getConfiguration: () => ({ get: (k, d) => (k in G.settings ? G.settings[k] : d), inspect: () => undefined, update: async (k, v) => { G.settings[k] = v; G.changedCfg.fire({ affectsConfiguration: (s) => s === "quickuvm" || s === "quickuvm." + k }); } }),
       findFiles: async (p) => { const pat = String(p.pattern ?? p); const roots = p.base ? [(p.base.uri ?? p.base).fsPath] : wf.map((f) => f.uri.fsPath); const ext = pat.includes("quickuvm.yaml") ? ".quickuvm.yaml" : ".sv"; const out = String(G.settings.outputDir ?? "tb"); return roots.flatMap(walk).filter((f) => f.endsWith(ext) && !(ext === ".sv" && inside(f, path.resolve(roots[0], out)))).map(file); },
-      openTextDocument: async (u) => docOf(u),
+      openTextDocument: async (u) => (u.fsPath ? docOf(u) : { uri: u }), // (a virtual document has no file)
       applyEdit: async (e) => { if (G.refuseEdit) return false; for (const [op, u, a, t] of e.ops) { if (op === "create") { if (!fs.existsSync(u.fsPath)) { fs.writeFileSync(u.fsPath, Buffer.from(a.contents)); setTimeout(() => G.fire("create", u), G.lag ?? 150); } continue; } const d = docOf(u), s = d.getText(); d.set(s.slice(0, a.start.o) + t + s.slice(a.end.o)); } return true; },
       createFileSystemWatcher: (g) => { const w = { g: String(g.pattern ?? g), base: g.base?.uri?.fsPath ?? g.base?.fsPath ?? g.base, create: [], delete: [], change: [] }; G.watch.push(w); const on = (k) => (f) => { w[k].push(f); return { dispose() {} }; }; return { onDidCreate: on("create"), onDidDelete: on("delete"), onDidChange: on("change"), dispose() { w.gone = true; } }; },
-      fs: over({ createDirectory: async (u) => fs.mkdirSync(u.fsPath, { recursive: true }), stat: async (u) => fs.statSync(u.fsPath), readFile: async (u) => fs.readFileSync(u.fsPath), writeFile: async (u, b) => fs.writeFileSync(u.fsPath, b) }),
+      registerTextDocumentContentProvider: (scheme, p) => { (G.virtual ??= {})[scheme] = p; return { dispose() {} }; },
+      fs: over({ readDirectory: async (u) => fs.readdirSync(u.fsPath, { withFileTypes: true }).map((e) => [e.name, e.isDirectory() ? 2 : 1]), createDirectory: async (u) => fs.mkdirSync(u.fsPath, { recursive: true }), stat: async (u) => fs.statSync(u.fsPath), readFile: async (u) => fs.readFileSync(u.fsPath), writeFile: async (u, b) => fs.writeFileSync(u.fsPath, b) }),
     }),
   };
   G.fire = (kind, u) => G.watch.filter((w) => !w.gone && w.g.includes("quickuvm.yaml") === u.fsPath.endsWith(".quickuvm.yaml")).forEach((w) => w[kind].forEach((f) => f(u)));

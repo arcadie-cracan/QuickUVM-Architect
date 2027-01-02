@@ -14,6 +14,7 @@
 // - recomputes on config change, generate completion, and output-dir file changes
 //   (a debounced watcher, so manual deletes/regens are picked up too).
 
+import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
 import { savedKey } from "./benchfiles";
@@ -33,6 +34,7 @@ import {
   withTestOwners,
 } from "./genstate";
 import { ownedFilesFor } from "./genstate";
+import { SECTIONS_RECORD, sectionsWithWord } from "./handwritten";
 import { testsOf } from "./teststart";
 import { generatorVersion, type QuvmConfig } from "./quickuvm";
 
@@ -133,6 +135,19 @@ export class GenStateService implements vscode.Disposable {
 
   get presentFiles(): ReadonlySet<string> | undefined {
     return this.present;
+  }
+
+  /** Where a word stands in the code the user wrote in the generated files there are;
+   *  null when they are not known */
+  async writtenWhere(word: string): Promise<{ file: string; section: string }[] | null> {
+    const dir = this.outDirAbs;
+    if (!dir || !this.present?.size) {
+      return null;
+    }
+    const read = (file: string): Promise<string | null> =>
+      fs.promises.readFile(path.join(dir, file), "utf8").catch(() => null);
+    const files = await Promise.all([...this.present].map(async (file) => ({ file, text: (await read(file)) ?? "" })));
+    return sectionsWithWord(files, word, await read(SECTIONS_RECORD));
   }
 
   /** The absolute path of the representative file to OPEN for an element (2.3),

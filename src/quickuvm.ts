@@ -111,6 +111,23 @@ export function typeWidthClash(
     : null;
 }
 
+/**
+ * One declared field of a configuration class (`knobs:`, quick-uvm 1.14.0). What may be
+ * in it, and what its value is: src/knobs.ts. Exactly one of `width`, `type` and `enum`.
+ */
+export interface QuvmKnob {
+  name?: string;
+  /** 1 to 64 bits, unsigned */
+  width?: number;
+  /** 32 bits, signed */
+  type?: "int";
+  enum?: Record<string, number>;
+  /** required: a number, or the name of a value of `enum` */
+  default?: unknown;
+  /** the comment next to the field in the generated class */
+  description?: string;
+}
+
 /** one library sequence of an agent (`agents[].sequences[]`) */
 export interface QuvmSequence {
   name?: string;
@@ -167,6 +184,8 @@ export interface QuvmAgent {
   /** the sequence LIBRARY (QuickUVM S2): each entry generates `<name>.svh` next to
    *  the default `<agent>_seq`; `nested` starts sibling sequences in order */
   sequences?: QuvmSequence[];
+  /** the declared fields of `<agent>_cfg` */
+  knobs?: QuvmKnob[];
   /** F2' — this agent is CONSUMED BY REFERENCE from a generated VIP: the entry
    *  carries only `name` + `from_vip`, and the bench must be `layout: packaged` */
   from_vip?: string;
@@ -201,6 +220,8 @@ export interface QuvmTest {
   /** the ONE library sequence this test runs on an agent's sequencer instead of
    *  the default `<agent>_seq` (QuickUVM S2); exclusive with `vseq` */
   sequence?: { agent?: string; name?: string; count?: number };
+  /** values of declared fields, by address (src/knobs.ts); any other has its default */
+  knobs?: Record<string, unknown>;
 }
 
 /** declarative analysis C1/A2: scoreboard with a source stream (+ monitor at A2) */
@@ -299,8 +320,13 @@ export interface QuvmConfig {
   regress?: QuvmRegress;
   layout?: "flat" | "packaged";
   kind?: "bench" | "vip" | "selftest";
+  /** the declared fields of the environment's configuration, and of every test's */
+  knobs?: { env?: QuvmKnob[]; test?: QuvmKnob[] };
   top_name?: string;
   auto_vseq_mode?: "parallel" | "sequential";
+  /** never in a file: a composed block the host read from a file with a YAML error, so
+   *  more may be in it than is here */
+  partial?: boolean;
 }
 
 export interface QuvmProject {
@@ -329,9 +355,16 @@ export interface QuvmRegisterModel {
   frontdoor?: string;
 }
 
+export interface QuvmRun {
+  name?: string;
+  test?: string;
+  /** `knob.<address>`: the value of a declared field for this run (src/knobs.ts) */
+  plusargs?: Record<string, unknown>;
+}
+
 export interface QuvmRegress {
   /** more runs of the tests, each with plusargs of its own (hand-written) */
-  runs?: { name?: string; test?: string }[];
+  runs?: QuvmRun[];
   simulator?: string;
   filelist?: string;
   seeds?: number;
@@ -339,7 +372,7 @@ export interface QuvmRegress {
 }
 
 /** the regression's own runs (`regress.runs`), of whatever the file holds */
-export function regressRuns(config: QuvmConfig | null | undefined): { name?: string; test?: string }[] {
+export function regressRuns(config: QuvmConfig | null | undefined): QuvmRun[] {
   const rg: unknown = config?.regress;
   return rg && typeof rg === "object" ? mappings((rg as QuvmRegress).runs) : [];
 }
@@ -823,6 +856,12 @@ export function generatorAtLeast(major: number, minor: number, patch = 0): boole
  *  composition, and what the extension says about that (`probedBlocks`,
  *  `probes-composed`, the gestures) holds for those alone. */
 export function composesProbes(): boolean {
+  return generatorAtLeast(1, 14);
+}
+
+/** Does the installed generator have `knobs:`, the declared configuration fields? New in
+ *  quick-uvm 1.14.0; an older one refuses a file with the key, whatever is under it. */
+export function declaresKnobs(): boolean {
   return generatorAtLeast(1, 14);
 }
 
@@ -2762,15 +2801,17 @@ export function readableConfig(config: QuvmConfig): QuvmConfig {
     c = mapping(c, key);
   }
   c = entries(c, "agents", (a) =>
-    entries(
+    entries(entries(
       mapping(a, "ports", (p) => ["inputs", "outputs", "inouts"].reduce((o, k) => entries(o, k), p)),
       "sequences"
-    )
+    ), "knobs")
   );
   c = entries(c, "virtual_sequences", (v) => entries(v, "body"));
-  for (const key of ["subenvs", "connections", "probes", "tests"]) {
+  for (const key of ["subenvs", "connections", "probes"]) {
     c = entries(c, key);
   }
+  c = entries(c, "tests", (t) => mapping(t, "knobs"));
+  c = mapping(c, "knobs", (k) => entries(entries(k, "env"), "test"));
   // `analysis` itself is kept whatever it is: absent and present are two
   // different benches (the implicit mode), and the scene reads it by that
   if (isObj(c.analysis)) {

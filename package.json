@@ -634,6 +634,7 @@
     "test:filelist": "node scripts/test-filelist.mjs",
     "test:heuristics": "node scripts/test-heuristics.mjs",
     "test:configcheck": "node scripts/test-configcheck.mjs",
+    "test:knobs": "node scripts/test-knobs.mjs",
     "test:e2e": "node scripts/e2e-quickuvm.mjs",
     "sim:candy": "node scripts/candy-sim.mjs",
     "vscode:prepublish": "npm run typecheck && npm run build",

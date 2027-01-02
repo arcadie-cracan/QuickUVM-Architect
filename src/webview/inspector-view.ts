@@ -40,14 +40,29 @@ import {
   blockChoices,
   fieldGroups,
   isBenchScope,
+  knobChangedBy,
+  knobShown,
+  knobSummary,
+  knobType,
+  knobValueHeld,
   multiGroups,
   portRows,
   portSummary,
   scoreboardRows,
   sequenceSummary,
+  testValues,
   type FieldInfo,
   type OtherField,
 } from "../inspector";
+import {
+  KNOBS_NEED,
+  mergedWhy,
+  knobForm,
+  knobRange,
+  knobView,
+  type KnobField,
+  type KnobForm,
+} from "../knobs";
 import { incrementableFields, nestableSteps, testItemsNote, testSequenceBlocker } from "../sequences";
 import { isResetPort } from "../heuristics";
 import { statusIdsTb } from "../status";
@@ -61,6 +76,7 @@ import type {
 import {
   autoVseqOffBlocker,
   builtinType,
+  declaresKnobs,
   widthDisputed,
   heldReset,
   resetDriver,
@@ -87,7 +103,7 @@ import {
   type Subject,
   scoreboardOfNode,
 } from "./actionlist";
-import { clearPanel, holdFocus, restoreFocus } from "./panelfocus";
+import { clearPanel, holdFocus, restoreFocus, type HeldFocus } from "./panelfocus";
 import type { SchematicScene } from "./scene";
 import { buildTbScene, type TbScene } from "./tbscene";
 import type { State } from "./state";
@@ -1407,6 +1423,7 @@ function tbTestsEditor(cfg: QuvmConfig, only?: string): void {
   });
   if (only === undefined) {
     compositionNote("Tests", vipForbids(cfg, "tests"));
+    tbKnobs(cfg, "test");
   }
 
   function test(
@@ -1522,6 +1539,7 @@ function tbTestsEditor(cfg: QuvmConfig, only?: string): void {
     seedsIn.placeholder = cfg.regress ? "regress.seeds" : "needs a regression block";
     seedsIn.addEventListener("change", () => send("seeds", seedsIn.value));
     put(tbPropRow("Seeds", seedsIn));
+    tbTestKnobs(cfg, name);
   }
 }
 
@@ -1935,32 +1953,15 @@ function tbAgentPorts(agent: QuvmAgent): void {
           );
           break;
         case "constraint": {
-          // it may be long: the field grows with it, and Enter ends it
-          const cIn = h("textarea", "prop");
-          cIn.rows = Math.min(6, 1 + Math.floor((rich.constraint ?? "").length / 28));
-          cIn.value = rich.constraint ?? "";
           // the random fields of an inout are what the bench drives, not the line
           const inout = groups.some(([k, ps]) => k === "inout" && ps.includes(p));
-          cIn.placeholder = inout ? `e.g. ${port}_oe == 0` : "e.g. op inside {[0:2]}";
-          cIn.title =
-            "A constraint expression on this field. No closing semicolon is needed: the generator ends the statement, and the field drops one that adds nothing.";
-          cIn.addEventListener("change", () => {
-            // the field shows what is written: one form, without the closing `;`
-            // the generator adds itself (`constraintBody`)
-            const typed = constraintBody(cIn.value.replace(/\s*\n\s*/g, " "));
-            // (one that names an inout's line, or on a field that is not random, is
-            // refused by the host: the YAML's value until the re-render)
-            cIn.value = rich.constraint ?? "";
-            send("constraint", typed);
-          });
-          cIn.addEventListener("keydown", (e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              if (cIn.value !== cIn.defaultValue) {
-                cIn.dispatchEvent(new Event("change", { bubbles: true }));
-              }
-            }
-          });
+          const cIn = longText(
+            rich.constraint ?? "",
+            inout ? `e.g. ${port}_oe == 0` : "e.g. op inside {[0:2]}",
+            "A constraint expression on this field. No closing semicolon is needed: the generator ends the statement, and the field drops one that adds nothing.",
+            // one form in the YAML, without the closing `;` the generator adds itself
+            (typed) => send("constraint", constraintBody(typed))
+          );
           put(prow("Constraint", cIn));
           break;
         }
@@ -2102,6 +2103,317 @@ function tbAgentPorts(agent: QuvmAgent): void {
             }
           }
         );
+      }
+    }
+  );
+}
+
+/** a field whose name was changed in its row: it is another entry after the redraw, and
+ *  the user is still in it */
+let renamedKnob: { from: string; to: string } | null = null;
+
+/** the key of the control that had the focus, in the entry under its new name */
+function afterRename(root: HTMLElement, held: HeldFocus | null): HeldFocus | null {
+  const r = renamedKnob;
+  const has = (address: string): boolean =>
+    [...root.querySelectorAll<HTMLElement>(".tree-head")].some((e) => e.dataset.path === `knob:${address}`);
+  if (!r || !has(r.to) || has(r.from)) {
+    return held;
+  }
+  renamedKnob = null;
+  return held && { ...held, key: held.key.replace(`:${r.from}"`, `:${r.to}"`) };
+}
+
+/** a field of text that grows with what is in it; Enter ends it. What the host may
+ *  refuse shows the YAML's again as soon as it is sent */
+function longText(shown: string, placeholder: string, title: string, send: (typed: string) => void): HTMLTextAreaElement {
+  const at = h("textarea", "prop");
+  at.rows = Math.min(6, 1 + Math.floor(shown.length / 28));
+  at.value = shown;
+  at.placeholder = placeholder;
+  at.title = title;
+  at.addEventListener("change", () => {
+    const typed = at.value.replace(/\s*\n\s*/g, " ");
+    at.value = shown;
+    send(typed);
+  });
+  at.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (at.value !== at.defaultValue) {
+        at.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    }
+  });
+  return at;
+}
+
+/** The value of a configuration field: a choice among its names, or a number as it is
+ *  typed (64 bits are more than a number field keeps). `form` null: a field that was not
+ *  read, or is refused, so nothing is known of its values. */
+function knobValueControl(form: KnobForm | null, value: unknown, label: string, send: (typed: string) => void): HTMLElement {
+  const shown = knobShown(form, value);
+  if (form?.kind === "enum") {
+    const known = form.labels.includes(shown);
+    const sel = tbSelect(
+      [...(known ? [] : [[shown, shown ? `${shown} (no such value)` : "—"] as const]), ...form.labels.map((l) => [l, l] as const)],
+      shown,
+      (v) => {
+        sel.value = shown;
+        send(v);
+      }
+    );
+    sel.setAttribute("aria-label", label);
+    return sel;
+  }
+  const at = h("input", "prop");
+  at.value = shown;
+  at.setAttribute("aria-label", label);
+  if (form) {
+    at.inputMode = "numeric";
+    at.title = `${knobType(form)}: ${knobRange(form)}`;
+  }
+  at.addEventListener("change", () => {
+    const typed = at.value.trim();
+    at.value = shown;
+    if (typed && typed !== shown) {
+      send(typed);
+    }
+  });
+  return at;
+}
+
+/**
+ * `knobs:` — the configuration fields declared on an agent, on the environment (`env`) or
+ * for all the tests (`test`). What the panel cannot judge the host refuses, and says; what
+ * quick-uvm refuses of a field written by hand is under "Problems", as elsewhere.
+ */
+function tbKnobs(cfg: QuvmConfig, container: string, agent?: QuvmAgent): void {
+  const c = knobView(cfg, ctx.state.children).containers.find(
+    (k) => k.name === container && k.from === "here" && (k.kind === "agent") === Boolean(agent)
+  );
+  // an edit names the container: not an agent with the name of another one, nor one
+  // whose name begins the addresses of the environment or of the tests
+  const word = container === "env" || container === "test";
+  if (!c || (agent && word)) {
+    if (word && agent?.knobs?.length) {
+      put(h("div", "note", `its configuration fields have no address of their own while it is called "${container}": rename the agent (F2)`));
+    }
+    return;
+  }
+  const own = c.fields;
+  const whose = container === "env" ? "the environment" : container === "test" ? "the tests" : container;
+  const seen = ctx.state.renames; // (of these rows: the redraw after a rename may wait)
+  const why = !declaresKnobs() ? KNOBS_NEED : (agent ? null : vipForbids(cfg, "knobs")) ?? mergedWhy(cfg, { container });
+  node(
+    {
+      id: `knobs:${container}`,
+      name: "Configuration",
+      count: own.length,
+      text: own.map((f) => f.name).join(", ") || (why ?? ""),
+      open: true,
+      add: {
+        label: `Add configuration field to ${whose}…`,
+        run: () => ctx.postAction("editKnob", { op: "add", container }),
+        why,
+      },
+    },
+    () => {
+      own.forEach((f, i) => {
+        const nth = own.slice(0, i).filter((o) => o.name === f.name).length;
+        const twin = own.filter((o) => o.name === f.name).length > 1;
+        const send = (op: string, value = "", label = ""): void =>
+          ctx.postAction("editKnob", { op, container, name: f.name, value, ...(label ? { label } : {}), seen });
+        node(
+          {
+            id: `knob:${f.address}${nth ? `#${nth + 1}` : ""}`,
+            name: f.name,
+            // (the "×" is on one of two: each says what it is)
+            text: twin ? `${knobSummary({ ...f, form: knobForm(f.knob) })} · the name is there twice` : knobSummary(f),
+            // (two of one name: which of them, in the order of the file)
+            del: {
+              label: `Delete configuration field ${f.address}${nth ? ` (${nth + 1})` : ""}`,
+              run: () => ctx.postAction("editKnob", { op: "remove", container, name: f.name, ...(nth ? { nth } : {}), seen }),
+            },
+          },
+          () => {
+            // (two of one name: the addresses are of neither until one is gone)
+            if (!twin) {
+              knobRows(cfg, f, send);
+            }
+            const changed = knobChangedBy(cfg, f);
+            if (changed) {
+              put(h("div", "note", `changed by: ${changed}`));
+            }
+          }
+        );
+      });
+      compositionNote("Configuration", why);
+      if (container === "test" && !why) {
+        put(h("div", "note", "fields for the tests themselves, declared once for all of them; each test may give its own value"));
+      }
+    }
+  );
+}
+
+/** the rows of one declared field */
+function knobRows(cfg: QuvmConfig, f: KnobField, send: (op: string, value?: string, label?: string) => void): void {
+  const container = f.address.slice(0, -f.name.length - 1);
+  const nameIn = h("input", "prop");
+  nameIn.value = f.name;
+  nameIn.title = `its name in the configuration class; the tests' values in this file follow a change, code that uses the name does not`;
+  nameIn.addEventListener("change", () => {
+    const to = `${container}.${nameIn.value.trim()}`;
+    sendName(nameIn, f.name, (_f, v) => {
+      if (v.trim()) {
+        renamedKnob = { from: f.address, to };
+        openSections.add(`knob:${to}`);
+        persistSections();
+        send("rename", v);
+      }
+    });
+  });
+  put(tbPropRow("Name", nameIn));
+
+  const said = (["width", "type", "enum"] as const).filter((k) => f.knob[k] !== undefined && f.knob[k] !== null);
+  const kind = said.length !== 1 ? "" : said[0] === "type" ? (f.knob.type === "int" ? "int" : "") : said[0];
+  const type = tbSelect(
+    [
+      ...(kind ? [] : [["", "— choose one —"] as const]),
+      ["width", "Unsigned number"],
+      ["int", "Signed number (int)"],
+      ["enum", "Enumeration"],
+    ],
+    kind,
+    (v) => {
+      type.value = kind; // the host asks for what the new type needs, and may be told no
+      send("type", v);
+    }
+  );
+  put(tbPropRow("Type", type));
+
+  if (kind === "width") {
+    const wIn = hostCheckedCount(String(f.knob.width), (v) => send("width", v), false);
+    wIn.max = "64";
+    wIn.title = "1 to 64 bits";
+    put(tbPropRow("Width", wIn));
+  } else if (kind === "enum") {
+    const values = f.knob.enum && typeof f.knob.enum === "object" ? Object.entries(f.knob.enum) : [];
+    node(
+      {
+        id: `knob-values:${f.address}`,
+        name: "Values",
+        count: values.length,
+        text: values.map(([k]) => k).join(", "),
+        open: true,
+        add: { label: `Add values to ${f.address}…`, run: () => send("addValues") },
+      },
+      () => {
+        const held = new Map<string, string[]>();
+        values.forEach(([label, n], i) => {
+          const kIn = h("input", "prop");
+          kIn.value = label;
+          kIn.setAttribute("aria-label", "Name");
+          kIn.addEventListener("change", () =>
+            sendName(kIn, label, (_f, v) => void (v.trim() && send("renameValue", v, label)))
+          );
+          const nIn = h("input", "prop prop-num");
+          nIn.type = "number";
+          nIn.min = "0";
+          nIn.value = String(n);
+          nIn.setAttribute("aria-label", `Number of ${label}`);
+          nIn.addEventListener("change", () => {
+            const typed = nIn.validity.badInput ? "" : nIn.value;
+            nIn.value = String(n);
+            if (typed && typed !== String(n)) {
+              send("setValue", typed, label);
+            }
+          });
+          const why = knobValueHeld(cfg, f, label);
+          if (why) {
+            held.set(why, [...(held.get(why) ?? []), label]);
+          }
+          entryRow(`#${i}`, "", [
+            kIn,
+            nIn,
+            actButton("×", "act-del", { label: `Remove the value ${label} of ${f.address}`, run: () => send("removeValue", "", label), why }),
+          ]);
+        });
+        for (const [why, labels] of held) {
+          put(h("div", "note", `${labels.join(", ")} cannot be removed: ${why}`));
+        }
+      }
+    );
+  }
+  put(tbPropRow("Default", knobValueControl(f.form ?? knobForm({ ...f.knob, default: 0 }), f.knob.default, "Default", (v) => send("default", v))));
+  const described = typeof f.knob.description === "string" ? f.knob.description : "";
+  put(
+    tbPropRow(
+      "Description",
+      longText(described, "what it is for", "a comment next to the field in the generated class; empty: none", (v) => {
+        if (v !== described) {
+          send("description", v);
+        }
+      })
+    )
+  );
+}
+
+/** the configuration fields one test gives a value to, by address */
+function tbTestKnobs(cfg: QuvmConfig, test: string): void {
+  const { given, merged, free, unread } = testValues(cfg, test, ctx.state.children);
+  const seen = ctx.state.renames;
+  const why = !declaresKnobs()
+    ? KNOBS_NEED
+    : vipForbids(cfg, "knobs") ??
+      mergedWhy(cfg, { test }) ??
+      (free.length || unread.length
+        ? null
+        : given.length
+          ? "every configuration field has a value here"
+          : "no configuration field is declared: an agent, the Env and the tests have a Configuration list of their own");
+  node(
+    {
+      id: `values:${test}`,
+      name: "Configuration",
+      count: given.length,
+      text: given.map((g) => `${g.address} = ${knobShown(g.field?.form ?? null, g.value)}`).join(", "),
+      open: true,
+      add: {
+        label: `Set a configuration field in ${test}…`,
+        run: () => ctx.postAction("editTestKnob", { op: "add", test }),
+        why,
+      },
+    },
+    () => {
+      for (const g of given) {
+        const form = g.field?.form ?? null;
+        entryRow(g.address, g.address, [
+          knobValueControl(form, g.value, g.address, (value) =>
+            ctx.postAction("editTestKnob", { op: "set", test, address: g.address, value, seen })
+          ),
+          actButton("×", "act-del", {
+            label: `Give ${g.address} its default again in ${test}`,
+            run: () => ctx.postAction("editTestKnob", { op: "clear", test, address: g.address, seen }),
+          }),
+        ]);
+        (out.lastElementChild as HTMLElement).classList.add("address");
+        const note = [
+          form && `default ${knobShown(form, g.field?.knob.default)}`,
+          g.home,
+          g.unread && `the configuration of ${g.unread} was not read, so quick-uvm may still refuse it`,
+        ].filter(Boolean);
+        if (note.length) {
+          put(h("div", "note", note.join(" · ")));
+        }
+      }
+      if (merged.length) {
+        const values = merged.map((g) => `${g.address} = ${knobShown(g.field?.form ?? null, g.value)}`).join(", ");
+        put(h("div", "note", `through a YAML merge key (<<), to be changed in the file: ${values}`));
+      }
+      compositionNote("Configuration", why);
+      if (given.length || merged.length) {
+        put(h("div", "note", "Configured values: code in this test's own section, then +knob.<address>=… on the command line, may still change them."));
       }
     }
   );
@@ -2622,6 +2934,9 @@ function tbAgentEditor(agent: QuvmAgent): void {
 
   tbAgentPorts(agent);
   tbAgentSequences(agent);
+  if (ctx.state.config) {
+    tbKnobs(ctx.state.config, name, agent);
+  }
 }
 
 /**
@@ -3186,7 +3501,7 @@ export function renderInspector(c: InspectorCtx): void {
   listName = "";
   queueMicrotask(() => {
     root.scrollTop = scrollTop; // the browser clamps if the content got shorter
-    restoreFocus(root, held);
+    restoreFocus(root, afterRename(root, held));
     if (focusNext !== null) {
       // the property just asked for with "+ add property…"
       const at = [...root.querySelectorAll<HTMLElement>("[data-field]")].find((e) => e.dataset.field === focusNext);
@@ -3240,6 +3555,7 @@ export function renderInspector(c: InspectorCtx): void {
         }
       } else if (selNode.kind === "tbenv" && ctx.state.config) {
         tbEnvParts(ctx.state.config);
+        tbKnobs(ctx.state.config, "env");
       } else if (selNode.kind === "tbsubenv") {
         // docs/07 P5 — per-instance class namespacing (H1 reuse)
         tbSubenvEditor(selNode.label);

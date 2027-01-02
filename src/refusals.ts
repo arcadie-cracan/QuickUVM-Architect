@@ -7,6 +7,7 @@
 
 import { isRich } from "./coverage";
 import { SV_KEYWORDS } from "./heuristics";
+import { knobView } from "./knobs";
 import {
   agentBlock,
   blockReset,
@@ -302,11 +303,13 @@ export function enumTakenNames(
   const sends = agents.filter((a) => !no(a.active) && (a.mode !== "responder" || yes(a.proactive)));
   const auto = !vseqs.length && !no(config.auto_virtual_sequences) && sends.length > 1;
   const coordinated = vseqs.length > 0 || auto;
+  const ownTests = mappings(config.knobs?.test).length > 0; // (the class of their fields)
 
   if (!composedChild && config.layout !== "packaged") {
     agents.forEach(classesOf);
     add(...(config.tests === undefined ? ["test1"] : tests.map((t) => t.name)), ...vseqs.map((v) => v.name));
     add(...["env", "env_cfg", "base_test"].map((s) => `${dut}_${s}`));
+    add(knobView(config).fields.size ? `${dut}_plusargs` : null, ownTests ? `${dut}_test_cfg` : null);
     if (coordinated) {
       add(`${dut}_virtual_sequencer`, `${dut}_base_vseq`, auto ? `${dut}_vseq` : null);
     }
@@ -316,7 +319,7 @@ export function enumTakenNames(
     sets.forEach((s) => add(`${s}_scoreboard`, `${s}_predictor`, `${s}_comparator`));
     return taken;
   }
-  add(`${dut}_env`, `${dut}_env_cfg`);
+  add(`${dut}_env`, `${dut}_env_cfg`, ownTests && !composedChild ? `${dut}_test_cfg` : null);
   const primary = isText(agents[0]?.name) ? [agents[0].name] : [];
   const declared = config.analysis !== undefined && config.analysis !== null;
   const covered = declared && Array.isArray(config.analysis?.coverage)

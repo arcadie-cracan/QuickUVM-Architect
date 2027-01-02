@@ -24,12 +24,14 @@ import { decosFromFindings, statusIdsTree, type ElementStatus } from "./status";
 import { gestureChange } from "./textedit";
 import { overlayOf } from "./overlay";
 import { QuvmConfig } from "./quickuvm";
-import { docParseError, parseQuvm, type QuvmParseError } from "./yamlops";
-import { isComposedChild, newConfigText, topConfigPaths, vipAgentConfig, vipAgentDriveSkew } from "./yamlops";
+import { docParseError, type QuvmParseError } from "./yamlops";
+import { asRead } from "./yamlread";
+import { blockConfig, isComposedChild, newConfigText, topConfigPaths, vipAgentConfig, vipAgentDriveSkew, withBlocks } from "./yamlops";
 import { vipKey } from "./teststart";
 import { idleBlockResets, type AgentBlockWhy } from "./refusals";
 import { clocksWithoutHalf, lateDrives, enumClashes, idleResetPort, probeNames, replicatedAgents } from "./quickuvm";
 import { nameProblems } from "./membernames";
+import { knobsNeedWhy, knobWhy, type KnobProblem } from "./knobs";
 import { refusedItems } from "./sequences";
 
 // re-export: the width quick-fix code lives in the pure core
@@ -128,6 +130,18 @@ export interface TbEditTarget {
    *  previewed BEFORE `apply` (which runs the mutation again on the then-current text) */
   readText(): Promise<string>;
   apply(mutate: (text: string) => string): Promise<boolean>;
+}
+
+/**
+ * One gesture's edit after another's: each mutation reads the text that the one before
+ * it left. Two that arrived together (a field left by a click on a button) were both
+ * computed on the old text, and the second took the first away.
+ */
+let lastTurn: Promise<unknown> = Promise.resolve();
+export function inTurn<T>(run: () => Promise<T>): Promise<T> {
+  const mine = lastTurn.then(run);
+  lastTurn = mine.catch(() => undefined);
+  return mine;
 }
 
 const GLOB = "**/*.quickuvm.yaml";
@@ -498,7 +512,11 @@ export class ConfigService implements vscode.Disposable {
    * Applies a yamlops mutation on the current text, as a single WorkspaceEdit
    * (native undo/redo). The document stays unsaved — the user decides.
    */
-  async apply(mutate: (text: string) => string): Promise<boolean> {
+  apply(mutate: (text: string) => string): Promise<boolean> {
+    return inTurn(() => this.applyNow(mutate));
+  }
+
+  private async applyNow(mutate: (text: string) => string): Promise<boolean> {
     if (!this.uri) {
       return false;
     }
@@ -506,7 +524,7 @@ export class ConfigService implements vscode.Disposable {
     const oldText = doc.getText();
     let newText: string;
     try {
-      newText = mutate(oldText);
+      newText = withBlocks(this.childConfigs, () => mutate(oldText));
     } catch (e) {
       void vscode.window.showErrorMessage(vscode.l10n.t("QuickUVM Architect: {0}", String(e instanceof Error ? e.message : e)));
       return false;
@@ -588,7 +606,7 @@ export class ConfigService implements vscode.Disposable {
       );
     }
 
-    this.current = (ydoc.toJS() as QuvmConfig) ?? {};
+    this.current = (asRead(ydoc) as QuvmConfig) ?? {};
     this.parseError = docParseError(ydoc, text); // docs/08 R8: the view says "partial"
     await this.loadChildAgents();
     // the validation core is PURE (configcheck.ts, tested); here we only map
@@ -690,7 +708,7 @@ export class ConfigService implements vscode.Disposable {
           const at = vscode.Uri.joinPath(dir, sub.config);
           uris.add(at.toString());
           const child = await vscode.workspace.openTextDocument(at);
-          const parsed = parseQuvm(child.getText());
+          const parsed = blockConfig(child.getText());
           nextCfg[sub.name] = parsed;
           const names = (parsed.agents ?? [])
             .map((a) => a.name)
@@ -982,6 +1000,10 @@ function findingMessage(f: Finding): string {
           ? vscode.l10n.t("{0} (The bench that composes this block does not generate the block's tests: only the block's own bench is refused.)", why)
           : why;
     }
+    case "knob-refused":
+      return knobWhy(p as unknown as KnobProblem, vscode.l10n);
+    case "knobs-version":
+      return knobsNeedWhy(p.version === undefined ? null : String(p.version), vscode.l10n);
     case "clock-late": {
       const why = p.finer
         ? vscode.l10n.t("Clock \"{0}\": agent \"{1}\" drives its pins {2}% of a period after the edge, and in whole {3} that is the full period of {4}: the pins would change on the next edge, and the DUT would take them one clock late. Give the clock a smaller `drive_offset_pct`, or write it in {5} (a period of 1000 times as many).", String(p.clock), String(p.agent), String(p.pct), String(p.unit), String(p.period), String(p.finer))

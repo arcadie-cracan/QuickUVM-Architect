@@ -114,7 +114,7 @@ confirmation) adds its messages here as well, at implementation time.
   is a block like the others. A gesture on blocks (move, align, frame) takes a
   selected test as the blocks in it.
 - **Protocol**: host→webview `config/full {configPath, config, resolved?,
-  parseError?, children?, childAgents?, generator?}` — the parsed QuvmConfig subset (agents, analysis,
+  parseError?, children?, childAgents?, generator?, renames?}` — the parsed QuvmConfig subset (agents, analysis,
   virtual_sequences, probes, subenvs, connections), sent at `ready` and on
   every change of the YAML (like `overlay/config`), with the same fields to the panel
   and to the side bar (`configFull` in `src/extension.ts`); `view/show {viewId:
@@ -282,6 +282,47 @@ confirmation) adds its messages here as well, at implementation time.
   in a selftest) are errors too. The three are warnings where the installed quick-uvm
   is older than 1.13.0 or unknown; `name-taken` about a test is one also in a block that
   another bench composes, which does not generate the block's tests.
+- **Declared configuration fields** (`knobs:`, Jan 2027; the fields, their addresses and
+  values: docs/quickuvm-schema-reference.md §1.9.1). `knob-refused` (`knobProblems`,
+  `src/knobs.ts`): on the agent whose field it is, on the
+  Env for the top-level ones, on the test for a value it gives, on the block or the agent
+  named `env` or `test` (an agent's instance named `test` too); no repair.
+  Nothing is said about a file with a YAML merge key, and a composed block with one counts as not read; a gesture in such a
+  file is judged all the same, on what quick-uvm gets (`foldMerges`, `src/yamlread.ts`).
+  A value that a test or a run takes through the merge key is named like the others
+  (`changed by`, the question before a removal), and stands on the test as a note, since it
+  is changed in the file. Where the whole list comes that way, "+" is disabled with the
+  reason (`mergedWhy`, asked by the host too, before its first question).
+  `knobs-version`: the file has `knobs:` and quick-uvm is
+  older than 1.14.0 (a warning where the version is unknown), on the Env, and then the only
+  finding about the fields.
+  **The editor** is a list "Configuration" in Properties (the property tree), where each
+  kind of field belongs: on an agent, on the Env, and for the fields of the tests under
+  Tests in the testbench's properties. "+" declares a field (the host asks for the name,
+  the type, the width or the values, and the default), its rows are Name, Type, Width or
+  Values, Default and Description, and under them stands which tests and runs give it
+  another value (`changed by: slow_test = 3`; a test that gives the default is not one). On a test the list holds the values this
+  test gives: "+" offers every address it does not give yet, those of composed blocks
+  and VIPs included (each says where it is declared), and "×" goes back to the default.
+  Two actions: `editKnob {op, container, name?, value?, label?, nth?, seen?}`, where `container` is an
+  agent's name, `env` or `test` and `op` is `add` · `rename` · `type` (`width` / `int` /
+  `enum`; the host asks for the width or the values, and for a default that fits) ·
+  `width` · `addValues` · `renameValue` / `setValue` / `removeValue` (of an enumeration:
+  `label`, and the new name or number in `value`) · `default` · `description` ("" takes
+  it away) · `remove` (asks first, and names the values that go; `nth`, from 0: which of
+  several fields of one name, and then the tests' values stay with the other); and
+  `editTestKnob {op: add | set | clear, test, address?, value?, seen?}`. The host runs them in
+  the order they came, each on the text the one before it left. An edit may be made on rows
+  that do not show a new name yet: `config/full.renames` counts the renames of fields and of
+  values, the rows say that number back as `seen`, and the host follows the renames made
+  after it, and no other (without `seen`: those that were still waiting when the edit came).
+  A name that the file has is never followed, nor an address that this test gives. One value of an
+  enumeration is judged alone, so a list with two faults is repaired row by row. Values go as they were typed: a number of
+  64 bits is no JavaScript number. A refused value is not written, the host says why, and
+  the row shows the YAML's again. With a quick-uvm older than 1.14.0, or not known, "+" is
+  disabled with that reason, and what the file has can still be taken away. What was not
+  read (a nested block, a VIP without a manifest) is listed by name, and a value for it
+  can be typed by address, unchecked.
 - **Enumerations that share a value name** (Nov 2026; QuickUVM#130): a port's
   `enum:` becomes a `typedef enum` in its agent's item file, and an
   enumeration's names belong to the package — two of them cannot declare
@@ -665,7 +706,7 @@ confirmation) adds its messages here as well, at implementation time.
   why. The keyboard: ↑ ↓ move, → ← open and close, Insert adds, Delete deletes.
   Lists are open at first, entries closed; an entry just added is opened. The ids
   of what was opened are kept in the view's state (`openSections`: `agent.ports`,
-  `port:<agent>.<port>`, `seq:<agent>.<sequence>`, `test:<name>`, `bench.tests`, …;
+  `port:<agent>.<port>`, `seq:<agent>.<sequence>`, `knob:<address>`, `test:<name>`, `bench.tests`, …;
   `!<id>` = closed by hand).
   The single properties of a component keep R16's rule, PROVENANCE (`fieldGroups` +
   the `*_SPEC` defaults from the schema reference §1.5–1.6, `test:inspector`), in
@@ -1125,6 +1166,42 @@ confirmation) adds its messages here as well, at implementation time.
   opens the report — a read-only document (`quickuvm.showResults`, the
   `showResults` action): the runs, every element worst first with its folded
   messages, the coverage figures.
+  **What each run was configured with** (Jan 2027; a bench with `knobs:`). At time 0
+  the top environment prints one line for each configuration field
+  (`[KNOB] host.idle_cycles = 3 (default 0, from the command line)`), and the log's are
+  read: INFO, the id KNOB, the file `<dut>_plusargs.svh`, exactly that form. A
+  message of the user's own with the id KNOB is not one of them. Of two prints of a field
+  in one simulation the first counts, and only time 0: the environment was built with that
+  one. (A log that holds two simulations, `[RNTST]` twice: the later one's.) In the snapshot a run
+  has `fields {values[{address, value, dflt, given}], atDefault, cut?, more?}`: the
+  values that differ from the default or were given on the command line (`given` = how
+  many times; 0 = set by the test or by code, which the log does not tell apart), how
+  many others are at the default, and whether fields may be missing (`cut`): no whole UVM
+  report, summary or `$finish` comes after them, whatever else does (the launcher's `End
+  time:` is none), or one of the lines cannot be read. The values are
+  the RUN's: with `regress.runs` the runs of one test differ. They are the ones the
+  environment was built with; code that changes a field later is not in the log.
+  **A run without `fields` is unknown, never "all at the default"**: a log not parsed,
+  messages switched off, a refused value, a bench generated before it had fields.
+  `hasFields` is on the snapshot when a run printed some or the configuration declares
+  some (a block's and a VIP's included); without it there is no word about fields
+  anywhere, and the snapshot and the report are what they were. Shown in three
+  places, no pill and no setting of their own, over ONE grouping of the runs
+  (`configurationsOf`): the same values are one configuration, whatever set them, and the
+  ones with a failed run come first. The report gets a column with the number of each run's
+  configuration and a section with an entry for each (`Configuration 3 — 36 runs: 2 failed,
+  34 passed`; the failed runs named first; the values by origin, and for one that only
+  some runs had from the command line, which; the number of the others; the runs not known
+  apart, with the possible reasons). The chip's tooltip has the failed runs by
+  configuration; the menu of a count pill has the runs its messages come from in the same
+  rows (a folded message names only the first, so it carries all of them, `runs`, by their
+  place in the snapshot). No run is left out of these: the ones at their defaults and the
+  ones not known have a row too (in the menu only next to one with values). A row names
+  four fields: what the command line gave, marked, then what differs between the
+  configurations (one that is all defaults, or whose log was cut, does not count: it would
+  make every field differ), then the rest; of a field with many copies the ones that are unlike the
+  others. Where that is not all, or two rows would read the same, it gives the number of
+  the configuration in the report.
   What makes the picture incomplete is always SAID, never implied:
   **stale** — the configuration has unsaved edits or was saved after the
   OLDEST verdict shown (one fresh run does not vouch for the old ones): the
@@ -1405,7 +1482,7 @@ JSON, versioned (`v: 1`), typed in TypeScript in a single shared file
 | `edge/override` | `{viewId, edges: {<edgeId>: <route> \| null}}` | docs/04 level 3 (D27): the hand-placed wire routes a gesture changed, as a PATCH by edge id — a route in its file form (`source+16 source-40 target-16`: one token per interior segment, the offset of its line from the pin at that end of the edge) or `null` = back to the automatic router. `viewId` is the layout key (the RTL view, or the TB level `tb:<config>\|<focus>`). A patch, not the view's whole set: a wire drag freezes its whole wire group, so the patch names every edge of the group, but an edge it does not name is untouched — another surface's stale mirror cannot delete a route it never saw. Sent at the end of a wire drag, by "Reset wire route" / "Reset route" / "Wires: reset all hand-placed routes", and by an undo / redo step that changes the routes. The host sanitises it (`setEdgeRoutes`: what is not a route removes the override), does not echo it back to the sender, and posts `layout/full` to every OTHER surface showing the file (the panel, a per-file editor, the sidebar), which draw their wires from their own mirror. "Re-arrange all" needs no message of its own: `relayout/request` clears the view's routes with its positions |
 | `net/render` | `{viewId, net, render: "wire"\|"label"}` | the level 4 override (docs/04): switching a net between wire and label from the inspector (the net is selected by a click on its route or on its label). The webview has already applied it locally; the host persists `nets[net].render` in the sidecar — a choice equal to the model's suggestion deletes the override; no echo |
 | `nav/drill` | `{instancePath, mode?}` | a double-click on an instance in the schematic view: the webview navigates locally to the instance's schematic (only an instance that has one: a double-click on a leaf opens its source and sends no `nav/drill`), the host updates the panel's title, the current view and highlights the instance in the hierarchy; `mode` (D24) tells the top's symbol — a reveal on the synthetic "top module" root — from its schematic — a reveal on the instance's node (the same path, different views) |
-| `action/request` | `{action, args}` | actions that touch the YAML or the sources: `setDut`, `createAgentFromPins`, `createAgentFromIface`, `createSubenv`, `ignorePort`, `unignorePort`, `generate`, `openSource`, `addScoreboard`, `addCoverage`, `addVirtualSequence`, `deleteComponent {kind, name, id?}` (`id`: the box of a scoreboard, which is found by its ordinal), `editScoreboard {name, field, value}`, `editAgent {name, field, value}` (an agent's property; "" = the default; `field: block` is the composed block whose clock and reset it runs on), `editSequence {op, agent, name?, field?, value?}` (D28), `giveAgentOwnNames {agent}` (the repair of `agent-name-shared`: the agent's shared interface / sequence item become `<agent>_if` / `<agent>_seq_item`), `pickAgentPorts {agent}` (docs/09: the host lists the free DUT pins), `createProbe {net}`, `wireConnections {}`, `composeIntoParent {}`, `openSubenvConfig {config}` (opens a subenv's config file — the path from `subenvs[].config`, carried by the drill — with the default editor), `openConfigBeside {}` (docs/08 R4: the "YAML" header button — the configuration as text beside the diagram, focus kept on the diagram; the host opens it, or the per-file editor opens its own document), `addPinsToAgent {agent, pins, viewId}` (docs/08 R10: a wire from a DUT pin dropped on a pin an agent already claims — the dragged pins join that agent through the `addAgentPorts` mutation, with the same port derivation as `createAgentFromPins`), `applyProposals {items: [{kind, args, accept?}]}` (docs/08 R12: the proposals the user CHECKED in the assistance strip, applied in order through the flows above — a preset agent name is used only when it is free, not an SV keyword and not a scoreboard/subenv/probe name, otherwise the input box asks; the `materialize` item carries the ghost ids to KEEP and the host writes `analysis:` from the RESOLVED inferred set through `materializeAnalysis` — the whole set at once, the unchecked members absent, `analysis: {}` when nothing is kept: docs/07's two sharp edges), `renameComponent {kind: agent|scoreboard|subenv, name, newName}` (docs/08 R14: in-place rename, validated on the host — an SV identifier, no keyword, free across agents/scoreboards/subenvs/probes — with the cascade of `renameAgent` / `renameScoreboard` / `renameSubenv`; a composed config gets a warning that the parent's `<subenv>.<agent>` references are not updated), `openGeneratedCode {id, label}` (docs/08 R15: the element's generated code BESIDE the diagram, focus kept — the `quickuvm.openGeneratedCode` flow, which offers to generate it first when it is missing), `openConfiguration {id, label}` (Dec 2026: the generated class of an agent or of the Env, or the test, at the section where the user writes its configuration), `addConnection {from, to}` (docs/08 R11: one hand-drawn connection between two composed blocks — checked by `singleConnection`, written through the multi-file wiring plan), `toggleCodeFollow {}` and `traceabilityReport {}` (docs/08 R20: the palette's View rows — the host flips `quickuvm.codeFollowsSelection` and re-posts `ui/config`, or opens the traceability report as a markdown document); `openConfigBeside` also takes an optional `id` (R15: the element's YAML entry is revealed and flashed after opening); `showResults {}`, `refreshResults {}` and `openResultSource {file, line}` (docs/08 R25: the results report, a re-read of the results directory, and the source line of a UVM report — the file is looked up by NAME under the generated bench, never resolved as a path), `newTestbench {viewId}` (docs/08 R24: the "New testbench…" button — the host's template QuickPick for the view's module), `removeConnection {from, to}` (docs/08 R22: one `connections` entry removed — the matrix editor's cell toggled off; only the top configuration changes, the destination block's agents stay passive), `editAgents {names[], field, value}` and `editScoreboards {names[], field, value}` (docs/08 R9: one field on several components — only the fields of `MULTI_FIELDS`, only the names the config still has, one WorkspaceEdit); `openConfigAsText {}` (docs/08 R8: the banner's / empty state's "Open as text" — the per-file editor reopens its own tab with the built-in text editor through `vscode.openWith … "default"`, the panel opens the active configuration as text beside) and `setTop {}` (docs/08 R8: the no-model empty state's "Set top module…", the host's `quickuvm.setTop` input box) — the webview NEVER writes files; it asks the host. `openSource` also takes `peek: true` (hover cross-probing, phase 4): the host only **reveals** the declaration in the ALREADY visible editors, with a transient highlight of the line (~1.2 s) — it opens no tab and does not steal the focus; the `quickuvm.hoverCrossProbe` setting (on by default) turns it off |
+| `action/request` | `{action, args}` | actions that touch the YAML or the sources: `setDut`, `createAgentFromPins`, `createAgentFromIface`, `createSubenv`, `ignorePort`, `unignorePort`, `generate`, `openSource`, `addScoreboard`, `addCoverage`, `addVirtualSequence`, `deleteComponent {kind, name, id?}` (`id`: the box of a scoreboard, which is found by its ordinal), `editScoreboard {name, field, value}`, `editAgent {name, field, value}` (an agent's property; "" = the default; `field: block` is the composed block whose clock and reset it runs on), `editSequence {op, agent, name?, field?, value?}` (D28), `editKnob {op, container, name?, value?, label?, nth?, seen?}` and `editTestKnob {op, test, address?, value?, seen?}` (a declared configuration field, and the value a test gives to one), `giveAgentOwnNames {agent}` (the repair of `agent-name-shared`: the agent's shared interface / sequence item become `<agent>_if` / `<agent>_seq_item`), `pickAgentPorts {agent}` (docs/09: the host lists the free DUT pins), `createProbe {net}`, `wireConnections {}`, `composeIntoParent {}`, `openSubenvConfig {config}` (opens a subenv's config file — the path from `subenvs[].config`, carried by the drill — with the default editor), `openConfigBeside {}` (docs/08 R4: the "YAML" header button — the configuration as text beside the diagram, focus kept on the diagram; the host opens it, or the per-file editor opens its own document), `addPinsToAgent {agent, pins, viewId}` (docs/08 R10: a wire from a DUT pin dropped on a pin an agent already claims — the dragged pins join that agent through the `addAgentPorts` mutation, with the same port derivation as `createAgentFromPins`), `applyProposals {items: [{kind, args, accept?}]}` (docs/08 R12: the proposals the user CHECKED in the assistance strip, applied in order through the flows above — a preset agent name is used only when it is free, not an SV keyword and not a scoreboard/subenv/probe name, otherwise the input box asks; the `materialize` item carries the ghost ids to KEEP and the host writes `analysis:` from the RESOLVED inferred set through `materializeAnalysis` — the whole set at once, the unchecked members absent, `analysis: {}` when nothing is kept: docs/07's two sharp edges), `renameComponent {kind: agent|scoreboard|subenv, name, newName}` (docs/08 R14: in-place rename, validated on the host — an SV identifier, no keyword, free across agents/scoreboards/subenvs/probes — with the cascade of `renameAgent` / `renameScoreboard` / `renameSubenv`; a composed config gets a warning that the parent's `<subenv>.<agent>` references are not updated), `openGeneratedCode {id, label}` (docs/08 R15: the element's generated code BESIDE the diagram, focus kept — the `quickuvm.openGeneratedCode` flow, which offers to generate it first when it is missing), `openConfiguration {id, label}` (Dec 2026: the generated class of an agent or of the Env, or the test, at the section where the user writes its configuration), `addConnection {from, to}` (docs/08 R11: one hand-drawn connection between two composed blocks — checked by `singleConnection`, written through the multi-file wiring plan), `toggleCodeFollow {}` and `traceabilityReport {}` (docs/08 R20: the palette's View rows — the host flips `quickuvm.codeFollowsSelection` and re-posts `ui/config`, or opens the traceability report as a markdown document); `openConfigBeside` also takes an optional `id` (R15: the element's YAML entry is revealed and flashed after opening); `showResults {}`, `refreshResults {}` and `openResultSource {file, line}` (docs/08 R25: the results report, a re-read of the results directory, and the source line of a UVM report — the file is looked up by NAME under the generated bench, never resolved as a path), `newTestbench {viewId}` (docs/08 R24: the "New testbench…" button — the host's template QuickPick for the view's module), `removeConnection {from, to}` (docs/08 R22: one `connections` entry removed — the matrix editor's cell toggled off; only the top configuration changes, the destination block's agents stay passive), `editAgents {names[], field, value}` and `editScoreboards {names[], field, value}` (docs/08 R9: one field on several components — only the fields of `MULTI_FIELDS`, only the names the config still has, one WorkspaceEdit); `openConfigAsText {}` (docs/08 R8: the banner's / empty state's "Open as text" — the per-file editor reopens its own tab with the built-in text editor through `vscode.openWith … "default"`, the panel opens the active configuration as text beside) and `setTop {}` (docs/08 R8: the no-model empty state's "Set top module…", the host's `quickuvm.setTop` input box) — the webview NEVER writes files; it asks the host. `openSource` also takes `peek: true` (hover cross-probing, phase 4): the host only **reveals** the declaration in the ALREADY visible editors, with a transient highlight of the line (~1.2 s) — it opens no tab and does not steal the focus; the `quickuvm.hoverCrossProbe` setting (on by default) turns it off |
 | `card/request` | `{id}` | docs/08 R15 — the hover card (a 450 ms dwell on a TB box, or `I` on the selected one) asks what the element will generate; the webview caches the answer until the next `config/full` or `status/decorations` |
 | `export/result` | `{viewId, svg}` | the SELF-CONTAINED SVG of the current view (phase 4): a clone with the computed styles inlined (the colours of the VSCode theme are copied into the export — the external CSS with `var(--vscode-*)` does not travel), a `viewBox` on the content (without the session camera), the background baked in from the current theme. Emitted on the ⤓ button in the header or as the answer to `export/request`; host: save dialog + writing to disk |
 | `relay/flip` \| `relay/fold` \| `relay/netRender` \| `relay/undo` \| `relay/resetRoute` \| `relay/selectPins` \| `relay/openTb` | `{nodeId, axis}` \| `{foldId}` \| `{net}` \| `{redo}` \| `{net}` \| `{names[]}` \| `{}` | **the drawing gestures of the sidebar inspector** (Jul 2026). The inspector NO longer sits in the panel: the `#inspector` aside was REMOVED, and the "Properties" view in the sidebar is the only inspector — from there, a flip/fold/net-render has no canvas to act on, so they are sent to the host, which re-sends them to the panel (the same names, the opposite direction). **None of them carries a `viewId`**: the panel applies them to the view it is showing, deliberately — the sidebar must not be able to move a view the user is not looking at. With no panel open they are lost, which is correct: their only effect is what gets drawn |

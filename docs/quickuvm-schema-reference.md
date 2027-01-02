@@ -90,6 +90,7 @@ Internal (loader-set) fields are in [§1.12](#internal-and-renamed-keys).
 | `layout` | `flat` \| `packaged` | `flat` | `packaged` = per-agent/env/test packages + chained `.f` filelists |
 | `kind` | `bench` \| `vip` \| `selftest` | `bench` | `vip` emits only agent package(s) + `.qvip` manifest; `selftest` a DUT-less loopback top |
 | `top_name` | str | `tb_top` | name of the generated top module/file. Refused on a `kind: vip`, which has no top — as `sim` is (1.9.0) |
+| `knobs` | mapping | absent | declared configuration fields of the environment (`env`) and of the tests (`test`), 1.14.0; absent ≡ empty; see §1.9.1 |
 | `subenvs` | list | `[]` | composition; requires `layout: packaged`; see §1.11 and §4 |
 | `connections` | list | `[]` | inter-block wiring; absent ≡ `[]` (proven); see §1.11 |
 
@@ -476,6 +477,56 @@ are more runs of the tests: `test` must exist, and a run cannot have a test's na
 Presence generates a `Makefile` (elaborate-once tests×seeds matrix + coverage
 merge). Note: `xrun` exits 0 on `UVM_ERROR` — the Makefile's verdict block
 greps severities; Architect should not infer pass/fail from exit code either.
+
+#### 1.9.1 `knobs:` — declared configuration fields (1.14.0) {#knobs}
+
+An older quick-uvm refuses the key, wherever it stands. Probed on the development
+branch of 1.14.0 (scenario 31 of `test:e2e` asks it again).
+
+**Declared** in a list, each `{name (req), width | type | enum (exactly one),
+default (req), description}`:
+
+- `agents[].knobs`: fields of `<agent>_cfg`. Not on a `{name, from_vip}` entry: the
+  VIP declares them, and its manifest lists them.
+- top-level `knobs: {env: [...], test: [...]}`: fields of `<dut>_env_cfg` and of
+  `<dut>_test_cfg`, declared once for all tests. Refused on a `kind: vip`.
+- `width` is 1 to 64 (unsigned); `type` is only `int` (32 bits, signed); `enum` is
+  `{name: number}`, each number 0 to 2147483647 and once.
+- a name cannot be one that the class has already (UVM's, `is_active`, `vif`, the
+  typedef `<field>_e`, another field, a value), nor begin with `uvm_`. A value that a
+  port's `enum:` also has must have the same number there.
+
+**The address** of a field is `<container>.<field>`: `jb.idle_cycles`,
+`env.expect_error`, `test.bursts`; in a composition `left.jb.idle_cycles` for the agent of
+a block and `left.expect_error` for the block's environment (no `env` in the middle; the
+fields of a block's tests are not there). With a field in the bench, no agent and no
+block may be named `env` or `test`, and no test, sequence or block `<dut>_plusargs` (or
+`<dut>_test_cfg`, with a field of the tests). Nor may a port's `enum:` value: in the flat
+layout either of the two, in the packaged one `<dut>_test_cfg` only, in a composition
+neither. With a field of the
+tests no entry of an agent's `instances:` may be named `test`. A block composed twice has
+its subenv's name before its classes, so a field of its agent `rx` cannot be named
+`left_rx_cfg` or `left_rx_if`, nor one of its environment `left_rx_cfg` or
+`left_<block>_env_cfg`.
+
+**Values**: `tests[].knobs: {<address>: <value>}`, and for a run of the regression
+`regress.runs[].plusargs: {knob.<address>: <value>}`. The command line has
+`+knob.<address>=<value>`. `resolve` lists the fields, their default and the tests'
+values under `configuration` (`declared_in`: `here`, `block` or `vip`).
+
+The file is YAML 1.1 here as everywhere: `on` without quotes is a boolean and not the
+name of a value, and `010` is 8; a `description:` that is a date or a number needs
+quotes. An explicit tag counts (`!!int 010`, `!!bool yes`), and a merge key (`<<:`) is
+resolved by quick-uvm. Architect says nothing about such a file in Problems, and shows the
+values that come that way, not the fields. A gesture there is judged on the resolved file,
+a removal too, and is refused where it would write a list over one that the merge key
+brings. What is taken away does not let another one in from there: the `knobs:` that is
+left with nothing in it stays (`knobs: {}`).
+
+**In Architect**: the list "Configuration" in Properties edits what this file declares,
+and on a test the values it gives (docs/05). A field of a block or of a VIP is changed in
+the file that declares it. The plusargs of a run, and a value that code or the command
+line gives, have no row: the panel shows what is configured, not what a run used.
 
 ### 1.10 `virtual_sequences[]` (`VseqConfig`)
 

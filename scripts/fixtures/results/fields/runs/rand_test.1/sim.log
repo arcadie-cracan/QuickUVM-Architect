@@ -1,0 +1,91 @@
+xrun(64): 25.09-s002: (c) Copyright 1995-2025 Cadence Design Systems, Inc.
+TOOL:	xrun(64)	25.09-s002: Started on Jan 01, 2027 at 21:22:58 EET
+xrun
+	-R
+	-xmlibdirname /work/bench/gen/out/xcelium.d
+	+UVM_TESTNAME=rand_test
+	-svseed 1
+	-covworkdir /work/bench/gen/out/cov_work
+	-covscope regfile
+	-covoverwrite
+	-covtest rand_test.1
+	-l sim.log
+Loading snapshot worklib.tb_top:sv .................... Done
+SVSEED set from command line: 1
+xcelium> source /tools/XCELIUM/tools/xcelium/files/xmsimrc
+xcelium> source /tools/XCELIUM/tools/methodology/UVM/CDNS-1.1d/additions/sv/files/tcl/uvm_sim.tcl
+xcelium> run
+----------------------------------------------------------------
+CDNS-UVM-1.1d (25.09-s002)
+(C) 2007-2013 Mentor Graphics Corporation
+(C) 2007-2013 Cadence Design Systems, Inc.
+(C) 2006-2013 Synopsys, Inc.
+(C) 2011-2013 Cypress Semiconductor Corp.
+----------------------------------------------------------------
+
+  ***********       IMPORTANT RELEASE NOTES         ************
+
+  You are using a version of the UVM library that has been compiled
+  with `UVM_NO_DEPRECATED undefined.
+  See http://www.eda.org/svdb/view.php?id=3313 for more details.
+
+  You are using a version of the UVM library that has been compiled
+  with `UVM_OBJECT_MUST_HAVE_CONSTRUCTOR undefined.
+  See http://www.eda.org/svdb/view.php?id=3770 for more details.
+
+      (Specify +UVM_NO_RELNOTES to turn off this notice)
+
+UVM_INFO @ 0: reporter [RNTST] Running test rand_test...
+UVM_INFO ../gen/regfile_plusargs.svh(142) @ 0: reporter [KNOB] host.idle_cycles = 0 (default 0)
+UVM_INFO ../gen/regfile_plusargs.svh(142) @ 0: reporter [KNOB] test.bursts = 0 (default 0)
+UVM_INFO ../gen/regfile_plusargs.svh(142) @ 0: reporter [KNOB] test.sweeps = 0 (default 0)
+UVM_INFO /tools/XCELIUM/tools/methodology/UVM/CDNS-1.1d/sv/src/base/uvm_objection.svh(1268) @ 2065: reporter [TEST_DONE] 'run' phase is ready to proceed to the 'extract' phase
+UVM_INFO ../gen/regfile_reg_cov.svh(117) @ 2065: uvm_test_top.e.reg_cov_h [REG_COV] register access coverage: 2/4 read, 3/4 written
+UVM_INFO ../gen/regfile_reg_cov.svh(121) @ 2065: uvm_test_top.e.reg_cov_h [REG_COV] never read:    reg_model.cfg
+UVM_INFO ../gen/regfile_reg_cov.svh(123) @ 2065: uvm_test_top.e.reg_cov_h [REG_COV] never written: reg_model.scratch
+UVM_INFO ../gen/regfile_reg_cov.svh(121) @ 2065: uvm_test_top.e.reg_cov_h [REG_COV] never read:    reg_model.status
+UVM_INFO ../gen/regfile_comparator.svh(110) @ 2065: uvm_test_top.e.sbd.cmp [PASSED] 
+
+
+*** TEST PASSED - Vectors: 56 Ran / 56 Passed ***
+
+
+--- UVM Report catcher Summary ---
+
+
+Number of demoted UVM_FATAL reports  :    0
+Number of demoted UVM_ERROR reports  :    0
+Number of demoted UVM_WARNING reports:    0
+Number of caught UVM_FATAL reports   :    0
+Number of caught UVM_ERROR reports   :    0
+Number of caught UVM_WARNING reports :    0
+
+--- UVM Report Summary ---
+
+** Report counts by severity
+UVM_INFO :   10
+UVM_WARNING :    0
+UVM_ERROR :    0
+UVM_FATAL :    0
+** Report counts by id
+[KNOB]     3
+[PASSED]     1
+[REG_COV]     4
+[RNTST]     1
+[TEST_DONE]     1
+Simulation complete via $finish(1) at time 2065 NS + 52
+/tools/XCELIUM/tools/methodology/UVM/CDNS-1.1d/sv/src/base/uvm_root.svh:457     $finish;
+xcelium> exit
+xmsim: *N,COVCGN: Coverage configuration file command "set_covergroup -new_instance_reporting" can be specified to improve the scoping and naming of covergroup instances. It may be noted that subsequent merging of a coverage database saved with this command and a coverage database saved without this command is not allowed.
+xmsim: *W,CGDEFN: Default name "worklib.uvm_pkg::.cg" will be generated for covergroup instance "cg" as the name of the covergroup instance is not specified explicitly: /work/bench/gen/host_cov.svh, 19.
+
+coverage setup:
+  workdir  :  /work/bench/gen/out/cov_work
+  dutinst  :  tb_top(tb_top)
+  scope    :  regfile
+  testname :  rand_test.1
+
+coverage files:
+  model(design data) :  /work/bench/gen/out/cov_work/regfile/icc_772e3e46_709b3ba0.ucm
+  data               :  /work/bench/gen/out/cov_work/regfile/rand_test.1/icc_772e3e46_709b3ba0.ucd
+TOOL:	xrun(64)	25.09-s002: Exiting on Jan 01, 2027 at 21:23:00 EET  (total: 00:00:02)

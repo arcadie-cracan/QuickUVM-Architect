@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+- Declared configuration fields (`knobs:`, in the quick-uvm release after 1.13.0) have an
+  editor: a list "Configuration" in Properties on an agent, on the Env and, for the
+  fields of the tests, under Tests. A field is a number, or a choice among names, with a
+  default and a description. Under it stands which tests give it another value.
+- On a test, "Configuration" gives a field another value for that test. The list offers
+  the fields of composed blocks and of VIPs too, and says where each is declared.
+- Renaming a configuration field, or a value of an enumeration, moves what the tests
+  give it, and the message says in which of your hand-written sections the old word is
+  found. Removing a field names first the values that go with it. Where another bench
+  composes the file, a change after which a field takes fewer values than before says
+  that the tests of that bench are not checked.
+- Two edits that arrive together, as when a click on a button leaves a field that was
+  typed in, are both written. The second one used to take the first away.
+- Renaming a composed block in a configuration that another bench composes warns that
+  the addresses in that bench are not updated, as renaming an agent does.
+- Configuration fields are checked as you type: a field, a name or a value that quick-uvm refuses is an error in
+  Problems and on the agent, the Env or the test. Renaming or removing an agent or a
+  block carries or drops the values that tests and the regression's runs give to its
+  fields. With an older quick-uvm the file gets one error that says which release it needs.
+- After a regression, the results say which values of the configuration fields each run
+  was built with, as its log prints them, and which came from the command line: in the
+  results report, where the runs with the same values are one entry, with how many of them
+  failed; in the header's tooltip, for the failed runs; and in the menu of a result badge.
+  A run whose log does not say is listed as not known.
+- A number that a gesture does not touch is written back as it was: `0x00FF`, `010` and
+  numbers over 53 bits were written in another form, and the long ones with another value.
 - In a composition, an agent of the top can run on the clock and reset of one of the
   composed blocks (`block:`). Choose the block in the agent's new "Runs on" row in
   Properties, or drag the agent onto it in the Signals view, where every composed

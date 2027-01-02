@@ -43,6 +43,7 @@ import { GenStateService } from "./genstate-service";
 import { ResolveService } from "./resolve-service";
 import { MIN_GENERATOR, generatorBelowMinimum, readableConfig, setGeneratorVersion } from "./quickuvm";
 import { inferredComponents } from "./resolved";
+import { knobView } from "./knobs";
 import { benchNames } from "./results";
 import { ResultsService, type ResultsState } from "./results-service";
 import { ownerToNodeId, sectionStart } from "./genstate";
@@ -74,7 +75,8 @@ export function activate(context: vscode.ExtensionContext): void {
   // `resolve` is created further down: the callback binds late (docs/07
   // "Interim" — a first `analysis:` entry asks what the LIVE text resolves to)
   const actions = new Actions(() => model, config, log, preview, (text, uri) =>
-    resolve.resolveText(text, uri)
+    resolve.resolveText(text, uri),
+    (word) => genState.writtenWhere(word)
   );
   // `resolve` and `genState` are created further down: the callbacks bind late
   const generator = new Generator(
@@ -139,8 +141,10 @@ export function activate(context: vscode.ExtensionContext): void {
     // configuration that may be half typed. The inferred components matter:
     // in implicit mode the scoreboard is the instance `sbd` and the collector
     // `cov`, and without them every report of such a bench lands on the env
-    names: () =>
-      benchNames(config.current, inferredComponents(resolve.current, config.current)),
+    names: () => ({
+      ...benchNames(config.current, inferredComponents(resolve.current, config.current)),
+      hasFields: knobView(config.current, config.childConfigs).fields.size > 0,
+    }),
     ownerOfFile: (file) => {
       const m = genState.currentManifest;
       const owner = m ? ownerOfFile(m, file) : null;
@@ -577,6 +581,12 @@ export function activate(context: vscode.ExtensionContext): void {
             args as Parameters<typeof actions.editSequence>[1]
           );
           break;
+        case "editKnob":
+          void actions.editKnob(args as Parameters<typeof actions.editKnob>[0]);
+          break;
+        case "editTestKnob":
+          void actions.editTestKnob(args as Parameters<typeof actions.editTestKnob>[0]);
+          break;
         case "addTest":
           void actions.addTest();
           break;
@@ -725,6 +735,7 @@ export function activate(context: vscode.ExtensionContext): void {
     children: config.childConfigs, // docs/08 R18: the hover preview of a subenv
     resolved: resolve.current,
     generator: resolve.generator,
+    renames: actions.renames,
     parseError: config.parseError, // docs/08 R8: the invalid-config banner
   });
 
@@ -1645,9 +1656,9 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
 
     // the YAML quick-fix of the `agent-block-refused` finding: the "Runs on" row's gesture
-    vscode.commands.registerCommand("quickuvm.fixAgentBlock", (agent: string, block: string) => {
-      void actions.editAgent(agent, "block", block);
-    }),
+    vscode.commands.registerCommand("quickuvm.fixAgentBlock", (agent: string, block: string) =>
+      actions.editAgent(agent, "block", block)
+    ),
 
     // docs/08 R20 — the code view follows the selection (HDL Coder's Code view):
     // a setting, so it is a choice, not a surprise; the palette row toggles it.

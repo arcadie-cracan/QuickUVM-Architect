@@ -133,6 +133,7 @@ npm run test:yamlops     # the pure YAML mutations (+ topConfigPaths/isComposedC
 npm run test:filelist    # the slang paths/lists: .f quoting, the outputDir exclusion, loc.file
 npm run test:heuristics  # the name heuristics: clock/reset/active-low (_ni/_bi)
 npm run test:configcheck # the pure core of the model<->YAML validations (hybrid, widths)
+npm run test:knobs       # declared configuration fields (`knobs:`): what a field, a name and a value are, addresses, mutations, findings; numbers read as YAML 1.1
 npm run test:probe       # the pure module of the K2 probes (XMR path + width, on the real model)
 npm run test:composed    # the HOST's side of a block another bench composes (ConfigService + Actions over a stub of vscode, files in memory: saved and unsaved)
 npm run test:host        # the host's flows on the WHOLE extension over a stub of vscode (scripts/host-stub.mjs), without Python: what a generation saves, a missing Python, the pinned configuration, a file's own editor, the generator starts around a save (an argument runs the tests whose name contains it)
@@ -1963,6 +1964,28 @@ designs — do not reintroduce the name collision.
   quick-uvm 1.1.0 wires `.rst_n(<primary agent>_if_inst.rst_n)` in tb_top,
   while Architect keeps reset pins out of agents — such a bench generates
   clean and fails elaboration (`*E,CUVUNF`).
+  **The configuration of each run** (`knobs:`, Jan 2027; `RunFields`): (1) a run without
+  the `[KNOB]` lines is UNKNOWN, never "all at the default", on every surface: a refused
+  value prints the fatal and no value, `+UVM_VERBOSITY=UVM_NONE` prints nothing, and a
+  log that is not parsed may hold anything. (2) The lines are recognised by the generated
+  file and the exact form of `line()` in quick-uvm's `plusargs.svh.j2`, not by the id:
+  a user's message may have it. Scenario 31 of `test:e2e` reads the lines of a generated
+  class with `parseSimLog`, so a change of that template fails there. (3) They are printed
+  together, so only a whole REPORT after them (or the summary, or `$finish`) says that none
+  is missing (`cut`): "any line" took the `End time:` a launcher adds to a killed run's log
+  for that, and a line of theirs that cannot be read is a field nobody knows. The first
+  print at time 0 counts, not the last: a user's later `show()` is not what the environment
+  was built with.
+  (4) A folded message names its FIRST run alone; beside that run's values it would
+  blame them for the failures of the others, so it carries all its runs (`runs`) on a
+  bench with fields. (5) Without fields nothing may change: compare the snapshot and the
+  report of the old fixtures with the version before, byte for byte. (6) A message with an
+  empty text between `=` and `(default` is an enumeration that holds none of its names.
+  (7) A row that is cut short says so WITH the number of its configuration: two sweeps
+  that differ in the fifth field read as one. A summary by configuration states the
+  verdicts, and accounts for every run it is about: a menu that showed the runs with values
+  and not the two at their defaults blamed the values. One grouping for the three surfaces
+  (`configurationsOf`), its key the values and not who set them.
 
 - **The tutorials' figures are CAPTURED, never drawn** (`npm run shots`,
   `scripts/capture-shots.mjs`, Nov 2026): the shipped `dist/webview.js` in
@@ -3119,6 +3142,83 @@ designs — do not reintroduce the name collision.
   the VIP's manifest: the host asks at the gesture (`editAgentBlock`), nothing says it
   by hand. A row of the tree that means a block has `SignalNode.block` ("" = the
   top's), which decides what a drop writes: not its label, a block can be called `clk`.
+
+- **`knobs:`, the declared configuration fields, have one rule, `knobProblems`**
+  (`src/knobs.ts`, no `yaml` import; Jan 2027; `test:knobs`, scenario 31 of `test:e2e`):
+  the mutations (through `namesGuarded`, so every mutation that writes a name asks it),
+  the finding `knob-refused` and the panel. 25 500 random files were judged by it and by
+  quick-uvm; no legal one was refused. What that taught: (1) **it wants the values as
+  quick-uvm reads them**: `asRead` (`src/yamlread.ts`), never `doc.toJS()`. `on`, `010`,
+  `1e3` and a number of 64 bits are something else in YAML 1.2 and in JavaScript;
+  `parseQuvm`, `configOf` and the host's `current` go through it, so a new reader of a
+  configuration does too. (2) A document that will be WRITTEN is parsed with
+  `KEEP_NUMBERS`: the library prints a number's value, so any gesture turned
+  18446744073709551615 into another number. (3) Who declares is who can change: a
+  block's fields are in the block's file, a VIP's in its manifest (`blocks`, the host's
+  `childConfigs`); what was not read is in `knobView().unread` and nothing is refused
+  there. A mutation that names an agent, a block or a test takes `blocks` for that. (4) A
+  field, an agent or a block that is renamed or removed moves its addresses
+  (`moveAddresses`: `tests[].knobs` and the `knob.` keys of `regress.runs[].plusargs`); a
+  run left with no plusarg goes, since quick-uvm refuses it. An agent called `env` by hand
+  has no address: `env.x` is the environment's (`moveContainer`). The tests of a bench that
+  COMPOSES this file are in another file and are not touched. (5) A new type or range is
+  REFUSED while a test or a run holds a value outside it: which value is meant is the
+  user's to say. (6) `assertKnob` besides the "introduced" guard: a problem's key does not
+  hold the value, so one bad value replaced by another was no new problem. (7) The
+  version is `declaresKnobs` (1.14): without it nothing is added, what is there can still be
+  changed and taken away, and `knobs-version` is the only finding. **The editor**
+  (`tbKnobs` / `tbTestKnobs`, `editKnob` / `editTestKnob`): (8) a value travels and is
+  written as the text that was typed, never as a number. (9) An input box judges the whole
+  configuration with the edit in it (`withFields`, `knobRefused`), so the box and the
+  mutation cannot disagree; a check of the one field alone misses the values of the tests
+  and the names of the generated classes. (10) The blocks are known for the ACTIVE
+  configuration only (`blocksOf`): a file's own editor passes none, and everything of
+  theirs is unknown there. (11) After a rename the message says where the old WORD is in
+  the code the user wrote (`src/handwritten.ts`), not that it is the field; with nothing
+  generated it says nothing. (12) An edit is made by name: two fields of one name, and an
+  agent called `env` or `test`, have no rows until one is renamed or removed (`nth` says
+  which one the "×" is on). A `knobs:` that holds something else than a list is refused, not
+  written over. **From its review** (three reviewers; each reproduced first, each with a
+  test that fails on the version before): (13) a repair is judged by the part it writes.
+  `knobProblemAt` takes the reasons and the values an edit is about; asked of the whole
+  field, a list with two bad values could not be repaired one at a time, and asked of the
+  whole file by the field's NAME, another agent's `idle` refused the rename of this one.
+  `newKnobProblem` is told what a rename moved (`KnobRename`), or the old problem under the
+  new name reads as new. (14) **Gestures arrive faster than the panel is redrawn**: leaving a
+  field with a click on a button sends two edits, and both were computed on the old text
+  (`inTurn` in `src/config.ts` is the one queue, for every `apply`); an edit that follows a
+  rename still says the old name (`calledNow`, `src/actions.ts`; until when: (19)).
+  So an edit of a list says
+  what it adds, sets or drops, never the whole list its surface saw (`KnobPatch`). (15) A
+  file with a merge key has no finding, and that holds for a file of ANOTHER bench too: a
+  block is read with `blockConfig`, which marks it `partial`, never with `parseQuvm`. (16)
+  The host knows the blocks and the mutations need them: `apply` runs every mutation inside
+  `withBlocks(childConfigs)`, so a new mutation does not have to ask for them; one that adds
+  a block or a VIP is given that one's fields as well. (17) What a field no longer takes
+  (`knobNarrowed`: a width, a type, a value renamed or removed) is said where another bench
+  composes the file, like a changed address. (18) Without `declaresKnobs` a message must not
+  advise `knob.<address>` either: that version refuses it. **From the check after it**: (19)
+  a memory needs an END. The renames were followed for ever, so the "×" of an old address
+  typed again by hand took the value of the NEW one away. The panel says which names it
+  showed (`renames` / `seen`), only later renames are followed, and never away from a name
+  that the file, or this test, has. An operation whose `value` is a NAME (`default` of an
+  enumeration) is translated like a label. (20) "Cannot be told" is asked of the KEY, not
+  of the file: one `<<:` on another agent switched the whole wall off, and a merge inside a
+  merge counted as "may have `knobs:`". A gesture judges the document that quick-uvm gets
+  (`foldMerges`; 9000 random files with merge keys read as its loader reads them, and no
+  gesture on a legal one wrote a refused one), and `mergedInto` says whether a key really
+  comes that way. `foldMerges` is for judging only: never write its document. (21) A rule
+  probed on a flat and on a packaged bench says nothing of a COMPOSITION, whose packages are
+  others: a shape rule gets its third row in scenario 31. (22) An input box that calls a
+  rule itself is outside `apply`: it needs `withBlocks` of its own. (23) **With a merge key
+  a removal is an addition**: the last entry of a test's own `knobs:` taken away, and the
+  key with it, the merged one came in its place, values and all. `dropKey` leaves the key
+  empty there; a value is looked for in what quick-uvm gets, and taken away where it stands
+  (`valueHolders`); and a removal is judged like any gesture (`removalGuarded`). A "+" that
+  would be refused says so before its questions (`mergedWhy`, which the panel can ask, and
+  `knobAddBlocker`, which needs the text: an anchored entry another key takes). What
+  `flat` reads under a `<<`, `asRead` must convert too: it did not, and `017` (15 to
+  quick-uvm) was 17 there, a legal width refused and another number shown.
 
 ## Current phase
 

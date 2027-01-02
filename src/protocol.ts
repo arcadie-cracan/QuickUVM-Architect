@@ -85,6 +85,12 @@ export type ActionKind =
   // field?, value?}`; `editTest` also takes the fields `sequence`
   // (`<agent>.<sequence>` or "") and `sequence.count`
   | "editSequence"
+  // `knobs:` — a declared configuration field of an agent, of the environment (`env`) or
+  // of the tests (`test`), `{op, container, name?, value?, label?, nth?, seen?}`; and the
+  // value one test gives to a field, `{op: add | set | clear, test, address?, value?,
+  // seen?}` (docs/05). `seen`: the `renames` of the configuration on screen
+  | "editKnob"
+  | "editTestKnob"
   // the repair of the `agent-name-shared` finding: {agent} gets `<agent>_if` /
   // `<agent>_seq_item` for the interface / sequence item it shares with another
   | "giveAgentOwnNames"
@@ -468,6 +474,11 @@ export type HostMessage =
        *  `resolved.version`: a config that does not resolve has no `resolved`,
        *  and its panel must still offer what this generator does. */
       generator?: string | null;
+      /** how many configuration fields, and values of them, the host has renamed: the
+       *  names in `config` are those after that many. `editKnob` and `editTestKnob` say
+       *  it back as `seen`, so an edit made before the new name was on screen is followed
+       *  to it, and no other */
+      renames?: number;
       /** docs/07 P3c — the agents of each composed child, keyed by subenv name. A
        *  cross-block scoreboard's endpoints are `<subenv>.<agent>`, and the child's
        *  agents live in another file, so they cannot come from `config`. */
@@ -498,7 +509,8 @@ export type HostMessage =
   // diagram id. `results: null` = nothing to show (never simulated, hidden, or
   // another bench's); `stale` = the configuration changed after at least one
   // of the runs; `covStale` = the coverage summary is older than the runs or
-  // than the configuration; `unparsed` = runs counted by verdict only
+  // than the configuration; `unparsed` = runs counted by verdict only. Each run carries
+  // the configuration fields (`knobs:`) it printed; one without `fields` is unknown
   | {
       v: 1;
       type: "results/full";
