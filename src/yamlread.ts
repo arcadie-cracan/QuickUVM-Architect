@@ -10,10 +10,12 @@
 import {
   isAlias,
   isMap,
+  isPair,
   isScalar,
   isSeq,
   Scalar,
   visit,
+  type Alias,
   type Document,
   type ParseOptions,
   type DocumentOptions,
@@ -140,15 +142,50 @@ export function mergedInto(doc: Document, map: YAMLMap): YAMLMap[] {
   return out;
 }
 
-/** The document with what each merge key brings written in its place: the configuration
- *  that quick-uvm gets. To be read only: the same nodes stand in several places. */
+/** how many uses of an anchor are read (the library's own 100 is less than a long list of
+ *  tests with one `knobs: *common`). Nested ones multiply, so what grows without end is
+ *  still refused, at once. */
+const ALIASES = { maxAliasCount: 10000 };
+
+/** The document with what each merge key brings written in its place, and what each alias
+ *  names in the alias's: the configuration that quick-uvm gets. (A merge key may hold the
+ *  anchor of an alias elsewhere, or bring it after that alias: gone with the key, or too
+ *  late, the alias named nothing, the file could not be read and nothing was refused.) To
+ *  be read only: the same nodes stand in several places. A file with an alias that names
+ *  nothing is left as it is. */
 export function foldMerges(doc: Document): Document {
+  let few = true;
+  try {
+    doc.toJS(ALIASES);
+  } catch (e) {
+    if (/Unresolved alias/.test(String((e as Error)?.message))) {
+      return doc;
+    }
+    // more aliases than the library reads, its guard against ones that multiply without
+    // end: they stay, without the merge keys' own (which may be what was too many)
+    few = false;
+  }
   const name = (key: unknown): string => {
     const node = isAlias(key) ? key.resolve(doc) : key;
     return String(isScalar(node) ? node.value : node);
   };
   const folded: [YAMLMap, YAMLMap["items"]][] = [];
+  const named: (() => void)[] = [];
   visit(doc, {
+    Alias(key, alias: Alias, path) {
+      const node = alias.resolve(doc);
+      const parent = path[path.length - 1];
+      if (!node || path.includes(node as never)) {
+        return; // (an alias inside what it names has no end)
+      }
+      named.push(() => {
+        if (isPair(parent)) {
+          parent[key as "key" | "value"] = node;
+        } else if (isSeq(parent)) {
+          parent.items[key as number] = node;
+        }
+      });
+    },
     Map(_, map) {
       const own = map.items.filter((p) => !isMergeKey(p.key));
       if (own.length < map.items.length) {
@@ -164,6 +201,9 @@ export function foldMerges(doc: Document): Document {
     },
   });
   folded.forEach(([map, items]) => (map.items = items));
+  if (few) {
+    named.forEach((put) => put());
+  }
   return doc;
 }
 
@@ -247,7 +287,7 @@ export function asRead(doc: Document): unknown {
     }
     each(at(root, "tests"), (t) => all(t, "knobs").forEach(values));
     each(at(at(root, "regress"), "runs"), (r) => all(r, "plusargs").forEach(values));
-    return doc.toJS();
+    return doc.toJS(ALIASES);
   } finally {
     for (const [s, value] of was.reverse()) {
       s.value = value;

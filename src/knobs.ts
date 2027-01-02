@@ -113,7 +113,10 @@ export interface KnobField {
   name: string;
   /** null: the declaration is refused, so nothing is said about a value */
   form: KnobForm | null;
+  /** the declaration, with what a merge key brings to it in its place */
   knob: QuvmKnob;
+  /** its place in the container's list, as the file has it */
+  index: number;
 }
 
 export interface KnobContainer {
@@ -148,13 +151,14 @@ const entries = (v: unknown): { it: Obj; at: number }[] =>
   (Array.isArray(v) ? v : []).flatMap((it: unknown, at) => (isObj(it) ? [{ it, at }] : []));
 
 function fieldsOf(list: unknown, container: string): KnobField[] {
-  const own = entries(list).filter(({ it }) => isText(it.name));
-  const names = own.map(({ it }) => it.name);
-  return own.map(({ it }) => ({
-    address: `${container}.${String(it.name)}`,
-    name: String(it.name),
-    form: names.filter((n) => n === it.name).length === 1 ? knobForm(it) : null,
-    knob: it as QuvmKnob,
+  const own = entries(list).map(({ it, at }) => ({ knob: flatKnob(it as QuvmKnob), index: at })).filter(({ knob }) => isText(knob.name));
+  const names = own.map(({ knob }) => knob.name);
+  return own.map(({ knob, index }) => ({
+    address: `${container}.${String(knob.name)}`,
+    name: String(knob.name),
+    form: names.filter((n) => n === knob.name).length === 1 ? knobForm(knob) : null,
+    knob,
+    index,
   }));
 }
 
@@ -182,6 +186,25 @@ function flat(it: Obj, seen: readonly unknown[] = []): Obj {
     }
   }
   return out;
+}
+
+/** a declaration as quick-uvm gets it: its keys, and the values of its enumeration, also
+ *  where a merge key brings them (`- { <<: *idle, name: gap }`) */
+export function flatKnob(knob: QuvmKnob): QuvmKnob {
+  const own = flat(knob as unknown as Obj);
+  const values = isObj(own.enum) ? flat(own.enum) : own.enum;
+  return (values === own.enum ? own : { ...own, enum: values }) as unknown as QuvmKnob;
+}
+
+/** Why a field cannot be given the type `key`, or null: it takes another one through a
+ *  merge key, which stays whatever is written next to it. `knob`: the entry as it is. */
+export function mergedType(knob: QuvmKnob | undefined, key: string, address: string, l10n: Texts = ENGLISH): string | null {
+  const own = ["width", "type", "enum"];
+  const rest = Object.fromEntries(Object.entries(isObj(knob) ? knob : {}).filter(([k]) => !own.includes(k)));
+  const stays = own.find((k) => k !== key && Object.hasOwn(flat(rest), k));
+  return stays
+    ? l10n.t('Configuration field "{0}" takes its `{1}` through a YAML merge key (<<), and a field has one of `width`, `type`, `enum`. Write the field out in place first.', address, stays)
+    : null;
 }
 
 /** who has a `knobs:`: a container of fields (`env`, `test`, an agent), or one test */
@@ -310,7 +333,7 @@ export function withFields(
   container: string,
   edit: (list: readonly QuvmKnob[]) => QuvmKnob[]
 ): QuvmConfig {
-  const list = (v: unknown): QuvmKnob[] => edit(Array.isArray(v) ? (v as QuvmKnob[]) : []);
+  const list = (v: unknown): QuvmKnob[] => edit((Array.isArray(v) ? v : []).map((k: unknown) => (isObj(k) ? flatKnob(k as unknown as QuvmKnob) : (k as QuvmKnob))));
   if (container === "env" || container === "test") {
     const own = isObj(config.knobs) ? config.knobs : {};
     return { ...config, knobs: { ...own, [container]: list(own[container]) } };
@@ -950,11 +973,10 @@ export function knobProblems(config: QuvmConfig | null | undefined, blocks?: Blo
         if (!hit || typeof n !== "bigint") {
           continue;
         }
-        const i = entries(c.at ? valueAt(cfg, c.at) : undefined).find(({ it }) => it === (f.knob as unknown))?.at;
         say({
           why: "port-value", container: c.name, field: f.name, name: label, got: String(n), range: hit[1],
           by: hit[2], cls: hit[3], onKey: true,
-          at: c.at && i !== undefined ? [...c.at, i, "enum", label] : ["agents"],
+          at: c.at ? [...c.at, f.index, "enum", label] : ["agents"],
         });
       }
     });
@@ -1042,9 +1064,6 @@ export function knobProblems(config: QuvmConfig | null | undefined, blocks?: Blo
   return out;
 }
 
-const valueAt = (config: unknown, path: Path): unknown =>
-  path.reduce<unknown>((v, key) => (v !== null && typeof v === "object" ? (v as Obj)[key] : undefined), config);
-
 /** What an edit renames: a container or a field (`jb`, `jb.idle`: what an address begins
  *  with), or, `of` a field, one value of its enumeration. */
 export interface KnobRename {
@@ -1105,15 +1124,17 @@ const AFTER_FORM: readonly KnobWhy[] = ["default", "description", "value"];
 /**
  * The first problem an edit ADDS, or null: what the file had before stays editable, one
  * step at a time. That includes what it had and could not be said: of a field whose
- * type was refused, or that was there twice, no default and no value was judged.
+ * type was refused, or that was there twice, no default and no value was judged. `whys`:
+ * only of these kinds.
  */
 export function newKnobProblem(
   before: QuvmConfig | null | undefined,
   after: QuvmConfig | null | undefined,
   blocks?: Blocks | null,
-  renamed?: KnobRename
+  renamed?: KnobRename,
+  whys?: readonly KnobWhy[]
 ): KnobProblem | null {
-  const now = knobProblems(after, blocks);
+  const now = knobProblems(after, blocks).filter((p) => !whys || whys.includes(p.why));
   if (!now.length) {
     return null;
   }
@@ -1140,6 +1161,15 @@ export function newKnobProblem(
       return left <= 0;
     }) ?? null
   );
+}
+
+/** Why this container can have no new field, whatever it is called: an agent or a block has
+ *  a name that the addresses take, a file or a value the name of a class that the fields
+ *  bring. Only what the field would add: a bench that has one already is refused for it, and
+ *  a second changes nothing. Asked before its name is. */
+export function noKnobAt(config: QuvmConfig, container: string, blocks?: Blocks | null): KnobProblem | null {
+  const after = withFields(config, container, (list) => [...list, { name: "a_new_field", width: 1, default: 0 } as QuvmKnob]);
+  return newKnobProblem(withFields(config, container, (list) => [...list]), after, blocks, undefined, ["word", "file", "port-class"]);
 }
 
 /** whether a field that is changed so refuses a value it took before: a bench that

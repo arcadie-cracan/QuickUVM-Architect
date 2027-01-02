@@ -835,6 +835,201 @@ test("why nothing can be added is known before anything is asked, also where ano
   }
 });
 
+test("an anchor inside a merge key, taken by an alias elsewhere, hides no fault from a gesture", () => {
+  const shapes = {
+    "on the value of the merge key": tests("{ name: t1, knobs: { <<: &v { jb.idle: 200 }, jb.mode: slow } }", "{ name: t2, knobs: *v }"),
+    "in a key that the entry overrides": tests("{ <<: { knobs: &v { jb.idle: 200 } }, name: t1, knobs: { jb.mode: slow } }", "{ name: t2, knobs: *v }"),
+    "beside the merge key": tests("{ name: t1, knobs: { <<: { jb.idle: &n 200 }, jb.mode: slow } }", "{ name: t2, knobs: { jb.idle: *n } }"),
+    "in a source of several": tests("{ name: t1, knobs: { <<: [ &v { jb.idle: 200 }, { jb.mode: slow } ], jb.mode: slow } }", "{ name: t2, knobs: *v }"),
+  };
+  for (const [where, t] of Object.entries(shapes)) {
+    assert.equal(got(t).t2["jb.idle"], 200, where);
+    assert.deepEqual(whys(t), [], where);
+    throws(() => ops.editKnob(t, "jb", "idle", { form: { width: 4 } }), /0 to 15/, where);
+    throws(() => ops.addKnob(t, "jb", { name: "vif", width: 1, default: 0 }), /vif/, where);
+    throws(() => ops.editKnob(t, "jb", "mode", { drop: ["slow"] }), /slow/, where);
+    throws(() => ops.renameAgent(t, "jb", "test"), /cannot be named|starts the addresses/, where);
+    // what is legal is written, with its anchors and aliases
+    const wide = ops.editKnob(t, "jb", "idle", { form: { width: 9 } });
+    assert.equal(wide, t.replace("name: idle, width: 8", "name: idle, width: 9"), where);
+    assert.match(ops.addKnob(t, "jb", { name: "gap", width: 1, default: 0 }), /name: gap/, where);
+  }
+  // an alias inside what it names ends; a quoted "<<" is a key like another
+  const loop = k.parseDocument('a: &o { <<: *o, b: 1 }\nc: { "<<": { d: 1 } }\ne: *o\n');
+  assert.deepEqual(Object.keys(k.asRead(k.foldMerges(loop)) ?? {}), ["a", "c", "e"]);
+  // a file that cannot be read is left as it is
+  const none = k.parseDocument("a: *none\nb: { <<: { c: 1 } }\n");
+  assert.equal(k.foldMerges(none), none);
+  assert.deepEqual(none.get("b").items.map((p) => String(p.key)), ["<<"]);
+});
+
+test("a value is not written over something else that stands in a test's `knobs:`", () => {
+  const list = "\n      - { name: gap, width: 8, default: 3 } # mine";
+  const at = (v, rest = "") => bench({ knobs: `[ ${IDLE} ]`, tests: `  - name: t1\n    knobs: ${v}\n  - name: t2\n`, rest });
+  for (const t of [at(list), at("[ jb.idle ]"), at("5"), at("hello"), at("*l", "").replace("project:", "x: &l [ jb.idle ]\nproject:")]) {
+    assert.match(ops.knobAddBlocker(t, { test: "t1" }) ?? "", /gives values/, t);
+    throws(() => ops.setTestKnob(t, "t1", "jb.idle", 3), /gives values/);
+    assert.equal(ops.setTestKnob(t, "t1", "jb.idle", null), t, "nothing to take away");
+    assert.equal(ops.knobAddBlocker(t, { test: "t2" }), null);
+    assert.match(ops.setTestKnob(t, "t2", "jb.idle", 3), /jb\.idle: 3/);
+    // the field is still renamed, changed and removed
+    assert.match(ops.renameKnob(t, "jb", "idle", "pause"), /name: pause/);
+    assert.ok(!/name: idle/.test(ops.removeKnob(t, "jb", "idle")));
+  }
+  const empty = [at(""), at("# later"), at("~"), at("''"), at("[]"), at("{}"), at("*n").replace("project:", "x: &n\nproject:"), at("*n").replace("project:", "x: &n []\nproject:")];
+  for (const t of empty) {
+    assert.equal(ops.knobAddBlocker(t, { test: "t1" }), null, t);
+    assert.equal(read(ops.setTestKnob(t, "t1", "jb.idle", 3)).tests[0].knobs["jb.idle"], 3, t);
+  }
+});
+
+test("nothing can be added to a file with a YAML error, and that is said first, with its line", () => {
+  const good = tests("{ name: t1 }");
+  for (const bad of [good + "x: 'open\n", good + "x: [ 1\n", good + "project: { name: again }\n"]) {
+    for (const of of [{ container: "jb" }, { container: "env" }, { test: "t1" }]) {
+      assert.match(ops.knobAddBlocker(bad, of) ?? "", /^the file has a YAML error at line \d+, and nothing can be added until it is repaired: /);
+    }
+  }
+  for (const of of [{ container: "jb" }, { test: "t1" }]) {
+    assert.match(ops.knobAddBlocker(good + "x: *nope\n", of) ?? "", /^`\*nope` names nothing/);
+  }
+  for (const fine of [good + "virtual_sequences:\n  -\n", good + "x: !mine 1\n", good + "x: &a 1\ny: *a\n"]) {
+    assert.deepEqual([{ container: "jb" }, { container: "env" }, { test: "t1" }].map((of) => ops.knobAddBlocker(fine, of)), [null, null, null], fine);
+  }
+  assert.equal(ops.knobAddBlocker("", { container: "env" }), null);
+});
+
+test("a field that takes its type, or its name, through a merge key is read whole", () => {
+  const view = (...fields) => k.knobView(read(jb(...fields)));
+  const gap = view(`&f ${IDLE}`, "{ <<: *f, name: gap }").fields.get("jb.gap");
+  assert.deepEqual([gap.form?.kind, gap.form?.width, gap.knob.default, gap.index], ["width", 8, 0, 1]);
+  const named = view("{ <<: { name: pace, enum: { <<: { slow: 0 }, fast: 1 } }, default: slow }");
+  assert.deepEqual(named.fields.get("jb.pace").form.labels.toSorted(), ["fast", "slow"]);
+  assert.deepEqual(named.unread, []);
+  // its own key wins; so does the first source
+  assert.equal(view(`&f ${IDLE}`, "{ <<: *f, name: gap, width: 3 }").fields.get("jb.gap").form.width, 3);
+  assert.equal(view("{ <<: [ { width: 5 }, { width: 6 } ], name: gap, default: 0 }").fields.get("jb.gap").form.width, 5);
+  // what is not valid stays so, and two of one name are two
+  assert.equal(view("{ <<: { width: 5 }, type: int, name: gap, default: 0 }").fields.get("jb.gap").form, null);
+  assert.equal(view(IDLE, `{ <<: ${IDLE} }`).fields.get("jb.idle").form, null);
+  // edited like the others: judged whole, written where it stands
+  const t = jb(`&f ${IDLE}`, "{ <<: *f, name: gap }");
+  assert.match(ops.editKnob(t, "jb", "gap", { default: 7 }), /\{ <<: \*f, name: gap, default: 7 \}/);
+  throws(() => ops.editKnob(t, "jb", "gap", { default: 300 }), /0 to 255/);
+  const after = k.withFields(read(t), "jb", (list) => [...list, { name: "last", width: 1, default: 0 }]);
+  assert.deepEqual(k.knobProblems(after), [], "`<<` is no key of a field");
+});
+
+test("... and edited, renamed and removed as the one that is seen", () => {
+  const raw = (text) => read(text).agents[0].knobs;
+  // the name comes through the merge: nth is the row of the panel
+  const two = jb("{ <<: { name: idle }, width: 4, default: 1 }", "{ name: idle, width: 8, default: 0 }");
+  assert.deepEqual(k.knobView(read(two)).containers.find((c) => c.name === "jb").fields.map((f) => f.knob.width), [4, 8]);
+  assert.deepEqual([0, 1].map((nth) => raw(ops.removeKnob(two, "jb", "idle", { nth }))[0].width), [8, 4]);
+  const named = bench({ knobs: "[ { <<: { name: pace }, width: 4, default: 1 } ]", tests: "  - { name: t1, knobs: { jb.pace: 2 } }\n" });
+  const renamed = ops.renameKnob(named, "jb", "pace", "tempo");
+  assert.match(renamed, /\{ <<: \{ name: pace \}, width: 4, default: 1, name: tempo \}/);
+  assert.match(renamed, /jb\.tempo: 2/);
+  assert.match(ops.editKnob(named, "jb", "pace", { default: 3 }), /default: 3/);
+  assert.ok(!/pace/.test(ops.removeKnob(named, "jb", "pace")));
+  // the values: of an enumeration that comes whole, and of one that takes some
+  const label = (text) => k.knobView(read(text)).fields.get("jb.pace").form.labels.toSorted();
+  for (const field of [
+    "{ <<: { enum: { slow: 0, fast: 1 }, default: slow }, name: pace }",
+    "{ name: pace, enum: { <<: { slow: 0 }, fast: 1 }, default: slow }",
+    "{ <<: { enum: { <<: { slow: 0 }, fast: 1 } }, name: pace, default: slow }",
+  ]) {
+    const t = bench({ knobs: `[ ${field} ]`, tests: "  - { name: t1, knobs: { jb.pace: slow } }\n" });
+    assert.deepEqual(k.knobProblems(k.asRead(k.foldMerges(k.parseDocument(t)))), [], field);
+    const more = ops.editKnob(t, "jb", "pace", { add: { mid: 3 } });
+    assert.deepEqual(label(more), ["fast", "mid", "slow"], field);
+    const set = ops.editKnob(t, "jb", "pace", { set: { slow: 4 } });
+    assert.equal(k.knobView(read(set)).fields.get("jb.pace").knob.enum.slow, 4, field);
+    assert.equal(ops.editKnob(t, "jb", "pace", { set: { slow: "0" } }), t, "the same number");
+    assert.deepEqual(label(ops.editKnob(t, "jb", "pace", { drop: ["fast"] })), ["slow"], field);
+    throws(() => ops.editKnob(t, "jb", "pace", { drop: ["slow"] }), /slow/);
+    throws(() => ops.editKnob(t, "jb", "pace", { add: { slow: 9 } }), /already/);
+    throws(() => ops.editKnob(t, "jb", "pace", { set: { none: 9 } }), /no value "none"/);
+    const quick = ops.renameKnobValue(t, "jb", "pace", "slow", "calm");
+    assert.deepEqual([label(quick), k.knobView(read(quick)).fields.get("jb.pace").knob.default], [["calm", "fast"], "calm"], field);
+    assert.match(quick, /jb\.pace: calm/);
+  }
+  // another type beside the one that comes through the merge: the reason is that
+  for (const field of ["{ <<: *f, name: gap }", "{ <<: *f, name: gap, width: 12 }"]) {
+    const t = jb(`&f ${IDLE}`, field);
+    for (const form of [{ type: "int" }, { enum: { a: 0, b: 1 } }]) {
+      throws(() => ops.editKnob(t, "jb", "gap", { form }), /"jb\.gap" takes its `width` through a YAML merge key/);
+    }
+    assert.match(ops.editKnob(t, "jb", "gap", { form: { width: 9 } }), /width: 9/);
+  }
+  assert.equal(k.mergedType({ "<<": { default: 0 }, name: "a", width: 8 }, "enum", "jb.a"), null);
+  // what was wrong before is not the new field's
+  for (const fields of [["{ <<: { width: 8 }, name: gap, default: 300 }"], ["{ <<: { enum: { a: 0, b: 1 } }, name: gap, default: a }", "{ name: g2, enum: { a: 0, c: 1 }, default: a }"]]) {
+    assert.equal(k.noKnobAt(read(jb(...fields)), "jb"), null);
+    assert.match(ops.addKnob(jb(...fields), "jb", { name: "nw", width: 1, default: 0 }), /name: nw/);
+  }
+});
+
+test("an edit of an enumeration's own value leaves the merge key that brings others where it is", () => {
+  const form = (values) => `\n      - name: pace\n        enum:\n${values.map((v) => `          ${v}\n`).join("")}        default: slow`;
+  const A = bench({ knobs: form(["<<: &c { slow: 0, mid: 3 } # common", "fast: 1"]), ab: "[ { name: kind, enum: *c, default: slow } ]" });
+  const B = bench({ knobs: "[ { name: kind, enum: &c { slow: 0, mid: 3 }, default: slow } ]", ab: form(["<<: *c # the common ones", "# the quick one", "fast: 1 # mine"]) });
+  for (const [t, of] of [[A, "jb"], [B, "ab"]]) {
+    const clean = t.replace("knobs: \n", "knobs:\n");
+    assert.equal(ops.editKnob(t, of, "pace", { set: { fast: 2 } }), clean.replace("fast: 1", "fast: 2"));
+    assert.equal(ops.editKnob(t, of, "pace", { add: { top: 9 } }), clean.replace(/( *)(fast: 1.*\n)/, "$1$2$1top: 9\n"));
+    assert.equal(ops.editKnob(t, of, "pace", { set: { mid: 7 } }), clean.replace(/( *)(fast: 1.*\n)/, "$1$2$1mid: 7\n"));
+    assert.match(ops.renameKnobValue(t, of, "pace", "fast", "quick"), /<<: .*\n(.*# the quick one\n)? *quick: 1/);
+    assert.match(ops.editKnob(t, of, "pace", { drop: ["fast"] }), /<<: /);
+    // one that another name has, also through the merge
+    throws(() => ops.editKnob(t, of, "pace", { add: { mid: 9 } }), /"mid" already/);
+    throws(() => ops.renameKnobValue(t, of, "pace", "fast", "mid"), /"mid" already/);
+    // a value that comes through it goes: the others are written out, and who else takes them keeps them
+    const gone = ops.editKnob(t, of, "pace", { drop: ["mid"] });
+    const fields = k.knobView(k.asRead(k.foldMerges(k.parseDocument(gone)))).fields;
+    assert.deepEqual(fields.get(`${of}.pace`).form.labels.toSorted(), ["fast", "slow"]);
+    assert.deepEqual(fields.get(`${of === "jb" ? "ab" : "jb"}.kind`).form.labels, ["slow", "mid"]);
+    // an own value that the merge has too does not come back
+    const both = ops.editKnob(t, of, "pace", { set: { mid: 7 } });
+    assert.deepEqual(k.knobView(read(ops.editKnob(both, of, "pace", { drop: ["mid"] }))).fields.get(`${of}.pace`).form.labels.toSorted(), ["fast", "slow"]);
+  }
+});
+
+test("more aliases than the library reads: the merge keys are still judged", () => {
+  const many = tests("&b { name: t0, knobs: { jb.idle: 200 } }", ...Array.from({ length: 110 }, (_, i) => `{ <<: *b, name: t${i + 1} }`));
+  throws(() => ops.editKnob(many, "jb", "idle", { form: { width: 4 } }), /0 to 15/);
+  throws(() => ops.addKnob(many, "jb", { name: "vif", width: 1, default: 0 }), /vif/);
+  throws(() => ops.renameAgent(many, "jb", "test"), /cannot be named|starts the addresses/);
+  assert.match(ops.editKnob(many, "jb", "idle", { form: { width: 9 } }), /name: idle, width: 9/);
+  assert.equal(ops.knobAddBlocker(many, { container: "jb" }), null);
+  // plain aliases too, as many as a person writes; ones that multiply without end are still not read
+  const plain = tests("{ name: t0, knobs: &v { jb.idle: 200 } }", ...Array.from({ length: 110 }, (_, i) => `{ name: t${i + 1}, knobs: *v }`));
+  throws(() => ops.editKnob(plain, "jb", "idle", { form: { width: 4 } }), /0 to 15/);
+  assert.match(ops.editKnob(plain, "jb", "idle", { form: { width: 9 } }), /name: idle, width: 9/);
+  const bomb = `a0: &a0 [ x, x, x, x, x, x, x, x, x ]\n${Array.from({ length: 9 }, (_, i) => `a${i + 1}: &a${i + 1} [ ${Array(9).fill(`*a${i}`).join(", ")} ]\n`).join("")}`;
+  throws(() => k.asRead(k.parseDocument(bomb)), /alias/i);
+});
+
+test("where no field can be added, whatever its name, that is known without one", () => {
+  const no = (text, container, blocks) => k.noKnobAt(read(text), container, blocks)?.why ?? null;
+  for (const word of ["test", "env"]) {
+    assert.equal(no(bench({ jb: word }), word), "word");
+    assert.equal(no(bench({ jb: word }), "ab"), "word");
+  }
+  assert.equal(no(bench({ tests: "  - name: duo_plusargs\n" }), "jb"), "file");
+  // a class that only the fields of the tests bring
+  const cfg = bench({ tests: "  - name: duo_test_cfg\n" });
+  assert.deepEqual([no(cfg, "test"), no(cfg, "jb"), no(cfg, "env")], ["file", null, null]);
+  // one that has a field is refused already: the next one adds nothing to that
+  assert.equal(no(bench({ jb: "env", knobs: `[ ${IDLE} ]` }), "ab"), null);
+  for (const container of ["jb", "env", "test"]) {
+    assert.equal(no(bench(), container), null);
+    assert.equal(no(jb(IDLE, MODE), container), null);
+  }
+  const comp = `${HEAD}layout: packaged\nsubenvs:\n  - { name: b0, config: b.yaml }\n  - { name: b1, config: b.yaml }\n`;
+  assert.equal(no(comp, "env", null), null, "blocks that were not read are no refusal");
+});
+
 test("an enumeration with two faults is repaired a value at a time", () => {
   const label = (w) => k.readAsBoolean(w);
   let t = jb("{ name: pace, enum: { off: 0, on: 1 }, default: 'off' }");

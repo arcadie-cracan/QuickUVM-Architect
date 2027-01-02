@@ -1173,12 +1173,13 @@ confirmation) adds its messages here as well, at implementation time.
   message of the user's own with the id KNOB is not one of them. Of two prints of a field
   in one simulation the first counts, and only time 0: the environment was built with that
   one. (A log that holds two simulations, `[RNTST]` twice: the later one's.) In the snapshot a run
-  has `fields {values[{address, value, dflt, given}], atDefault, cut?, more?}`: the
+  has `fields {values[{address, value, dflt, given}], atDefault, cut?, read, more?}`: the
   values that differ from the default or were given on the command line (`given` = how
   many times; 0 = set by the test or by code, which the log does not tell apart), how
   many others are at the default, and whether fields may be missing (`cut`): no whole UVM
   report, summary or `$finish` comes after them, whatever else does (the launcher's `End
-  time:` is none), or one of the lines cannot be read. The values are
+  time:` is none), or one of the lines cannot be read. (`read` is a mark of WHICH fields were read: two
+  logs that each lack another field are not one configuration.) The values are
   the RUN's: with `regress.runs` the runs of one test differ. They are the ones the
   environment was built with; code that changes a field later is not in the log.
   **A run without `fields` is unknown, never "all at the default"**: a log not parsed,
@@ -1197,10 +1198,15 @@ confirmation) adds its messages here as well, at implementation time.
   rows (a folded message names only the first, so it carries all of them, `runs`, by their
   place in the snapshot). No run is left out of these: the ones at their defaults and the
   ones not known have a row too (in the menu only next to one with values). A row names
-  four fields: what the command line gave, marked, then what differs between the
-  configurations (one that is all defaults, or whose log was cut, does not count: it would
-  make every field differ), then the rest; of a field with many copies the ones that are unlike the
-  others. Where that is not all, or two rows would read the same, it gives the number of
+  four fields: what the command line gave, marked; then one that differs between the
+  configurations shown, the same in every row and the one that tells most of them apart, or
+  two rows would read alike; then one that tells the failed runs
+  from the passed ones, with the same value in all that failed and in none that passed (a
+  passed run at its defaults counts here, a log that was cut does not); then the others
+  that differ between the configurations (one that is all defaults, or whose log was cut,
+  does not count: it would make every field differ); then the rest. Where the command line gave so many that one of those two would be left
+  out, it takes the place of a field that tells no row from another. Of a field with many
+  copies, the ones that are unlike the others. Where that is not all, or two rows would read the same, it gives the number of
   the configuration in the report.
   What makes the picture incomplete is always SAID, never implied:
   **stale** — the configuration has unsaved edits or was saved after the

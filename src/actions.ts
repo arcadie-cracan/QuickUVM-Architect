@@ -69,6 +69,9 @@ import {
   withFields,
   type KnobField,
   type KnobForm,
+  flatKnob,
+  noKnobAt,
+  mergedType,
 } from "./knobs";
 import type { AssignField } from "./signals";
 import { vipKey } from "./teststart";
@@ -3044,9 +3047,12 @@ export class Actions {
    *  the edit adds. */
   private knobRefused(cfg: TbEditTarget, after: QuvmConfig, container: string, index: number, labels?: string[]): string | undefined {
     const blocks = this.blocksOf(cfg);
+    // (`after` has the container's fields read whole: what is compared is read so too)
+    const before = withFields(cfg.current, container, (list) => [...list]);
     const bad =
-      knobProblemAt(after, blocks, container, index, undefined, labels) ?? newKnobProblem(cfg.current, after, blocks);
-    return bad ? knobWhy(bad, vscode.l10n) : this.nameTaken(cfg, () => after);
+      knobProblemAt(after, blocks, container, index, undefined, labels) ?? newKnobProblem(before, after, blocks);
+    const taken = bad ? null : newNameProblem(before, after, blocks);
+    return bad ? knobWhy(bad, vscode.l10n) : taken ? nameTakenMessage({ ...taken }) : undefined;
   }
 
   /** The type of a field with what it needs, asked one after the other: the width or the
@@ -3152,8 +3158,15 @@ export class Actions {
         : cfg.current.kind === "vip" && (container === "env" || container === "test")
           ? knobWhy({ why: "vip", at: [] }, vscode.l10n)
           : mergedWhy(cfg.current, { container }, vscode.l10n) ?? ops.knobAddBlocker(await cfg.readText(), { container });
-    if (no) {
-      void vscode.window.showWarningMessage(vscode.l10n.t("QuickUVM Architect: {0}", no));
+    // what refuses a field whatever its name is: asked with one that nobody has
+    const never = no ? null : noKnobAt(cfg.current, container, this.blocksOf(cfg));
+    const why =
+      no ??
+      (never
+        ? knobWhy(never, vscode.l10n)
+        : this.nameTaken(cfg, (c) => withFields(c, container, (list) => [...list, { name: "a_new_field", width: 1, default: 0 }])));
+    if (why) {
+      void vscode.window.showWarningMessage(vscode.l10n.t("QuickUVM Architect: {0}", why));
       return false;
     }
     const judge = (knob: QuvmKnob): string | undefined => {
@@ -3250,9 +3263,10 @@ export class Actions {
     const c = cfg.current;
     const list: unknown =
       container === "env" || container === "test" ? c.knobs?.[container] : c.agents?.find((a) => a?.name === container)?.knobs;
-    const all = (Array.isArray(list) ? (list as (QuvmKnob | null)[]) : []).flatMap((knob, index) =>
-      knob && String(knob.name) === name ? [{ knob, index }] : []
-    );
+    const all = (Array.isArray(list) ? (list as (QuvmKnob | null)[]) : []).flatMap((it, index) => {
+      const knob = it && typeof it === "object" ? flatKnob(it) : null;
+      return knob && String(knob.name) === name ? [{ knob, index }] : [];
+    });
     return { ...(all[nth] ?? { index: -1 }), twins: all.length - 1 };
   }
 
@@ -3390,6 +3404,11 @@ export class Actions {
       case "width":
         return { form: { width: value.trim() } };
       case "type": {
+        const own = container === "env" || container === "test" ? cfg.current.knobs?.[container] : cfg.current.agents?.find((a) => a?.name === container)?.knobs;
+        const no = mergedType(own?.[index], value, address, vscode.l10n);
+        if (no) {
+          throw new Error(no); // (`editKnob` says it)
+        }
         const { default: def, ...form } = (await this.askKnobForm(value, address, knob?.default, judge)) ?? {};
         return def === undefined ? undefined : { form, ...(def === knob?.default ? {} : { default: def }) };
       }
