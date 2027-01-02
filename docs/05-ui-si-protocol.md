@@ -183,6 +183,14 @@ confirmation) adds its messages here as well, at implementation time.
   Not offered for a VIP's agent (the class is in the VIP's folder) nor for the
   Env of a VIP (it has none). It writes nothing: the fields are SystemVerilog, not
   YAML.
+- **The questions of a gesture** go through `askInput` / `askPick` (`src/ask.ts`, Jan
+  2027), never through `showInputBox` / `showQuickPick`: an answered box stays until the
+  next one takes its place. Closed with the answer, it gave the focus back to the webview,
+  and the next question, opened in between, lost it and closed by itself.
+- **The button on a test** is called "Write configuration code in this test" (Jan 2027; it
+  was "Change the configuration in this test"): the values of declared fields are given
+  in Properties. "Open" on a composed block in the Actions section sends
+  `openSubenvConfig`, as a double click in the diagram does.
 - **Editing — adding** (slice 2, Jul 2026): in QuickUVM the connections are
   NOT free edges — `source`/`monitor` are fields, so "add" creates the
   component already connected. The "Add …" rows of the Actions section (the selected agent preloads the source) sends `action/request` with
@@ -282,10 +290,16 @@ confirmation) adds its messages here as well, at implementation time.
   in a selftest) are errors too. The three are warnings where the installed quick-uvm
   is older than 1.13.0 or unknown; `name-taken` about a test is one also in a block that
   another bench composes, which does not generate the block's tests.
+- **What quick-uvm refused at "Generate testbench"** is in Problems on the line that it
+  names, until the saved files it was about change (`savedKey`); it is asked again only by
+  the next generation. An alias whose anchor is gone is an error at the alias, and
+  `config/full.parseError` has it too: the diagram shows what can be read, the alias read
+  as an empty value (`readable`, `src/yamlops.ts`).
 - **Declared configuration fields** (`knobs:`, Jan 2027; the fields, their addresses and
   values: docs/quickuvm-schema-reference.md §1.9.1). `knob-refused` (`knobProblems`,
   `src/knobs.ts`): on the agent whose field it is, on the
-  Env for the top-level ones, on the test for a value it gives, on the block or the agent
+  Env for the top-level ones, on the test **and** on the Env for a value a test gives,
+  on the block or the agent
   named `env` or `test` (an agent's instance named `test` too); no repair.
   Nothing is said about a file with a YAML merge key, and a composed block with one counts as not read; a gesture in such a
   file is judged all the same, on what quick-uvm gets (`foldMerges`, `src/yamlread.ts`).
@@ -1173,12 +1187,13 @@ confirmation) adds its messages here as well, at implementation time.
   message of the user's own with the id KNOB is not one of them. Of two prints of a field
   in one simulation the first counts, and only time 0: the environment was built with that
   one. (A log that holds two simulations, `[RNTST]` twice: the later one's.) In the snapshot a run
-  has `fields {values[{address, value, dflt, given}], atDefault, cut?, more?}`: the
+  has `fields {values[{address, value, dflt, given}], atDefault, cut?, read, more?}`: the
   values that differ from the default or were given on the command line (`given` = how
   many times; 0 = set by the test or by code, which the log does not tell apart), how
   many others are at the default, and whether fields may be missing (`cut`): no whole UVM
   report, summary or `$finish` comes after them, whatever else does (the launcher's `End
-  time:` is none), or one of the lines cannot be read. The values are
+  time:` is none), or one of the lines cannot be read. (`read` is a mark of WHICH fields were read: two
+  logs that each lack another field are not one configuration.) The values are
   the RUN's: with `regress.runs` the runs of one test differ. They are the ones the
   environment was built with; code that changes a field later is not in the log.
   **A run without `fields` is unknown, never "all at the default"**: a log not parsed,
@@ -1197,10 +1212,15 @@ confirmation) adds its messages here as well, at implementation time.
   rows (a folded message names only the first, so it carries all of them, `runs`, by their
   place in the snapshot). No run is left out of these: the ones at their defaults and the
   ones not known have a row too (in the menu only next to one with values). A row names
-  four fields: what the command line gave, marked, then what differs between the
-  configurations (one that is all defaults, or whose log was cut, does not count: it would
-  make every field differ), then the rest; of a field with many copies the ones that are unlike the
-  others. Where that is not all, or two rows would read the same, it gives the number of
+  four fields: what the command line gave, marked; then one that differs between the
+  configurations shown, the same in every row and the one that tells most of them apart, or
+  two rows would read alike; then one that tells the failed runs
+  from the passed ones, with the same value in all that failed and in none that passed (a
+  passed run at its defaults counts here, a log that was cut does not); then the others
+  that differ between the configurations (one that is all defaults, or whose log was cut,
+  does not count: it would make every field differ); then the rest. Where the command line gave so many that one of those two would be left
+  out, it takes the place of a field that tells no row from another. Of a field with many
+  copies, the ones that are unlike the others. Where that is not all, or two rows would read the same, it gives the number of
   the configuration in the report.
   What makes the picture incomplete is always SAID, never implied:
   **stale** — the configuration has unsaved edits or was saved after the

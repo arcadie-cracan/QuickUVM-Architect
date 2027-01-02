@@ -632,6 +632,25 @@ function testMenu(): CtxItem[] {
 const canvas = document.getElementById("canvas") as unknown as SVGSVGElement;
 const banner = document.getElementById("banner") as HTMLDivElement;
 const head = document.getElementById("head") as HTMLElement;
+// Every render builds the header again. A button replaced between press and release gets
+// no click, so a press right after an edit did nothing: the release is then given to the
+// button that took its place.
+{
+  let pressed: HTMLButtonElement | null = null;
+  head.addEventListener("pointerdown", (e) => {
+    pressed = e.button === 0 && e.target instanceof Element ? e.target.closest("button") : null;
+  });
+  window.addEventListener("pointerup", (e) => {
+    const was = pressed;
+    pressed = null;
+    if (was && !was.isConnected) {
+      const now = document.elementFromPoint(e.clientX, e.clientY)?.closest("button");
+      if (now && head.contains(now) && now.title === was.title && now.textContent === was.textContent) {
+        now.click();
+      }
+    }
+  });
+}
 const empty = document.getElementById("empty") as HTMLDivElement;
 let viewport: SVGGElement | undefined;
 

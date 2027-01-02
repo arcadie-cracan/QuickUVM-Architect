@@ -12,7 +12,8 @@
   give it, and the message says in which of your hand-written sections the old word is
   found. Removing a field names first the values that go with it. Where another bench
   composes the file, a change after which a field takes fewer values than before says
-  that the tests of that bench are not checked.
+  that the tests of that bench are not checked. A new type is refused before its
+  questions where a test holds a value that it cannot take.
 - Two edits that arrive together, as when a click on a button leaves a field that was
   typed in, are both written. The second one used to take the first away.
 - Renaming a composed block in a configuration that another bench composes warns that
@@ -25,7 +26,8 @@
   was built with, as its log prints them, and which came from the command line: in the
   results report, where the runs with the same values are one entry, with how many of them
   failed; in the header's tooltip, for the failed runs; and in the menu of a result badge.
-  A run whose log does not say is listed as not known.
+  A run whose log does not say is listed as not known. Where there are too many values for
+  a row, one that all the failed runs have and no passed one is among those it names.
 - A number that a gesture does not touch is written back as it was: `0x00FF`, `010` and
   numbers over 53 bits were written in another form, and the long ones with another value.
 - In a composition, an agent of the top can run on the clock and reset of one of the
@@ -51,6 +53,25 @@
   such a composition, nothing changes.
 - On a composition, the generated files of a block no longer show a link to a component
   the diagram does not draw.
+- A gesture that asks several questions no longer ends by itself between two of them. On
+  a busy computer one round in five did, as if it had been cancelled, without a word.
+- In Properties, Ctrl+A pressed right after a click on a field selects that field. It
+  could select the whole configuration in the text editor beside, and what was typed next
+  replaced the file. A field whose text is all selected stays so when the panel is redrawn.
+  Escape takes back what was typed and not yet sent. What "+" adds is scrolled into view.
+  The second click of a double click on "×" no longer asks the same question again.
+- In Actions, "Open" on a composed block opens the block's configuration. "Change the
+  configuration in this test" is now called "Write configuration code in this test": the
+  values of declared fields are given in Properties.
+- A click on a button in the diagram's header is no longer lost when the header is redrawn
+  under it.
+- What quick-uvm said when it refused to generate leaves Problems once the saved files
+  change, and stands on the line that quick-uvm names.
+- An alias whose anchor is gone (`*base`) is an error at its own place in the file, with
+  the diagram's banner. A gesture on a file that cannot be written says what is wrong in
+  the file, not what a library said.
+- The DUT's `clk` pin is drawn as the clock where `dut.clock` is left at its default, and
+  is no longer offered to agents.
 - The tutorials start from the installed extension. Every step of "Candy Lovers" was done
   in a VS Code window, and the texts were corrected where they differed.
 

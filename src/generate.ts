@@ -6,7 +6,7 @@
 import { spawn } from "child_process";
 import * as path from "path";
 import * as vscode from "vscode";
-import { benchFiles, openDoc } from "./benchfiles";
+import { benchFiles, openDoc, savedKey } from "./benchfiles";
 import { ConfigService } from "./config";
 import { cannotStartPython, offerInstall } from "./install";
 import { GenerateStatus } from "./protocol";
@@ -44,7 +44,30 @@ export class Generator {
     private readonly generated?: (nodeIds: readonly string[] | "all") => Promise<void>,
     /** the files of one element, asked of quick-uvm for the configuration as SAVED now */
     private readonly plan?: (nodeId: string) => Promise<ItemPlan>
-  ) {}
+  ) {
+    config.onOverlay(() => void this.forgetRepaired());
+    // a save after the typing stopped changes nothing for the configuration, and is the repair
+    this.saves = vscode.workspace.onDidSaveTextDocument(() => void this.forgetRepaired());
+  }
+
+  private readonly saves: vscode.Disposable;
+
+  dispose(): void {
+    this.saves.dispose();
+  }
+
+  /** the refusal in Problems, and the saved files it was about */
+  private refused: { uri: vscode.Uri; about: string } | null = null;
+
+  /** A refusal is about the files as they were saved then: once one of them is another,
+   *  what it says may be repaired, and names lines that have moved. */
+  private async forgetRepaired(): Promise<void> {
+    const was = this.refused;
+    if (was && (await savedKey(was.uri)) !== was.about && this.refused === was) {
+      this.refused = null;
+      this.diagnostics.clear();
+    }
+  }
 
   /**
    * Refuses to run a quick-uvm KNOWN to be older than `MIN_GENERATOR`: the
@@ -182,6 +205,7 @@ export class Generator {
     if (!(await this.saveBench(uri))) {
       return false;
     }
+    const about = await savedKey(uri); // (before the run: a save during it repairs, too)
 
     const root = vscode.workspace.workspaceFolders?.[0];
     const cfg = vscode.workspace.getConfiguration("quickuvm", root?.uri);
@@ -207,7 +231,7 @@ export class Generator {
     if (r.err.trim()) {
       this.log.appendLine(r.err.trimEnd());
     }
-    const detail = this.publishDiagnostics(uri, r.code, r.err);
+    const detail = this.publishDiagnostics(uri, r.code, r.err, about);
     if (r.code === 0) {
       await this.generated?.("all"); // before the status, whose listeners ask again
     }
@@ -265,13 +289,14 @@ export class Generator {
     if (!(await this.saveBench(uri))) {
       return false;
     }
+    const about = await savedKey(uri); // (before the run: a save during it repairs, too)
     const root = vscode.workspace.workspaceFolders?.[0];
     const cfg = vscode.workspace.getConfiguration("quickuvm", root?.uri);
     forgetCommands();
     const { files, others, failure } = (await this.plan?.(nodeId)) ?? { files: null, others: [] };
     if (failure) {
       if (!this.notInstalled(failure, cfg)) {
-        this.itemFailed(uri, failure);
+        this.itemFailed(uri, failure, about);
       }
       return false;
     }
@@ -310,10 +335,10 @@ export class Generator {
       this.log.appendLine(r.err.trimEnd());
     }
     if (r.code !== 0) {
-      this.itemFailed(uri, r);
+      this.itemFailed(uri, r, about);
       return false;
     }
-    this.publishDiagnostics(uri, 0, "");
+    this.publishDiagnostics(uri, 0, "", about);
     this.setStatus(true, 0, "");
     await this.generated?.([nodeId]);
     void vscode.window.showInformationMessage(
@@ -322,8 +347,8 @@ export class Generator {
     return true;
   }
 
-  private itemFailed(uri: vscode.Uri, r: { code: number; err: string }): void {
-    this.setStatus(false, r.code, this.publishDiagnostics(uri, r.code, r.err));
+  private itemFailed(uri: vscode.Uri, r: { code: number; err: string }, about: string): void {
+    this.setStatus(false, r.code, this.publishDiagnostics(uri, r.code, r.err, about));
     void vscode.window.showErrorMessage(
       vscode.l10n.t(
         "QuickUVM Architect: quick-uvm failed (code {0}) — see the Problems panel.",
@@ -338,9 +363,12 @@ export class Generator {
   private publishDiagnostics(
     uri: vscode.Uri,
     code: number,
-    stderr: string
+    stderr: string,
+    /** `savedKey` of the files it ran on */
+    about: string
   ): string {
     this.diagnostics.clear();
+    this.refused = null;
     if (code === 0) {
       return "";
     }
@@ -350,16 +378,22 @@ export class Generator {
     const start = text.search(/\d+ validation errors? for|Error:/);
     const message =
       start >= 0
-        ? text.slice(start)
+        ? text.slice(start).replace(/^Error: /, "") // (Problems says that it is one)
         : text || vscode.l10n.t("quick-uvm exited with {0}", code);
     const short = message.split(/\r?\n/).slice(0, 12).join("\n");
+    // The line of THIS file that quick-uvm names, which is the first thing it says. A line
+    // further down may be of another file: of a block, or of a generated one.
+    const named = /^Invalid config:\s*line (\d+)\b/.exec(short);
+    const line = named ? Number(named[1]) - 1 : 0;
     const d = new vscode.Diagnostic(
-      new vscode.Range(0, 0, 0, 1),
+      new vscode.Range(line, 0, line, named ? 1000 : 1),
       short,
       vscode.DiagnosticSeverity.Error
     );
     d.source = "quickuvm/generate";
     this.diagnostics.set(uri, [d]);
+    this.refused = { uri, about };
+    void this.forgetRepaired();
     return short;
   }
 }

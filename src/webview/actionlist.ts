@@ -249,7 +249,7 @@ export function configurationRow(
     kind === "tbagent" && config?.agents?.some((a) => a?.name === node?.label && a?.from_vip);
   return {
     id: "openConfiguration",
-    label: kind === "tbtest" ? "Change the configuration in this test" : "Open the configuration",
+    label: kind === "tbtest" ? "Write configuration code in this test" : "Open the configuration",
     blocked: !config
       ? "set the DUT first"
       : !kind

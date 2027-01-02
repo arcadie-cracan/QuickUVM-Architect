@@ -73,8 +73,20 @@ export interface RunFields {
   /** fields may be missing: the log stops among these lines, or right after them, or
    *  one of them could not be read */
   cut?: true;
+  /** WHICH fields were read, as a short mark: two logs with as many may have others (a
+   *  line that cannot be read, a field renamed between two runs) */
+  read: string;
   /** fields beyond `MAX_FIELDS`: printed, not kept */
   more?: number;
+}
+
+/** a short mark of a set of names (FNV-1a) */
+function markOf(names: readonly string[]): string {
+  let h = 0x811c9dc5;
+  for (const c of [...names].sort().join("\0")) {
+    h = Math.imul(h ^ (c.codePointAt(0) as number), 0x01000193);
+  }
+  return (h >>> 0).toString(36);
 }
 
 export interface SimLog {
@@ -267,6 +279,7 @@ export function parseSimLog(text: string): SimLog {
       values,
       atDefault: fields.size - values.length,
       ...(open || broken ? { cut: true as const } : {}),
+      read: markOf([...fields.keys()]),
       ...(more ? { more } : {}),
     };
   }
@@ -941,7 +954,7 @@ function configurationsOf(runs: Runs): { all: Configuration[]; unknown: number[]
       continue;
     }
     const other = f.values.filter(differs).map((v) => [v.address, v.value, v.dflt].join("\0")).sort();
-    const key = JSON.stringify([other, f.values.length + f.atDefault, f.cut ?? false, f.more ?? 0]);
+    const key = JSON.stringify([other, f.values.length + f.atDefault, f.cut ?? false, f.more ?? 0, f.read]);
     const group = groups.get(key) ?? [];
     group.push(i);
     groups.set(key, group);
@@ -1001,11 +1014,19 @@ const tagList = (runs: Runs, of: readonly number[], max = 3): string =>
  * What runs were built with, for a tooltip or a menu: a row for each configuration that is
  * not all defaults, the runs at their defaults and the ones whose log does not say after
  * them, so that no run is left out without a word. A row names a few fields, in the order
- * in which they tell one run from another: first what the command line gave, then what
- * differs between the configurations shown or has several values in the regression, then
- * what some configuration that is not all defaults does not have, then the rest; where that is not
- * all, or another configuration reads the same, it has its number in the report. `values`:
- * the row is of runs that are known to differ from the defaults.
+ * in which they tell one run from another:
+ *  - what the command line gave;
+ *  - ONE field that differs between the configurations shown, the same in every row and the
+ *    one that tells most of them apart, or two rows would read alike;
+ *  - ONE that tells the failed runs from the passed ones: the same value in all that
+ *    failed, and in none that passed;
+ *  - what differs between the configurations shown or has several values in the regression;
+ *  - what some configuration that is not all defaults does not have;
+ *  - the rest.
+ * The two that are ONE are named however much the command line gave, each in the place of
+ * the last field that tells no row from another (or of the last one).
+ * Where that is not all, or another configuration reads the same, it has its number in the
+ * report. `values`: the row is of runs that are known to differ from the defaults.
  */
 function configurationRows(runs: Runs, of: ReadonlySet<number>, max: number): { tags: string; said: string; values: boolean }[] {
   const { all, unknown } = configurationsOf(runs);
@@ -1013,11 +1034,15 @@ function configurationRows(runs: Runs, of: ReadonlySet<number>, max: number): { 
   const whole = (c: Configuration): boolean => !c.fields.cut && !c.fields.more;
   const mine = (c: Configuration): number[] => c.runs.filter((i) => of.has(i));
   const here = all.filter((c) => mine(c).length);
-  /** the values a field has where it is not at its default */
-  const values = new Map<string, Set<string>>();
-  for (const { v } of all.flatMap(other)) {
-    values.set(v.address, (values.get(v.address) ?? new Set<string>()).add(v.value));
-  }
+  /** the values a field has in these where it is not at its default */
+  const valuesIn = (among: readonly Configuration[]): Map<string, Set<string>> => {
+    const out = new Map<string, Set<string>>();
+    for (const { v } of among.flatMap(other)) {
+      out.set(v.address, (out.get(v.address) ?? new Set<string>()).add(v.value));
+    }
+    return out;
+  };
+  const [shownValues, values] = [valuesIn(here), valuesIn(all)];
   /** the fields that some of these configurations have off their defaults and some have
    *  not. A run at its defaults differs in all of them, and a log that was cut does not
    *  say: neither tells which field matters */
@@ -1026,20 +1051,59 @@ function configurationRows(runs: Runs, of: ReadonlySet<number>, max: number): { 
     return new Set(sets.flatMap((s) => [...s]).filter((address) => sets.some((s) => !s.has(address))));
   };
   const [near, far] = [apart(here), apart(all)];
+  /** the one value that a field has in every failed run and in no passed one, by address.
+   *  (A passed run at its defaults says so too; a log that is not known in full does not,
+   *  and without a failed and a passed one that are, nothing is known.) */
+  const ended = (status: Verdict): Map<string, string>[] =>
+    all.filter((c) => whole(c) && c.runs.some((i) => runs[i].status === status)).map((c) => new Map(other(c).map(({ v }) => [v.address, v.value])));
+  const [failed, passed] = [ended("FAIL"), ended("PASS")];
+  const tells = (v: FieldValue): boolean =>
+    passed.length > 0 && failed.length > 0 &&
+    failed.every((c) => c.get(v.address) === v.value) && passed.every((c) => c.get(v.address) !== v.value);
+  const several = (of: Map<string, Set<string>>, address: string): boolean => (of.get(address)?.size ?? 0) > 1;
   const rank = (address: string): number =>
-    (values.get(address)?.size ?? 0) > 1 || near.has(address) ? 1 : far.has(address) ? 2 : 3;
+    several(values, address) || near.has(address) ? 3 : far.has(address) ? 4 : 5;
   const reads = (c: Configuration): string =>
     JSON.stringify([whole(c), ...other(c).map(({ v }) => `${v.address} = ${v.value}`).sort()]);
   const alike = new Map<string, number>();
   for (const key of all.map(reads)) {
     alike.set(key, (alike.get(key) ?? 0) + 1);
   }
+  const differ = (address: string): boolean => several(shownValues, address) || near.has(address);
+  /** the field that tells most of the configurations shown apart, or null: of as many, one
+   *  that the command line gave, then the first one printed */
+  const apartBy = ((): string | null => {
+    const sets = here.filter((c) => whole(c) && other(c).length);
+    const given = new Set(sets.flatMap((c) => other(c).filter(({ times }) => mine(c).some((r) => times.has(r))).map(({ v }) => v.address)));
+    const maps = sets.map((c) => new Map(other(c).map(({ v }) => [v.address, v.value])));
+    let [best, most] = [null as string | null, 0];
+    for (const address of new Set([...given, ...maps.flatMap((m) => [...m.keys()])])) {
+      const groups = new Map<string | undefined, number>();
+      maps.forEach((m) => groups.set(m.get(address), (groups.get(m.get(address)) ?? 0) + 1));
+      // pairs of configurations with two values (a field at its default is a value too)
+      const pairs = maps.length ** 2 - [...groups.values()].reduce((sum, n) => sum + n ** 2, 0);
+      if (pairs > most) {
+        [best, most] = [address, pairs];
+      }
+    }
+    return best;
+  })();
   const line = (c: Configuration): string => {
     const at = mine(c);
-    const fields = other(c)
-      .map(({ v, times }, i) => ({ v, i, given: at.filter((r) => times.has(r)).length }))
-      .map((x) => ({ ...x, rank: x.given ? 0 : rank(x.v.address) }))
+    const set = other(c).map(({ v, times }, i) => ({ v, i, given: at.filter((r) => times.has(r)).length }));
+    const toldBy = set.find((x) => tells(x.v));
+    const fields = set
+      .map((x) => ({ ...x, rank: x.given ? 0 : x.v.address === apartBy ? 1 : x === toldBy ? 2 : rank(x.v.address) }))
       .sort((a, b) => a.rank - b.rank || a.i - b.i);
+    // these two are named whatever else there is, in the place of another
+    const keep = (x: (typeof fields)[number]): boolean => x.v.address === apartBy || x.i === toldBy?.i;
+    for (const late of fields.slice(4).filter(keep)) {
+      const free = [3, 2, 1, 0].filter((i) => !keep(fields[i]));
+      const spare = free.find((i) => !differ(fields[i].v.address)) ?? free[0];
+      fields.splice(fields.indexOf(late), 1);
+      const [out] = fields.splice(spare, 1);
+      fields.splice(3, 0, late, out);
+    }
     const shown = fields.slice(0, 4).map(({ v, given }) => {
       const value = shortValue(v);
       const mark = !given ? "" : given === at.length ? " (command line)" : ` (command line in ${given} of ${at.length})`;

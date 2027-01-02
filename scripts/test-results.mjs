@@ -563,16 +563,22 @@ const K = (text, { id = "KNOB", file = "../gen/x_plusargs.svh(142) ", sev = "UVM
   `${pre}${sev} ${file}@ 0: reporter [${id}] ${text}`;
 /** a whole log with these lines where a run prints its fields */
 const logOf = (...lines) => OK_LOG.replace("\n", `\n${lines.map((l) => `${l}\n`).join("")}`);
-const fieldsIn = (...lines) => R.parseSimLog([...lines, "UVM_INFO @ 5: reporter [X] after", ""].join("\n")).fields;
+/** without the mark of which fields were read (it has a test of its own) */
+const bare = (fields) => {
+  const { read, ...rest } = fields ?? {};
+  assert.equal(typeof read, fields ? "string" : "undefined");
+  return fields && rest;
+};
+const fieldsIn = (...lines) => bare(R.parseSimLog([...lines, "UVM_INFO @ 5: reporter [X] after", ""].join("\n")).fields);
 const reportOf = (snapshot) => R.resultsReport({ snapshot, dir: "d", at: null, unparsed: 0 }, { name: "x", stale: false });
 
 test("fields (real): what differs or came from the command line, with its origin; the others are a number", () => {
-  const f = (name) => run("fields", name).fields;
+  const f = (name) => bare(run("fields", name).fields);
   assert.deepEqual(f("mix_test.1"), { values: [V("test.bursts", "2"), V("test.sweeps", "1")], atDefault: 1 });
   assert.deepEqual(f("mix_slow.1"), { values: [V("host.idle_cycles", "3", 1), V("test.bursts", "2"), V("test.sweeps", "1")], atDefault: 0 });
   assert.deepEqual(f("mix_long.1"), { values: [V("test.bursts", "10", 1), V("test.sweeps", "4", 1)], atDefault: 1 });
   assert.deepEqual(f("rand_test.1"), { values: [], atDefault: 3 }, "all at the default: known, and not the same as unknown");
-  assert.deepEqual(extra("twice", "PASS").fields, { values: [V("test.bursts", "3", 2), V("test.sweeps", "1")], atDefault: 1 });
+  assert.deepEqual(bare(extra("twice", "PASS").fields), { values: [V("test.bursts", "3", 2), V("test.sweeps", "1")], atDefault: 1 });
   // three runs of ONE test: the values are the run's
   assert.deepEqual(REGRESSION.map((n) => run("fields", n).test), ["mix_test", "mix_test", "mix_test", "rand_test"]);
 });
@@ -648,7 +654,7 @@ test("fields: Questa's prefix, CRLF, NULs, an enumeration, a negative number, an
 
 test("fields: what was printed first, at time 0, is what the environment was built with", () => {
   const a = (value, at = "0", more = "") => K(`a.x = ${value} (default 0${more})`).replace("@ 0:", `@ ${at}:`);
-  const is = (text, ...values) => assert.deepEqual(R.parseSimLog(text).fields, values.length ? { values, atDefault: 0 } : null, text);
+  const is = (text, ...values) => assert.deepEqual(bare(R.parseSimLog(text).fields), values.length ? { values, atDefault: 0 } : null, text);
   is(logOf(a(1), a(9, "500")), V("a.x", "1"));
   is(logOf(a(1), a(9)), V("a.x", "1"));
   is(logOf(a(1, "0", ", from the command line"), a(9)), V("a.x", "1", 1));
@@ -663,7 +669,7 @@ test("fields: what was printed first, at time 0, is what the environment was bui
 
 test("fields: a cut log says so; one cut before them is unknown; a restart counts once; the list is bounded", () => {
   const log = fx("fields", "runs", "mix_slow.1", "sim.log");
-  const upTo = (text, more = 0) => R.parseSimLog(log.slice(0, log.indexOf(text) + text.length + more)).fields;
+  const upTo = (text, more = 0) => bare(R.parseSimLog(log.slice(0, log.indexOf(text) + text.length + more)).fields);
   assert.equal(upTo("Running test mix_test..."), null);
   const first = { values: [V("host.idle_cycles", "3", 1)], atDefault: 0, cut: true };
   assert.deepEqual(upTo("from the command line)"), first, "no end of line");
@@ -674,7 +680,7 @@ test("fields: a cut log says so; one cut before them is unknown; a restart count
   assert.deepEqual(upTo("[TEST_D"), { ...all, cut: true });
   assert.deepEqual(upTo("[TEST_DONE] "), all, "a report after them, whatever its text");
   assert.deepEqual(upTo("to the 'extract' phase", 1), all);
-  assert.deepEqual(R.parseSimLog(log + log).fields, all);
+  assert.deepEqual(bare(R.parseSimLog(log + log).fields), all);
   // what started the simulator writes on after the cut, wherever that is
   const start = log.indexOf("UVM_INFO ../gen/regfile_plusargs.svh");
   const end = log.indexOf("\n", log.indexOf("test.sweeps = 1")) + 1;
@@ -684,7 +690,7 @@ test("fields: a cut log says so; one cut before them is unknown; a restart count
       assert.ok(!f || f.cut, `${launcher} after ${log.slice(i - 20, i)}: ${JSON.stringify(f)}`);
     }
   }
-  assert.deepEqual(R.parseSimLog(`${log}End time: 10:00:00\n`).fields, all);
+  assert.deepEqual(bare(R.parseSimLog(`${log}End time: 10:00:00\n`).fields), all);
   const wide = fieldsIn(...Array.from({ length: 2005 }, (_, i) => K(`a.f${i} = ${i % 2} (default 0)`)));
   assert.deepEqual([wide.values.length, wide.atDefault, wide.more, wide.cut], [1000, 1000, 5, undefined]);
 });
@@ -846,6 +852,72 @@ test("fields: a run at its defaults, or one whose log was cut, does not hide wha
   const [a, b] = title(R.summarizeResults([two[0], built("b.1", "FAIL", same, { atDefault: 1 }), plain], [], RF));
   assert.match(a, /^a\.1: test\.sweeps = 1, host\.f0/);
   assert.match(b, /^b\.1: host\.f0/);
+});
+
+test("fields: what tells the failed runs from the passed ones is named, next to what differs between the rows", () => {
+  const names = ["test.mode_err", "a.idle", "a.gap", "a.bursts", "a.sweeps"];
+  const of = (dir, status, ...values) => built(dir, status, values.flatMap((v, i) => (v ? [V(names[i], String(v))] : [])), { atDefault: values.filter((v) => !v).length });
+  const rows = (...runs) => title(R.summarizeResults(runs, [], RF));
+  const named = (row) => row.replace(/^[^:]*: /, "").replace(/, … .*/, "").split(", ").map((x) => x.split(" = ")[0]);
+  const passed = [of("p.1", "PASS", 0, 2, 2, 2, 2), of("p.2", "PASS", 0, 3, 3, 3, 3)];
+  // one failed run: the other four were passed with
+  assert.equal(named(rows(of("f.1", "FAIL", 1, 2, 2, 2, 2), ...passed)[0])[0], "test.mode_err");
+  // a passed run at its defaults is a passed run
+  const [alone] = rows(of("f.1", "FAIL", 1, 3, 2, 5, 7), of("f.2", "FAIL", 1, 4, 1, 6, 2), of("p.1", "PASS", 0, 0, 0, 0, 0));
+  assert.deepEqual(named(alone).slice(0, 2), ["a.idle", "test.mode_err"]);
+  // two of them: first what tells their rows apart
+  for (const row of rows(of("f.1", "FAIL", 1, 3, 2, 5, 7), of("f.2", "FAIL", 1, 4, 1, 6, 2), ...passed)) {
+    assert.deepEqual(named(row), ["a.idle", "test.mode_err", "a.gap", "a.bursts"]);
+  }
+  // many that the failed ones have in common do not push out the one that differs
+  const same = Array.from({ length: 6 }, (_, i) => V(`host.f${i}`, "1"));
+  const two = [1, 2].map((n) => built(`s.${n}`, "FAIL", [...same, V("test.sweeps", String(n))]));
+  for (const row of rows(...two, built("p.1", "PASS", [V("test.sweeps", "3")], { atDefault: 6 }))) {
+    assert.deepEqual(named(row).slice(0, 2), ["test.sweeps", "host.f0"]);
+  }
+  // three: one field for all the rows, the one that tells most of them apart
+  const abc = (dir, status, v) => built(dir, status, v.flatMap((x, i) => (x ? [V(["h.a", "h.b", "h.c", "h.d", "test.err"][i], String(x))] : [])));
+  const three = rows(abc("x.1", "FAIL", [1, 1, 1, 1, 1]), abc("x.2", "FAIL", [1, 1, 1, 2, 1]), abc("x.3", "FAIL", [2, 2, 2, 3, 1]), abc("x.4", "PASS", [1, 1, 1, 1, 0]));
+  assert.deepEqual(three.map((r) => r.replace(/^[^:]*: /, "").split(", ").slice(0, 2)), [1, 2, 3].map((n) => [`h.d = ${n}`, "test.err = 1"]));
+  // the command line gave three, four or five: the one that tells is still named
+  for (const n of [3, 4, 5]) {
+    const line = (x) => Array.from({ length: n }, (_, i) => V(`h.f${i}`, String(x), 1));
+    const [one] = rows(built("x.1", "FAIL", [...line(1), V("h.z", "1"), V("test.err", "1")]), built("x.4", "PASS", [...line(1), V("h.z", "1")]));
+    assert.equal(named(one)[3], "test.err", one);
+    const swept = rows(built("x.1", "FAIL", [...line(1), V("test.err", "1", 1)]), built("x.2", "FAIL", [...line(2), V("test.err", "1", 1)]), built("x.3", "PASS", line(3)));
+    assert.deepEqual(swept.map((r) => /test\.err = 1 \(command line\)/.test(r)), [true, true]);
+    assert.notEqual(swept[0].replace(/^x\.1|configuration \d/g, ""), swept[1].replace(/^x\.2|configuration \d/g, ""));
+  }
+  // the one that tells the rows apart is not what gives up its place, and is named as surely
+  const at = (dir, status, v, given) => built(dir, status, v.flatMap((x, i) => (x ? [V(`h.${"abcde"[i]}`, String(x), i < given ? 1 : 0)] : [])));
+  const four = rows(at("x.1", "FAIL", [1, 1, 1, 1, 1], 3), at("x.2", "FAIL", [1, 1, 1, 2, 1], 3), at("x.3", "FAIL", [2, 2, 2, 3, 1], 3), at("x.4", "PASS", [1, 1, 1, 1, 0], 3));
+  assert.deepEqual(four.map((r) => [named(r), /h\.d = (\d)/.exec(r)[1]]), ["1", "2", "3"].map((n) => [["h.a", "h.b", "h.d", "h.e"], n]));
+  for (const given of [5, 4]) {
+    const swept = rows(at("x.1", "FAIL", [1, 1, 1, 1, 1], given), at("x.2", "FAIL", [1, 1, 1, 1, 2], given), at("x.3", "PASS", [1, 1, 1, 1, 3], given));
+    assert.deepEqual(swept.map(named), [1, 2].map(() => ["h.a", "h.b", "h.c", "h.e"]));
+  }
+  // nothing is claimed of a field that a passed run had as well, or where none is known to have passed
+  const both = of("p.3", "PASS", 1, 2, 2, 2, 9);
+  assert.ok(!named(rows(of("f.1", "FAIL", 1, 2, 2, 2, 2), ...passed, both)[0])[0].includes("mode_err"));
+  const cut = built("p.1", "PASS", [V("a.idle", "3")], { cut: true });
+  assert.ok(!named(rows(of("f.1", "FAIL", 1, 2, 2, 2, 2), of("f.2", "FAIL", 1, 3, 3, 3, 3), cut)[0]).includes("test.mode_err"));
+});
+
+test("fields: two logs that each have a line that cannot be read, not the same one, are two configurations", () => {
+  const good = (a) => K(`a.${a} = 0 (default 0, from the command line)`);
+  const bad = (a) => K(`a.${a} = 0 (defa`);
+  const r = (dir, ...lines) => R.runResult(dir, { status: "PASS", log: logOf(...lines, "UVM_INFO @ 5: reporter [X] after") });
+  const report = (...runs) => reportOf(R.summarizeResults(runs, [], RF));
+  const two = report(r("r1.1", good("x"), bad("y")), r("r2.1", bad("x"), good("y")));
+  assert.match(two, /### Configuration 2 —/);
+  assert.doesNotMatch(two, /-\d+ other/);
+  // nor two whole ones, before and after a field was renamed
+  const renamed = report(r("old.1", good("x"), good("y")), r("new.1", good("x"), good("z")));
+  assert.match(renamed, /### Configuration 2 —/);
+  assert.doesNotMatch(renamed, /-\d+ other/);
+  // the same line lost in both: one
+  const one = report(r("r1.1", good("x"), bad("y")), r("r2.1", good("x"), bad("y")));
+  assert.match(one, /### Configuration 1 — 2 runs/);
 });
 
 test("fields, diagram: the failed runs in the tooltip and the rows of a badge's menu, by CONFIGURATION, no run left out", () => {

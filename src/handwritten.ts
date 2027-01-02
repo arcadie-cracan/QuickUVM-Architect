@@ -22,13 +22,16 @@ function generatedBodies(record: string | null): Record<string, Record<string, s
   }
 }
 
+/** a word, and not a part of a longer name */
+export const wholeWord = (word: string): RegExp => new RegExp(`(?<![\\w$])${word.replace(/[^\w]/g, "\\$&")}(?![\\w$])`);
+
 export function sectionsWithWord(
   files: readonly { file: string; text: string }[],
   word: string,
   record: string | null
 ): { file: string; section: string }[] {
   const generated = generatedBodies(record);
-  const whole = new RegExp(`(?<![\\w$])${word.replace(/[^\w]/g, "\\$&")}(?![\\w$])`);
+  const whole = wholeWord(word);
   return files.flatMap(({ file, text }) =>
     [...text.replace(/\r\n/g, "\n").matchAll(SECTION)]
       .filter(([, section, body]) => {

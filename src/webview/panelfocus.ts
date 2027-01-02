@@ -90,6 +90,8 @@ export interface HeldFocus {
   /** typed and not sent yet */
   typed: string | null;
   range: [number, number] | null;
+  /** its whole text was selected: a digit typed next replaces the number */
+  all: boolean;
 }
 
 /** Before the rebuild. Null when the panel does not have the keyboard: taking the
@@ -107,7 +109,11 @@ export function holdFocus(root: HTMLElement): HeldFocus | null {
     if (isText(at) && at.selectionStart !== null && at.selectionEnd !== null) {
       range = [at.selectionStart, at.selectionEnd]; // (null on a number field)
     }
+    // what Tab or Ctrl+A selected, asked of the page: a number field does not say it, and
+    // without it the digit typed next was put after the old number (4, then 6: 46 written)
+    const all = isText(at) && at.value !== "" && String(document.getSelection()) === at.value;
     return {
+      all,
       key,
       top: at.getBoundingClientRect().top,
       typed: isText(at) && at.value !== at.defaultValue ? at.value : null,
@@ -144,7 +150,9 @@ export function restoreFocus(root: HTMLElement, held: HeldFocus | null): void {
       e.value = held.typed;
       sendOnLeave(e);
     }
-    if (held.range) {
+    if (held.all) {
+      e.select();
+    } else if (held.range) {
       e.setSelectionRange(held.range[0], held.range[1]);
     }
   }
@@ -164,6 +172,31 @@ function sendOnLeave(e: HTMLInputElement | HTMLTextAreaElement): void {
   (e as HTMLElement).addEventListener("keydown", (k) => {
     if (k.key === "Enter") {
       send();
+    }
+  });
+}
+
+/**
+ * The keys of a text field of the panel that are not for VS Code. Escape takes back what
+ * was typed and not sent, as in the rename box of the diagram; it stayed there and was
+ * written when the field was left. Ctrl+A selects the field: until VS Code notices that
+ * the panel has the focus (it looks every 250 ms) it takes the key for the text editor's,
+ * selected the whole YAML there, and the value typed next replaced the file.
+ */
+export function fieldKeys(root: HTMLElement): void {
+  root.addEventListener("keydown", (k) => {
+    const e = k.target;
+    if (!(e instanceof Element) || !isText(e)) {
+      return;
+    }
+    if (k.key === "Escape" && e.value !== e.defaultValue) {
+      e.value = e.defaultValue;
+      e.select();
+      k.stopPropagation();
+    } else if ((k.ctrlKey || k.metaKey) && !k.altKey && !k.shiftKey && k.key.toLowerCase() === "a") {
+      e.select();
+      k.preventDefault();
+      k.stopPropagation();
     }
   });
 }

@@ -148,7 +148,9 @@ import {
   knobValue,
   knobView,
   knobWhy,
+  flatKnob,
   mergedText,
+  mergedType,
   newKnobProblem,
   RUN_PREFIX,
   type Blocks,
@@ -194,6 +196,10 @@ function serialize(doc: Document): string {
   try {
     return doc.toString(TO_STRING);
   } catch (e) {
+    const broken = brokenFile(sources.get(doc) ?? "");
+    if (broken) {
+      throw new Error(broken); // (as the user left it: not the edit's doing)
+    }
     const m = /Unresolved alias[^:]*:\s*(\S+)/.exec(String((e as Error)?.message ?? e));
     if (m) {
       throw new Error(
@@ -201,6 +207,34 @@ function serialize(doc: Document): string {
       );
     }
     throw e;
+  }
+}
+
+/** the text each document of `parse` was read from */
+const sources = new WeakMap<Document, string>();
+
+/** Why nothing can be written in a file as it stands, or null: a YAML error, or an alias
+ *  of a name that nothing has. */
+function brokenFile(text: string): string | null {
+  const doc = parseDocument(text);
+  const [error] = doc.errors;
+  if (error) {
+    const at = docParseError(doc);
+    return `the file has a YAML error${at?.line ? ` at line ${at.line}` : ""}, and nothing can be changed here until it is repaired: ${at?.message ?? error.message}`;
+  }
+  const nothing = unresolvedAlias(doc);
+  return nothing && `${nothingNamed(nothing)}, and nothing can be changed here until it is repaired`;
+}
+
+const nothingNamed = (name: string): string => `\`*${name}\` names nothing (no \`&${name}\` stands above it)`;
+
+/** the alias of a file, as it is, that has no anchor */
+function unresolvedAlias(doc: Document): string | null {
+  try {
+    doc.toString(TO_STRING);
+    return null;
+  } catch (e) {
+    return /Unresolved alias[^:]*:\s*(\S+)/.exec(String((e as Error)?.message ?? e))?.[1] ?? null;
   }
 }
 
@@ -321,6 +355,7 @@ function parse(text: string): Document {
     doc.contents = doc.createNode({}) as unknown as typeof doc.contents;
   }
   keepKeyLineComments(doc, text);
+  sources.set(doc, text);
   return doc;
 }
 
@@ -353,9 +388,22 @@ function keepKeyLineComments(doc: Document, text: string): void {
   });
 }
 
+/** `asRead` of a file being typed: an alias of a name that nothing has reads as no value
+ *  (`docParseError` reports it; asked as it is, the library throws and nothing is read).
+ *  Changes the document. */
+export function readable(doc: ReturnType<typeof parseDocument>): unknown {
+  // (a file with a YAML error cannot be asked: it may have such an alias as well)
+  if (doc.errors.length || unresolvedAlias(doc) !== null) {
+    visit(doc, {
+      Alias: (_, a) => (a.resolve(doc) ? undefined : Object.assign(new Scalar(null), { range: a.range })),
+    });
+  }
+  return asRead(doc);
+}
+
 export function parseQuvm(text: string): QuvmConfig {
   try {
-    const cfg = (asRead(parseDocument(text)) as QuvmConfig) ?? {};
+    const cfg = (readable(parseDocument(text)) as QuvmConfig) ?? {};
     // quick-uvm's connection keys are `from`/`to`; its field names `src`/`dst`
     // are accepted too: mirrored here, so the scene, the wire's "one driver per
     // input" rule and the composition planner read ONE shape (review finding —
@@ -396,6 +444,8 @@ export interface QuvmParseError {
   message: string;
   /** 1-based line of the problem, when the parser knows it */
   line: number | null;
+  /** ... and its place, for what is not among the parser's own errors */
+  span?: [number, number];
 }
 
 /**
@@ -435,12 +485,33 @@ export function docParseError(
   try {
     js = doc.toJS();
   } catch (e) {
-    return { message: e instanceof Error ? e.message : String(e), line: null };
+    const name = unresolvedAlias(doc);
+    const at = name === null ? null : aliasSpan(doc, name);
+    return {
+      message: name === null ? (e instanceof Error ? e.message : String(e)) : nothingNamed(name),
+      line: at && text ? text.slice(0, at[0]).split("\n").length : null,
+      ...(at ? { span: at } : {}),
+    };
   }
   if (js !== null && js !== undefined && (typeof js !== "object" || Array.isArray(js))) {
     return { message: "the top level must be a mapping (key: value)", line: 1 };
   }
   return shapeError(doc, js as Record<string, unknown> | null | undefined, text);
+}
+
+/** where the first alias of a name stands that no anchor above it has */
+function aliasSpan(doc: ReturnType<typeof parseDocument>, name: string): [number, number] | null {
+  let at: [number, number] | null = null;
+  visit(doc, {
+    Alias(_, a) {
+      if (a.source === name && a.range && !a.resolve(doc)) {
+        at = [a.range[0], a.range[1]];
+        return visit.BREAK;
+      }
+      return undefined;
+    },
+  });
+  return at;
 }
 
 /** the sections every reader of a config walks as LISTS OF MAPPINGS */
@@ -1068,6 +1139,19 @@ export function withBlocks<T>(blocks: Blocks | null | undefined, run: () => T): 
     return run();
   } finally {
     blocksRead = before;
+  }
+}
+
+/** A gesture's mutation, as the three places that show its refusal run it (`apply` of the
+ *  two editing targets, the question before a removal). Whatever stopped it, a file that
+ *  cannot be written is said first: an edit that reads the whole file met the library's
+ *  words, or "agent x does not exist" about an agent the diagram draws. */
+export function runMutation(blocks: Blocks | null | undefined, text: string, mutate: (text: string) => string): string {
+  try {
+    return withBlocks(blocks, () => mutate(text));
+  } catch (e) {
+    const broken = brokenFile(text);
+    throw broken ? new Error(broken) : e;
   }
 }
 
@@ -4221,7 +4305,8 @@ function assertKnob(
   blocks?: Blocks | null,
   labels?: readonly string[]
 ): void {
-  const bad = knobProblemAt(configOf(parse(text)), blocks ?? blocksRead, container, index, whys, labels);
+  const doc = parse(text);
+  const bad = knobProblemAt(configOf(usesMergeKey(doc) ? foldMerges(doc) : doc), blocks ?? blocksRead, container, index, whys, labels);
   if (bad) {
     throw new Error(knobWhy(bad));
   }
@@ -4257,10 +4342,15 @@ export function addKnob(text: string, container: string, spec: KnobSpec, opts: {
   return namesGuarded(text, vipGuarded(text, out), opts.blocks);
 }
 
+/** who has `key` of a mapping: itself, or the first one that it takes it from through a
+ *  merge key */
+const holderOf = (doc: Document, map: YAMLMap, key: string): YAMLMap | undefined =>
+  [map, ...mergedInto(doc, map)].find((m) => m.has(key));
+
 /** the name a field has, as the configuration has it (`asRead`) */
 function knobName(doc: Document, item: unknown): string | undefined {
   const k = resolvedItem(doc, item);
-  const name = isMap(k) ? resolvedItem(doc, k.get("name", true)) : undefined;
+  const name = isMap(k) ? resolvedItem(doc, holderOf(doc, k, "name")?.get("name", true)) : undefined;
   return isScalar(name) && name.value !== null ? String(nameOf(name)) : undefined;
 }
 
@@ -4298,34 +4388,54 @@ export interface KnobPatch {
   description?: string;
 }
 
-/** the values of an enumeration, for an edit of some of them: of one that is an alias,
- *  the field gets its own */
-function ownEnum(doc: Document, entry: YAMLMap, field: string): YAMLMap {
-  const node = entry.get("enum", true);
+/** The values of an enumeration, for an edit of some of them: where they are an alias, or
+ *  come whole through a merge key of the field, the field gets a copy. A merge key inside
+ *  them stays, unless one of its values is `going`: it would come back. */
+function ownEnum(doc: Document, entry: YAMLMap, field: string, going: readonly string[]): YAMLMap {
+  const holder = holderOf(doc, entry, "enum");
+  const node = holder?.get("enum", true);
   const map = resolvedItem(doc, node);
   if (!isMap(map)) {
     throw new Error(`configuration field "${field}" has no list of values`);
   }
-  if (!isAlias(node)) {
-    if (nodeShared(doc, map)) {
-      throw new Error(listShared([field, "enum"]));
-    }
-    return map;
+  const bare = (n: unknown): void => void (isNode(n) && !isAlias(n) && delete (n as Scalar).anchor);
+  const merged = mergedInto(doc, map).flatMap((m) => m.items);
+  let own = map;
+  if (holder !== entry || isAlias(node)) {
+    own = map.clone() as YAMLMap;
+    visit(own, { Node: (_, n) => bare(n) });
+    entry.set("enum", own);
+  } else if (nodeShared(doc, map)) {
+    throw new Error(listShared([field, "enum"]));
   }
-  const own = map.clone() as YAMLMap;
-  visit(own, { Node: (_, n) => void (isAlias(n) || delete (n as Scalar).anchor) });
-  entry.set("enum", own);
+  if (merged.some((p) => !isMergeKey(p.key) && going.includes(labelText(doc, p.key)))) {
+    for (const { value } of own.items.filter((p) => isMergeKey(p.key))) {
+      (isSeq(value) ? [value, ...value.items] : [value]).forEach((n) => handAnchorOver(doc, n));
+    }
+    own.items = own.items.filter((p) => !isMergeKey(p.key));
+    for (const pair of merged) {
+      if (!isMergeKey(pair.key) && !own.items.some((p) => labelText(doc, p.key) === labelText(doc, pair.key))) {
+        const copy = pair.clone(doc.schema);
+        [copy.key, copy.value].forEach(bare);
+        own.items.push(copy as (typeof own.items)[number]);
+      }
+    }
+  }
   return own;
 }
 
 /** the names of the values an edit is about, after changing them in the document */
-function editValues(doc: Document, entry: YAMLMap, field: string, patch: KnobPatch): string[] {
+function editValues(doc: Document, entry: YAMLMap, field: string, patch: KnobPatch, now: QuvmKnob | undefined): string[] {
   const { add = {}, set = {}, drop = [] } = patch;
   const touched = [...Object.keys(add), ...Object.keys(set)];
   if (!touched.length && !drop.length) {
     return [];
   }
-  const map = ownEnum(doc, entry, field);
+  const have = Object.assign(Object.create(null), now?.enum) as Record<string, unknown>;
+  if (touched.length === Object.keys(set).length && !drop.length && touched.every((l) => l in have && String(have[l]) === String(numberNode(set[l]).value))) {
+    return []; // (nothing changes: no copy either)
+  }
+  const map = ownEnum(doc, entry, field, drop);
   const of = (label: string): YAMLMap["items"][number] | undefined => map.items.find((p) => labelText(doc, p.key) === label);
   const there = (label: string): YAMLMap["items"][number] => {
     const pair = of(label);
@@ -4341,6 +4451,11 @@ function editValues(doc: Document, entry: YAMLMap, field: string, patch: KnobPat
     map.items = map.items.filter((p) => p !== pair);
   }
   for (const [label, n] of Object.entries(set)) {
+    if (!of(label) && label in have) {
+      // (it comes through a merge key: one of its own wins)
+      map.items.push(doc.createPair(stringNode(label), numberNode(n)) as (typeof map.items)[number]);
+      continue;
+    }
     const pair = there(label);
     const node = numberNode(n);
     if (String(node.value) !== String(readNumber(doc, pair.value))) {
@@ -4351,7 +4466,7 @@ function editValues(doc: Document, entry: YAMLMap, field: string, patch: KnobPat
     }
   }
   for (const [label, n] of Object.entries(add)) {
-    if (of(label)) {
+    if (of(label) || (label in have && !drop.includes(label))) {
       throw new Error(`configuration field "${field}" has a value "${label}" already`);
     }
     map.items.push(doc.createPair(stringNode(label), numberNode(n)) as (typeof map.items)[number]);
@@ -4373,6 +4488,10 @@ export function editKnob(text: string, container: string, name: string, patch: K
   const { form } = patch;
   if (form) {
     const key = form.enum ? "enum" : form.type ? "type" : "width";
+    const no = mergedType(readKnob(doc, container, index), key, field);
+    if (no) {
+      throw new Error(no);
+    }
     const old = entry.items.filter((p) => ["width", "type", "enum"].includes(keyText(p.key)));
     const was = old.length === 1 && keyText(old[0].key) === key ? old[0].value : undefined;
     const same =
@@ -4386,9 +4505,9 @@ export function editKnob(text: string, container: string, name: string, patch: K
       entry.items = entry.items.filter((p) => !old.includes(p));
     }
   }
-  const labels = editValues(doc, entry, field, patch);
+  const labels = editValues(doc, entry, field, patch, flatOf(readKnob(doc, container, index)));
   if (patch.default !== undefined) {
-    const now = readKnob(doc, container, index);
+    const now = flatOf(readKnob(doc, container, index));
     const is = knobForm(now);
     const node = valueNode({ name, default: "", ...(now?.enum ? { enum: {} } : {}) }, patch.default);
     if (!is || knobValue(is, now?.default) !== knobValue(is, exactOf(node)) || knobValue(is, exactOf(node)) === null) {
@@ -4400,7 +4519,7 @@ export function editKnob(text: string, container: string, name: string, patch: K
     if (!said) {
       assertNotBelow(doc, entry, "description", `configuration field "${field}"`);
       entry.delete("description");
-    } else if (entry.get("description") !== said) {
+    } else if (flatOf(readKnob(doc, container, index))?.description !== said) {
       setScalar(doc, entry, "description", stringNode(said));
     }
   }
@@ -4417,6 +4536,8 @@ export function editKnob(text: string, container: string, name: string, patch: K
   );
   return namesGuarded(text, out, opts.blocks);
 }
+
+const flatOf = (knob: QuvmKnob | undefined): QuvmKnob | undefined => (knob && typeof knob === "object" ? flatKnob(knob) : undefined);
 
 /** a field of this file as it is read, by its place in the list */
 function readKnob(doc: Document, container: string, index: number): QuvmKnob | undefined {
@@ -4494,12 +4615,13 @@ export function renameKnobValue(
   const field = `${container}.${name}`;
   const { entry, index, names } = knobEntry(doc, container, name, opts.nth);
   const only = names.filter((n) => n === name).length === 1;
-  const values = ownEnum(doc, entry, field);
+  const have = Object.keys(flatOf(readKnob(doc, container, index))?.enum ?? {});
+  const values = ownEnum(doc, entry, field, [value]);
   const pair = values.items.find((p) => labelText(doc, p.key) === value);
   if (!pair) {
     throw new Error(`configuration field "${field}" has no value "${value}"`);
   }
-  if (values.items.some((p) => labelText(doc, p.key) === to)) {
+  if (have.includes(to)) {
     throw new Error(`configuration field "${field}" has a value "${to}" already`);
   }
   const old = pair.key as Scalar;
@@ -4509,7 +4631,7 @@ export function renameKnobValue(
   handAnchorOver(doc, old);
   pair.key = key as typeof pair.key;
   const is = (node: unknown): boolean => isScalar(resolvedItem(doc, node)) && labelText(doc, node) === value;
-  if (is(entry.get("default", true))) {
+  if (is(holderOf(doc, entry, "default")?.get("default", true))) {
     setScalar(doc, entry, "default", stringNode(to));
   }
   for (const { prefix, from } of only ? valueHolders(doc) : []) {
@@ -4564,11 +4686,25 @@ function testEntry(doc: Document, test: string): { entry: YAMLMap; shared: boole
   return { entry, shared: shared || nodeShared(doc, raw) || (isMap(resolvedItem(doc, node)) && nodeShared(doc, node)) };
 }
 
+/** Throws where something else than values stands in a test's `knobs:` (the declaration
+ *  of a field, which belongs to an agent): a value given there would replace it. */
+function assertTestValues(doc: Document, entry: YAMLMap, test: string): void {
+  const node = resolvedItem(doc, entry.get("knobs", true));
+  if (isSeq(node) ? node.items.length > 0 : !isMap(node) && notList(node)) {
+    throw new Error(knobWhy({ why: "values", test, at: [] }));
+  }
+}
+
 /** Why nothing can be added to the `knobs:` of an agent, the environment, the tests or
  *  one test, whatever it is: another key shares it, a merge key brings it, something
- *  else stands there. Null: it can. Asked before the user is asked anything. */
+ *  else stands there, or nothing can be written in the file at all. Null: it can. Asked
+ *  before the user is asked anything. */
 export function knobAddBlocker(text: string, of: MergedOf): string | null {
   try {
+    const broken = brokenFile(text);
+    if (broken) {
+      return broken;
+    }
     const doc = parse(text);
     if ("container" in of) {
       const { list, create } = knobList(doc, of.container);
@@ -4580,6 +4716,9 @@ export function knobAddBlocker(text: string, of: MergedOf): string | null {
     const { entry, shared } = testEntry(doc, of.test);
     if (!isMap(resolvedItem(doc, entry.get("knobs", true)))) {
       assertNotMerged(doc, entry, of);
+    }
+    if (!shared) {
+      assertTestValues(doc, entry, of.test);
     }
     return shared ? listShared(["tests", of.test, "knobs"]) : null;
   } catch (e) {
@@ -4630,6 +4769,7 @@ export function setTestKnob(
   if (!declaresKnobs() && !pair) {
     throw new Error(knobsNeedWhy(generatorVersion()));
   }
+  assertTestValues(doc, entry, test);
   const field = knobView(configOf(doc), blocks).fields.get(address);
   const fresh = field?.knob.enum ? stringNode(String(value).trim()) : numberNode(value);
   if (field?.form) {

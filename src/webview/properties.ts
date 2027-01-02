@@ -25,7 +25,7 @@ import { buildTbScene } from "./tbscene";
 import type { ActionInput, Move } from "./actionlist";
 import { renderActions } from "./actions-view";
 import { renderInspector } from "./inspector-view";
-import { busyPointer } from "./panelfocus";
+import { busyPointer, fieldKeys } from "./panelfocus";
 import { pinIdentities } from "../inspector";
 import { setGeneratorVersion } from "../quickuvm";
 import type {
@@ -97,6 +97,9 @@ function postAction(action: ActionKind, args: Record<string, unknown>): void {
 /** a redraw waits for the end of a press (`panelfocus.ts`); one is enough for all
  *  the messages that arrived meanwhile, since it draws the state */
 const busy = busyPointer();
+if (inspectorRoot) {
+  fieldKeys(inspectorRoot);
+}
 let waiting = false;
 
 function render(): void {
@@ -214,6 +217,10 @@ window.addEventListener("keydown", (e) => {
 function relayMove(m: Move): void {
   switch (m.do) {
     case "focus":
+      if (m.drill.startsWith("config:")) {
+        // a composed block: its own file, as a double click on its box opens it
+        return postAction("openSubenvConfig", { config: m.drill.slice("config:".length) });
+      }
       return post({ v: 1, type: "tb/focus", focus: m.drill });
     case "flip":
       return post({ v: 1, type: "relay/flip", nodeId: m.id, axis: m.axis });

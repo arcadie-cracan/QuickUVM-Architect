@@ -19,6 +19,7 @@
 import { isMap, isSeq, parseDocument, type Document, type Node, type Pair } from "yaml";
 import { coveredAgent } from "./coverage";
 import { scoreboardNodeIds, type QuvmConfig } from "./quickuvm";
+import { readable } from "./yamlops";
 
 export interface YamlElement {
   /** the TB node id (buildTbScene / buildTbTree, minus the tree's `v:` prefix) */
@@ -131,7 +132,7 @@ export function elementAtOffset(text: string, offset: number): YamlElement | nul
             // the ONE id scheme (scoreboardNodeIds): local `sb:` and cross-block
             // `xsb:` (both drawn in Env), `#n` on repeated names, null when the
             // entry is not drawn at all
-            const ids = scoreboardNodeIds(doc.toJS() as QuvmConfig);
+            const ids = scoreboardNodeIds((readable(doc) as QuvmConfig) ?? {});
             const items = seqItems(q.value);
             for (let i = 0; i < items.length; i++) {
               if (contains(items[i].span, offset)) {
@@ -249,7 +250,7 @@ export function elementRange(text: string, id: string): YamlSpan | null {
   }
   if (kind === "sb" || kind === "xsb") {
     // the ONE id scheme: the entry whose scene id is exactly `id`
-    const ids = scoreboardNodeIds(doc.toJS() as QuvmConfig);
+    const ids = scoreboardNodeIds((readable(doc) as QuvmConfig) ?? {});
     const i = ids.findIndex((n) => n?.id === id);
     if (i < 0) {
       return null;

@@ -3218,7 +3218,59 @@ designs — do not reintroduce the name collision.
   would be refused says so before its questions (`mergedWhy`, which the panel can ask, and
   `knobAddBlocker`, which needs the text: an anchored entry another key takes). What
   `flat` reads under a `<<`, `asRead` must convert too: it did not, and `017` (15 to
-  quick-uvm) was 17 there, a legal width refused and another number shown.
+  quick-uvm) was 17 there, a legal width refused and another number shown. **From the
+  review of that** (2 Jan 2027, seven defects, each with a test that fails on the version
+  before): (24) a document that is folded loses the anchors that stood under a `<<`, and an
+  alias elsewhere then threw inside `configOf`, which answers `{}`: no problem before, none
+  after, every wall down. `foldMerges` resolves the aliases first; a reader that answers
+  "empty" for what it cannot read switches off the walls that ask it. (25) A blocker asked before
+  the questions must know every refusal that does not depend on the answers: a list or a
+  text in a test's `knobs:` (`assertTestValues`, which the mutation asks too: it wrote over
+  them), a YAML error, a container where every name is refused (`noKnobAt`). (26) The
+  panel's view is flattened like the judgement is (`flatKnob`): read raw, a legal field that
+  takes its type through a merge was "not valid: quick-uvm refuses it". (27) In the
+  results, a row that names four fields of many names one that separates the rows AND one
+  that separates failed from passed: ranked by "varies most", the cause was the field left
+  out. (28) A number of things is no identity: two logs that each lacked another line had
+  as many fields and were one configuration, with "-1 other fields" in the report.
+  **From the check of those repairs** (twelve findings, four of them new faults): (29) **what
+  a view shows, the gestures must find.** With the view flattened and the mutations reading
+  the raw entry, the "×" of one field removed its twin, and the values of a merged
+  enumeration had rows on which every edit failed: `holderOf` / `ownEnum` read a name, a
+  default and an enumeration through the merge. But an edit writes no more than it needs: a
+  `<<` inside `enum:` stays, with what it links to, unless one of ITS values goes (the first
+  cut wrote all of them out at every edit, and refused one where the anchor was used).
+  Another TYPE beside a merged one cannot be written (`mergedType`, before the questions).
+  (30) A comparison of before and after reads both the same way: only "after" was flattened,
+  and an old fault was the new field's. (31) The library refuses to read more than 100
+  aliases ("Excessive alias count"): a reader that gives up there must not be the one that
+  decides that nothing is wrong (`ALIASES`, 10 000 here; nested ones multiply, so what has
+  no end is still refused at once). (32) A test that waits a fixed time for a gesture that
+  starts quick-uvm fails on a loaded machine: wait for its answer.
+
+- **What a walk of the `knobs:` editor in a real window found** (2 Jan 2027, VS Code driven
+  by script on a busy two-core machine; none of it showed in a suite): (1) **every question
+  of a gesture goes through `askInput` / `askPick`** (`src/ask.ts`, `test:host`), never
+  through `showInputBox` / `showQuickPick`. A box that closes with its answer gives the
+  focus back to the webview twice, the second time some 50 ms later, and a question opened
+  in between closed by itself: a cancelled gesture, without a word. A stub of `vscode` needs
+  `createInputBox` / `createQuickPick` (`scripts/ask-stub.mjs`). (2) The panel is redrawn
+  while a field is being used: what is selected is carried over too (`HeldFocus.all`), and a
+  number field does not say what is selected in it, only `document.getSelection()` does. A
+  header button replaced between press and release still gets its click. (3) Right after
+  a click into the panel VS Code still takes Ctrl+A for the text editor's (it looks for the
+  focus every 250 ms): the whole YAML was selected there and the value typed next replaced
+  the file. A field keeps that key for itself (`fieldKeys`). (4) A message for the user never holds the `yaml`
+  library's words: a mutation is run through `runMutation`, which says first what is wrong
+  in the FILE (`brokenFile`; asked in `serialize` alone it missed every edit that reads the
+  file before it writes), and a reader goes through `readable`, never `doc.toJS()`, where an
+  alias without its anchor is an empty value: one of those emptied every surface. (5) An error that quick-uvm gave is about the files as they WERE:
+  it leaves Problems when `savedKey`, taken BEFORE the run, changes; and only the first
+  line of a refusal is about this file. (6) A notification is cut to one line
+  unless it has a button; what must be read in full gets one (`sayWithCode`). (7) In a
+  script that drives the window, a press needs the button's place measured at that moment:
+  the panel scrolls to what was added. (8) `until` of the
+  stub gives up without an error: a test asserts what it waited for.
 
 ## Current phase
 

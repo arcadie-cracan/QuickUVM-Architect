@@ -5,6 +5,7 @@
 
 import * as path from "path";
 import * as vscode from "vscode";
+import { askInput, askPick } from "./ask";
 import { withLineEnds } from "./textedit";
 import {
   deriveConnections,
@@ -59,6 +60,7 @@ import {
   knobProblemAt,
   knobProblems,
   knobsNeedWhy,
+  knobMisfits,
   knobUses,
   knobValue,
   knobView,
@@ -69,7 +71,11 @@ import {
   withFields,
   type KnobField,
   type KnobForm,
+  flatKnob,
+  noKnobAt,
+  mergedType,
 } from "./knobs";
+import { wholeWord } from "./handwritten";
 import type { AssignField } from "./signals";
 import { vipKey } from "./teststart";
 import {
@@ -123,6 +129,17 @@ function enumOf(port: QuvmPort | undefined): Record<string, unknown> {
   return e && typeof e === "object" ? (e as Record<string, unknown>) : {};
 }
 
+/** a place in the code the user wrote in a generated file */
+export interface Written {
+  file: string;
+  section: string;
+  /** the file, absolute */
+  path: string;
+}
+
+const refsNote = (n: number): string =>
+  n === 1 ? vscode.l10n.t(" (1 reference updated)") : n ? vscode.l10n.t(" ({0} references updated)", n) : "";
+
 export class Actions {
   constructor(
     private readonly getModel: () => ProjectModel | undefined,
@@ -134,7 +151,7 @@ export class Actions {
     private readonly resolveLive?: (text: string, uri: vscode.Uri) => Promise<LiveResolve>,
     /** where the user's code in the active bench's generated files has a word; null =
      *  not known (`GenStateService.writtenWhere`) */
-    private readonly writtenWhere?: (word: string) => Promise<{ file: string; section: string }[] | null>
+    private readonly writtenWhere?: (word: string) => Promise<Written[] | null>
   ) {}
 
   private resolve(
@@ -217,7 +234,7 @@ export class Actions {
         picked: true,
       });
     }
-    const picked = await vscode.window.showQuickPick(items, {
+    const picked = await askPick(items, {
       canPickMany: true,
       title: vscode.l10n.t("Set as DUT: {0}", inst.module),
       placeHolder: vscode.l10n.t("What the extension found in the design — untick what is wrong"),
@@ -233,7 +250,7 @@ export class Actions {
     let combinational = !clock && (has("comb") || !items.some((i) => i.id === "comb"));
     if (!clock && !has("comb") && items.some((i) => i.id === "comb")) {
       // the user refuses combinational too: choose the clock manually
-      const pick = await vscode.window.showQuickPick(
+      const pick = await askPick(
         oneBitIns.map((p) => p.name),
         { title: vscode.l10n.t("Choose the clock port") }
       );
@@ -270,7 +287,7 @@ export class Actions {
         "Create {0}.quickuvm.yaml for this block (subenv child config)",
         inst.module
       );
-      const pick = await vscode.window.showQuickPick([fresh, overwrite], {
+      const pick = await askPick([fresh, overwrite], {
         title: vscode.l10n.t("Set as DUT: {0}", inst.module),
         placeHolder: vscode.l10n.t(
           'The active config targets "{0}" — choose what to do',
@@ -417,7 +434,7 @@ export class Actions {
       description: o.available ? undefined : vscode.l10n.t("not for this module"),
       detail: o.detail,
     }));
-    const picked = await vscode.window.showQuickPick(items, {
+    const picked = await askPick(items, {
       title: vscode.l10n.t("New testbench for {0}", module),
       placeHolder: vscode.l10n.t("Choose a starting point — nothing is written before you confirm"),
       matchOnDetail: true,
@@ -770,7 +787,7 @@ export class Actions {
       if (p.unpacked_dims) {
         // unpacked array: explicit decision per port (docs/03)
         const flat = vscode.l10n.t("Flatten (width={0})", p.width);
-        const choice = await vscode.window.showQuickPick(
+        const choice = await askPick(
           [flat, vscode.l10n.t("Exclude the port")],
           {
             title: vscode.l10n.t(
@@ -833,7 +850,7 @@ export class Actions {
       );
       return;
     }
-    const picked = await vscode.window.showQuickPick(
+    const picked = await askPick(
       free.map((p) => ({ label: p.name, description: `${p.dir} ${p.type}` })),
       { canPickMany: true, title: vscode.l10n.t("Ports of agent {0}: the DUT pins to add", agent) }
     );
@@ -1296,7 +1313,7 @@ export class Actions {
         picked: !probes,
       };
     });
-    const picked = await vscode.window.showQuickPick(items, {
+    const picked = await askPick(items, {
       canPickMany: true,
       title: vscode.l10n.t("Create subenvs in {0}", inst.module),
       // nothing is written for what quick-uvm adds by itself, so nothing refuses the
@@ -1727,7 +1744,7 @@ export class Actions {
       if (choices.length === 1) {
         agent = choices[0];
       } else {
-        agent = await vscode.window.showQuickPick(choices, {
+        agent = await askPick(choices, {
           title: vscode.l10n.t("Coverage collector — which agent's transactions?"),
           placeHolder: vscode.l10n.t("pick an agent (its <agent>_cov is wired to the env)"),
         });
@@ -1792,7 +1809,7 @@ export class Actions {
         // addVirtualSequence takes for a single active agent)
         source = agents[0];
       } else {
-        const pick = await vscode.window.showQuickPick(agents.map(item), {
+        const pick = await askPick(agents.map(item), {
           title: vscode.l10n.t("Scoreboard — whose transactions are predicted FROM?"),
           placeHolder: vscode.l10n.t(
             "pick the agent whose stream feeds the predictor (the scoreboard's name is asked at the end)"
@@ -1828,7 +1845,7 @@ export class Actions {
     }
     let monitor: string | undefined;
     if (others.length) {
-      const monPick = await vscode.window.showQuickPick(
+      const monPick = await askPick(
         [
           ...(twoStreamOnly
             ? []
@@ -1866,7 +1883,7 @@ export class Actions {
     if (monitor && !twoStreamOnly) {
       const IN = vscode.l10n.t("In order (FIFO pair)");
       const OOO = vscode.l10n.t("Out of order (keyed pool — a reordering DUT)");
-      const mPick = await vscode.window.showQuickPick([IN, OOO], {
+      const mPick = await askPick([IN, OOO], {
         title: vscode.l10n.t("Scoreboard: comparison strategy"),
       });
       if (!mPick) {
@@ -1874,7 +1891,7 @@ export class Actions {
       }
       if (mPick === OOO) {
         match = "out_of_order";
-        matchKey = await vscode.window.showInputBox({
+        matchKey = await askInput({
           title: vscode.l10n.t("Match key (monitor transaction field)"),
           prompt: vscode.l10n.t("the field each response is keyed on (required for out-of-order)"),
           validateInput: (v) =>
@@ -1902,7 +1919,7 @@ export class Actions {
         .filter((n): n is string => Boolean(n))
     );
     const kept = this.keptNames(keep);
-    const name = await vscode.window.showInputBox({
+    const name = await askInput({
       title: vscode.l10n.t("Scoreboard name"),
       prompt: kept
         ? // said BEFORE it happens: another box is about to stop being a ghost
@@ -1988,7 +2005,7 @@ export class Actions {
             this.blocksOf(cfg)
           )
         : new Set<string>();
-    const name = await vscode.window.showInputBox({
+    const name = await askInput({
       title: vscode.l10n.t("Virtual sequence name"),
       value: Actions.uniqueName("vseq", new Set([...taken, ...generated])),
       validateInput: (v) =>
@@ -2012,7 +2029,7 @@ export class Actions {
     const picked =
       active.length === 1
         ? active
-        : await vscode.window.showQuickPick(
+        : await askPick(
             active.map((a) => ({ label: a, picked: true })),
             {
               canPickMany: true,
@@ -2027,7 +2044,7 @@ export class Actions {
     const modePick =
       picked.length === 1
         ? SEQ
-        : await vscode.window.showQuickPick([SEQ, PAR], {
+        : await askPick([SEQ, PAR], {
             title: vscode.l10n.t("Virtual sequence: run mode"),
           });
     if (!modePick) {
@@ -2040,7 +2057,7 @@ export class Actions {
       const library = Actions.libraryOf((cfg.current.agents ?? []).find((x) => x?.name === a));
       let sequence = `${a}_seq`;
       if (library.length) {
-        const choice = await vscode.window.showQuickPick(
+        const choice = await askPick(
           [
             { label: sequence, description: vscode.l10n.t("the agent's default sequence") },
             ...library.map((s) => ({ label: s })),
@@ -2082,7 +2099,7 @@ export class Actions {
     const oldText = await cfg.readText();
     let newText: string;
     try {
-      newText = ops.withBlocks(this.blocksOf(cfg), () => mutate(oldText));
+      newText = ops.runMutation(this.blocksOf(cfg), oldText, mutate);
     } catch (e) {
       void vscode.window.showErrorMessage(
         vscode.l10n.t("QuickUVM Architect: {0}", String(e instanceof Error ? e.message : e))
@@ -2275,7 +2292,7 @@ export class Actions {
             void vscode.window.showErrorMessage(vscode.l10n.t("QuickUVM Architect: {0}", `a clock domain — ${noList}`));
             return;
           }
-          const name = await vscode.window.showInputBox({
+          const name = await askInput({
             title: vscode.l10n.t("New clock domain"),
             value: "sck",
             validateInput: (v) =>
@@ -2391,7 +2408,7 @@ export class Actions {
     const name =
       free.length === 1
         ? free[0]
-        : await vscode.window.showQuickPick(free, {
+        : await askPick(free, {
             title: vscode.l10n.t("VIP agent to consume"),
           });
     if (!name) {
@@ -2530,7 +2547,7 @@ export class Actions {
     } else if (mode === "off") {
       value = false;
     } else if (mode === "custom") {
-      const prefix = await vscode.window.showInputBox({
+      const prefix = await askInput({
         title: vscode.l10n.t("Class-name prefix for {0}", subenv),
         value: subenv,
         validateInput: (v) =>
@@ -2598,7 +2615,7 @@ export class Actions {
         // docs/09 — "+" on Enum: one name or the whole list, added to what is there
         const at = this.portOf(cfg, agent, port);
         const have = enumOf(at);
-        const typed = await vscode.window.showInputBox({
+        const typed = await askInput({
           title: vscode.l10n.t("Enumeration of {0}: names to add", port),
           prompt: vscode.l10n.t("NAME=value; several, separated by commas"),
           placeHolder: "IDLE=0, BUSY=1",
@@ -2709,7 +2726,7 @@ export class Actions {
             void vscode.window.showErrorMessage(vscode.l10n.t("QuickUVM Architect: {0}", `a reset domain — ${noList}`));
             return;
           }
-          const name = await vscode.window.showInputBox({
+          const name = await askInput({
             title: vscode.l10n.t("New reset domain"),
             value: "srst_n",
             validateInput: (v) =>
@@ -2807,7 +2824,7 @@ export class Actions {
             (cfg.current.agents ?? []).find((a) => a?.name === agent),
             isRich(entry) ? entry : {}
           );
-          const picked = await vscode.window.showQuickPick(free, {
+          const picked = await askPick(free, {
             canPickMany: true,
             title: vscode.l10n.t("Coverpoints of {0}: the fields to cover", `${agent}_cov`),
           });
@@ -2831,7 +2848,7 @@ export class Actions {
           const declared = (model.coverpoints ?? [])
             .map((c) => c.field)
             .filter((f): f is string => Boolean(f));
-          const picked = await vscode.window.showQuickPick(declared, {
+          const picked = await askPick(declared, {
             canPickMany: true,
             title: vscode.l10n.t("New cross of {0}: two or more coverpoints", `${agent}_cov`),
           });
@@ -2847,7 +2864,7 @@ export class Actions {
         }
         case "askBin": {
           const covered = (cfg.current.agents ?? []).find((a) => a?.name === agent);
-          const typed = await vscode.window.showInputBox({
+          const typed = await askInput({
             title: vscode.l10n.t("New bin of {0}", field),
             prompt: vscode.l10n.t("name = one value (5), an inclusive range (0..7) or a list (1, 2, 3)"),
             placeHolder: "low = 0..7",
@@ -2933,7 +2950,7 @@ export class Actions {
     const taken = new Set((cfg.current.tests ?? []).map((t) => t.name));
     const sequences = this.librarySequenceNames(cfg);
     const runs = new Set(regressRuns(cfg.current).map((r) => r.name));
-    const name = await vscode.window.showInputBox({
+    const name = await askInput({
       title: vscode.l10n.t("New test"),
       value: `${cfg.current.dut?.name ?? "dut"}_test`,
       validateInput: (v) =>
@@ -3044,9 +3061,12 @@ export class Actions {
    *  the edit adds. */
   private knobRefused(cfg: TbEditTarget, after: QuvmConfig, container: string, index: number, labels?: string[]): string | undefined {
     const blocks = this.blocksOf(cfg);
+    // (`after` has the container's fields read whole: what is compared is read so too)
+    const before = withFields(cfg.current, container, (list) => [...list]);
     const bad =
-      knobProblemAt(after, blocks, container, index, undefined, labels) ?? newKnobProblem(cfg.current, after, blocks);
-    return bad ? knobWhy(bad, vscode.l10n) : this.nameTaken(cfg, () => after);
+      knobProblemAt(after, blocks, container, index, undefined, labels) ?? newKnobProblem(before, after, blocks);
+    const taken = bad ? null : newNameProblem(before, after, blocks);
+    return bad ? knobWhy(bad, vscode.l10n) : taken ? nameTakenMessage({ ...taken }) : undefined;
   }
 
   /** The type of a field with what it needs, asked one after the other: the width or the
@@ -3066,7 +3086,7 @@ export class Actions {
     };
     let spec: Pick<ops.KnobSpec, "width" | "type" | "enum">;
     if (kind === "width") {
-      const typed = await vscode.window.showInputBox({
+      const typed = await askInput({
         title: vscode.l10n.t("Width of {0}, in bits", address),
         prompt: vscode.l10n.t("1 to 64; an unsigned number"),
         value: "8",
@@ -3103,7 +3123,7 @@ export class Actions {
     have: Record<string, number>,
     judge: (values: Record<string, number>) => string | undefined
   ): Promise<Record<string, number | string> | undefined> {
-    const typed = await vscode.window.showInputBox({
+    const typed = await askInput({
       title: vscode.l10n.t("Values of {0}", address),
       prompt: vscode.l10n.t("names separated by commas; each may have its number: `slow=1`"),
       placeHolder: "fast, slow",
@@ -3131,9 +3151,9 @@ export class Actions {
   ): Promise<string | undefined> {
     if (form.kind === "enum") {
       const items = form.labels.map((label) => ({ label, description: label === value ? vscode.l10n.t("the default") : undefined }));
-      return (await vscode.window.showQuickPick(items, { title }))?.label;
+      return (await askPick(items, { title }))?.label;
     }
-    const typed = await vscode.window.showInputBox({
+    const typed = await askInput({
       title,
       prompt: vscode.l10n.t("a number from {0} to {1}", String(form.low), String(form.high)),
       value: value ?? "",
@@ -3152,8 +3172,15 @@ export class Actions {
         : cfg.current.kind === "vip" && (container === "env" || container === "test")
           ? knobWhy({ why: "vip", at: [] }, vscode.l10n)
           : mergedWhy(cfg.current, { container }, vscode.l10n) ?? ops.knobAddBlocker(await cfg.readText(), { container });
-    if (no) {
-      void vscode.window.showWarningMessage(vscode.l10n.t("QuickUVM Architect: {0}", no));
+    // what refuses a field whatever its name is: asked with one that nobody has
+    const never = no ? null : noKnobAt(cfg.current, container, this.blocksOf(cfg));
+    const why =
+      no ??
+      (never
+        ? knobWhy(never, vscode.l10n)
+        : this.nameTaken(cfg, (c) => withFields(c, container, (list) => [...list, { name: "a_new_field", width: 1, default: 0 }])));
+    if (why) {
+      void vscode.window.showWarningMessage(vscode.l10n.t("QuickUVM Architect: {0}", why));
       return false;
     }
     const judge = (knob: QuvmKnob): string | undefined => {
@@ -3161,7 +3188,7 @@ export class Actions {
       const after = withFields(cfg.current, container, (list) => ((at = list.length), [...list, knob]));
       return this.knobRefused(cfg, after, container, at);
     };
-    const name = await vscode.window.showInputBox({
+    const name = await askInput({
       title:
         container === "env"
           ? vscode.l10n.t("New configuration field of the environment")
@@ -3176,7 +3203,7 @@ export class Actions {
       return false;
     }
     const address = `${container}.${name}`;
-    const type = await vscode.window.showQuickPick(
+    const type = await askPick(
       [
         { kindOf: "width", label: vscode.l10n.t("Unsigned number"), detail: vscode.l10n.t("1 to 64 bits") },
         { kindOf: "int", label: vscode.l10n.t("Signed number"), detail: vscode.l10n.t("`int`, 32 bits") },
@@ -3250,9 +3277,10 @@ export class Actions {
     const c = cfg.current;
     const list: unknown =
       container === "env" || container === "test" ? c.knobs?.[container] : c.agents?.find((a) => a?.name === container)?.knobs;
-    const all = (Array.isArray(list) ? (list as (QuvmKnob | null)[]) : []).flatMap((knob, index) =>
-      knob && String(knob.name) === name ? [{ knob, index }] : []
-    );
+    const all = (Array.isArray(list) ? (list as (QuvmKnob | null)[]) : []).flatMap((it, index) => {
+      const knob = it && typeof it === "object" ? flatKnob(it) : null;
+      return knob && String(knob.name) === name ? [{ knob, index }] : [];
+    });
     return { ...(all[nth] ?? { index: -1 }), twins: all.length - 1 };
   }
 
@@ -3348,9 +3376,7 @@ export class Actions {
     const left = Object.keys(now?.enum ?? {});
     for (const label of Object.keys(was?.enum ?? {}).filter((l) => !left.includes(l))) {
       if ((await this.writtenAt(label, cfg))?.length) {
-        void vscode.window.showWarningMessage(
-          vscode.l10n.t('QuickUVM Architect: {0} no longer has the value "{1}".', address, label) + ` ${await this.wordInCode(label, cfg)}`
-        );
+        void this.sayWithCode(vscode.l10n.t('QuickUVM Architect: {0} no longer has the value "{1}".', address, label), label, cfg);
       }
     }
     if (container !== "test" && (await this.isComposedChild(cfg.configUri))) {
@@ -3390,6 +3416,22 @@ export class Actions {
       case "width":
         return { form: { width: value.trim() } };
       case "type": {
+        const own = container === "env" || container === "test" ? cfg.current.knobs?.[container] : cfg.current.agents?.find((a) => a?.name === container)?.knobs;
+        const no = mergedType(own?.[index], value, address, vscode.l10n);
+        if (no) {
+          throw new Error(no); // (`editKnob` says it)
+        }
+        // no width and no list of names could take these: said before they are asked for
+        const held = knobMisfits(cfg.current, address, value);
+        if (held.length) {
+          throw new Error(
+            vscode.l10n.t(
+              "{0} cannot change its type while it is given values that the new one does not take: {1}. Take these values away first.",
+              address,
+              held.map((u) => `${u.run !== undefined ? `run ${u.run}` : u.test} = ${String(u.value)}`).join(", ")
+            )
+          );
+        }
         const { default: def, ...form } = (await this.askKnobForm(value, address, knob?.default, judge)) ?? {};
         return def === undefined ? undefined : { form, ...(def === knob?.default ? {} : { default: def }) };
       }
@@ -3414,7 +3456,7 @@ export class Actions {
     // of two fields of one name one stays, and the values the tests give with it
     const stays = this.ownKnob(cfg, container, name, nth).twins > 0;
     const gone = stays ? { tests: [], runs: [], removedRuns: [] } : knobCascade(cfg.current, address);
-    const users = [...gone.tests, ...gone.runs].map((n) => `"${n}"`);
+    const users = [...gone.tests.map((n) => `"${n}"`), ...gone.runs.map((n) => vscode.l10n.t('run "{0}"', n))];
     const also = [
       ...(users.length ? [vscode.l10n.t("the values given to it in {0}", users.join(", "))] : []),
       ...gone.removedRuns.map((run) =>
@@ -3446,7 +3488,7 @@ export class Actions {
 
   /** where the user's code has a word; null where it is not known (the files are the
    *  ACTIVE configuration's) */
-  private async writtenAt(word: string, cfg: TbEditTarget): Promise<{ file: string; section: string }[] | null> {
+  private async writtenAt(word: string, cfg: TbEditTarget): Promise<Written[] | null> {
     const active = cfg.configUri?.toString() === this.config.configUri?.toString();
     return (active ? await this.writtenWhere?.(word) : null) ?? null;
   }
@@ -3466,9 +3508,29 @@ export class Actions {
       : vscode.l10n.t('The word "{0}" is in the code you wrote in {1}.', word, shown.join(", "));
   }
 
+  /** A message, and where the user's code has the word it is about: with a button that
+   *  opens the first place. (A notification without buttons is cut to one line, and the
+   *  place is at its end.) */
+  private async sayWithCode(said: string, word: string, cfg: TbEditTarget): Promise<void> {
+    const where = await this.wordInCode(word, cfg);
+    const [first] = (await this.writtenAt(word, cfg)) ?? [];
+    if (!first) {
+      void vscode.window.showInformationMessage(where ? `${said} ${where}` : said);
+      return;
+    }
+    const open = vscode.l10n.t("Open {0}", first.file);
+    if ((await vscode.window.showWarningMessage(`${said} ${where}`, open)) === open) {
+      const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(first.path));
+      const text = doc.getText();
+      const section = Math.max(0, text.search(new RegExp(`custom[ \\t]+${first.section}[ \\t]+begin`)));
+      const at = doc.positionAt(section + Math.max(0, text.slice(section).search(wholeWord(word))));
+      await vscode.window.showTextDocument(doc, { selection: new vscode.Range(at, at), viewColumn: vscode.ViewColumn.Beside });
+    }
+  }
+
   /** `label`: the value of the field's enumeration that got the name `to`, not the field */
   private async saidRenamed(container: string, name: string, to: string, uses: number, cfg: TbEditTarget, label?: string): Promise<void> {
-    const note = uses ? vscode.l10n.t(" ({0} references updated)", uses) : "";
+    const note = refsNote(uses);
     const address = `${container}.${name}`;
     const said =
       label === undefined
@@ -3485,8 +3547,7 @@ export class Actions {
             to,
             note
           );
-    const where = await this.wordInCode(label ?? name, cfg);
-    void vscode.window.showInformationMessage(where ? `${said} ${where}` : said);
+    void this.sayWithCode(said, label ?? name, cfg);
     if (container !== "test" && (await this.isComposedChild(cfg.configUri))) {
       const there = container === "env" ? name : address;
       if (label === undefined) {
@@ -3580,7 +3641,7 @@ export class Actions {
       label: field.address,
       description: knobSummary(field, vscode.l10n),
       // (the line is cut at the width of the list: where it is declared comes first)
-      detail: [home, field.knob.description].filter(Boolean).join(" · ") || undefined,
+      detail: [home, typeof field.knob.description === "string" && field.knob.description].filter(Boolean).join(" · ") || undefined,
     }));
     if (unread.length) {
       items.push({
@@ -3594,7 +3655,7 @@ export class Actions {
       );
       return undefined;
     }
-    const pick = await vscode.window.showQuickPick(items, {
+    const pick = await askPick(items, {
       title: vscode.l10n.t("Configuration of {0}: which field?", test),
       matchOnDescription: true,
       matchOnDetail: true,
@@ -3604,7 +3665,7 @@ export class Actions {
     }
     const address =
       pick.field?.address ??
-      (await vscode.window.showInputBox({
+      (await askInput({
         title: vscode.l10n.t("Address of the configuration field"),
         placeHolder: `${unread[0]}.<field>`,
         validateInput: (v) =>
@@ -3618,7 +3679,7 @@ export class Actions {
     const title = vscode.l10n.t("{0} in {1}", address, test);
     const typed = form
       ? await this.askKnobValue(title, form, now ?? null, (v) => judge(address, v))
-      : (await vscode.window.showInputBox({ title, prompt: vscode.l10n.t("a number, or the name of a value: quick-uvm checks it") }))?.trim();
+      : (await askInput({ title, prompt: vscode.l10n.t("a number, or the name of a value: quick-uvm checks it") }))?.trim();
     return typed ? [address, typed] : undefined;
   }
 
@@ -3689,7 +3750,7 @@ export class Actions {
       const field =
         fields.length === 1
           ? fields[0]
-          : await vscode.window.showQuickPick(fields, {
+          : await askPick(fields, {
               title: vscode.l10n.t("Sequence {0}: the field it steps", name),
             });
       return field ? { field } : undefined;
@@ -3705,7 +3766,7 @@ export class Actions {
         );
         return undefined;
       }
-      const picked = await vscode.window.showQuickPick(
+      const picked = await askPick(
         candidates.map((c) => ({ label: c, picked: true })),
         {
           canPickMany: true,
@@ -3748,7 +3809,7 @@ export class Actions {
           // the namespace is checked against the LIVE text (unsaved edits count)
           const text = await cfg.readText();
           const taken = this.librarySequenceNames(cfg);
-          const newName = await vscode.window.showInputBox({
+          const newName = await askInput({
             title: vscode.l10n.t("New sequence of agent {0}", agentName),
             value: Actions.uniqueName(`${agentName}_burst`, taken),
             // (the classes that the fields of the blocks bring are names too)
@@ -3757,7 +3818,7 @@ export class Actions {
           if (!newName) {
             return;
           }
-          const kindPick = await vscode.window.showQuickPick(this.sequenceKindItems(), {
+          const kindPick = await askPick(this.sequenceKindItems(), {
             title: vscode.l10n.t("Sequence {0}: kind", newName),
           });
           if (!kindPick) {
@@ -3769,7 +3830,7 @@ export class Actions {
           }
           let count: number | undefined;
           if (kindPick.seqKind !== "nested") {
-            const raw = await vscode.window.showInputBox({
+            const raw = await askInput({
               title: vscode.l10n.t("Sequence {0}: number of items", newName),
               value: "100",
               validateInput: (v) =>
@@ -3789,7 +3850,7 @@ export class Actions {
         case "addStep": {
           // docs/09 — one more step at the end; the same sequence may be started again
           const current = sequencesOf(agent).find((s) => s.name === name);
-          const picked = await vscode.window.showQuickPick(ops.nestableSteps(agent, name), {
+          const picked = await askPick(ops.nestableSteps(agent, name), {
             title: vscode.l10n.t("Sequence {0}: the next one it starts", name),
           });
           if (!current || !picked) {
@@ -4055,7 +4116,7 @@ export class Actions {
       );
       return;
     }
-    const pkg = await vscode.window.showInputBox({
+    const pkg = await askInput({
       title: vscode.l10n.t("Register model: RAL package"),
       prompt: vscode.l10n.t(
         "the external RAL package (user-provided input — QuickUVM consumes it, it does not generate it)"
@@ -4066,7 +4127,7 @@ export class Actions {
     if (!pkg) {
       return;
     }
-    const block = await vscode.window.showInputBox({
+    const block = await askInput({
       title: vscode.l10n.t("Register model: uvm_reg_block class"),
       prompt: vscode.l10n.t("the register block class inside that package"),
       value: `${cfg.current.project?.name ?? cfg.current.dut?.name ?? "dut"}_reg_block`,
@@ -4078,7 +4139,7 @@ export class Actions {
     const busAgent =
       initiators.length === 1
         ? initiators[0]
-        : await vscode.window.showQuickPick(initiators, {
+        : await askPick(initiators, {
             title: vscode.l10n.t("Register model: bus agent"),
             placeHolder: vscode.l10n.t("the initiator whose driver the adapter talks through"),
           });
@@ -4490,7 +4551,7 @@ export class Actions {
     // a 1-bit probe and silently TRUNCATES a wide signal.
     let width = p.width ?? undefined;
     if (width === undefined) {
-      const raw = await vscode.window.showInputBox({
+      const raw = await askInput({
         title: vscode.l10n.t("Probe width (bits)"),
         value: "1",
         prompt: vscode.l10n.t(
@@ -4508,7 +4569,7 @@ export class Actions {
     }
 
     const taken = new Set(p.taken);
-    const name = await vscode.window.showInputBox({
+    const name = await askInput({
       title: vscode.l10n.t("Probe name"),
       value: Actions.uniqueName(p.name, taken),
       prompt: vscode.l10n.t("XMR path, relative to the DUT instance: {0}", p.path),
@@ -4531,7 +4592,7 @@ export class Actions {
     const NO = vscode.l10n.t("$(eye) Observe only");
     const YES = vscode.l10n.t("$(graph) Also collect functional coverage");
     const REAL = vscode.l10n.t("$(pulse) Real-valued (SVA-only, no coverage)");
-    const kind = await vscode.window.showQuickPick([NO, YES, REAL], {
+    const kind = await askPick([NO, YES, REAL], {
       title: vscode.l10n.t("Probe: functional coverage"),
     });
     if (!kind) {
@@ -4546,7 +4607,7 @@ export class Actions {
     let clock: string | undefined;
     const clockDomains = Actions.clockDomainNames(this.config.current);
     if (clockDomains.length > 1) {
-      const pick = await vscode.window.showQuickPick(clockDomains, {
+      const pick = await askPick(clockDomains, {
         title: vscode.l10n.t("Probe: sampling clock domain"),
       });
       if (!pick) {
@@ -5355,7 +5416,7 @@ export class Actions {
       if (await cfg.apply(mutate)) {
         back = undefined;
         this.log.appendLine(`[actions] rename ${kind} ${name} -> ${nn} (${refs} references)`);
-        const note = refs ? vscode.l10n.t(" ({0} references updated)", refs) : "";
+        const note = refsNote(refs);
         void vscode.window.showInformationMessage(
           vscode.l10n.t("QuickUVM Architect: {0} \"{1}\" renamed to \"{2}\"{3}.", what, name, nn, note)
         );
@@ -5376,7 +5437,7 @@ export class Actions {
     const existing = new Set(
       (this.config.current.agents ?? []).map((a) => a.name)
     );
-    return vscode.window.showInputBox({
+    return askInput({
       title: vscode.l10n.t("Agent name"),
       value: suggestion,
       prompt: vscode.l10n.t(

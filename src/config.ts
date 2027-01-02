@@ -24,9 +24,8 @@ import { decosFromFindings, statusIdsTree, type ElementStatus } from "./status";
 import { gestureChange } from "./textedit";
 import { overlayOf } from "./overlay";
 import { QuvmConfig } from "./quickuvm";
-import { docParseError, type QuvmParseError } from "./yamlops";
-import { asRead } from "./yamlread";
-import { blockConfig, isComposedChild, newConfigText, topConfigPaths, vipAgentConfig, vipAgentDriveSkew, withBlocks } from "./yamlops";
+import { docParseError, readable, type QuvmParseError } from "./yamlops";
+import { blockConfig, isComposedChild, newConfigText, topConfigPaths, vipAgentConfig, vipAgentDriveSkew, runMutation } from "./yamlops";
 import { vipKey } from "./teststart";
 import { idleBlockResets, type AgentBlockWhy } from "./refusals";
 import { clocksWithoutHalf, lateDrives, enumClashes, idleResetPort, probeNames, replicatedAgents } from "./quickuvm";
@@ -524,7 +523,7 @@ export class ConfigService implements vscode.Disposable {
     const oldText = doc.getText();
     let newText: string;
     try {
-      newText = withBlocks(this.childConfigs, () => mutate(oldText));
+      newText = runMutation(this.childConfigs, oldText, mutate);
     } catch (e) {
       void vscode.window.showErrorMessage(vscode.l10n.t("QuickUVM Architect: {0}", String(e instanceof Error ? e.message : e)));
       return false;
@@ -606,8 +605,14 @@ export class ConfigService implements vscode.Disposable {
       );
     }
 
-    this.current = (asRead(ydoc) as QuvmConfig) ?? {};
     this.parseError = docParseError(ydoc, text); // docs/08 R8: the view says "partial"
+    if (this.parseError?.span) {
+      const [s, e] = this.parseError.span;
+      diags.push(
+        diag(new vscode.Range(doc.positionAt(s), doc.positionAt(e)), this.parseError.message, vscode.DiagnosticSeverity.Error)
+      );
+    }
+    this.current = (readable(ydoc) as QuvmConfig) ?? {};
     await this.loadChildAgents();
     // the validation core is PURE (configcheck.ts, tested); here we only map
     // findings -> vscode.Diagnostic with the localized messages (D19)
@@ -650,6 +655,12 @@ export class ConfigService implements vscode.Disposable {
       // the diagram must keep its overlay — not a dead refresh
       this.log.appendLine(`[config] the model<->YAML checks failed: ${(e as Error).message}`);
       res = { findings: [], orphans: [] };
+    }
+    // an alias that names nothing was read as an empty value: what that value would be
+    // accused of is not what is wrong there
+    const unread = this.parseError?.span;
+    if (unread) {
+      res.findings = res.findings.filter((f) => !f.span || f.span[0] < unread[0] || f.span[1] > unread[1]);
     }
     // the status decorations for the diagram (docs/05): pure derivation from
     // the same findings; extension.ts posts them at onOverlay
